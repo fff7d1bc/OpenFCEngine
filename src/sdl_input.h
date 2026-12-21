@@ -1,0 +1,70 @@
+/* Exercise the normal SDL event path at logical menu coordinates. */
+static void inject(unsigned vk, unsigned state, unsigned scan) {
+    if(vk==0x10b && window_probe){
+        SDL_Event wheel;
+        SDL_zero(wheel);
+        wheel.type=SDL_MOUSEWHEEL;
+        wheel.wheel.windowID=1;
+        wheel.wheel.y=state?1:-1;
+        if(SDL_PushEvent(&wheel)!=1)exit(73);
+        return;
+    }
+#ifdef FC_TEST_INPUT
+    if(vk>0x100) { FC_TEST_INPUT(vk,state,scan); return; }
+#endif
+    if (!window_probe) {
+        if(vk==0x100) hle_input_mouse(0x200,state,scan);
+        else if(vk==1) {
+            int x,y;
+            hle_input_position(&x,&y);
+            hle_input_mouse(state?0x201:0x202,x,y);
+        } else hle_input_key(state,vk,scan);
+        return;
+    }
+    static int x, y;
+    SDL_Event e;
+    SDL_zero(e);
+    if(vk==0x100) {
+        e.type=SDL_MOUSEMOTION;
+        e.motion.windowID=1;
+        int w=1280,h=960;
+        SDL_Window *window=SDL_GetWindowFromID(1);
+        if(window)SDL_GetWindowSize(window,&w,&h);
+        /* Probe inputs refer to the 640x480 menu. Account for the fitted
+           rectangle after fullscreen, independently of SDL event handling. */
+        int rw=w*3>h*4?h*4/3:w,rh=w*3>h*4?h:w*3/4;
+        e.motion.x=x=(w-rw)/2+(int)state*rw/640;
+        e.motion.y=y=(h-rh)/2+(int)scan*rh/480;
+        if(w!=1280 || h!=960)fprintf(stderr,"probe pointer window=%dx%d at=%d,%d\n",w,h,x,y);
+    } else if(vk==1) {
+        e.type=state ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+        e.button.button=SDL_BUTTON_LEFT;
+        e.button.state=(Uint8)state;
+        e.button.x=x;
+        e.button.y=y;
+    } else {
+        e.type=state ? SDL_KEYDOWN : SDL_KEYUP;
+        e.key.state=(Uint8)state;
+        switch (vk) {
+        case 0x26: e.key.keysym.scancode=SDL_SCANCODE_UP; break;
+        case 0x28: e.key.keysym.scancode=SDL_SCANCODE_DOWN; break;
+        case 0x21: e.key.keysym.scancode=SDL_SCANCODE_PAGEUP; break;
+        case 0x22: e.key.keysym.scancode=SDL_SCANCODE_PAGEDOWN; break;
+        case 0x25: e.key.keysym.scancode=SDL_SCANCODE_LEFT; break;
+        case 0x27: e.key.keysym.scancode=SDL_SCANCODE_RIGHT; break;
+        case 0x1b: e.key.keysym.scancode=SDL_SCANCODE_ESCAPE; break;
+        case 0x08: e.key.keysym.scancode=SDL_SCANCODE_BACKSPACE; break;
+        case 0x2e: e.key.keysym.scancode=SDL_SCANCODE_DELETE; break;
+        case 0x0d: e.key.keysym.scancode=SDL_SCANCODE_RETURN; break;
+        case 0x09: e.key.keysym.scancode=SDL_SCANCODE_TAB; break;
+        case 0x77: e.key.keysym.scancode=SDL_SCANCODE_F8; break;
+        case 0x7a: e.key.keysym.scancode=SDL_SCANCODE_F11; break;
+        case 0x7b: e.key.keysym.scancode=SDL_SCANCODE_F12; break;
+        case 0x20: e.key.keysym.scancode=SDL_SCANCODE_SPACE; break;
+        default:
+            if (vk<65 || vk>90) exit(64);
+            e.key.keysym.scancode=SDL_SCANCODE_A+vk-65;
+        }
+    }
+    if(SDL_PushEvent(&e)!=1) exit(73);
+}

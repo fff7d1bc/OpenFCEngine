@@ -1,0 +1,44 @@
+#ifndef FC_REWRITE_FRONTSVC_H
+#define FC_REWRITE_FRONTSVC_H
+#include <stdint.h>
+
+void fc_guest_rowselect(void);
+void fc_guest_rowdraw(void);
+void fc_guest_rowresolve(void);
+void fc_guest_buttondraw(void);
+void fc_guest_buttonface(void);
+void fc_guest_menuvisibility(void);
+void fc_guest_resume_menuvisibility_0(void);
+void fc_guest_rowreveal(void);
+void fc_guest_rowconceal(void);
+void fc_guest_buttonenable(void);
+void fc_guest_buttondisable(void);
+void fc_guest_buttonhide(void);
+void fc_guest_buttonrestore(void);
+void fc_guest_drawrows(void);
+void fc_guest_paneltick(void);
+void fc_guest_rowtick(void);
+void fc_guest_rowrefresh(void);
+void fc_guest_buttontick(void);
+void fc_guest_menusides(void);
+void fc_guest_menuaux(void);
+void fc_guest_buttonsize(void);
+void fc_guest_panelfill(void);
+void fc_guest_buttonpress(void);
+void fc_guest_resume_buttonpress_0(void);
+void fc_guest_resume_buttonpress_1(void);
+void fc_guest_resume_buttonpress_2(void);
+void fc_guest_resume_buttonpress_3(void);
+void fc_guest_buttonrelease(void);
+void fc_guest_buttonenter(void);
+void fc_guest_buttonleave(void);
+void fc_guest_optionswrite(void);
+void fc_guest_optionsread(void);
+void fc_guest_loadoutsync(void);
+void fc_guest_gearcommit(void);
+void fc_guest_campaignmap(void);
+void fc_guest_assaultmap(void);
+void fc_guest_resetgear(void);
+void fc_guest_rowmask(void);
+
+#endif

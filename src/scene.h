@@ -1,0 +1,27 @@
+#ifndef FC_PC_SCENE_H
+#define FC_PC_SCENE_H
+#include <stdint.h>
+#include <stddef.h>
+struct SDL_Surface;
+struct SDL_Surface *fc_scene_pause_frame(void);
+struct SDL_Surface *fc_scene_preview(int look,int *msaa_unavailable);
+/* Active HD upscaling choice, loaded from Preferences before mission entry. */
+int fc_scene_texture(void);
+void fc_scene_set_texture(int mode);
+void fc_scene_prepare_textures(void);
+enum fc_texture_status { FC_TEXTURE_READY, FC_TEXTURE_PARTIAL, FC_TEXTURE_UNAVAILABLE };
+/* Unavailable holds the appearance bits the GPU could not apply. */
+struct SDL_Surface *fc_scene_texture_preview(int look,int mode,int *unavailable,
+                                             enum fc_texture_status *coverage);
+void fc_scene_sizes(char *text,size_t size);
+/* Use the saved IDs from display_mode.h. Changes take effect after restart. */
+void fc_scene_request(int height,int aspect,int probe,const char *logs);
+void fc_scene_open(const char *binary);
+void fc_scene_close(void);
+void fc_scene_report(unsigned visit);
+void fc_scene_map(int enabled);
+void fc_scene_clear(void);
+void fc_scene_draw(uint32_t head,unsigned tick);
+int fc_scene_active(void);
+int fc_scene_wide(void);
+#endif

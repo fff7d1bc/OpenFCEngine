@@ -1,0 +1,45 @@
+#ifndef FC_REWRITE_VIEWSVC_H
+#define FC_REWRITE_VIEWSVC_H
+#include <stdint.h>
+
+void fc_guest_frustumsphere(void);
+void fc_guest_quartermask(void);
+void fc_guest_viewmasks(void);
+void fc_guest_resume_viewmasks_0(void);
+void fc_guest_resume_viewmasks_1(void);
+void fc_guest_prepareview(void);
+void fc_guest_viewtable(void);
+void fc_guest_viewscene(void);
+void fc_guest_viewactors(void);
+void fc_guest_terrainpoints(void);
+void fc_guest_resume_terrainpoints_0(void);
+void fc_guest_resume_terrainpoints_1(void);
+void fc_guest_resume_terrainpoints_2(void);
+void fc_guest_resume_terrainpoints_3(void);
+void fc_guest_resume_terrainpoints_4(void);
+void fc_guest_resume_terrainpoints_5(void);
+void fc_guest_resume_terrainpoints_6(void);
+void fc_guest_resume_terrainpoints_7(void);
+void fc_guest_resume_terrainpoints_8(void);
+void fc_guest_resume_terrainpoints_9(void);
+void fc_guest_projectpoint(void);
+void fc_guest_terrainface(void);
+void fc_guest_resume_terrainface_0(void);
+void fc_guest_resume_terrainface_1(void);
+void fc_guest_resume_terrainface_2(void);
+void fc_guest_resume_terrainface_3(void);
+void fc_guest_resume_terrainface_4(void);
+void fc_guest_resume_terrainface_5(void);
+void fc_guest_resume_terrainface_6(void);
+void fc_guest_facewinding(void);
+void fc_guest_terrainview(void);
+void fc_guest_viewtiles(void);
+void fc_guest_resume_viewtiles_0(void);
+void fc_guest_resume_viewtiles_1(void);
+void fc_guest_resume_viewtiles_2(void);
+void fc_guest_resume_viewtiles_3(void);
+void fc_guest_resume_viewtiles_4(void);
+void fc_guest_resume_viewtiles_5(void);
+void fc_guest_resume_viewtiles_6(void);
+
+#endif

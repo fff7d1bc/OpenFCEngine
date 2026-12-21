@@ -1,0 +1,29 @@
+#ifndef FC_REWRITE_TACTICAL_H
+#define FC_REWRITE_TACTICAL_H
+#include <stdint.h>
+
+void fc_guest_radartile(void);
+void fc_guest_resume_radartile_0(void);
+void fc_guest_resume_radartile_1(void);
+void fc_guest_resume_radartile_2(void);
+void fc_guest_resume_radartile_3(void);
+void fc_guest_resume_radartile_4(void);
+void fc_guest_resume_radartile_5(void);
+void fc_guest_resume_radartile_6(void);
+void fc_guest_resume_radartile_7(void);
+void fc_guest_resume_radartile_8(void);
+void fc_guest_resume_radartile_9(void);
+void fc_guest_resume_radartile_10(void);
+void fc_guest_resume_radartile_11(void);
+void fc_guest_resume_radartile_12(void);
+void fc_guest_resume_radartile_13(void);
+void fc_guest_resume_radartile_14(void);
+void fc_guest_resume_radartile_15(void);
+void fc_guest_resume_radartile_16(void);
+void fc_guest_radarunits(void);
+void fc_guest_radarheading(void);
+void fc_guest_radarbounds(void);
+void fc_guest_radarmap(void);
+void fc_guest_radarframe(void);
+void fc_guest_resume_radarframe_0(void);
+#endif

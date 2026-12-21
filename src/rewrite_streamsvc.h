@@ -1,0 +1,46 @@
+#ifndef FC_REWRITE_STREAMSVC_H
+#define FC_REWRITE_STREAMSVC_H
+#include <stdint.h>
+
+void fc_guest_streamcolours(void);
+void fc_guest_loadpercent(void);
+void fc_guest_pollresource(void);
+void fc_guest_reopenmission(void);
+void fc_guest_parsechunks(void);
+void fc_guest_resume_parsechunks_0(void);
+void fc_guest_resume_parsechunks_1(void);
+void fc_guest_resume_parsechunks_2(void);
+void fc_guest_resume_parsechunks_3(void);
+void fc_guest_resume_parsechunks_4(void);
+void fc_guest_resume_parsechunks_5(void);
+void fc_guest_resume_parsechunks_6(void);
+void fc_guest_resume_parsechunks_7(void);
+void fc_guest_resume_parsechunks_8(void);
+void fc_guest_resume_parsechunks_9(void);
+void fc_guest_resume_parsechunks_10(void);
+void fc_guest_resume_parsechunks_11(void);
+void fc_guest_readheader(void);
+void fc_guest_advanceread(void);
+void fc_guest_queueresource(void);
+void fc_guest_returnbuffer(void);
+void fc_guest_streampalette(void);
+void fc_guest_streamframe(void);
+void fc_guest_streamappend(void);
+void fc_guest_streamfirst(void);
+void fc_guest_streamrequest(void);
+void fc_guest_streamservice(void);
+void fc_guest_streamready(void);
+void fc_guest_closestream(void);
+void fc_guest_openstream(void);
+void fc_guest_resumestream(void);
+void fc_guest_streamwatch(void);
+void fc_guest_deferbuffer(void);
+void fc_guest_takebuffer(void);
+void fc_guest_reapbuffers(void);
+void fc_guest_drainbuffers(void);
+void fc_guest_findbitmap(void);
+void fc_guest_registerbitmap(void);
+void fc_guest_uploadbitmap(void);
+void fc_guest_nearestcolour(void);
+
+#endif

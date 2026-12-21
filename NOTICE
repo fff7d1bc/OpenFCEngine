@@ -1,0 +1,28 @@
+OpenFCEngine
+
+The BSD 3-Clause License in LICENSE applies to the project's contributions.
+Third-party components retain their own licenses. The original game,
+including missions, movies, music and sound effects, is supplied separately
+by the player and is outside this license.
+
+PCRecomp
+https://github.com/sp00nznet/pcrecomp/tree/a23ba8b9f765946714590b475222050608df9bfa
+Selected runtime and Windows host services with local changes to the host,
+display, input and sound paths. See pcrecomp/LICENSE for the MIT notice.
+
+PL_MPEG
+https://github.com/phoboslab/pl_mpeg/blob/ec2011c8cfd97fb0db7c7fa3a34929d80712da32/pl_mpeg.h
+The MIT notice appears in src/pl_mpeg.h and in the Windows executable.
+The decoder credits Zoltan Korandi's Java MPEG-1 video decoder and player
+as inspiration, and Martin J. Fiedler's kjmp2 for audio.
+
+SDL2 2.32.10 and SDL2_ttf 2.24.0
+The Windows executable includes the SDL license texts from the development
+archives, together with the component notices in port/notices. These cover
+the graphics API headers, FreeType and HarfBuzz.
+
+Portions of this software are copyright © 2023 The FreeType Project (www.freetype.org). All rights reserved.
+
+MinGW-w64 and GCC
+The MinGW-w64 runtime and threading notices, GCC terms and GCC Runtime
+Library Exception are in port/notices and in the Windows executable.

@@ -1,0 +1,4 @@
+* text=auto eol=lf
+port/notices/*.txt -text -whitespace
+pcrecomp/** -text -whitespace
+src/pl_mpeg.h -text -whitespace

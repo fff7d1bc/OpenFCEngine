@@ -1,0 +1,40 @@
+#ifndef FC_REWRITE_RESULTSVC_H
+#define FC_REWRITE_RESULTSVC_H
+#include <stdint.h>
+
+void fc_guest_resultsboard(void);
+void fc_guest_resultsrow(void);
+void fc_guest_resume_resultsrow_0(void);
+void fc_guest_resume_resultsrow_1(void);
+void fc_guest_resume_resultsrow_2(void);
+void fc_guest_resume_resultsrow_3(void);
+void fc_guest_resume_resultsrow_4(void);
+void fc_guest_radioreset(void);
+void fc_guest_resume_radioreset_0(void);
+void fc_guest_gameplayhud(void);
+void fc_guest_resume_gameplayhud_0(void);
+void fc_guest_resume_gameplayhud_1(void);
+void fc_guest_resume_gameplayhud_2(void);
+void fc_guest_resume_gameplayhud_3(void);
+void fc_guest_resume_gameplayhud_4(void);
+void fc_guest_resume_gameplayhud_5(void);
+void fc_guest_radiostrips(void);
+void fc_guest_radioupdate(void);
+void fc_guest_fontupload(void);
+void fc_guest_fontselect(void);
+void fc_guest_modefont(void);
+void fc_guest_resume_modefont_0(void);
+void fc_guest_resume_modefont_1(void);
+void fc_guest_resume_modefont_2(void);
+void fc_guest_resume_modefont_3(void);
+void fc_guest_resume_modefont_4(void);
+void fc_guest_resume_modefont_5(void);
+void fc_guest_resume_modefont_6(void);
+void fc_guest_fonthandle(void);
+void fc_guest_fontregister(void);
+void fc_guest_fontdepth(void);
+void fc_guest_hudnumber(void);
+void fc_guest_pendingsound(void);
+void fc_guest_hudcounters(void);
+
+#endif

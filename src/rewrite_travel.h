@@ -1,0 +1,30 @@
+#ifndef FC_REWRITE_TRAVEL_H
+#define FC_REWRITE_TRAVEL_H
+#include <stdint.h>
+
+void fc_guest_routedrive(void);
+void fc_guest_resume_routedrive_0(void);
+void fc_guest_resume_routedrive_1(void);
+void fc_guest_resume_routedrive_2(void);
+void fc_guest_resume_routedrive_3(void);
+void fc_guest_resume_routedrive_4(void);
+void fc_guest_resume_routedrive_5(void);
+void fc_guest_resume_routedrive_6(void);
+void fc_guest_routebranch(void);
+void fc_guest_routecontact(void);
+void fc_guest_encounter(void);
+void fc_guest_followcontact(void);
+void fc_guest_resume_followcontact_0(void);
+void fc_guest_capturepoint(void);
+void fc_guest_modelrequest(void);
+void fc_guest_turnstep(void);
+void fc_guest_capturegrant(void);
+void fc_guest_routecommand(void);
+void fc_guest_resume_routecommand_0(void);
+void fc_guest_resume_routecommand_1(void);
+void fc_guest_resume_routecommand_2(void);
+void fc_guest_resume_routecommand_3(void);
+void fc_guest_resume_routecommand_4(void);
+void fc_guest_resume_routecommand_5(void);
+void fc_guest_resume_routecommand_6(void);
+#endif

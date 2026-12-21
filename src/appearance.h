@@ -1,0 +1,61 @@
+#ifndef FC_APPEARANCE_H
+#define FC_APPEARANCE_H
+#include "texture_mode.h"
+/* presentation.fcp keeps the menu bit for older readers. Lighting lives
+   in details.fcp. Only the in-memory look combines the two records. */
+enum {
+    FC_LOOK_CLASSIC=0,
+    FC_LOOK_MENU=1, FC_LOOK_HUD=2, FC_LOOK_SHADOW=4, FC_LOOK_SMOOTH=8, FC_LOOK_AA=16,
+    FC_LOOK_ENHANCED_BASE=FC_LOOK_MENU|FC_LOOK_HUD|FC_LOOK_SHADOW,
+    FC_LOOK_ALL=31,
+    FC_LOOK_GLOW=1024, FC_LOOK_DYNAMIC=4096,
+    FC_LOOK_DETAIL_MASK=FC_LOOK_GLOW|FC_LOOK_DYNAMIC,
+    FC_LOOK_ENHANCED=FC_LOOK_ENHANCED_BASE|FC_LOOK_GLOW|FC_LOOK_DYNAMIC,
+    FC_LOOK_GAME=(FC_LOOK_ALL&~FC_LOOK_MENU)|FC_LOOK_DETAIL_MASK
+};
+static inline int fc_look_details(int look){
+    return look&FC_LOOK_DETAIL_MASK;
+}
+/* Preserve the texture implied by old profiles without upscaling.fcp.
+   In particular, HUD and shadows alone used to imply original textures. */
+static inline int fc_look_default_texture(int look){
+    return (look&FC_LOOK_ALL)==FC_LOOK_ENHANCED_BASE?FC_TEXTURE_4X:FC_TEXTURE_ORIGINAL;
+}
+static inline const char *fc_look_preset(int look,int texture){
+    look&=FC_LOOK_GAME;
+    if(look==FC_LOOK_CLASSIC && texture==FC_TEXTURE_ORIGINAL)return "CLASSIC";
+    if(look==(FC_LOOK_ENHANCED&FC_LOOK_GAME) && texture==FC_TEXTURE_4X)return "ENHANCED";
+    return "CUSTOM";
+}
+static inline void fc_look_switch(int *look,int *texture){
+    *look=((*look&FC_LOOK_GAME) || *texture)?FC_LOOK_CLASSIC:FC_LOOK_ENHANCED;
+    *texture=fc_look_default_texture(*look);
+}
+/* The menus have different layouts. Actions change only the draft pair,
+   independent of row numbers, shortcuts and the stored profile format. */
+enum fc_look_action {
+    FC_EDIT_NONE, FC_EDIT_PRESET, FC_EDIT_HUD, FC_EDIT_SHADOWS, FC_EDIT_FILTER,
+    FC_EDIT_UPSCALING, FC_EDIT_MSAA, FC_EDIT_GLOWS, FC_EDIT_LIGHTS
+};
+static inline void fc_look_adjust(enum fc_look_action action,int direction,int unavailable,
+                                  int *look,int *texture){
+    switch(action){
+    case FC_EDIT_NONE:break;
+    case FC_EDIT_PRESET:fc_look_switch(look,texture);break;
+    case FC_EDIT_HUD:*look^=FC_LOOK_HUD;break;
+    case FC_EDIT_SHADOWS:*look^=FC_LOOK_SHADOW;break;
+    case FC_EDIT_FILTER:*look^=FC_LOOK_SMOOTH;break;
+    case FC_EDIT_UPSCALING:*texture=fc_texture_step(*texture,direction);break;
+    case FC_EDIT_MSAA:
+        /* Pause may turn off unavailable MSAA. Lighting choices remain
+           editable even when a particular preview cannot show them. */
+        if(!(unavailable&FC_LOOK_AA) || (*look&FC_LOOK_AA))*look^=FC_LOOK_AA;
+        break;
+    case FC_EDIT_GLOWS:*look^=FC_LOOK_GLOW;break;
+    case FC_EDIT_LIGHTS:*look^=FC_LOOK_DYNAMIC;break;
+    }
+}
+int fc_appearance(void);
+void fc_visit_label(unsigned difficulty);
+const char *fc_mission(void);
+#endif

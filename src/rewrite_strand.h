@@ -1,0 +1,32 @@
+#ifndef FC_REWRITE_STRAND_H
+#define FC_REWRITE_STRAND_H
+#include <stdint.h>
+
+void fc_guest_lineinit(void);
+void fc_guest_linefade(void);
+void fc_guest_linepacket(void);
+void fc_guest_linedraw(void);
+void fc_guest_strandstep(void);
+void fc_guest_strandrow(void);
+void fc_guest_stranddraw(void);
+void fc_guest_resume_stranddraw_0(void);
+void fc_guest_resume_stranddraw_1(void);
+void fc_guest_resume_stranddraw_2(void);
+void fc_guest_resume_stranddraw_3(void);
+void fc_guest_resume_stranddraw_4(void);
+void fc_guest_resume_stranddraw_5(void);
+void fc_guest_resume_stranddraw_6(void);
+void fc_guest_resume_stranddraw_7(void);
+void fc_guest_resume_stranddraw_8(void);
+void fc_guest_resume_stranddraw_9(void);
+void fc_guest_resume_stranddraw_10(void);
+void fc_guest_resume_stranddraw_11(void);
+void fc_guest_resume_stranddraw_12(void);
+void fc_guest_resume_stranddraw_13(void);
+void fc_guest_resume_stranddraw_14(void);
+void fc_guest_resume_stranddraw_15(void);
+void fc_guest_resume_stranddraw_16(void);
+void fc_guest_resume_stranddraw_17(void);
+void fc_guest_resume_stranddraw_18(void);
+void fc_guest_resume_stranddraw_19(void);
+#endif

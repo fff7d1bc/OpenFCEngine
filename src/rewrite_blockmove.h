@@ -1,0 +1,40 @@
+#ifndef FC_REWRITE_BLOCKMOVE_H
+#define FC_REWRITE_BLOCKMOVE_H
+#include <stdint.h>
+
+void fc_guest_blockmove(void);
+void fc_guest_resume_blockmove_0(void);
+void fc_guest_resume_blockmove_1(void);
+void fc_guest_resume_blockmove_2(void);
+void fc_guest_resume_blockmove_3(void);
+void fc_guest_resume_blockmove_4(void);
+void fc_guest_resume_blockmove_5(void);
+void fc_guest_resume_blockmove_6(void);
+void fc_guest_resume_blockmove_7(void);
+void fc_guest_resume_blockmove_8(void);
+void fc_guest_resume_blockmove_9(void);
+void fc_guest_resume_blockmove_10(void);
+void fc_guest_resume_blockmove_11(void);
+void fc_guest_resume_blockmove_12(void);
+void fc_guest_resume_blockmove_13(void);
+void fc_guest_resume_blockmove_14(void);
+void fc_guest_resume_blockmove_15(void);
+void fc_guest_resume_blockmove_16(void);
+void fc_guest_resume_blockmove_17(void);
+void fc_guest_resume_blockmove_18(void);
+void fc_guest_resume_blockmove_19(void);
+void fc_guest_resume_blockmove_20(void);
+void fc_guest_resume_blockmove_21(void);
+void fc_guest_resume_blockmove_22(void);
+void fc_guest_resume_blockmove_23(void);
+void fc_guest_resume_blockmove_24(void);
+void fc_guest_resume_blockmove_25(void);
+void fc_guest_resume_blockmove_26(void);
+void fc_guest_resume_blockmove_27(void);
+void fc_guest_resume_blockmove_28(void);
+void fc_guest_resume_blockmove_29(void);
+void fc_guest_resume_blockmove_30(void);
+void fc_guest_resume_blockmove_31(void);
+void fc_guest_resume_blockmove_32(void);
+
+#endif

@@ -1,0 +1,47 @@
+/* Observations only. The diagnostic probes never decide a mission result. */
+static unsigned origin, last_marker, marker_valid;
+static uint32_t candidate, region, contact_actor;
+static int32_t coord(uint32_t p, int ofs) { return (int32_t)MEM32(p+ofs); }
+static void actor(const char *role, uint32_t p) {
+    if (!p) return;
+    fprintf(stderr,"actor %u %u %s %x %u %u %u %u %d %d %d %d %d\n",
+            updates,SDL_GetTicks()-origin,role,p,MEM32(p+8),MEM16(p+0x14)&32767,
+            MEM8(p+0x16),MEM8(p+0x18),(int16_t)MEM16(p+0x1c),coord(p,0x50),
+            coord(p,0x58),coord(p,0xa0),coord(p,0xa8));
+}
+static void observe_update(int loaded) {
+    uint32_t g=MEM32(0x511f80), u=MEM32(0x511e48);
+    if (loaded || updates==1) {
+        candidate=0; marker_valid=0;
+        origin=SDL_GetTicks();
+        fprintf(stderr,"level mode=%u pa=%u cw=%u difficulty=%u\n",MEM8(0x511e03),
+                MEM8(0x511e00),MEM8(0x511e01),MEM32(g+0x4c));
+    }
+    if (loaded || updates%4==1) {
+        actor("player",MEM32(0x511fd0));
+        /* Historical log labels "win" and "loss" expose script words
+           16 and 25. Hollywood Keys uses 25 for speech. For a result
+           use inspect_pa_result and visit-result at board dismissal. */
+        fprintf(stderr,"session %u phase=%d mode=%d funds=%d ground=%d air=%d request=%d win=%d loss=%d countdown=%d\n",
+               updates,coord(0x511fb8,0),coord(g,0x5c),coord(g,0x64),coord(g,0x6c),coord(g,0x70),
+               coord(u,44),coord(u,64),coord(u,100),(int32_t)MEM32(0x511fc0));
+    }
+}
+static void marker(uint32_t p) {
+    unsigned flags=MEM32(p+0xa4);
+    if (!marker_valid || last_marker!=flags || MEM8(p+0xc)) {
+        fprintf(stderr,"marker %u id=%u flags=%u queue=%02x,%02x,%02x,%02x\n",
+                updates,MEM16(p+0x14)&32767,flags,MEM8(p+12),MEM8(p+13),MEM8(p+14),MEM8(p+15));
+        marker_valid=1; last_marker=flags;
+    }
+}
+#ifdef ASSIST_TEST
+int assist_filter(unsigned p, unsigned damage) {
+    if (run && !MEM8(0x511e03) && MEM8(0x511e00)==4 && MEM8(p+0x16)==5 &&
+        MEM8(p+0x18)==1 && (MEM16(p+0x14)&32767)==75) {
+        fprintf(stderr,"ASSIST update=%u tank=%u damage=%u hp=%d\n",updates,MEM32(p+8),damage,(int16_t)MEM16(p+0x1c));
+        return 1;
+    }
+    return 0;
+}
+#endif

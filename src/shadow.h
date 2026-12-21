@@ -1,0 +1,39 @@
+#ifndef FC_PC_SHADOW_H
+#define FC_PC_SHADOW_H
+#include <stdint.h>
+
+/* Observe real terrain samples and actor footprint submissions. None of the
+   observers runs guest code or writes guest state. */
+void fc_shadow_begin(uint32_t stack);
+void fc_shadow_section(uint32_t stack);
+void fc_shadow_face(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_t d);
+void fc_shadow_cast(uint32_t stack,uint32_t intensity);
+
+/* Soft Glows uses terrain edges to fade seams. Dynamic Lights uses the
+   same corners to test which triangles a source can illuminate. Both
+   borrow this camera's terrain before the next camera reuses the arena. */
+struct fc_terrain_corner {int x,y,z,depth;};
+struct fc_terrain_polygon {unsigned count;struct fc_terrain_corner p[4];};
+struct fc_terrain_pass {
+    uint32_t base;
+    unsigned count;
+    const struct fc_terrain_polygon *faces;
+};
+const struct fc_terrain_pass *fc_terrain_prepare(int expanded);
+
+/* Immutable for one synchronous renderer submission. The renderer copies
+   all used attributes and caster values before returning to the game. */
+#define FC_SHADOW_MAX 96
+#define FC_SHADOW_FAN 255
+struct fc_shadow_vertex {
+    float surface[4];  /* Terrain XYZ / depth and 1 / depth. Negative W tags a glow fade. */
+    uint8_t ids[4];    /* up to 4 intersecting footprints, one based */
+};
+struct fc_shadow_pass {
+    float transforms[FC_SHADOW_MAX][8]; /* center XYZ, strength, inverse basis */
+    unsigned count;
+    uint32_t base;
+    const struct fc_shadow_vertex *packet[8192]; /* triangle list order */
+};
+const struct fc_shadow_pass *fc_shadow_prepare(int expanded,unsigned tick);
+#endif

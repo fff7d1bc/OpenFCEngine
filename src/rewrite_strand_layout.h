@@ -1,0 +1,16 @@
+/* A strand owns the countdown and regeneration count shared by its rows.
+   The list service, row update and drawing code visit the same records. */
+#ifndef FC_REWRITE_STRAND_LAYOUT_H
+#define FC_REWRITE_STRAND_LAYOUT_H
+enum {
+    PC_STRAND_NEXT=0, PC_STRAND_HEAD=4, PC_STRAND_TAIL=8,
+    PC_STRAND_ROW_COUNT=12, PC_STRAND_FLAGS=14, PC_STRAND_ROWS=16,
+    PC_STRAND_MOTION=20, PC_STRAND_TIMER=24,
+    PC_STRAND_RED_RATE=30, PC_STRAND_GREEN_RATE=32, PC_STRAND_BLUE_RATE=34,
+    PC_STRAND_REPEATS=38, PC_STRAND_INTERVAL=40
+};
+enum {
+    PC_STRAND_ROW_POINTS=0, PC_STRAND_ROW_VELOCITIES=4, PC_STRAND_ROW_SEGMENTS=8,
+    PC_STRAND_ROW_RGB=12, PC_STRAND_ROW_BYTES=16
+};
+#endif

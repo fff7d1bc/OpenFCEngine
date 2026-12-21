@@ -1,0 +1,21 @@
+#ifndef FC_REWRITE_ANIM_H
+#define FC_REWRITE_ANIM_H
+#include <stdint.h>
+void fc_guest_clip_select(void);
+void fc_guest_clip_initialize(void);
+void fc_guest_remove_pair(void);
+void fc_guest_clip_queue(void);
+void fc_guest_clip_event(void);
+void fc_guest_frame_bounds(void);
+void fc_guest_frame_socket(void);
+void fc_guest_clip_step(void);
+void fc_guest_resume_clip_descriptor(void);
+void fc_guest_resume_clip_direction(void);
+void fc_guest_resume_clip_accumulate(void);
+void fc_guest_resume_clip_advance(void);
+void fc_guest_resume_clip_successor(void);
+void fc_guest_resume_clip_recheck(void);
+void fc_guest_resume_clip_still(void);
+void fc_guest_resume_clip_absolute(void);
+void fc_guest_resume_clip_return(void);
+#endif

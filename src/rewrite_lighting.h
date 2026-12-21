@@ -1,0 +1,34 @@
+#ifndef FC_REWRITE_LIGHTING_H
+#define FC_REWRITE_LIGHTING_H
+#include <stdint.h>
+
+void fc_guest_channels(void);
+void fc_guest_keyframes(void);
+void fc_guest_lightgrid(void);
+void fc_guest_terrainlight(void);
+void fc_guest_uvoffset(void);
+void fc_guest_resume_channels_0(void);
+void fc_guest_resume_channels_1(void);
+void fc_guest_resume_channels_2(void);
+void fc_guest_resume_channels_3(void);
+void fc_guest_resume_channels_4(void);
+void fc_guest_resume_channels_5(void);
+void fc_guest_resume_channels_6(void);
+void fc_guest_resume_channels_7(void);
+void fc_guest_resume_channels_8(void);
+void fc_guest_resume_channels_9(void);
+void fc_guest_resume_channels_10(void);
+void fc_guest_resume_channels_11(void);
+void fc_guest_resume_lightgrid_0(void);
+void fc_guest_resume_lightgrid_1(void);
+void fc_guest_resume_lightgrid_2(void);
+void fc_guest_resume_lightgrid_3(void);
+void fc_guest_resume_lightgrid_4(void);
+void fc_guest_resume_lightgrid_5(void);
+void fc_guest_resume_lightgrid_6(void);
+void fc_guest_resume_lightgrid_7(void);
+void fc_guest_resume_lightgrid_8(void);
+void fc_guest_resume_lightgrid_9(void);
+void fc_guest_resume_lightgrid_10(void);
+void fc_guest_resume_lightgrid_11(void);
+#endif

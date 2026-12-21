@@ -1,0 +1,30 @@
+#ifndef FC_REWRITE_ANGLES_H
+#define FC_REWRITE_ANGLES_H
+#include <stdint.h>
+
+void fc_guest_sincos(void);
+void fc_guest_sine(void);
+void fc_guest_coarse(void);
+void fc_guest_heading(void);
+void fc_guest_resume_sincos_0(void);
+void fc_guest_resume_sincos_1(void);
+void fc_guest_resume_sincos_2(void);
+void fc_guest_resume_sincos_3(void);
+void fc_guest_resume_coarse_0(void);
+void fc_guest_resume_coarse_1(void);
+void fc_guest_resume_coarse_2(void);
+void fc_guest_resume_coarse_3(void);
+void fc_guest_resume_coarse_4(void);
+void fc_guest_resume_coarse_5(void);
+void fc_guest_resume_coarse_6(void);
+void fc_guest_resume_coarse_7(void);
+void fc_guest_resume_heading_0(void);
+void fc_guest_resume_heading_1(void);
+void fc_guest_resume_heading_2(void);
+void fc_guest_resume_heading_3(void);
+void fc_guest_resume_heading_4(void);
+void fc_guest_resume_heading_5(void);
+void fc_guest_resume_heading_6(void);
+void fc_guest_resume_heading_7(void);
+void fc_guest_resume_heading_8(void);
+#endif

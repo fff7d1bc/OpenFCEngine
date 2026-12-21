@@ -1,0 +1,45 @@
+#ifndef FC_REWRITE_MISSIONLIFE_H
+#define FC_REWRITE_MISSIONLIFE_H
+#include <stdint.h>
+
+void fc_guest_runmission(void);
+void fc_guest_openmission(void);
+void fc_guest_resetviewstate(void);
+void fc_guest_missioninit(void);
+void fc_guest_missionload(void);
+void fc_guest_drainresources(void);
+void fc_guest_missionoutcome(void);
+void fc_guest_missionrelease(void);
+void fc_guest_drainoutro(void);
+void fc_guest_missionloop(void);
+void fc_guest_missiontick(void);
+void fc_guest_releasepools(void);
+void fc_guest_resume_drainresources_0(void);
+void fc_guest_resume_drainresources_1(void);
+void fc_guest_resume_drainresources_2(void);
+void fc_guest_resume_drainresources_3(void);
+void fc_guest_resume_drainresources_4(void);
+void fc_guest_resume_drainresources_5(void);
+void fc_guest_resume_drainresources_6(void);
+void fc_guest_resume_drainresources_7(void);
+void fc_guest_resume_missionoutcome_0(void);
+void fc_guest_resume_missionoutcome_1(void);
+void fc_guest_resume_missionoutcome_2(void);
+void fc_guest_resume_missionoutcome_3(void);
+void fc_guest_resume_missionoutcome_4(void);
+void fc_guest_resume_missionoutcome_5(void);
+void fc_guest_resume_missionoutcome_6(void);
+void fc_guest_resume_missionoutcome_7(void);
+void fc_guest_resume_missionloop_0(void);
+void fc_guest_resume_missionloop_1(void);
+void fc_guest_resume_missionloop_2(void);
+void fc_guest_resume_missionloop_3(void);
+void fc_guest_resume_missionloop_4(void);
+void fc_guest_resume_missionloop_5(void);
+void fc_guest_resume_missionloop_6(void);
+void fc_guest_resume_missionloop_7(void);
+void fc_guest_resume_missionloop_8(void);
+void fc_guest_resume_missionloop_9(void);
+void fc_guest_resume_missionloop_10(void);
+
+#endif

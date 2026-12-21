@@ -1,0 +1,46 @@
+#ifndef FC_REWRITE_HUDSVC_H
+#define FC_REWRITE_HUDSVC_H
+#include <stdint.h>
+
+void fc_guest_addpalette(void);
+void fc_guest_buildpalette(void);
+void fc_guest_textdraw(void);
+void fc_guest_resume_textdraw_0(void);
+void fc_guest_resume_textdraw_1(void);
+void fc_guest_resume_textdraw_2(void);
+void fc_guest_resume_textdraw_3(void);
+void fc_guest_resume_textdraw_4(void);
+void fc_guest_resume_textdraw_5(void);
+void fc_guest_resume_textdraw_6(void);
+void fc_guest_resume_textdraw_7(void);
+void fc_guest_resume_textdraw_8(void);
+void fc_guest_resume_textdraw_9(void);
+void fc_guest_resume_textdraw_10(void);
+void fc_guest_resume_textdraw_11(void);
+void fc_guest_resume_textdraw_12(void);
+void fc_guest_glyphdraw(void);
+void fc_guest_glyphrecord(void);
+void fc_guest_textwidth(void);
+void fc_guest_resume_textwidth_0(void);
+void fc_guest_resume_textwidth_1(void);
+void fc_guest_resume_textwidth_2(void);
+void fc_guest_resume_textwidth_3(void);
+void fc_guest_resume_textwidth_4(void);
+void fc_guest_resume_textwidth_5(void);
+void fc_guest_resume_textwidth_6(void);
+void fc_guest_resume_textwidth_7(void);
+void fc_guest_resume_textwidth_8(void);
+void fc_guest_resume_textwidth_9(void);
+void fc_guest_resume_textwidth_10(void);
+void fc_guest_meterbar(void);
+void fc_guest_meterpanel(void);
+void fc_guest_metericon(void);
+void fc_guest_compass(void);
+void fc_guest_hudheading(void);
+void fc_guest_allyheading(void);
+void fc_guest_bearing(void);
+void fc_guest_mapmarks(void);
+void fc_guest_worldmark(void);
+void fc_guest_reticle(void);
+
+#endif

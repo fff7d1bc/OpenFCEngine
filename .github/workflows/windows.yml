@@ -1,0 +1,93 @@
+name: Windows x64
+
+"on":
+  push:
+    branches: [master]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request' || !github.event.deleted
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.tag.outputs.object }}
+      sha256: ${{ steps.build.outputs.sha256 }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check that the version tag points into master history
+        id: tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          [[ $GITHUB_REF_NAME =~ ^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]]
+          object=$(git rev-parse --verify "$GITHUB_REF")
+          test "$(git rev-parse "$object^{commit}")" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/master
+          echo "object=$object" >> "$GITHUB_OUTPUT"
+
+      - name: Run engine checks
+        run: python3 -B player/ci.py --cc gcc
+
+      - name: Build and verify the Windows player
+        id: build
+        if: steps.tag.outputs.object != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
+          python3 -B player/build.py --installed-data --strip \
+            --work "$RUNNER_TEMP/player" --cache "$RUNNER_TEMP/sdl" --fetch
+          python3 -B player/verify.py "$RUNNER_TEMP/player"
+          digest=$(sha256sum "$RUNNER_TEMP/player/OpenFCEngine.exe")
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        id: upload
+        if: steps.tag.outputs.object != ''
+        with:
+          name: windows-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/player/OpenFCEngine.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: check
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.check.outputs.tag != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          artifact-ids: ${{ needs.check.outputs.artifact }}
+
+      - name: Publish OpenFCEngine.exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_OBJECT: ${{ needs.check.outputs.tag }}
+          SHA256: ${{ needs.check.outputs.sha256 }}
+        run: |
+          digest=$(sha256sum OpenFCEngine.exe)
+          test "${digest%% *}" = "$SHA256"
+          current=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          test "$current" = "$TAG_OBJECT"
+          if gh release view "$GITHUB_REF_NAME" --json id >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" OpenFCEngine.exe --verify-tag \
+            --title "OpenFCEngine $GITHUB_REF_NAME" --notes-file - <<EOF
+          Requires the original English 1998 PC game Future Cop: L.A.P.D., including FCopLAPD.exe.
+
+          OpenFCEngine.exe SHA-256 \`$SHA256\`
+          EOF
