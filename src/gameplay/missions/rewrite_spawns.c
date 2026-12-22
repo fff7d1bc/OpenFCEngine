@@ -5,8 +5,9 @@
 #include "recomp_funcs.h"
 #include "native_spawns.h"
 #include "rewrite_spawns.h"
+#include "gameplay/actors/rewrite_actor_order.h"
 
-enum { REGISTRY=0x4a2fbc, BY_ID=0x44f2a6, BY_GROUP=0x44f38a,
+enum { BY_ID=0x44f2a6, BY_GROUP=0x44f38a,
        FIRST=0x44f3e5, SECOND=0x44f401, PERIODIC=0x44f44b };
 typedef struct {
     uint32_t sp,table,head,selector,elapsed;
@@ -25,9 +26,11 @@ static uint32_t low(uint32_t upper,uint16_t value) {
 }
 static uint32_t address(const SpawnFrame *f,FcSpawnField k) {
     static const uint8_t offsets[]={
-        [FC_SPAWN_LIMIT]=14,[FC_SPAWN_LIVE]=22,[FC_SPAWN_REMAINING]=18,
-        [FC_SPAWN_TIME]=20,[FC_SPAWN_PERIOD]=12,[FC_SPAWN_FLAGS]=16,[FC_SPAWN_LOW_FLAGS]=16,
-        [FC_SPAWN_FIRST_QUEUE]=16,[FC_SPAWN_SECOND_QUEUE]=16
+        [FC_SPAWN_LIMIT]=PC_ORDER_LIMIT, [FC_SPAWN_LIVE]=PC_ORDER_LIVE,
+        [FC_SPAWN_REMAINING]=PC_ORDER_REMAINING,
+        [FC_SPAWN_TIME]=PC_ORDER_TIME, [FC_SPAWN_PERIOD]=PC_ORDER_PERIOD,
+        [FC_SPAWN_FLAGS]=PC_ORDER_FLAGS, [FC_SPAWN_LOW_FLAGS]=PC_ORDER_FLAGS,
+        [FC_SPAWN_FIRST_QUEUE]=PC_ORDER_FLAGS, [FC_SPAWN_SECOND_QUEUE]=PC_ORDER_FLAGS
     };
     return f->head+offsets[k];
 }
@@ -66,7 +69,7 @@ void fc_guest_spawn_apply(void) {
     uint32_t sp=g_esp;
     uint32_t node=MEM32(sp+4),method=MEM32(sp+8),value=MEM32(sp+12);
     MEM32(sp-4)=g_esi;
-    SpawnFrame f={.sp=sp,.head=field(node+4,4)};
+    SpawnFrame f={.sp=sp,.head=field(node+PC_ORDER_DESCRIPTOR,4)};
     const FcSpawnRecord r={&f,read_field,publish,NULL};
     FcSpawnAdmission a=fc_spawn_apply(&r,method,value);
     g_eax=f.head;
@@ -142,14 +145,14 @@ static uint32_t select_slot(void *context,uint32_t index) {
     SpawnFrame *f=context;
     uint32_t p=f->table+4+4*index;
     uint32_t node=field(p,4);
-    f->head=field(node+4,4);
+    f->head=field(node+PC_ORDER_DESCRIPTOR,4);
     if (f->which==FC_SERVICE_ALL) {
         g_edi=node;
         g_esi=f->head;
         g_ebp=p+4;
         return 0;
     }
-    uint32_t object=field(f->head+40,4);
+    uint32_t object=field(f->head+PC_ORDER_TEMPLATE,4);
     g_eax=node;
     if (f->which==FC_LOOKUP_ID) {
         uint32_t id=field(object,4);
@@ -160,7 +163,7 @@ static uint32_t select_slot(void *context,uint32_t index) {
     }
     g_esi=p+4;
     g_edx=object;
-    g_ecx=field(object+29,1);
+    g_ecx=field(object+PC_ORDER_KIND,1);
     flags(FK_CMP,g_ecx,f->selector,g_ecx<f->selector);
     return g_ecx;
 }
@@ -191,7 +194,7 @@ static void visit(FcSpawnSelection which) {
     SpawnFrame f={.sp=sp,.which=which};
     int by_id=which==FC_LOOKUP_ID,service=which==FC_SERVICE_ALL;
     if (!by_id) MEM32(sp-4)=g_ecx;
-    f.table=field(REGISTRY,4);
+    f.table=field(PC_ORDER_TABLE,4);
     if (by_id) MEM32(sp-4)=g_esi;
     MEM32(sp-8)=by_id?g_edi:service?g_ebp:g_esi;
     uint32_t count=field(f.table,4);

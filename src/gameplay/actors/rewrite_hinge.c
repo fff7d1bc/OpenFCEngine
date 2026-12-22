@@ -463,16 +463,21 @@ static void hinge_return(uint32_t sp) {
     g_esp=sp+4;
 }
 
-/* ESI holds the parent, EDI the elapsed time. The probe's final
-   argument changes only AL. Upper bits retain control flags and the
-   return from the model frame lookup. */
-static void hinge_probe(uint32_t sp,uint32_t node) {
-    uint32_t staged=fc_hinge_staged(g_eax);
+typedef struct {
+    uint32_t part,parent,elapsed;
+    uint16_t flags;
+} HingeWeaponTick;
+
+/* fc_guest_cadenceupdate probes for a staged shot or tries to fire
+   immediately. Its final argument changes only the low byte. */
+static void hinge_probe(uint32_t sp,HingeWeaponTick tick) {
+    uint32_t node=tick.part;
+    uint32_t staged=fc_hinge_staged(tick.flags);
     fc_frame_test8(~staged,1);
     MEM32(sp-44)=g_eax=actor_al(g_eax,!staged);
-    MEM32(sp-48)=g_esi;
+    MEM32(sp-48)=tick.parent;
     MEM32(sp-52)=node;
-    MEM32(sp-56)=g_edi;
+    MEM32(sp-56)=tick.elapsed;
     MEM32(sp-60)=g_edx=node+PC_HINGE_WEAPON;
     actor_call(0x425ea6,FC_ENTRY(fc_guest_cadenceupdate),sp-64,5);
 
@@ -490,12 +495,13 @@ static void hinge_probe(uint32_t sp,uint32_t node) {
     actor_call(0x425ecf,FC_ENTRY(fc_guest_clip_select),sp-60,4);
 }
 
-static void hinge_component_weapon(uint32_t sp,uint32_t node) {
+static void hinge_component_weapon(uint32_t sp,HingeWeaponTick tick) {
+    uint32_t node=tick.part;
     uint32_t latch=actor_byte(node+PC_HINGE_LATCH);
     g_ecx=actor_al(g_ecx,latch);
-    switch (fc_hinge_fire(g_eax,latch)) {
+    switch (fc_hinge_fire(tick.flags,latch)) {
     case FC_HINGE_PROBE:
-        hinge_probe(sp,node);
+        hinge_probe(sp,tick);
         break;
     case FC_HINGE_BLOCKED:
         fc_frame_test8(g_eax>>8,FC_HINGE_HOLD_YAW>>8);
@@ -506,7 +512,7 @@ static void hinge_component_weapon(uint32_t sp,uint32_t node) {
     case FC_HINGE_COMMIT:
         fc_frame_cmp8(latch,FC_HINGE_READY);
         MEM32(sp-44)=1;
-        MEM32(sp-48)=g_esi;
+        MEM32(sp-48)=tick.parent;
         actor_store8(node+PC_HINGE_LATCH,FC_HINGE_IDLE);
         MEM32(sp-52)=node;
         player_add(node,PC_HINGE_WEAPON);
@@ -516,24 +522,27 @@ static void hinge_component_weapon(uint32_t sp,uint32_t node) {
     }
 }
 
+/* The part has already turned and updated its animation. It can use
+   the parent as the origin or search from its own socket. */
 static void hinge_service(uint32_t sp) {
-    uint32_t node=g_ebx;
-    g_eax=actor_lo(g_eax,actor_half(node+PC_HINGE_FLAGS));
-    switch (fc_hinge_weapon(g_eax)) {
+    HingeWeaponTick tick={.part=g_ebx,.parent=g_esi,.elapsed=g_edi};
+    tick.flags=actor_half(tick.part+PC_HINGE_FLAGS);
+    g_eax=actor_lo(g_eax,tick.flags);
+    switch (fc_hinge_weapon(tick.flags)) {
     case FC_HINGE_DISABLED:
         fc_frame_test8(g_eax,FC_HINGE_NO_WEAPON);
         break;
     case FC_HINGE_PARENT:
         MEM32(sp-44)=1;
         MEM32(sp-48)=0;
-        MEM32(sp-52)=g_esi;
-        player_add(node,PC_HINGE_WEAPON);
-        MEM32(sp-56)=g_edi;
-        MEM32(sp-60)=g_ebx=node+PC_HINGE_WEAPON;
+        MEM32(sp-52)=tick.parent;
+        player_add(tick.part,PC_HINGE_WEAPON);
+        MEM32(sp-56)=tick.elapsed;
+        MEM32(sp-60)=g_ebx=tick.part+PC_HINGE_WEAPON;
         actor_call(0x425e76,FC_ENTRY(fc_guest_cadenceupdate),sp-64,5);
         break;
     case FC_HINGE_COMPONENT:
-        hinge_component_weapon(sp,node);
+        hinge_component_weapon(sp,tick);
         break;
     }
     hinge_return(sp);
@@ -761,27 +770,31 @@ void fc_guest_hingestep(void) {
     MEM32(sp-32)=g_ebx;
     MEM32(sp-36)=g_esi;
     MEM32(sp-40)=g_edi;
-    g_ebx=MEM32(sp+4);
-    MEM32(sp+4)=g_esi=actor_word(g_ebx+PC_HINGE_PARENT);
-    player_test(g_eax=actor_word(g_esi+PC_ACTOR_ID));
+    uint32_t part=g_ebx=MEM32(sp+4);
+    uint32_t parent=g_esi=actor_word(part+PC_HINGE_PARENT);
+    MEM32(sp+4)=parent;
+    player_test(g_eax=actor_word(parent+PC_ACTOR_ID));
     if ((int32_t)g_eax<=0) {
         hinge_return(sp);
         return;
     }
     player_test(0);
-    MEM32(sp-44)=g_eax=g_ebx+PC_ACTOR_X;
-    MEM32(sp-48)=g_ecx=actor_byte(g_ebx+PC_HINGE_SOCKET);
-    MEM32(sp-52)=g_edx=g_esi+PC_ACTOR_MODEL;
+    MEM32(sp-44)=g_eax=part+PC_ACTOR_X;
+    MEM32(sp-48)=g_ecx=actor_byte(part+PC_HINGE_SOCKET);
+    MEM32(sp-52)=g_edx=parent+PC_ACTOR_MODEL;
     actor_call(0x425901,FC_ENTRY(fc_guest_frame_socket),sp-56,3);
 
-    g_eax=actor_lo(g_eax,actor_half(g_ebx+PC_HINGE_FLAGS));
-    switch (fc_hinge_pose(g_eax)) {
+    /* Choose pose before hinge_service updates the weapon. Even a
+       fixed-yaw mount can acquire a target and fire from this socket. */
+    uint16_t flags=actor_half(part+PC_HINGE_FLAGS);
+    g_eax=actor_lo(g_eax,flags);
+    switch (fc_hinge_pose(flags)) {
     case FC_HINGE_SPEED:
         hinge_speed(sp);
         break;
     case FC_HINGE_FIXED:
         fc_frame_test8(g_eax,FC_HINGE_FIXED_YAW);
-        actor_store16(g_ebx+PC_HINGE_YAW,actor_half(g_ebx+PC_HINGE_HOME));
+        actor_store16(part+PC_HINGE_YAW,actor_half(part+PC_HINGE_HOME));
         hinge_basis(sp);
         break;
     case FC_HINGE_AIM:

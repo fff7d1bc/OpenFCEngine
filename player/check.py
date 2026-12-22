@@ -163,6 +163,8 @@ EXAMPLES = {
     'native_route_policy_rules': 'Tank at a four-way junction',
     'rewrite_route_policy': 'From a tank’s exit choice to its next turn',
     'rewrite_cadence_rules': 'Turret between bursts',
+    'rewrite_turret': 'Which target does a turret face after a callback?',
+    'rewrite_prison_turret': 'From a region crossing to the last turret and a mission countdown',
     'native_dispatchsvc_rules': 'Can the turret fire in this direction?',
     'native_lock_rules': 'Player target selection',
     'native_health_rules': 'Player starting at 10 health',
@@ -187,12 +189,18 @@ def run(case, work, cc, mission=None):
     if name == 'compiled_boot':
         synthetic_input(folder)
         flags = ['-DFC_INSTALLED_DATA', '-I', folder]
-    if name in ('rewrite_selector', 'rewrite_route_policy', 'rewrite_flight_strategy'):
+    if name in ('rewrite_selector', 'rewrite_route_policy', 'rewrite_flight_strategy',
+                'rewrite_turret', 'rewrite_prison_turret'):
         # Exercise the actual adapters with synthetic memory and
         # the same callback declarations as the desktop player.
         header = sources.entry_points.named_declarations(sources.entries())
         (folder/'recomp_funcs.h').write_text(header, encoding='ascii')
         flags = ['-fno-strict-aliasing', '-I', folder, '-I', ROOT/'vendor/pcrecomp/runtime/recomp32']
+        if name in ('rewrite_turret', 'rewrite_prison_turret'):
+            # The actor adapters also define other classes. Link the
+            # selected methods and their children into the synthetic test.
+            discard = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
+            flags.extend(('-ffunction-sections', '-fdata-sections', discard))
     command = [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-UNDEBUG',
                *flags, '-I', ROOT/'src', ROOT/test, *(ROOT/c for c in support), '-lm', '-o', program]
     catalog = name == 'rewrite_actor_callbacks'

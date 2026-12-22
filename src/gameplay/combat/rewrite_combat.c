@@ -427,84 +427,93 @@ void fc_guest_cadenceinit(void) {
 
 /* Read back the wrapped halfword before deciding whether the clock
  * has expired. Only an explicit lookup publishes that value into AX. */
-static int battle_age_search(uint32_t elapsed,int requested) {
-    combat_store16(g_esi+PC_CADENCE_COUNTDOWN,combat_half(g_esi+PC_CADENCE_COUNTDOWN)-elapsed);
-    uint32_t remaining=combat_half(g_esi+PC_CADENCE_COUNTDOWN);
+static int battle_age_search(uint32_t weapon,uint16_t elapsed,int requested) {
+    combat_store16(weapon+PC_CADENCE_COUNTDOWN,combat_half(weapon+PC_CADENCE_COUNTDOWN)-elapsed);
+    uint32_t remaining=combat_half(weapon+PC_CADENCE_COUNTDOWN);
     if (requested) g_eax=fc_frame_low16(g_eax,remaining);
     enum FcCadenceScan scan=fc_cadence_scan((int16_t)remaining,requested);
-    if (scan==FC_CADENCE_CLAMP) combat_store16(g_esi+PC_CADENCE_COUNTDOWN,0);
+    if (scan==FC_CADENCE_CLAMP) combat_store16(weapon+PC_CADENCE_COUNTDOWN,0);
     return scan==FC_CADENCE_SEARCH;
 }
 
-static void battle_target_notify(uint32_t f) {
-    g_eax=combat_word(g_ebp+PC_CADENCE_SCRIPT);
+static void battle_target_notify(uint32_t f,uint32_t source,uint32_t target) {
+    g_eax=combat_word(source+PC_CADENCE_SCRIPT);
     player_test(g_eax);
     if (!g_eax) return;
     uint32_t op=combat_byte(g_eax);
     fc_frame_cmp8(op,0);
     if (!op) return;
-    uint32_t flags=combat_word(g_ebp+PC_ACTOR_FLAGS);
+    uint32_t flags=combat_word(source+PC_ACTOR_FLAGS);
     fc_frame_test32(flags,FC_CADENCE_SCRIPT_BLOCK);
     if (flags&FC_CADENCE_SCRIPT_BLOCK) return;
-    g_ecx=combat_half(g_edi+PC_ACTOR_NUMBER)&FC_CADENCE_SCRIPT_NUMBER;
-    uint32_t health=combat_half(g_ebp+PC_ACTOR_HEALTH);
+    g_ecx=combat_half(target+PC_ACTOR_NUMBER)&FC_CADENCE_SCRIPT_NUMBER;
+    uint32_t health=combat_half(source+PC_ACTOR_HEALTH);
     fc_frame_cmp16(health,0);
     g_edx=(int16_t)health<0;
-    COMBAT_INVOKE(f,0x44e9e2,FC_ENTRY(fc_guest_mission_expression),g_eax,g_edx,g_ecx,g_ebp);
+    COMBAT_INVOKE(f,0x44e9e2,FC_ENTRY(fc_guest_mission_expression),g_eax,g_edx,g_ecx,source);
 }
 
-static int battle_target_lookup(uint32_t f) {
-    if (!battle_age_search(MEM16(f+20),1)) return 0;
-    uint32_t period=combat_half(g_esi+PC_CADENCE_PERIOD);
-    int priority=(combat_byte(g_esi+PC_CADENCE_FLAGS)&FC_CADENCE_PRIORITY)!=0;
+typedef struct { uint32_t source,target; } CadenceSearch;
+
+/* The gun supplies the search origin. Its owner may be a different
+   actor. Reload the period before the search, even if nobody is found. */
+static CadenceSearch battle_target_lookup(uint32_t f,uint32_t weapon,uint16_t elapsed) {
+    if (!battle_age_search(weapon,elapsed,1)) return (CadenceSearch){0};
+    uint32_t period=combat_half(weapon+PC_CADENCE_PERIOD);
+    int priority=(combat_byte(weapon+PC_CADENCE_FLAGS)&FC_CADENCE_PRIORITY)!=0;
     uint32_t policy=fc_frame_low8(g_edx,priority);
-    uint32_t extent=combat_word(g_esi+PC_CADENCE_ACQUIRE);
-    combat_store16(g_esi+PC_CADENCE_COUNTDOWN,period);
-    uint32_t range=combat_i16(g_esi+PC_CADENCE_RANGE)<<4;
-    g_ebp=MEM32(f+24);
+    uint32_t extent=combat_word(weapon+PC_CADENCE_ACQUIRE);
+    combat_store16(weapon+PC_CADENCE_COUNTDOWN,period);
+    uint32_t range=combat_i16(weapon+PC_CADENCE_RANGE)<<4;
+    uint32_t source=g_ebp=MEM32(f+24);
     MEM32(f-4)=policy;
     MEM32(f-8)=extent;
-    g_eax=combat_i16(g_esi+PC_CADENCE_VALUE);
+    uint32_t value=g_eax=combat_i16(weapon+PC_CADENCE_VALUE);
     MEM32(f-12)=range;
-    g_edx=combat_byte(g_esi+PC_CADENCE_SCAN_MODE);
+    uint32_t mode=g_edx=combat_byte(weapon+PC_CADENCE_SCAN_MODE);
     player_test(0);
-    g_ecx=combat_byte(g_esi+PC_CADENCE_FIELD);
-    MEM32(f-16)=g_edx;
-    MEM32(f-20)=g_eax;
-    MEM32(f-24)=g_ecx;
-    MEM32(f-28)=g_ebp;
+    uint32_t field=g_ecx=combat_byte(weapon+PC_CADENCE_FIELD);
+    MEM32(f-16)=mode;
+    MEM32(f-20)=value;
+    MEM32(f-24)=field;
+    MEM32(f-28)=source;
     combat_call(0x44e97d,FC_ENTRY(fc_guest_selectactor),f-32,7);
     g_edi=g_eax;
-    return g_edi!=0;
+    return (CadenceSearch){source,g_edi};
+}
+
+static int battle_target_unchanged(uint32_t weapon,uint32_t target) {
+    if (target!=combat_word(weapon+PC_CADENCE_TARGET)) return 0;
+    uint32_t live=g_edx=combat_word(target+PC_ACTOR_ID);
+    uint32_t saved=g_eax=combat_word(weapon+PC_CADENCE_TARGET_ID);
+    player_sub(live,saved);
+    return fc_cadence_same_generation(live,saved);
+}
+
+/* Notify with the actor number, then publish the pointer and the full
+   generation now occupying that slot. A script can change the latter. */
+static void battle_target_publish(uint32_t f,uint32_t weapon,uint32_t source,uint32_t target) {
+    battle_target_notify(f,source,target);
+    combat_store(weapon+PC_CADENCE_TARGET,target);
+    g_eax=combat_word(target+PC_ACTOR_ID);
+    combat_store(weapon+PC_CADENCE_TARGET_ID,g_eax);
 }
 
 void fc_guest_cadencetarget(void) {
     uint32_t sp=g_esp,f=sp-12;
     MEM32(sp-4)=g_ebp;
     MEM32(sp-8)=g_esi;
-    g_esi=MEM32(sp+4);
+    uint32_t weapon=g_esi=MEM32(sp+4);
     MEM32(f)=g_edi;
-    int found=battle_target_lookup(f);
-    uint8_t high=combat_byte(g_esi+PC_CADENCE_FLAGS_HIGH);
-    enum FcCadenceRetention retention=fc_cadence_retention(found,high);
-    if (!found) {
-        if (retention==FC_CADENCE_CLEAR) combat_store(g_esi+PC_CADENCE_TARGET,0);
+    CadenceSearch search=battle_target_lookup(f,weapon,MEM16(sp+8));
+    uint8_t high=combat_byte(weapon+PC_CADENCE_FLAGS_HIGH);
+    enum FcCadenceRetention retention=fc_cadence_retention(search.target!=0,high);
+    if (!search.target) {
+        if (retention==FC_CADENCE_CLEAR) combat_store(weapon+PC_CADENCE_TARGET,0);
         battle_false();
     } else {
-        int same=0;
-        if (retention==FC_CADENCE_VERIFY && g_edi==combat_word(g_esi+PC_CADENCE_TARGET)) {
-            g_edx=combat_word(g_edi+PC_ACTOR_ID);
-            g_eax=combat_word(g_esi+PC_CADENCE_TARGET_ID);
-            player_sub(g_edx,g_eax);
-            same=fc_cadence_same_generation(g_edx,g_eax);
-        }
-        if (!same) {
-            /* A script can change the generation before publication. */
-            battle_target_notify(f);
-            combat_store(g_esi+PC_CADENCE_TARGET,g_edi);
-            g_eax=combat_word(g_edi+PC_ACTOR_ID);
-            combat_store(g_esi+PC_CADENCE_TARGET_ID,g_eax);
-        }
+        if (retention!=FC_CADENCE_VERIFY || !battle_target_unchanged(weapon,search.target))
+            battle_target_publish(f,weapon,search.source,search.target);
         g_eax=fc_frame_low8(g_eax,1);
     }
     g_edi=MEM32(f);
@@ -530,35 +539,36 @@ static uint32_t battle_cadence_draw(void *context,enum FcCadenceAction action,ui
 
 /* An empty burst pays the rest interval and reloads the shot count.
    Even a zero shot interval must wait for another eligible call. */
-static void battle_cadence_advance(uint32_t f,uint32_t elapsed) {
-    g_ecx=fc_frame_low16(g_ecx,combat_half(g_esi+PC_CADENCE_SHOTS));
+static void battle_cadence_advance(uint32_t f,uint32_t weapon,uint32_t config,
+                                   uint16_t elapsed,uint16_t flags) {
+    g_ecx=fc_frame_low16(g_ecx,combat_half(weapon+PC_CADENCE_SHOTS));
     g_eax=fc_frame_low16(g_eax,elapsed);
-    combat_store16(g_esi+PC_CADENCE_TICKS,combat_half(g_esi+PC_CADENCE_TICKS)+elapsed);
+    combat_store16(weapon+PC_CADENCE_TICKS,combat_half(weapon+PC_CADENCE_TICKS)+elapsed);
 
     int16_t shots=(int16_t)g_ecx;
     int16_t ticks,trigger;
     if (shots>0) {
-        g_eax=fc_frame_low16(g_eax,combat_half(g_esi+PC_CADENCE_TICKS));
+        g_eax=fc_frame_low16(g_eax,combat_half(weapon+PC_CADENCE_TICKS));
         ticks=(int16_t)g_eax;
-        trigger=(int16_t)combat_half(g_edi+PC_FIRE_SHOT_TICKS);
+        trigger=(int16_t)combat_half(config+PC_FIRE_SHOT_TICKS);
     } else {
-        g_ecx=fc_frame_low16(g_ecx,combat_half(g_esi+PC_CADENCE_TICKS));
-        g_eax=fc_frame_low16(g_eax,combat_half(g_edi+PC_FIRE_REST_TICKS));
+        g_ecx=fc_frame_low16(g_ecx,combat_half(weapon+PC_CADENCE_TICKS));
+        g_eax=fc_frame_low16(g_eax,combat_half(config+PC_FIRE_REST_TICKS));
         ticks=(int16_t)g_ecx;
         trigger=(int16_t)g_eax;
     }
-    FcCadenceStep step=fc_cadence_step(shots,ticks,trigger,(uint16_t)g_edx);
+    FcCadenceStep step=fc_cadence_step(shots,ticks,trigger,flags);
     if (step.action==FC_CADENCE_WAIT) return;
     if (step.action==FC_CADENCE_SHOT) {
         if (step.alternate) {
-            uint32_t previous=combat_byte(g_esi+PC_CADENCE_SOCKET);
+            uint32_t previous=combat_byte(weapon+PC_CADENCE_SOCKET);
             g_edx=fc_frame_low8(g_edx,fc_cadence_next_socket(previous));
-            combat_store8(g_esi+PC_CADENCE_SOCKET,g_edx);
+            combat_store8(weapon+PC_CADENCE_SOCKET,g_edx);
         }
         g_ecx=fc_frame_low16(g_ecx,step.remaining);
-        combat_store16(g_esi+PC_CADENCE_SHOTS,g_ecx);
+        combat_store16(weapon+PC_CADENCE_SHOTS,g_ecx);
         /* The shot cost is fetched again after the two potential writes. */
-        g_eax=combat_i16(g_edi+PC_FIRE_SHOT_TICKS);
+        g_eax=combat_i16(config+PC_FIRE_SHOT_TICKS);
     } else {
         g_eax=(uint32_t)(int16_t)g_eax;
     }
@@ -568,108 +578,116 @@ static void battle_cadence_advance(uint32_t f,uint32_t elapsed) {
         else g_ebp=0;
         g_eax=g_edx=delay.ticks;
     }
-    combat_store16(g_esi+PC_CADENCE_TICKS,combat_half(g_esi+PC_CADENCE_TICKS)-delay.ticks);
+    combat_store16(weapon+PC_CADENCE_TICKS,combat_half(weapon+PC_CADENCE_TICKS)-delay.ticks);
     if (step.action==FC_CADENCE_SHOT) {
-        combat_store8(g_esi+PC_CADENCE_PENDING,1);
+        combat_store8(weapon+PC_CADENCE_PENDING,1);
         return;
     }
-    uint32_t residual=combat_half(g_esi+PC_CADENCE_TICKS);
-    g_eax=fc_frame_low16(g_eax,combat_half(g_edi+PC_FIRE_SHOT_TICKS));
+    uint32_t residual=combat_half(weapon+PC_CADENCE_TICKS);
+    g_eax=fc_frame_low16(g_eax,combat_half(config+PC_FIRE_SHOT_TICKS));
     if (fc_cadence_clip_remainder((int16_t)residual,(int16_t)g_eax))
-        combat_store16(g_esi+PC_CADENCE_TICKS,g_eax);
-    g_ecx=fc_frame_low16(g_ecx,combat_half(g_edi+PC_FIRE_BURST_SIZE));
-    combat_store16(g_esi+PC_CADENCE_SHOTS,g_ecx);
+        combat_store16(weapon+PC_CADENCE_TICKS,g_eax);
+    g_ecx=fc_frame_low16(g_ecx,combat_half(config+PC_FIRE_BURST_SIZE));
+    combat_store16(weapon+PC_CADENCE_SHOTS,g_ecx);
 }
 
-static int battle_cadence_ready(uint32_t f) {
-    g_esi=MEM32(f+0x14);
+/* Source is the actor firing. A mounted gun can also have a parent.
+   Keep only addresses here. Commands and scripts can replace the
+   configuration, flags and target while this update is in progress. */
+typedef struct { uint32_t frame,weapon,source; } CadenceTick;
+
+static int battle_cadence_ready(CadenceTick *tick) {
+    uint32_t f=tick->frame;
+    uint32_t weapon=g_esi=MEM32(f+20);
+    tick->weapon=weapon;
     g_ebp=0;
-    if (!combat_word(g_esi+PC_CADENCE_CONFIG)) return 0;
-    /* Process the optional actor's commands before the owner's. Either
-     * inbox can change the configuration used by this same update. */
-    g_eax=MEM32(f+0x20);
-    if (g_eax) {
-        g_ecx=fc_frame_low8(g_ecx,combat_byte(g_eax+PC_ACTOR_INBOX));
+    if (!combat_word(weapon+PC_CADENCE_CONFIG)) return 0;
+    uint32_t parent=g_eax=MEM32(f+32);
+    if (parent) {
+        g_ecx=fc_frame_low8(g_ecx,combat_byte(parent+PC_ACTOR_INBOX));
         if ((uint8_t)g_ecx) {
             fc_frame_test8(g_ecx,g_ecx);
-            COMBAT_INVOKE(f,0x44e619,FC_ENTRY(fc_guest_cadencecommands),g_esi,g_eax);
+            COMBAT_INVOKE(f,0x44e619,FC_ENTRY(fc_guest_cadencecommands),weapon,parent);
         }
     }
-    g_ebx=MEM32(f+0x1c);
-    g_eax=fc_frame_low8(g_eax,combat_byte(g_ebx+PC_ACTOR_INBOX));
+    uint32_t source=g_ebx=MEM32(f+28);
+    tick->source=source;
+    g_eax=fc_frame_low8(g_eax,combat_byte(source+PC_ACTOR_INBOX));
     if ((uint8_t)g_eax) {
         fc_frame_test8(g_eax,g_eax);
-        COMBAT_INVOKE(f,0x44e62e,FC_ENTRY(fc_guest_cadencecommands),g_esi,g_ebx);
+        COMBAT_INVOKE(f,0x44e62e,FC_ENTRY(fc_guest_cadencecommands),weapon,source);
     }
-    g_edi=combat_word(g_esi+PC_CADENCE_CONFIG);
-    g_eax=fc_frame_low8(g_eax,combat_byte(g_edi+PC_FIRE_ACTION));
+    uint32_t config=g_edi=combat_word(weapon+PC_CADENCE_CONFIG);
+    g_eax=fc_frame_low8(g_eax,combat_byte(config+PC_FIRE_ACTION));
     if (!(uint8_t)g_eax) return 0;
-    g_edx=fc_frame_low16(g_edx,combat_half(g_esi+PC_CADENCE_FLAGS));
-    if ((g_edx&FC_CADENCE_DISABLED) || !combat_half(g_esi+PC_CADENCE_CHARGES)) return 0;
-    g_eax=fc_frame_low8(g_eax,combat_byte(g_esi+PC_CADENCE_PENDING));
+    uint16_t flags=combat_half(weapon+PC_CADENCE_FLAGS);
+    g_edx=fc_frame_low16(g_edx,flags);
+    if ((flags&FC_CADENCE_DISABLED) || !combat_half(weapon+PC_CADENCE_CHARGES)) return 0;
+    g_eax=fc_frame_low8(g_eax,combat_byte(weapon+PC_CADENCE_PENDING));
     if ((uint8_t)g_eax) return 1;
     /* A pending shot freezes this clock until dispatch accepts or
      * cancels it. Only a tick without a shot ages an idle refresh. */
-    battle_cadence_advance(f,MEM16(f+0x18));
-    g_eax=fc_frame_low8(g_eax,combat_byte(g_esi+PC_CADENCE_PENDING));
+    battle_cadence_advance(f,weapon,config,MEM16(f+24),flags);
+    g_eax=fc_frame_low8(g_eax,combat_byte(weapon+PC_CADENCE_PENDING));
     if ((uint8_t)g_eax) return 1;
-    if (combat_byte(g_esi+PC_CADENCE_FLAGS_HIGH)&(FC_CADENCE_REFRESH>>8)) {
-        g_edx=fc_frame_low16(g_edx,MEM16(f+0x18));
-        battle_age_search(g_edx,0);
+    if (combat_byte(weapon+PC_CADENCE_FLAGS_HIGH)&(FC_CADENCE_REFRESH>>8)) {
+        g_edx=fc_frame_low16(g_edx,MEM16(f+24));
+        battle_age_search(weapon,(uint16_t)g_edx,0);
     }
     return 0;
 }
 
-static void battle_validate_target(uint32_t f) {
-    g_edi=combat_word(g_esi+PC_CADENCE_TARGET);
-    if (g_edi) {
-        g_eax=combat_word(g_edi+PC_ACTOR_ID);
-        g_ecx=combat_word(g_esi+PC_CADENCE_TARGET_ID);
-        if (!fc_cadence_same_generation(g_eax,g_ecx)) combat_store(g_esi+PC_CADENCE_TARGET,0);
+static void battle_validate_target(uint32_t f,uint32_t weapon,uint32_t source) {
+    uint32_t previous=g_edi=combat_word(weapon+PC_CADENCE_TARGET);
+    if (previous) {
+        uint32_t live=g_eax=combat_word(previous+PC_ACTOR_ID);
+        uint32_t saved=g_ecx=combat_word(weapon+PC_CADENCE_TARGET_ID);
+        if (!fc_cadence_same_generation(live,saved)) combat_store(weapon+PC_CADENCE_TARGET,0);
     }
-    g_eax=combat_word(g_esi+PC_CADENCE_TARGET);
+    g_eax=combat_word(weapon+PC_CADENCE_TARGET);
     if (g_eax) {
-        g_edx=combat_i16(g_esi+PC_CADENCE_RANGE);
-        g_ecx=combat_word(g_esi+PC_CADENCE_RETAIN);
+        g_edx=combat_i16(weapon+PC_CADENCE_RANGE);
+        g_ecx=combat_word(weapon+PC_CADENCE_RETAIN);
         g_edx=battle_shift_left(g_edx,4);
-        COMBAT_INVOKE(f,0x44e76d,FC_ENTRY(fc_guest_lock_range),g_ebx,g_eax,g_edx,g_ecx);
-        if ((int32_t)g_eax<0) combat_store(g_esi+PC_CADENCE_TARGET,0);
+        COMBAT_INVOKE(f,0x44e76d,FC_ENTRY(fc_guest_lock_range),source,g_eax,g_edx,g_ecx);
+        if ((int32_t)g_eax<0) combat_store(weapon+PC_CADENCE_TARGET,0);
     }
     /* A loss event requires an actual transition from present to absent. */
-    if (!g_edi || combat_word(g_esi+PC_CADENCE_TARGET) ||
-        !(combat_byte(g_esi+PC_CADENCE_FLAGS_HIGH)&(FC_CADENCE_NOTIFY_LOSS>>8))) return;
-    g_eax=combat_word(g_ebx+PC_CADENCE_SCRIPT);
+    if (!previous || combat_word(weapon+PC_CADENCE_TARGET) ||
+        !(combat_byte(weapon+PC_CADENCE_FLAGS_HIGH)&(FC_CADENCE_NOTIFY_LOSS>>8))) return;
+    g_eax=combat_word(source+PC_CADENCE_SCRIPT);
     if (!g_eax || !combat_byte(g_eax) ||
-        (combat_word(g_ebx+PC_ACTOR_FLAGS)&FC_CADENCE_SCRIPT_BLOCK)) return;
-    uint32_t health=combat_half(g_ebx+PC_ACTOR_HEALTH);
+        (combat_word(source+PC_ACTOR_FLAGS)&FC_CADENCE_SCRIPT_BLOCK)) return;
+    uint32_t health=combat_half(source+PC_ACTOR_HEALTH);
     fc_frame_cmp16(health,0);
     g_ecx=(int16_t)health<0;
-    COMBAT_INVOKE(f,0x44e7b0,FC_ENTRY(fc_guest_mission_expression),g_eax,g_ecx,0,g_ebx);
+    COMBAT_INVOKE(f,0x44e7b0,FC_ENTRY(fc_guest_mission_expression),g_eax,g_ecx,0,source);
 }
 
 static int battle_cadence_check(void *context,enum FcCadenceQuery query) {
-    uint32_t f=*(const uint32_t *)context;
+    const CadenceTick *tick=context;
+    uint32_t f=tick->frame,weapon=tick->weapon;
     switch (query) {
     case FC_CADENCE_VALIDATE:
-        battle_validate_target(f);
-        g_eax=combat_word(g_esi+PC_CADENCE_TARGET);
+        battle_validate_target(f,weapon,tick->source);
+        g_eax=combat_word(weapon+PC_CADENCE_TARGET);
         g_edi=FC_CADENCE_REFRESH;
         player_sub(g_eax,0);
         return g_eax!=0;
     case FC_CADENCE_MUST_REFRESH: {
-        uint32_t flags=combat_half(g_esi+PC_CADENCE_FLAGS);
+        uint32_t flags=combat_half(weapon+PC_CADENCE_FLAGS);
         fc_frame_test16(flags,g_edi);
-        return (flags&g_edi)!=0;
+        return (flags&FC_CADENCE_REFRESH)!=0;
     }
     case FC_CADENCE_LOOKUP:
-        g_edx=MEM32(f+0x18);
-        COMBAT_INVOKE(f,0x44e7d1,FC_ENTRY(fc_guest_cadencetarget),g_esi,g_edx,g_ebx);
+        g_edx=MEM32(f+24);
+        COMBAT_INVOKE(f,0x44e7d1,FC_ENTRY(fc_guest_cadencetarget),weapon,g_edx,tick->source);
         fc_frame_test8(g_eax,g_eax);
         return (uint8_t)g_eax!=0;
     case FC_CADENCE_MAY_RETAIN:
-        return (combat_half(g_esi+PC_CADENCE_FLAGS)&g_edi)!=0;
+        return (combat_half(weapon+PC_CADENCE_FLAGS)&FC_CADENCE_REFRESH)!=0;
     case FC_CADENCE_HAS_TARGET: {
-        uint32_t cached=combat_word(g_esi+PC_CADENCE_TARGET);
+        uint32_t cached=combat_word(weapon+PC_CADENCE_TARGET);
         player_sub(cached,0);
         return cached!=0;
     }
@@ -677,23 +695,25 @@ static int battle_cadence_check(void *context,enum FcCadenceQuery query) {
     return 0;
 }
 
-static int battle_cadence_allowed(uint32_t f) {
-    g_eax=fc_frame_low8(g_eax,combat_byte(g_esi+PC_CADENCE_FIELD));
+static int battle_cadence_allowed(CadenceTick *tick) {
+    uint8_t field=combat_byte(tick->weapon+PC_CADENCE_FIELD);
+    g_eax=fc_frame_low8(g_eax,field);
     fc_frame_test8(g_eax,g_eax);
-    return fc_cadence_aim((uint8_t)g_eax,battle_cadence_check,&f);
+    return fc_cadence_aim(field,battle_cadence_check,tick);
 }
 
 void fc_guest_cadenceupdate(void) {
-    uint32_t sp=g_esp,f=sp-16;
-    g_eax=combat_word(PC_CADENCE_CAPACITY);
-    g_edx=combat_word(PC_ACTIVE_COUNT);
+    uint32_t sp=g_esp;
+    uint32_t capacity=g_eax=combat_word(PC_CADENCE_CAPACITY);
+    uint32_t active=g_edx=combat_word(PC_ACTIVE_COUNT);
     fc_frame_save(sp);
-    FcCadenceRoom room=fc_cadence_room(g_eax,g_edx);
+    FcCadenceRoom room=fc_cadence_room(capacity,active);
     g_eax=room.available;
-    if (room.allowed && battle_cadence_ready(f) && battle_cadence_allowed(f)) {
-        g_eax=MEM32(sp+20);
-        g_ecx=MEM32(sp+16);
-        COMBAT_INVOKE(f,0x44e7f4,FC_ENTRY(fc_guest_actordispatch),g_esi,g_ebx,g_ecx,g_eax);
+    CadenceTick tick={.frame=sp-16};
+    if (room.allowed && battle_cadence_ready(&tick) && battle_cadence_allowed(&tick)) {
+        uint32_t commit=g_eax=MEM32(sp+20);
+        uint32_t parent=g_ecx=MEM32(sp+16);
+        COMBAT_INVOKE(tick.frame,0x44e7f4,FC_ENTRY(fc_guest_actordispatch),tick.weapon,tick.source,parent,commit);
     } else battle_false();
     fc_frame_return(sp);
 }
@@ -733,28 +753,29 @@ void fc_guest_regioncontact(void) {
     uint32_t sp=g_esp,f=sp-12;
     MEM32(sp-4)=g_ebx;
     MEM32(sp-8)=g_esi;
-    g_esi=MEM32(sp+4);
+    uint32_t region=g_esi=MEM32(sp+4);
     MEM32(f)=g_edi;
-    g_edi=MEM32(sp+8);
+    uint32_t actor=g_edi=MEM32(sp+8);
     if (battle_region_overlap()) {
-        g_eax=combat_word(g_esi+PC_REGION_SCRIPT);
-        if (g_eax) {
-            g_edx=fc_frame_low16(g_edx,combat_half(g_edi+PC_ACTOR_NUMBER));
+        uint32_t script=g_eax=combat_word(region+PC_REGION_SCRIPT);
+        if (script) {
+            g_edx=fc_frame_low16(g_edx,combat_half(actor+PC_ACTOR_NUMBER));
             fc_frame_test32(g_edx,FC_REGION_SCRIPT_MASK);
-            g_edx&=FC_REGION_SCRIPT_MASK;
-            COMBAT_INVOKE(f,0x420204,FC_ENTRY(fc_guest_mission_expression),g_eax,0,g_edx,0);
+            uint32_t number=g_edx&FC_REGION_SCRIPT_MASK;
+            g_edx=number;
+            COMBAT_INVOKE(f,0x420204,FC_ENTRY(fc_guest_mission_expression),script,0,number,0);
         }
         /* The script can change the actor class and flags. Retirement
            can change the region again before its repeat bit is checked. */
-        if (combat_byte(g_edi+PC_ACTOR_CLASS)!=FC_CLASS_PLAYER &&
-            (combat_byte(g_esi+PC_REGION_FLAGS)&FC_REGION_RETIRE_ACTOR)) {
-            g_edx=combat_word(g_edi+PC_ACTOR_FLAGS)|FC_COMMAND_RETIRING;
-            MEM32(f-4)=g_edi;
+        if (combat_byte(actor+PC_ACTOR_CLASS)!=FC_CLASS_PLAYER &&
+            (combat_byte(region+PC_REGION_FLAGS)&FC_REGION_RETIRE_ACTOR)) {
+            g_edx=combat_word(actor+PC_ACTOR_FLAGS)|FC_COMMAND_RETIRING;
+            MEM32(f-4)=actor;
             player_test(g_edx);
-            combat_store(g_edi+PC_ACTOR_FLAGS,g_edx);
+            combat_store(actor+PC_ACTOR_FLAGS,g_edx);
             combat_call(0x420223,FC_ENTRY(fc_guest_retireactor),f-8,1);
         }
-        FcRegionContact result=fc_region_after_contact(combat_byte(g_esi+PC_REGION_FLAGS));
+        FcRegionContact result=fc_region_after_contact(combat_byte(region+PC_REGION_FLAGS));
         fc_frame_test8(result.test,1);
         g_eax=fc_frame_low8(g_eax,result.remove);
     } else battle_false();
@@ -1439,21 +1460,26 @@ static enum PosePhase battle_pose_home(void) {
 
 /* Both paths compare full generations. The cadence target bypasses
    the periodic scan and its distance check. Keep each read order. */
-static enum PosePhase battle_pose_cadence(uint32_t f) {
-    g_eax=combat_word(g_esi+PC_COMPONENT_TARGET);
-    if (!g_eax) return battle_pose_home();
-    g_ecx=combat_word(g_esi+PC_COMPONENT_TARGET_ID);
-    g_edx=combat_word(g_eax+PC_ACTOR_ID);
-    if (!fc_cadence_same_generation(g_edx,g_ecx)) return battle_pose_home();
-    g_ecx=combat_word(g_eax+PC_ACTOR_BOUND_CENTER);
-    g_ebx=combat_word(g_esi+PC_ACTOR_BOUND_CENTER);
-    g_edi=combat_word(g_esi+PC_ACTOR_BOUND_CENTER+4);
-    MEM32(f+16)=g_ecx-=g_ebx;
-    MEM32(f+20)=g_edx=combat_word(g_eax+PC_ACTOR_BOUND_CENTER+4)-g_edi;
-    g_eax=combat_word(g_eax+PC_ACTOR_BOUND_CENTER+8);
-    uint32_t z=combat_word(g_esi+PC_ACTOR_BOUND_CENTER+8);
-    player_sub(g_eax,z);
-    MEM32(f+24)=g_eax-=z;
+static enum PosePhase battle_pose_cadence(uint32_t f,uint32_t turret) {
+    uint32_t target=g_eax=combat_word(turret+PC_COMPONENT_TARGET);
+    if (!target) return battle_pose_home();
+    uint32_t saved=g_ecx=combat_word(turret+PC_COMPONENT_TARGET_ID);
+    uint32_t live=g_edx=combat_word(target+PC_ACTOR_ID);
+    if (!fc_cadence_same_generation(live,saved)) return battle_pose_home();
+
+    /* Aim at the target's bound center. Keep the displacement in the
+       frame for both angle calls and their resume entries. */
+    uint32_t here=turret+PC_ACTOR_BOUND_CENTER;
+    uint32_t there=target+PC_ACTOR_BOUND_CENTER;
+    uint32_t x=g_ecx=combat_word(there);
+    uint32_t own_x=g_ebx=combat_word(here);
+    uint32_t own_y=g_edi=combat_word(here+4);
+    MEM32(f+16)=g_ecx=x-own_x;
+    MEM32(f+20)=g_edx=combat_word(there+4)-own_y;
+    uint32_t z=g_eax=combat_word(there+8);
+    uint32_t own_z=combat_word(here+8);
+    player_sub(z,own_z);
+    MEM32(f+24)=g_eax=z-own_z;
     return POSE_YAW;
 }
 
@@ -1638,35 +1664,50 @@ static void battle_pose(uint32_t f,enum PosePhase phase) {
     g_esp+=12;
 }
 
-/* Shared component tick from fc_guest_aiming_component_method. Pose commands run
-   before the model and weapon checks. fc_guest_cadenceupdate can consume
-   more commands, change targets and run scripts before the turn. */
+/* Commands can supply a missing model or weapon. A component with a
+   model still aims and animates even if it has no weapon configured. */
+static int battle_pose_prepare(uint32_t f,uint32_t turret) {
+    g_eax=fc_frame_low8(g_eax,combat_byte(turret+PC_ACTOR_INBOX));
+    if ((uint8_t)g_eax) {
+        fc_frame_test8(g_eax,g_eax);
+        COMBAT_INVOKE(f,0x41c3f3,FC_ENTRY(fc_guest_posecommands),turret);
+    }
+    g_eax=combat_word(turret+PC_ACTOR_MODEL);
+    return g_eax!=0;
+}
+
+static void battle_pose_weapon(uint32_t f,uint32_t turret) {
+    uint32_t weapon=turret+PC_COMPONENT_CADENCE;
+    g_ecx=combat_word(weapon+PC_CADENCE_CONFIG);
+    g_eax=weapon;
+    if (!g_ecx) return;
+    player_test(g_ecx);
+    uint32_t elapsed=g_ecx=MEM32(f+36);
+    COMBAT_INVOKE(f,0x41c421,FC_ENTRY(fc_guest_cadenceupdate),weapon,elapsed,turret,0,1);
+}
+
+static enum PosePhase battle_pose_aim(uint32_t f,uint32_t turret) {
+    uint8_t flags=combat_byte(turret+PC_COMPONENT_FLAGS);
+    g_eax=fc_frame_low8(g_eax,flags);
+    switch (fc_pose_action(flags)) {
+    case FC_POSE_HOLD: break;
+    case FC_POSE_SPIN: battle_pose_spin(f); break;
+    case FC_POSE_CADENCE: return battle_pose_cadence(f,turret);
+    case FC_POSE_SCAN: return battle_pose_scan(f);
+    }
+    return POSE_ANIMATE;
+}
+
+/* fc_guest_aiming_component_method updates the weapon before turning.
+   Its callbacks can change both tracking flags and the target. */
 void fc_guest_poseupdate(void) {
     uint32_t f=g_esp-28;
     fc_frame_save(f+16);
-    g_esi=MEM32(f+32);
-    g_eax=fc_frame_low8(g_eax,combat_byte(g_esi+PC_ACTOR_INBOX));
-    if ((uint8_t)g_eax) {
-        fc_frame_test8(g_eax,g_eax);
-        COMBAT_INVOKE(f,0x41c3f3,FC_ENTRY(fc_guest_posecommands),g_esi);
-    }
-    g_eax=combat_word(g_esi+PC_ACTOR_MODEL);
-    if (!g_eax) { battle_pose(f,POSE_DONE); return; }
-    g_ecx=combat_word(g_esi+PC_COMPONENT_CADENCE+PC_CADENCE_CONFIG);
-    g_eax=g_esi+PC_COMPONENT_CADENCE;
-    if (g_ecx) {
-        player_test(g_ecx);
-        g_ecx=MEM32(f+36);
-        COMBAT_INVOKE(f,0x41c421,FC_ENTRY(fc_guest_cadenceupdate),g_eax,g_ecx,g_esi,0,1);
-    }
-    /* Cadence can change the live flags and the explicit target. */
-    g_eax=fc_frame_low8(g_eax,combat_byte(g_esi+PC_COMPONENT_FLAGS));
-    enum PosePhase phase=POSE_ANIMATE;
-    switch (fc_pose_action(g_eax)) {
-    case FC_POSE_HOLD: break;
-    case FC_POSE_SPIN: battle_pose_spin(f); break;
-    case FC_POSE_CADENCE: phase=battle_pose_cadence(f); break;
-    case FC_POSE_SCAN: phase=battle_pose_scan(f); break;
+    uint32_t turret=g_esi=MEM32(f+32);
+    enum PosePhase phase=POSE_DONE;
+    if (battle_pose_prepare(f,turret)) {
+        battle_pose_weapon(f,turret);
+        phase=battle_pose_aim(f,turret);
     }
     battle_pose(f,phase);
 }

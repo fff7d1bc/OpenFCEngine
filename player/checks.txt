@@ -107,6 +107,8 @@ tests/replay/replay_menu_test.c
 tests/gameplay/actors/rewrite_actor_callbacks_test.c src/gameplay/actors/actor_dispatch_rules.c src/maps/custom_validate.c
 tests/gameplay/ai/rewrite_aircraft_layout_test.c
 tests/gameplay/combat/rewrite_cadence_rules_test.c src/gameplay/combat/native_combat.c
+tests/gameplay/combat/rewrite_turret_test.c src/gameplay/actors/rewrite_compound.c src/gameplay/combat/rewrite_combat.c src/rendering/models/rewrite_anim.c src/gameplay/combat/native_combat.c src/gameplay/actors/native_compound.c
+tests/gameplay/combat/rewrite_prison_turret_test.c src/gameplay/combat/rewrite_combat.c src/gameplay/actors/rewrite_actorsvc.c src/gameplay/actors/native_actorsvc.c src/gameplay/actors/rewrite_hinge.c src/gameplay/actors/native_hinge.c src/gameplay/actors/rewrite_linkstate.c src/gameplay/actors/native_linkstate.c src/gameplay/actors/rewrite_schedsvc.c src/gameplay/actors/native_schedsvc.c src/gameplay/scripts/rewrite_schedule.c src/gameplay/scripts/native_schedule.c src/gameplay/scripts/rewrite_expression.c src/gameplay/scripts/native_expression.c src/gameplay/missions/rewrite_spawns.c src/gameplay/missions/native_spawns.c src/math/native_vector.c
 tests/gameplay/ai/rewrite_capture_layout_test.c
 tests/platform/rewrite_display_layout_test.c
 tests/rendering/rewrite_draw_layout_test.c

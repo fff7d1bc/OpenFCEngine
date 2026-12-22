@@ -1454,20 +1454,23 @@ static void svc_squad_draw(uint32_t f) {
 
 static void svc_squad_tick(uint32_t f) {
     g_edx=MEM32(f+32);
-    g_ebp=MEM32(f+28);
-    g_esi=MEM32(f+24);
-    ACTORSVC_INVOKE(f,0x42613c,FC_ENTRY(fc_guest_animated_actor_method),g_ecx,g_esi,g_ebp,g_edx);
-    g_eax=fc_frame_low8(g_eax,actorsvc_byte(g_esi+PC_SQUAD_PART_COUNT));
+    uint32_t elapsed=g_ebp=MEM32(f+28);
+    uint32_t owner=g_esi=MEM32(f+24);
+    ACTORSVC_INVOKE(f,0x42613c,FC_ENTRY(fc_guest_animated_actor_method),g_ecx,owner,elapsed,g_edx);
+
+    /* Each occupied slot gets fc_guest_hingestep after the owner's
+       animation. A part can change the span before the next slot. */
+    g_eax=fc_frame_low8(g_eax,actorsvc_byte(owner+PC_SQUAD_PART_COUNT));
     g_edi=0;
     if (!fc_squad_in_span(0,g_eax)) return;
-    g_ebx=g_esi+PC_ACTOR_PARTS;
+    g_ebx=owner+PC_ACTOR_PARTS;
     do {
-        g_eax=actorsvc_word(g_ebx);
-        if (g_eax) {
-            player_test(g_eax);
-            ACTORSVC_INVOKE(f,0x42615f,FC_ENTRY(fc_guest_hingestep),g_eax,g_ebp);
+        uint32_t part=g_eax=actorsvc_word(g_ebx);
+        if (part) {
+            player_test(part);
+            ACTORSVC_INVOKE(f,0x42615f,FC_ENTRY(fc_guest_hingestep),part,elapsed);
         }
-        g_eax=actorsvc_i8(g_esi+PC_SQUAD_PART_COUNT);
+        g_eax=actorsvc_i8(owner+PC_SQUAD_PART_COUNT);
         g_edi++;
         g_ebx+=4;
     } while (fc_squad_in_span(g_edi,g_eax));

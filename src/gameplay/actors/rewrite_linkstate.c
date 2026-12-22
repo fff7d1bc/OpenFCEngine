@@ -6,32 +6,42 @@
 #include "rewrite_behavior_frame.h"
 #include "core/abi/rewrite_transfer.h"
 
+/* Retirement scripts (including objective counters) run with the
+   actor's live identity as context. Command flags select their mode. */
+static void retire_script(uint32_t frame,uint32_t actor) {
+    uint32_t flags=g_eax=behavior_word(actor+PC_ACTOR_FLAGS);
+    enum FcRetirementScript mode=fc_retirement_script(flags);
+    if (mode==FC_RETIRE_SCRIPT_BLOCKED) return;
+    uint32_t script=g_ecx=behavior_word(actor+PC_ACTOR_RETIRE_SCRIPT);
+    if (!script) return;
+    player_flags(FK_TEST,~flags>>26,1,0);
+    g_eax=mode;
+    BEHAVIOR_INVOKE(frame,0x43b19d,FC_ENTRY(fc_guest_mission_expression),script,mode,UINT32_MAX,actor);
+}
+
+/* Both the voice and its owner can change during the script. The stop
+   routine receives even a negative handle. */
+static void retire_voice(uint32_t frame,uint32_t actor) {
+    uint32_t flags=behavior_word(actor+PC_ACTOR_FLAGS);
+    player_flags(FK_TEST,flags,FC_ACTOR_CHANNEL_ACTIVE,0);
+    if (!(flags&FC_ACTOR_CHANNEL_ACTIVE)) return;
+    uint32_t handle=g_eax=behavior_i8(actor+PC_ACTOR_CHANNEL_HANDLE);
+    uint32_t owner=g_ecx=behavior_word(actor+PC_ACTOR_ID);
+    BEHAVIOR_INVOKE(frame,0x43b1b7,FC_ENTRY(fc_guest_channelstop),owner,handle);
+}
+
 void fc_guest_retireactor(void) {
     uint32_t sp=g_esp;
     MEM32(sp-4)=g_esi;
-    g_esi=MEM32(sp+4);
-    g_eax=behavior_word(g_esi+PC_ACTOR_ID);
-    player_test(g_eax);
-    /* A high bit in the identity does not prevent retirement. */
-    if (g_eax) {
-        uint32_t flags=g_eax=behavior_word(g_esi+PC_ACTOR_FLAGS);
-        enum FcRetirementScript mode=fc_retirement_script(flags);
-        if (mode!=FC_RETIRE_SCRIPT_BLOCKED &&
-            (g_ecx=behavior_word(g_esi+PC_ACTOR_RETIRE_SCRIPT))!=0) {
-            player_flags(FK_TEST,~flags>>26,1,0);
-            g_eax=mode;
-            BEHAVIOR_INVOKE(sp-4,0x43b19d,FC_ENTRY(fc_guest_mission_expression),g_ecx,g_eax,UINT32_MAX,g_esi);
-        }
-        /* Read the voice and its owner after the script. The stop
-           routine receives even a negative handle. */
-        flags=behavior_word(g_esi+PC_ACTOR_FLAGS);
-        player_flags(FK_TEST,flags,FC_ACTOR_CHANNEL_ACTIVE,0);
-        if (flags&FC_ACTOR_CHANNEL_ACTIVE) {
-            g_eax=behavior_i8(g_esi+PC_ACTOR_CHANNEL_HANDLE);
-            g_ecx=behavior_word(g_esi+PC_ACTOR_ID);
-            BEHAVIOR_INVOKE(sp-4,0x43b1b7,FC_ENTRY(fc_guest_channelstop),g_ecx,g_eax);
-        }
-        behavior_store(g_esi+PC_ACTOR_ID,0);
+    uint32_t actor=g_esi=MEM32(sp+4);
+    uint32_t identity=g_eax=behavior_word(actor+PC_ACTOR_ID);
+    player_test(identity);
+    /* Any nonzero identity counts. Clear it last so a second
+       retirement cannot count the same objective twice. */
+    if (identity) {
+        retire_script(sp-4,actor);
+        retire_voice(sp-4,actor);
+        behavior_store(actor+PC_ACTOR_ID,0);
     }
     fc_frame_return_esi(sp);
 }
