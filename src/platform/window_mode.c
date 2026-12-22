@@ -1,6 +1,7 @@
 /* The renderer owns the internal resolution. These are SDL client bounds.
    Keep the desktop mode intact even when switching monitors. */
 #include <stdio.h>
+#include "platform/game_window.h"
 #include <SDL.h>
 #include "win32hle.h"
 #include "window_mode.h"
@@ -115,7 +116,7 @@ void fc_window_set(int mode,int height,int aspect){
 
 void fc_window_init(fc_profile_store *store,int mode,int height,int aspect){
     settings=store;
-    window=SDL_GetWindowFromID(1);
+    window=fc_game_window();
     if(!window){current=mode;return;}
     resolution=height;ratio=fc_display_aspect(height,aspect);
     int restore=0,monitor=-1;
@@ -131,10 +132,13 @@ void fc_window_init(fc_profile_store *store,int mode,int height,int aspect){
    never publishes interim child-window geometry on return. */
 void fc_window_read_only(void){settings=NULL;}
 void fc_window_close(void){
-    if(!window || !settings)return;
-    remember_normal();
-    if(normal.w && fc_profile_window(settings,&normal,1)!=FC_PROFILE_OK)
-        fprintf(stderr,"could not save window placement\n");
+    if(window && settings){
+        remember_normal();
+        if(normal.w && fc_profile_window(settings,&normal,1)!=FC_PROFILE_OK)
+            fprintf(stderr,"could not save window placement\n");
+    }
+    settings=NULL;
+    window=NULL;
 }
 void fc_window_shortcut(void){
     fc_window_set(current==FC_WINDOWED?previous:FC_WINDOWED,resolution,ratio);

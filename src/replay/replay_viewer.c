@@ -21,6 +21,7 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform/game_window.h"
 #include <SDL.h>
 #include "win32hle.h"
 #include "replay_session.h"
@@ -80,6 +81,7 @@ static int cancel_child(watch_session *s){
 static void poll_owner(watch_session *s){
     SDL_Event e;
     while(SDL_PollEvent(&e)){
+        if(!fc_game_event(&e))continue;
         if(e.type==SDL_QUIT || (e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_CLOSE)){
             if(!cancel_child(s))hle_post_message(hle_first_hwnd(),0x10,0,0);
         }
@@ -247,7 +249,7 @@ int fc_watch_launch(const fc_replay_entry *entry,const fc_replay_details *detail
                     unsigned selected,fc_watch_edits *edits){
     edits->count=edits->drift=0;
     if(fc_archive_requires_previous(entry->archive))return FC_WATCH_INCOMPATIBLE;
-    SDL_Window *window=SDL_GetWindowFromID(1);
+    SDL_Window *window=fc_game_window();
     if(!window || viewer || selected>details->count || details->count>FC_REPLAY_MARK_LIMIT)
         return FC_WATCH_FAILED;
     unsigned seek=fc_watch_mark_tick(details,selected);
@@ -339,7 +341,7 @@ static int viewer_input(const SDL_Event *event){
         }
         return 1;
     case SDL_CONTROLLERBUTTONDOWN:
-        if(fc_pad_enabled() && SDL_GetKeyboardFocus()==SDL_GetWindowFromID(1) &&
+        if(fc_pad_enabled() && SDL_GetKeyboardFocus()==fc_game_window() &&
            event->cbutton.button==SDL_CONTROLLER_BUTTON_START){
             if(!last_tick)cancel_loading=1;
             pause_requested=1;

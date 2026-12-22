@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <ctype.h>
+#include "platform/game_window.h"
 #include <SDL.h>
 #include "win32hle.h"
 #include "panel.h"
@@ -63,7 +64,7 @@ static int panel_alt_shortcut(const SDL_KeyboardEvent *key){
    ordered cleanup as the window pump before handing back fresh input. */
 extern int (*fc_input_filter)(const SDL_Event *,int);
 static int panel_wait(SDL_Event *event){
-    if(!SDL_WaitEventTimeout(event,12))return 0;
+    if(!SDL_WaitEventTimeout(event,12) || !fc_game_event(event))return 0;
     if(event->type==SDL_WINDOWEVENT && fc_input_filter)fc_input_filter(event,0);
     return 1;
 }
@@ -249,10 +250,6 @@ static void move(int delta){
     }
     painted=0;
 }
-static SDL_Window *window(void){
-    SDL_Window *w=SDL_GetKeyboardFocus();
-    return w?w:SDL_GetWindowFromID(1);
-}
 
 /* Original mode clears the primary on the way into Pause. Remember its
    last gameplay frame while the pixels are available to the observer.
@@ -282,7 +279,7 @@ void fc_panel_pause_end(void){
     memset(&backdrop,0,sizeof backdrop);
 }
 void fc_panel_pause_begin(void){
-    SDL_Window *win=window();
+    SDL_Window *win=fc_game_window();
     SDL_Renderer *ren=win?SDL_GetRenderer(win):NULL;
     if(!ren)return;
     SDL_Surface *frame=fc_scene_pause_frame();
@@ -342,7 +339,7 @@ static int draw_pause(SDL_Window *win){
    including the HD vertical flip, without pumping guest messages or drawing
    a second game frame. The ordinary panel pad gate waits for neutral. */
 int fc_panel_inspect_frame(int (*abort_check)(void *)){
-    SDL_Window *win=window();
+    SDL_Window *win=fc_game_window();
     if(!win || !backdrop.scene || backdrop.inspecting || active || hle_screen_overlay_hook)return -1;
     if(fc_window_close_requested())return 0;
     backdrop.inspecting=1;
@@ -456,7 +453,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     fc_pad_mode mode=testing && view->follow_auto?FC_PAD_TEST:
                      testing || capture?FC_PAD_OFF:FC_PAD_PANEL;
     if(remap && !view->listening)mode=FC_PAD_REMAP;
-    SDL_Window *win=window();
+    SDL_Window *win=fc_game_window();
     if(!win || active || backdrop.inspecting || p->rows<1 || p->rows>FC_MAX_ROWS) return FC_BACK;
     int answer=FC_BACK,pressed=-1,seen=0;
     body_rows=1;
@@ -781,7 +778,7 @@ static int compare_tools(SDL_Renderer *ren,SDL_Rect area,SDL_Rect boxes[TOOLS],
     return 1;
 }
 int fc_panel_compare(int *appearance,int *texture){
-    SDL_Window *win=window();
+    SDL_Window *win=fc_game_window();
     SDL_Renderer *ren=win?SDL_GetRenderer(win):NULL;
     if(active || backdrop.inspecting || !ren)return -1;
     /* Every ordinary exit keeps the displayed result. Undo returns to the

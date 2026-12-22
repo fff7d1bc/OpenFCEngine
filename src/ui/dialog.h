@@ -30,7 +30,7 @@ static void dialog(uint32_t h, uint32_t id) {
             {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT|SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,0x472,"Resume"},
             {0,0x471,"Leave mission"}
         };
-        SDL_MessageBoxData dialog={SDL_MESSAGEBOX_INFORMATION,SDL_GetKeyboardFocus(),
+        SDL_MessageBoxData dialog={SDL_MESSAGEBOX_INFORMATION,fc_game_window(),
             FC_PC_APP_BUILD_TITLE,"Game paused",2,buttons,NULL};
         int selected;
         if(!SDL_ShowMessageBox(&dialog,&selected) && selected==0x471) cmd=selected;

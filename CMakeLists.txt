@@ -112,3 +112,14 @@ if(CMAKE_HOST_UNIX)
     add_test(NAME engine_checks COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/player/ci.py" --cc "${test_compiler}")
 endif()
+
+# Exercise actual SDL window handles, including recreation, with no display.
+if(NOT CMAKE_CROSSCOMPILING AND CMAKE_HOST_UNIX)
+    add_executable(game_window_test tests/desktop/game_window_test.c src/platform/game_window.c)
+    target_compile_definitions(game_window_test PRIVATE SDL_MAIN_HANDLED)
+    target_compile_options(game_window_test PRIVATE -UNDEBUG)
+    target_include_directories(game_window_test PRIVATE src)
+    target_link_libraries(game_window_test PRIVATE openfc_media)
+    add_test(NAME game_window COMMAND game_window_test)
+    set_tests_properties(game_window PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+endif()

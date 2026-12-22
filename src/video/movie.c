@@ -3,6 +3,7 @@
    are required from the Windows installation. */
 #include <stdio.h>
 #include <stdint.h>
+#include "platform/game_window.h"
 #include <SDL.h>
 #include "win32hle.h"
 #include "movie.h"
@@ -117,7 +118,7 @@ static int render(movie *m){
 
 int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
                   int volume,int (*drive)(void),const char *captures){
-    SDL_Window *window=SDL_GetWindowFromID(1);
+    SDL_Window *window=fc_game_window();
     movie m={.logical={x,y,w,h},.name=file,.captures=captures};
     if(!window || !(m.renderer=SDL_GetRenderer(window)) || w<=0 || h<=0)return 0;
     plm_t *decoder=plm_create_with_filename(path);
@@ -165,7 +166,7 @@ int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
         if(now-progress>1500 || (drive && !drive()))break;
         fc_pad_pump(FC_PAD_PANEL);
         SDL_Event e;
-        if(!SDL_WaitEventTimeout(&e,5))continue;
+        if(!SDL_WaitEventTimeout(&e,5) || !fc_game_event(&e))continue;
         if(e.type==SDL_QUIT || (e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_CLOSE)){
             hle_post_message(hle_first_hwnd(),0x10,0,0);
             reason="quit";

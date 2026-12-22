@@ -7,6 +7,11 @@
 #include "win32hle.h"
 #include "host.h"
 #include "platform/platform.h"
+#ifdef FC_DESKTOP_PLAYER
+#include "platform/game_window.h"
+#else
+static SDL_Window *fc_game_window(void){return hle_screen_sdl_window();}
+#endif
 #include "app_title.h"
 
 static unsigned frames, polls, start;
@@ -30,6 +35,22 @@ int fc_compiled_boot(void);
 #include "core/diagnostics/inspect.h"
 #include "ui/dialog.h"
 static int cursor(void) { return !updates || MEM32(0x511fb8)!=4; }
+#ifdef FC_DESKTOP_PLAYER
+extern int (*fc_window_event)(const SDL_Event *);
+
+static void close_player(void){
+    SDL_DelEventWatch(watch_focus,NULL);
+    fc_input_filter=NULL;
+    fc_window_event=NULL;
+    fc_display_close();
+    fc_scene_close();
+    fc_wide_close();
+    fc_pad_shutdown();
+    fc_custom_leave();
+    fc_bind_game_window(NULL);
+}
+#endif
+
 static void finished(int code) {
     const char *reason="exit";
 #ifdef FC_DESKTOP_PLAYER
@@ -47,11 +68,7 @@ static void finished(int code) {
     }
 #endif
 #ifdef FC_DESKTOP_PLAYER
-    fc_display_close();
-    fc_scene_close();
-    fc_wide_close();
-    fc_pad_shutdown();
-    fc_custom_leave();
+    close_player();
 #endif
     summary();
     fprintf(stderr, "exit=%d elapsed=%u frames=%u polls=%u close=%d\n",code,SDL_GetTicks()-start,frames,polls,closing);
@@ -220,19 +237,18 @@ int main(int argc, char **argv){
     win32hle_trace=probe && getenv("TRACE")!=NULL;
     if (hle_screen_open(FC_PC_APP_BUILD_TITLE,0,probe && !window_probe)!=0) return 65;
 #ifdef FC_DESKTOP_PLAYER
+    fc_bind_game_window(probe && !window_probe?NULL:hle_screen_sdl_window());
+    fc_window_event=fc_game_event;
     /* Automated captures must not inherit or publish a player's cache. */
     fc_scene_open(probe?NULL:tape_exe);
     fc_display_restore();
     if(!probe || window_probe) {
-        SDL_Window *window=SDL_GetKeyboardFocus();
-        if(!window)window=SDL_GetWindowFromID(1);
-        if(window)game_window_id=SDL_GetWindowID(window);
-        int pad=fc_pad_init(window);
+        int pad=fc_pad_init(fc_game_window());
         if(pad) fprintf(stderr,"controller enabled=%d connected=%d\n",pad>0,fc_pad_connected());
     }
 #endif
-    if(!fc_compiled_boot()){fprintf(stderr,"compiled startup failed\n");return 66;}
-    if(!fc_dialog_bound()){fprintf(stderr,"frontend dialog binding failed\n");return 66;}
+    if(!fc_compiled_boot()){fprintf(stderr,"compiled startup failed\n");close_player();return 66;}
+    if(!fc_dialog_bound()){fprintf(stderr,"frontend dialog binding failed\n");close_player();return 66;}
 #ifdef FC_DESKTOP_PLAYER
     SDL_AddEventWatch(watch_focus,NULL);
     fc_input_filter=host_input;

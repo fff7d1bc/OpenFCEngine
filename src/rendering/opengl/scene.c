@@ -8,6 +8,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+#include "platform/game_window.h"
 #include <SDL.h>
 #include <SDL_opengl.h>
 #include "win32hle.h"
@@ -97,7 +98,7 @@ static screen_size last;
 static SDL_atomic_t dirty={1};
 static int SDLCALL video_event(void *arg,SDL_Event *e){
     (void)arg;
-    if(e->type==SDL_WINDOWEVENT || e->type==SDL_DISPLAYEVENT)SDL_AtomicSet(&dirty,1);
+    if((e->type==SDL_WINDOWEVENT && fc_game_event(e)) || e->type==SDL_DISPLAYEVENT)SDL_AtomicSet(&dirty,1);
     return 1;
 }
 static void measure(SDL_Window *w){
@@ -123,7 +124,7 @@ static void fit_scene(int *w,int *h){
     else *h=*w*scene.h/scene.w;
 }
 void fc_scene_sizes(char *text,size_t size){
-    measure(SDL_GetWindowFromID(1));
+    measure(fc_game_window());
     int hd=fc_scene_active() && last.gw>0 && last.gh>0;
     int w=hd?last.gw:last.rw,h=hd?last.gh:last.rh;
     if(hd)fit_scene(&w,&h);
@@ -138,7 +139,7 @@ static int map_pass;
 void fc_scene_map(int enabled){ map_pass=enabled; }
 static int tactical(void){return map_pass && MEM32(0x511fb8)==4;}
 static int overlay(SDL_Renderer *ren,SDL_Texture *tex,const SDL_Rect *dst,int w,int h){
-    if(SDL_AtomicGet(&dirty))measure(SDL_GetWindowFromID(1));
+    if(SDL_AtomicGet(&dirty))measure(fc_game_window());
     if((tactical()||MEM32(0x511fb8)==13) && *fc_mission()){
         SDL_Surface *s=fc_ribbon(fc_mission(),dst->h/480+1,0);
         if(s){
@@ -207,7 +208,7 @@ void fc_scene_open(const char *binary) {
     menu_draw=fc_menu_paint;
     fc_menu_paint=overlay;
     SDL_AddEventWatch(video_event,NULL);
-    scene.window=SDL_GetWindowFromID(1);
+    scene.window=fc_game_window();
     measure(scene.window);
     fc_scene_present=present;
     if(!scene.h)return;
@@ -309,14 +310,19 @@ void fc_scene_close(void) {
     SDL_DelEventWatch(video_event,NULL);
     fc_texture_cache_end();
     fc_scene_present=NULL;
-    if(!scene.context)return;
-    fprintf(stderr,"scene totals submitted=%u shown=%u skipped=%u images=%u\n",scene.submitted,scene.shown,scene.skipped,scene.images);
-    if(!enter())return;
-    if(scene.renderer)hd_render_shutdown(scene.renderer);
-    if(scene.read_fbo)scene.Delete(1,&scene.read_fbo);
-    leave();
-    SDL_GL_DeleteContext(scene.context);
-    scene.context=NULL;scene.renderer=NULL;
+    fc_menu_paint=menu_draw;
+    if(scene.context){
+        fprintf(stderr,"scene totals submitted=%u shown=%u skipped=%u images=%u\n",scene.submitted,scene.shown,scene.skipped,scene.images);
+        if(enter()){
+            if(scene.renderer)hd_render_shutdown(scene.renderer);
+            if(scene.read_fbo)scene.Delete(1,&scene.read_fbo);
+            leave();
+        }
+        SDL_GL_DeleteContext(scene.context);
+    }
+    SDL_zero(scene);
+    SDL_zero(last);
+    SDL_AtomicSet(&dirty,1);
 }
 int fc_scene_active(void){return scene.renderer && !scene.disabled;}
 int fc_scene_wide(void){

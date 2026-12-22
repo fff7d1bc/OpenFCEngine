@@ -3,8 +3,8 @@
    a pause. The other controls keep their normal held-key semantics. */
 #ifdef FC_DESKTOP_PLAYER
 #include "keyboard_state.h"
+#include "platform/game_window.h"
 static int pause_edge, temporary_escape;
-static Uint32 game_window_id;
 static SDL_atomic_t release_required,window_close_requested;
 int fc_window_close_requested(void){return SDL_AtomicGet(&window_close_requested);}
 #ifdef FC_COMPILED_BOOT
@@ -21,12 +21,12 @@ static struct {
 static int opening_input(const SDL_Event *e){
     unsigned id;
     int down,repeat=0;
+    if(!fc_game_event(e))return 0;
     if(e->type==SDL_MOUSEBUTTONDOWN || e->type==SDL_MOUSEBUTTONUP){
-        if(!e->button.button || (e->button.windowID && e->button.windowID!=game_window_id))return 0;
+        if(!e->button.button)return 0;
         id=SDL_NUM_SCANCODES+e->button.button;
         down=e->type==SDL_MOUSEBUTTONDOWN;
     }else if(e->type==SDL_KEYDOWN || e->type==SDL_KEYUP){
-        if(e->key.windowID && e->key.windowID!=game_window_id)return 0;
         id=e->key.keysym.scancode;
         if(id!=SDL_SCANCODE_ESCAPE && id!=SDL_SCANCODE_SPACE &&
            id!=SDL_SCANCODE_RETURN && id!=SDL_SCANCODE_KP_ENTER)return 0;
@@ -53,7 +53,7 @@ int fc_opening_begin(void){
     /* A viewer acknowledges the first splash pump without taking over
        the viewer's event filter or releasing the controller. */
     if(fc_watching())return !fc_window_close_requested();
-    if(!game_window_id || reader.file || fc_window_close_requested())return 0;
+    if(!fc_game_window_id() || reader.file || fc_window_close_requested())return 0;
     SDL_zero(opening);
     opening.active=1;
     fc_opening_input=opening_input;
@@ -76,12 +76,13 @@ void fc_opening_end(void){
 #endif
 static int SDLCALL watch_focus(void *opaque,SDL_Event *event){
     (void)opaque;
+    if(!fc_game_event(event))return 1;
     if(event->type==SDL_WINDOWEVENT && event->window.event==SDL_WINDOWEVENT_FOCUS_LOST)
         SDL_AtomicSet(&release_required,1);
     /* SDL watches can run off the game thread. Only latch intent here.
        The guest must still receive WM_CLOSE and request shutdown. */
     if(event->type==SDL_QUIT || (event->type==SDL_WINDOWEVENT &&
-       event->window.event==SDL_WINDOWEVENT_CLOSE && game_window_id && event->window.windowID==game_window_id))
+       event->window.event==SDL_WINDOWEVENT_CLOSE))
         SDL_AtomicSet(&window_close_requested,1);
     return 1;
 }
@@ -104,7 +105,7 @@ static inline int host_input(const SDL_Event *event,int vk){
         /* The watch also catches losses consumed by modal loops. In the
            main queue, finish each loss before accepting fresh input from
            a gain in the same poll. Re-latch a later loss in queue order. */
-        if(event->window.windowID==game_window_id){
+        if(fc_game_event(event)){
             if(event->window.event==SDL_WINDOWEVENT_FOCUS_LOST)SDL_AtomicSet(&release_required,1);
             if(event->window.event==SDL_WINDOWEVENT_FOCUS_GAINED)release_unfocused();
         }

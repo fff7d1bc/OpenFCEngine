@@ -105,6 +105,7 @@ int (*fc_menu_paint)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
 void (*fc_menu_mouse)(int *,int *,int);
 int (*fc_menu_wheel)(int);
 int (*fc_opening_input)(const SDL_Event *);
+int (*fc_window_event)(const SDL_Event *);
 int (*fc_input_filter)(const SDL_Event *, int);
 static uint32_t *g_conv;                                 /* 8-bit frames converted */
 static size_t g_conv_n;
@@ -880,6 +881,7 @@ void hle_screen_pump(void) {
 #endif
     SDL_Event e;
     if (g_win) update_cursor();
+    int close_sent = 0;
     while (g_win && SDL_PollEvent(&e)) {
 #ifdef __EMSCRIPTEN__
         if (getenv("RA2_INPUT_TRACE") || g_input_trace) {
@@ -887,6 +889,13 @@ void hle_screen_pump(void) {
             else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) fprintf(stderr, "[input] button %d %s at %d,%d\n", e.button.button, e.type == SDL_MOUSEBUTTONDOWN ? "down" : "up", e.button.x, e.button.y);
         }
 #endif
+        if (fc_window_event && !fc_window_event(&e)) continue;
+        if (fc_window_event && e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)
+            e.type = SDL_QUIT;
+        if (e.type == SDL_QUIT) {
+            if (close_sent) continue;
+            close_sent = 1;
+        }
         if (fc_opening_input && fc_opening_input(&e)) continue;
         if (g_menu_depth && menu_event(&e)) continue;
         /* Preserve the adapter tag and focus order before the generic key hook. */

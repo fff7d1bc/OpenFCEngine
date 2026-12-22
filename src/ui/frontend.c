@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#include "platform/game_window.h"
 #include <SDL.h>
 #include "win32hle.h"
 #include "frontend.h"
@@ -366,7 +367,7 @@ static void apply_appearance(int value,int pad){
         fc_pad_request(pad);
         /* A pad-only player can save a preference during a forced
          * launch. Keep the active connection until the next launch. */
-        if((!controller_override() || !fc_pad_enabled()) && fc_pad_init(SDL_GetWindowFromID(1))<0)
+        if((!controller_override() || !fc_pad_enabled()) && fc_pad_init(fc_game_window())<0)
             notice("CONTROLLER","UNAVAILABLE. CHECK THE CONTROLLER AND RETRY.");
     }
     appearance=value;
@@ -1064,7 +1065,7 @@ static void controller_settings(options *o){
              * the old controls available until Save or Discard. */
             if(o->pad && !fc_pad_enabled()){
                 fc_pad_request(1);
-                if(fc_pad_init(SDL_GetWindowFromID(1))<0)
+                if(fc_pad_init(fc_game_window())<0)
                     notice("CONTROLS","COULD NOT START GAMEPAD INPUT.");
             }
         }else if(choice==1 || choice==2 || choice==4){

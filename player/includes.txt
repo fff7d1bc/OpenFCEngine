@@ -465,4 +465,5 @@ src/replay/replay_session.h
 src/replay/replay_viewer.h
 src/rendering/opengl/wide.h
 src/platform/win_output.h
+src/platform/game_window.h
 src/platform/window_mode.h

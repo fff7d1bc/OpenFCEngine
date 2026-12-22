@@ -5,6 +5,7 @@ src/video/movie.c
 src/ui/panel.c
 src/input/pad.c
 src/ui/frontend.c
+src/platform/game_window.c
 src/platform/window_mode.c
 src/ui/mainmenu.c
 src/ui/profile.c

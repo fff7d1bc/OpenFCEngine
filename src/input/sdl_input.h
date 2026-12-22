@@ -2,11 +2,13 @@
 
 /* Exercise the normal SDL event path at logical menu coordinates. */
 static void inject(unsigned vk, unsigned state, unsigned scan) {
+    SDL_Window *window=window_probe?fc_game_window():NULL;
+    Uint32 id=window?SDL_GetWindowID(window):0;
     if(vk==0x10b && window_probe){
         SDL_Event wheel;
         SDL_zero(wheel);
         wheel.type=SDL_MOUSEWHEEL;
-        wheel.wheel.windowID=1;
+        wheel.wheel.windowID=id;
         wheel.wheel.y=state?1:-1;
         if(SDL_PushEvent(&wheel)!=1)exit(73);
         return;
@@ -28,9 +30,8 @@ static void inject(unsigned vk, unsigned state, unsigned scan) {
     SDL_zero(e);
     if(vk==0x100) {
         e.type=SDL_MOUSEMOTION;
-        e.motion.windowID=1;
+        e.motion.windowID=id;
         int w=1280,h=960;
-        SDL_Window *window=SDL_GetWindowFromID(1);
         if(window)SDL_GetWindowSize(window,&w,&h);
         /* Fit in output pixels, then send SDL events in window points. */
         int pw,ph;
@@ -46,12 +47,14 @@ static void inject(unsigned vk, unsigned state, unsigned scan) {
         if(w!=1280 || h!=960)fprintf(stderr,"probe pointer window=%dx%d at=%d,%d\n",w,h,x,y);
     } else if(vk==1) {
         e.type=state ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+        e.button.windowID=id;
         e.button.button=SDL_BUTTON_LEFT;
         e.button.state=(Uint8)state;
         e.button.x=x;
         e.button.y=y;
     } else {
         e.type=state ? SDL_KEYDOWN : SDL_KEYUP;
+        e.key.windowID=id;
         e.key.state=(Uint8)state;
         switch (vk) {
         case 0x26: e.key.keysym.scancode=SDL_SCANCODE_UP; break;
