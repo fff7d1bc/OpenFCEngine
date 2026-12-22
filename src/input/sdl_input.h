@@ -1,3 +1,5 @@
+#include "platform/display_mode.h"
+
 /* Exercise the normal SDL event path at logical menu coordinates. */
 static void inject(unsigned vk, unsigned state, unsigned scan) {
     if(vk==0x10b && window_probe){
@@ -30,11 +32,17 @@ static void inject(unsigned vk, unsigned state, unsigned scan) {
         int w=1280,h=960;
         SDL_Window *window=SDL_GetWindowFromID(1);
         if(window)SDL_GetWindowSize(window,&w,&h);
-        /* Probe inputs refer to the 640x480 menu. Account for the fitted
-           rectangle after fullscreen, independently of SDL event handling. */
-        int rw=w*3>h*4?h*4/3:w,rh=w*3>h*4?h:w*3/4;
-        e.motion.x=x=(w-rw)/2+(int)state*rw/640;
-        e.motion.y=y=(h-rh)/2+(int)scan*rh/480;
+        /* Fit in output pixels, then send SDL events in window points. */
+        int pw,ph;
+        SDL_Renderer *renderer=window?SDL_GetRenderer(window):NULL;
+        if(!renderer || SDL_GetRendererOutputSize(renderer,&pw,&ph) || pw<1 || ph<1){
+            pw=SDL_max(w,1);ph=SDL_max(h,1);
+        }
+        FcDisplayPixels fit=fc_classic_fit(pw,ph,!strcmp(hle_screen_settings(NULL,NULL),"integer"));
+        int px=(pw-fit.w)/2+(int)state*fit.w/640;
+        int py=(ph-fit.h)/2+(int)scan*fit.h/480;
+        e.motion.x=x=(int)(((long long)px*w+pw/2)/pw);
+        e.motion.y=y=(int)(((long long)py*h+ph/2)/ph);
         if(w!=1280 || h!=960)fprintf(stderr,"probe pointer window=%dx%d at=%d,%d\n",w,h,x,y);
     } else if(vk==1) {
         e.type=state ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;

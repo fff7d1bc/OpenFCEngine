@@ -20,6 +20,18 @@ static inline int fc_display_aspect(int resolution,int saved) {
     return resolution==FC_RES_ORIGINAL?FC_RATIO_4_3:saved;
 }
 
+/* Match the host's 640x480 screen in output pixels. Integer uses the
+   ordinary nearest fit below 1x so every control stays reachable. */
+static inline FcDisplayPixels fc_classic_fit(int w,int h,int integer) {
+    if(w<=0 || h<=0)return (FcDisplayPixels){0,0};
+    if(integer && w>=640 && h>=480){
+        int k=w/640<h/480?w/640:h/480;
+        return (FcDisplayPixels){640*k,480*k};
+    }
+    if(3LL*w>4LL*h)return (FcDisplayPixels){(int)(4LL*h/3),h};
+    return (FcDisplayPixels){w,(int)(3LL*w/4)};
+}
+
 /* A zero target leaves the software renderer in charge. The window
    still needs a client size, normally twice the original 640 x 480. */
 static inline FcDisplayPixels fc_hd_target(int resolution,int aspect) {

@@ -327,8 +327,7 @@ static void present(int flip) {
         else g_dst.w = ww, g_dst.h = (int)((long long)ww * h / w);
         if (g_mode == 4) {
             int k = ww / w < wh / h ? ww / w : wh / h;
-            if (k < 1) k = 1;
-            g_dst.w = w * k, g_dst.h = h * k;
+            if (k > 0) { g_dst.w = w * k; g_dst.h = h * k; }
         }
         g_dst.x = (ww - g_dst.w) / 2, g_dst.y = (wh - g_dst.h) / 2;
         if (g_menu_depth) {                              /* SDL's picture and menu: the page's canvas steps aside */
@@ -391,8 +390,7 @@ static void present(int flip) {
     else g_dst.w = ww, g_dst.h = (int)((long long)ww * h / w);
     if (g_mode == 4) {                                   /* integer: whole multiples of the game's size */
         int k = ww / w < wh / h ? ww / w : wh / h;
-        if (k < 1) k = 1;
-        g_dst.w = w * k, g_dst.h = h * k;
+        if (k > 0) { g_dst.w = w * k; g_dst.h = h * k; }
     }
     g_dst.x = (ww - g_dst.w) / 2, g_dst.y = (wh - g_dst.h) / 2;
     {   /* a crop (hle_screen_crop_hook): that part fills the window, the rest of the picture past its edges */
@@ -454,7 +452,8 @@ static void present(int flip) {
             SDL_UpdateTexture(g_ov_tex, &ur, g_ov + (size_t)ovy * ow + ovx, ow * 4);
         }
         if (g_ov_tex) {
-            SDL_SetTextureScaleMode(g_ov_tex, SDL_ScaleModeNearest);
+            SDL_SetTextureScaleMode(g_ov_tex, g_dst.w < w || g_dst.h < h
+                                    ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
             SDL_RenderCopy(g_ren, g_ov_tex, NULL, &g_dst);
         }
     }

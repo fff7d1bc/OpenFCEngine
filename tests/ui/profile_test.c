@@ -564,6 +564,26 @@ static void crash_child(fc_profile_store *s,const char *phase) {
     int code;assert(waitpid(pid,&code,0)==pid);assert(WIFEXITED(code)&&WEXITSTATUS(code)==91);
 #endif
 }
+static void classic_scaling(void) {
+    /* Integer may add borders but must never force a crop below 1x. */
+    const struct { int w,h,iw,ih,fw,fh; } sizes[]={
+        {1920,1080,1280,960,1440,1080},
+        {1440,1080,1280,960,1440,1080},
+        {1280,960,1280,960,1280,960},
+        {1024,768,640,480,1024,768},
+        {640,480,640,480,640,480},
+        {639,480,639,479,639,479},
+        {640,479,638,479,638,479},
+        {600,400,533,400,533,400},
+        {0,0,0,0,0,0}
+    };
+    for(size_t i=0;i<sizeof sizes/sizeof sizes[0];i++){
+        FcDisplayPixels integer=fc_classic_fit(sizes[i].w,sizes[i].h,1);
+        FcDisplayPixels fit=fc_classic_fit(sizes[i].w,sizes[i].h,0);
+        assert(integer.w==sizes[i].iw && integer.h==sizes[i].ih);
+        assert(fit.w==sizes[i].fw && fit.h==sizes[i].fh);
+    }
+}
 static void display_choices(const fc_profile_store *store) {
     /* Index by the saved bytes, independent of the menu declaration. */
     const int heights[]={960,720,1080,2160};
@@ -773,6 +793,7 @@ int main(int argc,char **argv) {
     assert(fc_profile_controller(&store,&direct,&mapping,0)==FC_PROFILE_UNSUPPORTED && direct==1);
     assert(fc_profile_recording(&store,&recording,0)==FC_PROFILE_OK && recording==1);
     puts("PASS independent controller method, layout, dead zone and invalid record fallback");
+    classic_scaling();
     display_choices(&store);
     puts("PASS independent graphics policy and bounds");
     fc_profile_store developer;

@@ -5,18 +5,22 @@ name: Desktop
     branches: [master]
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Native build to check alongside Windows x64
+        type: choice
+        options: [Linux, macOS]
+        default: Linux
 
 permissions:
   contents: read
 
 jobs:
   native:
+    name: Native (${{ inputs.platform || 'Linux' }})
     if: github.event_name == 'pull_request' || !github.event.deleted
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-26.04, macos-26]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ inputs.platform == 'macOS' && 'macos-26' || 'ubuntu-26.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

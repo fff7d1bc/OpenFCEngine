@@ -8,6 +8,7 @@
 #include "panel.h"
 #include "input/pad.h"
 #include "rendering/opengl/scene.h"
+#include "platform/display_mode.h"
 #include "platform/window_mode.h"
 #include "rendering/opengl/texture_mode.h"
 #include "replay/replay_note.h"
@@ -202,12 +203,8 @@ static int draw(const uint8_t *base,int pitch,int w,int h,uint32_t *out,
 /* Match the host's 640x480 panel placement, independently of the
    viewport occupied by the gameplay behind it. */
 static SDL_Rect panel_rect(int w,int h){
-    int dw=SDL_min(w,(int)((int64_t)h*4/3)),dh=SDL_min(h,(int)((int64_t)w*3/4));
-    if(!strcmp(hle_screen_settings(NULL,NULL),"integer")){
-        int k=SDL_max(1,SDL_min(w/640,h/480));
-        dw=640*k;dh=480*k;
-    }
-    return (SDL_Rect){(w-dw)/2,(h-dh)/2,dw,dh};
+    FcDisplayPixels fit=fc_classic_fit(w,h,!strcmp(hle_screen_settings(NULL,NULL),"integer"));
+    return (SDL_Rect){(w-fit.w)/2,(h-fit.h)/2,fit.w,fit.h};
 }
 static int hit(int x,int y,SDL_Window *win,double *panel_x){
     if(!win) return -1;

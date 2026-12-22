@@ -1123,15 +1123,17 @@ static void edit_preferences(void){
         switch(page){
         case PREF_DISPLAY:
             fc_scene_sizes(actual,sizeof actual);
-            snprintf(details,sizeof details,"%s\n%s",actual,
+            snprintf(details,sizeof details,"%s\n%s\n%s",actual,
                 restart(&o)?"RESTART REQUIRED AFTER SAVING IN PREFERENCES.":
                 o.height && !fc_scene_active()?"HD UNAVAILABLE. USING ORIGINAL GRAPHICS.":
-                !o.height?"CHOOSE 720P OR HIGHER FOR SURFACE SHADOWS AND WIDESCREEN.":
+                !o.height?"SURFACE SHADOWS AND WIDESCREEN NEED 720P OR HIGHER.":
                 o.mode==FC_BORDERLESS?"BORDERLESS FILLS THE CURRENT MONITOR.":
                 o.mode==FC_FULLSCREEN?"F11 SWITCHES BETWEEN FULLSCREEN AND WINDOWED.":
-                "THE WINDOW FITS THE AVAILABLE DESKTOP.");
+                "THE WINDOW FITS THE AVAILABLE DESKTOP.",
+                !strcmp(scales[o.scale],"integer")?"INTEGER MAY ADD BORDERS TO MENUS AND 480P GAMEPLAY.":
+                "CLASSIC SCALING APPLIES TO MENUS AND 480P GAMEPLAY.");
             menu=(fc_panel){"DISPLAY",details,6,focus,
-                {"WINDOW MODE","RESOLUTION","ASPECT RATIO","MENU SCALING","SIDE BARS"},
+                {"WINDOW MODE","RESOLUTION","ASPECT RATIO","CLASSIC SCALING","SIDE BARS"},
                 o.height?0:1u<<2};
             values=(fc_panel_values){sizeof "480P ORIGINAL"-1,{fc_window_name(o.mode),resolution[o.height],
                 aspect_name(o.height,o.aspect),scales[o.scale],o.bars?"BLUR":"BLACK"}};

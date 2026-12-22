@@ -83,7 +83,7 @@ fc_profile_status fc_profile_window(const fc_profile_store *store,fc_window_rect
 /* Guest effects and music controls, 0..127. Missing file uses PC defaults. */
 fc_profile_status fc_profile_write_audio(const fc_profile_store *store,int effects,int music);
 fc_profile_status fc_profile_read_audio(const fc_profile_store *store,int *effects,int *music);
-/* Independent of menu scaling and fullscreen. See scene.h for value ranges. */
+/* Independent of Classic scaling and fullscreen. See scene.h for value ranges. */
 fc_profile_status fc_profile_scene(const fc_profile_store *s,int *height,int *aspect,int save);
 fc_profile_status fc_profile_presentation(const fc_profile_store *s,int *look,int *pad,int save);
 /* Optional world texture selection, separate from the existing look and
