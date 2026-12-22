@@ -298,6 +298,9 @@ static int audio_open(void) {
     g_audio_ok = 0;
     fc_filter_init();
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");      /* SIGINT and SIGTERM end the process, not WM_CLOSE */
+#ifdef FC_OPEN_OUTPUT
+    return g_audio_ok = FC_OPEN_OUTPUT(OUT_RATE, mix);
+#else
     SDL_AudioSpec want, have;
     SDL_zero(want);
     want.freq = OUT_RATE, want.format = AUDIO_S16SYS, want.channels = 2, want.samples = 1024, want.callback = mix;
@@ -316,6 +319,7 @@ static int audio_open(void) {
     SDL_PauseAudioDevice(g_dev, 0);
     fprintf(stderr, "[dsound] %s, %d Hz\n", SDL_GetCurrentAudioDriver(), have.freq);
     return g_audio_ok = 1;
+#endif
 }
 #endif
 

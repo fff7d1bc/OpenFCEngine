@@ -1,5 +1,6 @@
 src/core/boot.c
 src/platform/desktop.c
+src/audio/audio_device.c
 src/audio/audio_snapshot.c
 src/video/movie.c
 src/ui/panel.c

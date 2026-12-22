@@ -38,6 +38,7 @@ int fc_compiled_boot(void);
 static int cursor(void) { return !updates || MEM32(0x511fb8)!=4; }
 #ifdef FC_DESKTOP_PLAYER
 #include "fc_screen.h"
+#include "audio/audio_device.h"
 
 static int present_game(int covered,int bpp,int w,int h,int output_w,int output_h){
     if(covered || bpp!=16 || w!=640 || h!=480)return 0;
@@ -64,6 +65,7 @@ static void close_player(void){
     SDL_DelEventWatch(watch_focus,NULL);
     fc_input_filter=NULL;
     SDL_zero(fc_screen_player);
+    fc_audio_shutdown();
     fc_display_close();
     fc_scene_close();
     fc_wide_close();

@@ -25,6 +25,7 @@ src/core/diagnostics/measure.h
 src/audio/menu_audio.h
 src/gameplay/missions/mission_slots.h
 src/core/diagnostics/missions.h
+src/audio/audio_device.h
 src/video/movie.h
 src/rendering/effects/muzzle_policy.h
 src/input/native_action.h
