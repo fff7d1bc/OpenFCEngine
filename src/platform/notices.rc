@@ -1,14 +1,14 @@
 ENGINE_LICENSE RCDATA "LICENSE"
 ENGINE_NOTICE RCDATA "NOTICE"
 PCRECOMP_LICENSE RCDATA "vendor/pcrecomp/LICENSE"
-SDL2_LICENSE RCDATA "port/stage/licenses/SDL2-LICENSE.txt"
-SDL2_TTF_LICENSE RCDATA "port/stage/licenses/SDL2_ttf-LICENSE.txt"
+SDL3_LICENSE RCDATA "port/stage/licenses/SDL3-LICENSE.txt"
+SDL3_TTF_LICENSE RCDATA "port/stage/licenses/SDL3_ttf-LICENSE.txt"
 #ifdef FC_MINGW_NOTICE
 MINGW_W64_COPYING RCDATA "port/stage/licenses/MINGW-W64-COPYING.txt"
 #endif
 /* Components pulled in by the static cross-compiler and SDL archives. */
-SDL2_COMPONENTS RCDATA "port/notices/SDL2-COMPONENTS.txt"
-SDL2_TTF_COMPONENTS RCDATA "port/notices/SDL2_ttf-COMPONENTS.txt"
+SDL3_COMPONENTS RCDATA "port/notices/SDL3-COMPONENTS.txt"
+SDL3_TTF_COMPONENTS RCDATA "port/notices/SDL3_ttf-COMPONENTS.txt"
 MINGW_W64_RUNTIME RCDATA "port/notices/MINGW-W64-RUNTIME.txt"
 MINGW_W64_EXTRA RCDATA "port/notices/MINGW-W64-EXTRA.txt"
 GCC_RUNTIME RCDATA "port/notices/GCC-RUNTIME.txt"

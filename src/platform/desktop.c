@@ -14,7 +14,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <sys/resource.h>
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #define MAX_PATH PATH_MAX
 #include "posix_digest.h"
 #endif
@@ -397,7 +397,7 @@ int desktop_init(int probe,char identity[65]) {
 #ifdef _WIN32
     unsigned long elapsed=GetTickCount()-began;
 #else
-    unsigned long elapsed=SDL_GetTicks()-began;
+    unsigned long elapsed=(Uint32)SDL_GetTicks()-began;
 #endif
     if(custom || missing)
         fprintf(stderr,"data catalogued files=%u custom=%u unavailable=%u elapsed_ms=%lu\n",

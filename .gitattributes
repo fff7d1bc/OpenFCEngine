@@ -2,5 +2,5 @@
 port/notices/*.txt -text -whitespace
 vendor/pcrecomp/** -text -whitespace linguist-vendored
 vendor/pl_mpeg/** -text -whitespace linguist-vendored
-vendor/SDL2/** -text -whitespace linguist-vendored
-vendor/SDL2_ttf/** -text -whitespace linguist-vendored
+vendor/SDL3/** -text -whitespace linguist-vendored
+vendor/SDL3_ttf/** -text -whitespace linguist-vendored

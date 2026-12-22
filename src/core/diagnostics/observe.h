@@ -5,7 +5,7 @@ static int32_t coord(uint32_t p, int ofs) { return (int32_t)MEM32(p+ofs); }
 static void actor(const char *role, uint32_t p) {
     if (!p) return;
     fprintf(stderr,"actor %u %u %s %x %u %u %u %u %d %d %d %d %d\n",
-            updates,SDL_GetTicks()-origin,role,p,MEM32(p+8),MEM16(p+0x14)&32767,
+            updates,(Uint32)SDL_GetTicks()-origin,role,p,MEM32(p+8),MEM16(p+0x14)&32767,
             MEM8(p+0x16),MEM8(p+0x18),(int16_t)MEM16(p+0x1c),coord(p,0x50),
             coord(p,0x58),coord(p,0xa0),coord(p,0xa8));
 }

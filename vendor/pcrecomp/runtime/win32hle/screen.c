@@ -1,5 +1,5 @@
 /*
- * screen.c - the display and input for a DirectDraw game on win32hle: an SDL2
+ * screen.c - the display and input for a DirectDraw game on win32hle: an SDL3
  * window showing the primary surface (ddraw.c), scaled to the window with its
  * aspect kept, and SDL's mouse and keyboard turned into the window messages
  * a game's windows get (user32.c's hle_input_*).
@@ -23,9 +23,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
-#include <SDL.h>
-#include <SDL_ttf.h>
-#include <SDL_vulkan.h>
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
 #include "win32hle.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -90,7 +89,7 @@ static void set_fullscreen(int on) {
 #ifdef __EMSCRIPTEN__
     (void)on;                                              /* the page does it, on the key itself (a gesture) */
 #else
-    if (g_win) SDL_SetWindowFullscreen(g_win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    if (g_win) SDL_SetWindowFullscreen(g_win, on != 0);
 #endif
     settings_changed();
 }
@@ -107,7 +106,18 @@ void (*fc_menu_mouse)(int *,int *,int);
 int (*fc_menu_wheel)(int);
 int (*fc_opening_input)(const SDL_Event *);
 int (*fc_input_filter)(const SDL_Event *, int);
-static uint32_t *g_conv;                                 /* 8-bit frames converted */
+static uint32_t *g_conv;
+static void copy_to_screen(SDL_Texture *image, const SDL_Rect *where) {
+    SDL_FRect dst;
+    SDL_RectToFRect(where, &dst);
+    SDL_RenderTexture(g_ren, image, NULL, &dst);
+}
+static void paint_rect(const SDL_Rect *rect, bool filled) {
+    SDL_FRect dst;
+    SDL_RectToFRect(rect, &dst);
+    if (filled) SDL_RenderFillRect(g_ren, &dst);
+    else SDL_RenderRect(g_ren, &dst);
+}                                 /* 8-bit frames converted */
 static size_t g_conv_n;
 void (*hle_screen_frame_hook)(const uint8_t *px, int w, int h, int pitch, int bpp);   /* a recorder, a checksum */
 /* A host's own picture at twice the size (an HD layer): fills out with 2w x
@@ -173,7 +183,7 @@ static int vk_of(SDL_Scancode s) {
 }
 /* the PC/AT set-1 scan code, which lParam carries */
 static uint32_t scan_of(SDL_Scancode s) {
-    static const uint8_t t[SDL_NUM_SCANCODES] = {
+    static const uint8_t t[SDL_SCANCODE_COUNT] = {
         [SDL_SCANCODE_ESCAPE] = 0x01, [SDL_SCANCODE_1] = 2, [SDL_SCANCODE_2] = 3, [SDL_SCANCODE_3] = 4, [SDL_SCANCODE_4] = 5,
         [SDL_SCANCODE_5] = 6, [SDL_SCANCODE_6] = 7, [SDL_SCANCODE_7] = 8, [SDL_SCANCODE_8] = 9, [SDL_SCANCODE_9] = 10,
         [SDL_SCANCODE_0] = 11, [SDL_SCANCODE_MINUS] = 12, [SDL_SCANCODE_EQUALS] = 13, [SDL_SCANCODE_BACKSPACE] = 14,
@@ -191,7 +201,7 @@ static uint32_t scan_of(SDL_Scancode s) {
         [SDL_SCANCODE_F10] = 68, [SDL_SCANCODE_F11] = 87, [SDL_SCANCODE_F12] = 88, [SDL_SCANCODE_HOME] = 71, [SDL_SCANCODE_UP] = 72,
         [SDL_SCANCODE_PAGEUP] = 73, [SDL_SCANCODE_LEFT] = 75, [SDL_SCANCODE_RIGHT] = 77, [SDL_SCANCODE_END] = 79,
         [SDL_SCANCODE_DOWN] = 80, [SDL_SCANCODE_PAGEDOWN] = 81, [SDL_SCANCODE_INSERT] = 82, [SDL_SCANCODE_DELETE] = 83 };
-    return (unsigned)s < SDL_NUM_SCANCODES ? t[s] : 0;
+    return (unsigned)s < SDL_SCANCODE_COUNT ? t[s] : 0;
 }
 
 /* window points -> game pixels, clamped to the picture. The last point
@@ -205,13 +215,12 @@ static void to_game(int x, int y, int *gx, int *gy) {
     int px = x, py = y;                                 /* in points, as events count */
     if (w <= 0 || h <= 0) hle_dd_mode(&w, &h, &bpp);
     if (g_ren && g_win) {                                /* HiDPI: the renderer counts pixels, events points */
-        SDL_GetRendererOutputSize(g_ren, &pw, &ph);
+        SDL_GetCurrentRenderOutputSize(g_ren, &pw, &ph);
         SDL_GetWindowSize(g_win, &ww, &wh);
         if (ww > 0 && wh > 0) x = x * pw / ww, y = y * ph / wh;
     }
     else if (hle_screen_gl && g_win) {                  /* GL mode: the drawable counts pixels */
-        if (hle_screen_gl == 2) SDL_Vulkan_GetDrawableSize(g_win, &pw, &ph);
-        else SDL_GL_GetDrawableSize(g_win, &pw, &ph);
+        SDL_GetWindowSizeInPixels(g_win, &pw, &ph);
         SDL_GetWindowSize(g_win, &ww, &wh);
         if (ww > 0 && wh > 0) x = x * pw / ww, y = y * ph / wh;
     }
@@ -264,8 +273,8 @@ static void pace(void) {
     static double ema;
     static int lower;
     int k = g_pace_k;
-    SDL_DisplayMode dm;
-    int hz = SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(g_win), &dm) == 0 && dm.refresh_rate > 0 ? dm.refresh_rate : 60;
+    const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_win));
+    int hz = dm && dm->refresh_rate >= 1 ? (int)(dm->refresh_rate + 0.5f) : 60;
     double freq = (double)SDL_GetPerformanceFrequency(), period = 1.0 / hz;
     uint64_t now = SDL_GetPerformanceCounter();
     if (g_paced_back) {
@@ -324,7 +333,7 @@ static void present(int flip) {
      * draws the host's menu (F10), over which the page's canvas hides. */
     if (bpp == 16) {
         int ww, wh;
-        SDL_GetRendererOutputSize(g_ren, &ww, &wh);
+        SDL_GetCurrentRenderOutputSize(g_ren, &ww, &wh);
         if ((long long)ww * h > (long long)wh * w) g_dst.h = wh, g_dst.w = (int)((long long)wh * w / h);
         else g_dst.w = ww, g_dst.h = (int)((long long)ww * h / w);
         if (g_mode == 4) {
@@ -366,7 +375,7 @@ static void present(int flip) {
         if (g_hd_n < (size_t)w * h * 4) { free(g_hd); g_hd_n = (size_t)w * h * 4; g_hd = (uint32_t *)malloc(g_hd_n * 4); }
         hd = g_hd && hle_screen_compose_hook(px, pitch, w, h, g_hd);
     }
-    int fmt = bpp == 16 && !hd ? SDL_PIXELFORMAT_RGB565 : SDL_PIXELFORMAT_RGB888;
+    int fmt = bpp == 16 && !hd ? SDL_PIXELFORMAT_RGB565 : SDL_PIXELFORMAT_XRGB8888;
     int tw = hd ? 2 * w : w, th = hd ? 2 * h : h;
     if (!g_tex || g_tex_w != tw || g_tex_h != th || g_tex_fmt != fmt) {
         if (g_tex) SDL_DestroyTexture(g_tex);
@@ -387,7 +396,7 @@ static void present(int flip) {
         SDL_UpdateTexture(g_tex, NULL, px, pitch);
     }
     int ww, wh;
-    SDL_GetRendererOutputSize(g_ren, &ww, &wh);
+    SDL_GetCurrentRenderOutputSize(g_ren, &ww, &wh);
     if ((long long)ww * h > (long long)wh * w) g_dst.h = wh, g_dst.w = (int)((long long)wh * w / h);
     else g_dst.w = ww, g_dst.h = (int)((long long)ww * h / w);
     if (g_mode == 4) {                                   /* integer: whole multiples of the game's size */
@@ -409,15 +418,15 @@ static void present(int flip) {
         fc_screen_player.scene(g_menu_depth || ov || hd, bpp, w, h, ww, wh)) return;
     SDL_RenderClear(g_ren);
     if (g_bars && (g_dst.w < ww || g_dst.h < wh)) {     /* the bars: the picture, tiny then stretched, dark */
-        if (!g_small) g_small = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_TARGET, 24, 15);
+        if (!g_small) g_small = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, 24, 15);
         if (g_small) {
-            SDL_SetTextureScaleMode(g_tex, SDL_ScaleModeLinear);
+            SDL_SetTextureScaleMode(g_tex, SDL_SCALEMODE_LINEAR);
             SDL_SetRenderTarget(g_ren, g_small);
-            SDL_RenderCopy(g_ren, g_tex, NULL, NULL);
+            SDL_RenderTexture(g_ren, g_tex, NULL, NULL);
             SDL_SetRenderTarget(g_ren, NULL);
-            SDL_SetTextureScaleMode(g_small, SDL_ScaleModeLinear);
+            SDL_SetTextureScaleMode(g_small, SDL_SCALEMODE_LINEAR);
             SDL_SetTextureColorMod(g_small, 90, 90, 90);
-            SDL_RenderCopy(g_ren, g_small, NULL, NULL);
+            SDL_RenderTexture(g_ren, g_small, NULL, NULL);
         }
     }
     int sharp = g_mode == 0 || g_mode == 2;
@@ -425,20 +434,20 @@ static void present(int flip) {
     if (sharp && k >= 1 && (tw * k != g_dst.w || th * k != g_dst.h)) {
         if (!g_pre || g_pre_w != tw * k || g_pre_h != th * k) {
             if (g_pre) SDL_DestroyTexture(g_pre);
-            g_pre = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_TARGET, tw * k, th * k);
+            g_pre = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, tw * k, th * k);
             g_pre_w = tw * k, g_pre_h = th * k;
         }
     }
     if (sharp && k >= 1 && g_pre && (tw * k != g_dst.w || th * k != g_dst.h)) {
-        SDL_SetTextureScaleMode(g_tex, SDL_ScaleModeNearest);
+        SDL_SetTextureScaleMode(g_tex, SDL_SCALEMODE_NEAREST);
         SDL_SetRenderTarget(g_ren, g_pre);
-        SDL_RenderCopy(g_ren, g_tex, NULL, NULL);
+        SDL_RenderTexture(g_ren, g_tex, NULL, NULL);
         SDL_SetRenderTarget(g_ren, NULL);
-        SDL_SetTextureScaleMode(g_pre, SDL_ScaleModeLinear);
-        SDL_RenderCopy(g_ren, g_pre, NULL, &g_dst);
+        SDL_SetTextureScaleMode(g_pre, SDL_SCALEMODE_LINEAR);
+        copy_to_screen(g_pre, &g_dst);
     } else {
-        SDL_SetTextureScaleMode(g_tex, g_mode == 1 ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
-        SDL_RenderCopy(g_ren, g_tex, NULL, &g_dst);
+        SDL_SetTextureScaleMode(g_tex, g_mode == 1 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+        copy_to_screen(g_tex, &g_dst);
     }
     if (ov) {                                            /* the Nx HD overlay (ov = N), over the scaled 1x picture */
         int ow = ov * w, oh = ov * h;
@@ -455,8 +464,8 @@ static void present(int flip) {
         }
         if (g_ov_tex) {
             SDL_SetTextureScaleMode(g_ov_tex, g_dst.w < w || g_dst.h < h
-                                    ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
-            SDL_RenderCopy(g_ren, g_ov_tex, NULL, &g_dst);
+                                    ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+            copy_to_screen(g_ov_tex, &g_dst);
         }
     }
     if (g_mode == 2 && g_dst.h >= 2 * h) {                /* crt: the lower third of every game row darker */
@@ -465,7 +474,7 @@ static void present(int flip) {
         for (int y = 0; y < h; y++) {
             int y0 = g_dst.y + (int)((long long)(3 * y + 2) * g_dst.h / (3 * h)), y1 = g_dst.y + (int)((long long)(y + 1) * g_dst.h / h);
             SDL_Rect r = { g_dst.x, y0, g_dst.w, y1 > y0 ? y1 - y0 : 1 };
-            SDL_RenderFillRect(g_ren, &r);
+            paint_rect(&r, true);
         }
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_NONE);
     }
@@ -527,11 +536,11 @@ static void update_cursor(void) {
         const hle_cursor_image_t *img = hle_cursor_image(handle);
         SDL_Cursor *c = img ? sdl_cursor_from(img) : NULL;
         SDL_SetCursor(c ? c : SDL_GetDefaultCursor());
-        if (made) SDL_FreeCursor(made);
+        if (made) SDL_DestroyCursor(made);
         made = c;
         was_handle = handle;
     }
-    if (show != was_shown) SDL_ShowCursor(show ? SDL_ENABLE : SDL_DISABLE);
+    if (show != was_shown) { if (show) SDL_ShowCursor(); else SDL_HideCursor(); }
     fprintf(stderr, "[screen] cursor: %s\n", !show ? "drawn by the game" : made ? "the game's, from its resources" : "the system arrow");
     was_shown = show;
 }
@@ -547,11 +556,11 @@ static int g_menu_scale, g_menu_eat_up;                  /* renderer pixels per 
 
 static int menu_ok(const hle_menu_item_t *it) { return it->label && (it->sub || it->id); }
 static int menu_item_h(const hle_menu_item_t *it) {
-    return it->label ? TTF_FontHeight(g_menu_font) + 8 * g_menu_scale : 7 * g_menu_scale;
+    return it->label ? TTF_GetFontHeight(g_menu_font) + 8 * g_menu_scale : 7 * g_menu_scale;
 }
 static int menu_text_w(const char *s) {
     int w = 0, h;
-    if (s && *s) TTF_SizeUTF8(g_menu_font, s, &w, &h);
+    if (s && *s) TTF_GetStringSize(g_menu_font, s, 0, &w, &h);
     return w;
 }
 static void menu_dirty(void) { g_shown_seq = ~0u; }
@@ -561,7 +570,7 @@ static void menu_close(void) { g_menu_depth = 0; menu_dirty(); }
  * on the right opens to its parent's left instead. */
 static void menu_place(int l, int x, int y) {
     int pw, ph, s = g_menu_scale, w = 0, h = 2 * s;
-    SDL_GetRendererOutputSize(g_ren, &pw, &ph);
+    SDL_GetCurrentRenderOutputSize(g_ren, &pw, &ph);
     for (int i = 0; i < g_menu[l].n; i++) {
         const hle_menu_item_t *it = &g_menu[l].items[i];
         int iw = menu_text_w(it->label) + (it->hint ? menu_text_w(it->hint) + 32 * s : 0);
@@ -639,47 +648,47 @@ static void menu_key(SDL_Scancode sc) {
 static int menu_event(const SDL_Event *e) {
     int x, y, row = -1, l, pw, ph, ww, wh;
     switch (e->type) {
-    case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
-        x = e->type == SDL_MOUSEMOTION ? e->motion.x : e->button.x;
-        y = e->type == SDL_MOUSEMOTION ? e->motion.y : e->button.y;
-        SDL_GetRendererOutputSize(g_ren, &pw, &ph);
+    case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
+        x = e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.x : e->button.x;
+        y = e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.y : e->button.y;
+        SDL_GetCurrentRenderOutputSize(g_ren, &pw, &ph);
         SDL_GetWindowSize(g_win, &ww, &wh);
         if (ww > 0 && wh > 0) x = x * pw / ww, y = y * ph / wh;
         l = menu_hit(x, y, &row);
-        if (e->type == SDL_MOUSEMOTION) { if (l >= 0 && row >= 0 && g_menu[l].sel != row) menu_select(l, row); }
-        else if (e->type == SDL_MOUSEBUTTONDOWN) {
+        if (e->type == SDL_EVENT_MOUSE_MOTION) { if (l >= 0 && row >= 0 && g_menu[l].sel != row) menu_select(l, row); }
+        else if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             g_menu_eat_up = 1;                           /* a click that closes the menu: its release isn't the game's */
             if (l < 0) menu_close(); else if (row >= 0) menu_choose(l, row);
         } else g_menu_eat_up = 0;
         return 1;
-    case SDL_KEYDOWN: menu_key(e->key.keysym.scancode); return 1;
-    case SDL_KEYUP: case SDL_TEXTINPUT: case SDL_MOUSEWHEEL: return 1;
+    case SDL_EVENT_KEY_DOWN: menu_key(e->key.scancode); return 1;
+    case SDL_EVENT_KEY_UP: case SDL_EVENT_TEXT_INPUT: case SDL_EVENT_MOUSE_WHEEL: return 1;
     default: return 0;
     }
 }
 
 static void menu_text(const char *s, int x, int y, SDL_Color c) {
-    SDL_Surface *t = s && *s ? TTF_RenderUTF8_Blended(g_menu_font, s, c) : NULL;
+    SDL_Surface *t = s && *s ? TTF_RenderText_Blended(g_menu_font, s, 0, c) : NULL;
     if (!t) return;
     SDL_Texture *tx = SDL_CreateTextureFromSurface(g_ren, t);   /* ponytail: made each frame; a cache if a menu ever grows long */
     SDL_Rect r = { x, y, t->w, t->h };
-    if (tx) SDL_RenderCopy(g_ren, tx, NULL, &r), SDL_DestroyTexture(tx);
-    SDL_FreeSurface(t);
+    if (tx) copy_to_screen(tx, &r), SDL_DestroyTexture(tx);
+    SDL_DestroySurface(t);
 }
 static void menu_lines(const int *pts, int n, int dx, int dy) {   /* a stroke two pixels wide per scale */
     for (int t = 0; t < 2 * g_menu_scale; t++)
         for (int i = 0; i + 3 < 2 * n; i += 2)
-            SDL_RenderDrawLine(g_ren, dx + pts[i] * g_menu_scale, dy + pts[i + 1] * g_menu_scale + t,
+            SDL_RenderLine(g_ren, dx + pts[i] * g_menu_scale, dy + pts[i + 1] * g_menu_scale + t,
                                dx + pts[i + 2] * g_menu_scale, dy + pts[i + 3] * g_menu_scale + t);
 }
 static void menu_draw(void) {
-    int s = g_menu_scale, fh = TTF_FontHeight(g_menu_font);
+    int s = g_menu_scale, fh = TTF_GetFontHeight(g_menu_font);
     for (int l = 0; l < g_menu_depth; l++) {
         SDL_Rect box = { g_menu[l].x, g_menu[l].y, g_menu[l].w, g_menu[l].h };
         SDL_SetRenderDrawColor(g_ren, 242, 242, 242, 255);
-        SDL_RenderFillRect(g_ren, &box);
+        paint_rect(&box, true);
         SDL_SetRenderDrawColor(g_ren, 150, 150, 150, 255);
-        SDL_RenderDrawRect(g_ren, &box);
+        paint_rect(&box, false);
         int y = g_menu[l].y + s;
         for (int i = 0; i < g_menu[l].n; i++) {
             const hle_menu_item_t *it = &g_menu[l].items[i];
@@ -687,7 +696,7 @@ static void menu_draw(void) {
             if (!it->label) {
                 SDL_SetRenderDrawColor(g_ren, 200, 200, 200, 255);
                 SDL_Rect sep = { x + 8 * s, y + h / 2, g_menu[l].w - 16 * s, s };
-                SDL_RenderFillRect(g_ren, &sep);
+                paint_rect(&sep, true);
                 y += h;
                 continue;
             }
@@ -697,7 +706,7 @@ static void menu_draw(void) {
             if (lit) {
                 SDL_Rect r = { x + 2 * s, y, g_menu[l].w - 4 * s, h };
                 SDL_SetRenderDrawColor(g_ren, 0, 103, 192, 255);
-                SDL_RenderFillRect(g_ren, &r);
+                paint_rect(&r, true);
             }
             SDL_SetRenderDrawColor(g_ren, c.r, c.g, c.b, 255);
             int mid = y + h / 2;
@@ -717,10 +726,11 @@ int hle_screen_menu_open(void) { return g_menu_depth > 0; }
 /* The size of the display the window is on (the first, before it opens):
  * SDL's desktop mode, in points, so a Retina Mac's logical size. */
 int hle_screen_desktop(int *w, int *h) {
-    SDL_DisplayMode m;
-    int i = g_win ? SDL_GetWindowDisplayIndex(g_win) : 0;
-    if (!SDL_WasInit(SDL_INIT_VIDEO) || SDL_GetDesktopDisplayMode(i < 0 ? 0 : i, &m) != 0) return 0;
-    *w = m.w, *h = m.h;
+    if (!SDL_WasInit(SDL_INIT_VIDEO)) return 0;
+    SDL_DisplayID display = g_win ? SDL_GetDisplayForWindow(g_win) : 0;
+    const SDL_DisplayMode *m = SDL_GetDesktopDisplayMode(display ? display : SDL_GetPrimaryDisplay());
+    if (!m) return 0;
+    *w = m->w, *h = m->h;
     return 1;
 }
 #ifdef __EMSCRIPTEN__
@@ -779,17 +789,19 @@ static void web_menu_poll(void) {
 void hle_screen_menu(const hle_menu_item_t *items, int n, void (*chosen)(int id)) {
     int pw, ph, ww, wh, mx, my;
     if (!g_ren || !items || n <= 0) return;
-    SDL_GetRendererOutputSize(g_ren, &pw, &ph);
+    SDL_GetCurrentRenderOutputSize(g_ren, &pw, &ph);
     SDL_GetWindowSize(g_win, &ww, &wh);
     int scale = ww > 0 && pw >= 2 * ww ? 2 : 1;          /* ponytail: 1x or 2x; a fractional HiDPI scale gets 1x */
     if (!g_menu_font || scale != g_menu_scale) {
-        const char *path = TTF_WasInit() || TTF_Init() == 0 ? hle_font_file("MS Sans Serif", 0, 0) : NULL;
+        const char *path = TTF_WasInit() || TTF_Init() ? hle_font_file("MS Sans Serif", 0, 0) : NULL;
         if (g_menu_font) TTF_CloseFont(g_menu_font);
         g_menu_font = path ? TTF_OpenFont(path, 16 * scale) : NULL;
         g_menu_scale = scale;
         if (!g_menu_font) { fprintf(stderr, "[screen] no font for the menu: install fonts-liberation\n"); return; }
     }
-    SDL_GetMouseState(&mx, &my);
+    float x, y;
+    SDL_GetMouseState(&x, &y);
+    mx = (int)x, my = (int)y;
     if (ww > 0 && wh > 0) mx = mx * pw / ww, my = my * ph / wh;
     g_menu[0].items = items, g_menu[0].n = n;
     menu_place(0, mx, my);
@@ -802,7 +814,7 @@ void hle_screen_menu(const hle_menu_item_t *items, int n, void (*chosen)(int id)
  * mouse calls take: they differ on a HiDPI display. */
 static SDL_Rect to_points(SDL_Rect r) {
     int pw, ph, ww, wh;
-    SDL_GetRendererOutputSize(g_ren, &pw, &ph);
+    SDL_GetCurrentRenderOutputSize(g_ren, &pw, &ph);
     SDL_GetWindowSize(g_win, &ww, &wh);
     if (pw <= 0 || ph <= 0) return r;
     int x0 = (int)(((long long)r.x * ww + pw - 1) / pw), y0 = (int)(((long long)r.y * wh + ph - 1) / ph);
@@ -857,14 +869,14 @@ static void confine_update(void) {
     }
     int rel = want && g_want_rel;
     if (rel != g_rel) {
-        SDL_SetRelativeMouseMode(rel ? SDL_TRUE : SDL_FALSE);
+        SDL_SetWindowRelativeMouseMode(g_win, rel != 0);
         g_rel = rel, g_rel_fx = g_rel_fy = 0;
         if (!rel && want) warp_to_cursor();              /* the desktop's pointer where the game's cursor is */
         fprintf(stderr, "[screen] mouse %s\n", rel ? "relative: the game has its movement" : "absolute");
     }
     if (want == held && (!want || !memcmp(&r, &at, sizeof r))) return;
     SDL_SetWindowMouseRect(g_win, want ? &r : NULL);
-    SDL_SetWindowMouseGrab(g_win, want ? SDL_TRUE : SDL_FALSE);
+    SDL_SetWindowMouseGrab(g_win, want ? true : false);
     if (want) fprintf(stderr, "[screen] mouse held in the picture: %dx%d at %d,%d\n", r.w, r.h, r.x, r.y);
     else fprintf(stderr, "[screen] mouse let go\n");
     held = want, at = r;
@@ -878,47 +890,48 @@ int g_input_trace;                                         /* a host's --inputtr
 static void pc_window_message(SDL_Event e) {
     if (g_menu_depth && menu_event(&e)) return;
     /* Preserve the adapter tag and focus order before the generic key hook. */
-    if (fc_input_filter && (e.type == SDL_WINDOWEVENT || e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) &&
-        fc_input_filter(&e, e.type == SDL_WINDOWEVENT ? 0 : vk_of(e.key.keysym.scancode))) return;
-    if (g_menu_eat_up && e.type == SDL_MOUSEBUTTONUP) { g_menu_eat_up = 0; return; }
+    bool window_event = e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST;
+    if (fc_input_filter && (window_event || e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) &&
+        fc_input_filter(&e, window_event ? 0 : vk_of(e.key.scancode))) return;
+    if (g_menu_eat_up && e.type == SDL_EVENT_MOUSE_BUTTON_UP) { g_menu_eat_up = 0; return; }
     switch (e.type) {
-    case SDL_QUIT: {
+    case SDL_EVENT_QUIT: {
         uint32_t h = hle_first_hwnd();
         if (h) hle_post_message(h, WM_CLOSE, 0, 0); else hle_exit(0);
         break;
     }
-    case SDL_KEYDOWN: case SDL_KEYUP: {
-        SDL_Scancode sc = e.key.keysym.scancode;
+    case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
+        SDL_Scancode sc = e.key.scancode;
         /* a key the host keeps for itself (a mod switch): the game never sees it */
-        if (hle_screen_key_hook && hle_screen_key_hook((int)sc, e.type == SDL_KEYDOWN)) break;
+        if (hle_screen_key_hook && hle_screen_key_hook((int)sc, e.type == SDL_EVENT_KEY_DOWN)) break;
         /* Ctrl+Cmd (Ctrl+Win, Ctrl+Super), as a virtual machine's: let the mouse go */
-        if (e.type == SDL_KEYDOWN && (e.key.keysym.mod & KMOD_CTRL) && (e.key.keysym.mod & KMOD_GUI)
+        if (e.type == SDL_EVENT_KEY_DOWN && (e.key.mod & SDL_KMOD_CTRL) && (e.key.mod & SDL_KMOD_GUI)
             && (sc == SDL_SCANCODE_LCTRL || sc == SDL_SCANCODE_RCTRL || sc == SDL_SCANCODE_LGUI || sc == SDL_SCANCODE_RGUI)) {
             if (!g_released) fprintf(stderr, "[screen] mouse let go (" RELEASE_KEYS "); click the window to hold it again\n");
             g_released = 1;
             break;
         }
         /* the presenter's keys, the Windows build's: they do not reach the game */
-        if ((sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT) && (!fc_input_filter || e.type == SDL_KEYDOWN)) || sc == SDL_SCANCODE_F11) {
-            if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+        if ((sc == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT) && (!fc_input_filter || e.type == SDL_EVENT_KEY_DOWN)) || sc == SDL_SCANCODE_F11) {
+            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
                 if (fc_window_toggle) fc_window_toggle();
                 else set_fullscreen(!g_fullscreen);
             }
             break;
         }
         if (sc == SDL_SCANCODE_F12) {
-            if (e.type == SDL_KEYDOWN) {
+            if (e.type == SDL_EVENT_KEY_DOWN) {
                 g_mode = (g_mode + 1) % 5;
                 fprintf(stderr, "[screen] scaling: %s\n", k_modes[g_mode]);
                 settings_changed();
             }
             break;
         }
-        int vk = vk_of(e.key.keysym.scancode);
-        if (vk) hle_input_key(e.type == SDL_KEYDOWN, (uint32_t)vk, scan_of(e.key.keysym.scancode));
+        int vk = vk_of(e.key.scancode);
+        if (vk) hle_input_key(e.type == SDL_EVENT_KEY_DOWN, (uint32_t)vk, scan_of(e.key.scancode));
         break;
     }
-    case SDL_MOUSEMOTION: {
+    case SDL_EVENT_MOUSE_MOTION: {
         if (g_rel) {                                 /* movement alone, in game pixels as the picture shows them */
             SDL_Rect pd = to_points(g_dst);
             int w = g_src_w, h = g_src_h, bpp;
@@ -936,13 +949,13 @@ static void pc_window_message(SDL_Event e) {
         hle_input_mouse(WM_MOUSEMOVE, gx, gy);
         break;
     }
-    case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
-        if (g_released && g_confine && e.type == SDL_MOUSEBUTTONDOWN) {   /* the click that takes the mouse back */
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
+        if (g_released && g_confine && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {   /* the click that takes the mouse back */
             g_released = 0, g_regrab_up = 1;
             break;
         }
-        if (g_regrab_up && e.type == SDL_MOUSEBUTTONUP) { g_regrab_up = 0; break; }
-        int gx, gy, down = e.type == SDL_MOUSEBUTTONDOWN;
+        if (g_regrab_up && e.type == SDL_EVENT_MOUSE_BUTTON_UP) { g_regrab_up = 0; break; }
+        int gx, gy, down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         if (g_rel) hle_input_position(&gx, &gy);       /* where the movement has put the cursor */
         else to_game(e.button.x, e.button.y, &gx, &gy);
         uint32_t m = e.button.button == SDL_BUTTON_RIGHT ? (down ? WM_RBUTTONDOWN : WM_RBUTTONUP)
@@ -952,14 +965,18 @@ static void pc_window_message(SDL_Event e) {
         hle_input_mouse(m, gx, gy);
         break;
     }
-    case SDL_MOUSEWHEEL: {                           /* a notch is 120, as Windows counts it */
-        int y = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
+    case SDL_EVENT_MOUSE_WHEEL: {                           /* a notch is 120, as Windows counts it */
+        int y = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.integer_y : e.wheel.integer_y;
         if (y && !(fc_menu_wheel && fc_menu_wheel(y))) hle_input_wheel(y * 120);
         break;
     }
-    case SDL_WINDOWEVENT:
-        if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) g_menu_depth = 0;   /* placed for the old size */
-        if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_EXPOSED) g_shown_seq = ~0u;
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        g_menu_depth = 0;
+        g_shown_seq = ~0u;
+        break;
+    case SDL_EVENT_WINDOW_EXPOSED:
+        g_shown_seq = ~0u;
         break;
     default: break;
     }
@@ -1026,13 +1043,13 @@ int hle_screen_open(const char *title, int fullscreen, int headless) {
      * scrolls. (F11 or Option+Return toggles it; the title bar's green button
      * no longer offers the Space.) */
     SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "0");
-    if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) { fprintf(stderr, "[screen] SDL: %s\n", SDL_GetError()); return -1; }
-    g_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 960,
-                             SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0)
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) { fprintf(stderr, "[screen] SDL: %s\n", SDL_GetError()); return -1; }
+    g_win = SDL_CreateWindow(title, 1280, 960,
+                             SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (fullscreen ? SDL_WINDOW_FULLSCREEN : 0)
                              | (hle_screen_gl == 2 ? SDL_WINDOW_VULKAN : hle_screen_gl ? SDL_WINDOW_OPENGL : 0));
     if (!g_win) { fprintf(stderr, "[screen] window: %s\n", SDL_GetError()); return -1; }
     if (hle_screen_gl) {                                 /* the host's GL layer draws; no SDL renderer */
-        SDL_ShowCursor(SDL_DISABLE);
+        SDL_HideCursor();
         hle_cursor_hook = warp;
         g_video_thread = pthread_self();
         fprintf(stderr, "[screen] %s, %s window (the host draws), fullscreen F11\n", SDL_GetCurrentVideoDriver(),
@@ -1045,20 +1062,19 @@ int hle_screen_open(const char *title, int fullscreen, int headless) {
      * current on this thread, which its EGL path (proxied to the page's
      * thread) does not do. The software renderer draws into the window's
      * framebuffer, which SDL hands to the canvas from the page's thread. */
-    g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
+    g_ren = SDL_CreateRenderer(g_win, "software");
 #else
-    g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_PRESENTVSYNC);
-    if (!g_ren) g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
+    g_ren = SDL_CreateRenderer(g_win, NULL);
+    if (!g_ren) g_ren = SDL_CreateRenderer(g_win, "software");
 #endif
     if (!g_ren) { fprintf(stderr, "[screen] renderer: %s\n", SDL_GetError()); return -1; }
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    SDL_ShowCursor(SDL_DISABLE);                         /* the game draws its own */
+    SDL_SetDefaultTextureScaleMode(g_ren, SDL_SCALEMODE_NEAREST);
+    if (SDL_GetHintBoolean(SDL_HINT_RENDER_VSYNC, true)) SDL_SetRenderVSync(g_ren, 1);
+    SDL_HideCursor();                         /* the game draws its own */
     hle_cursor_hook = warp;
-    SDL_RendererInfo ri;
-    SDL_GetRendererInfo(g_ren, &ri);
     g_video_thread = pthread_self();
     hle_dd_primary_hook = primary_changed;
-    fprintf(stderr, "[screen] %s, renderer %s, scaling %s (F12), fullscreen F11%s\n", SDL_GetCurrentVideoDriver(), ri.name,
+    fprintf(stderr, "[screen] %s, renderer %s, scaling %s (F12), fullscreen F11%s\n", SDL_GetCurrentVideoDriver(), SDL_GetRendererName(g_ren),
             k_modes[g_mode], g_confine ? ", mouse held in the picture (" RELEASE_KEYS " lets go)" : "");
     return 0;
 }

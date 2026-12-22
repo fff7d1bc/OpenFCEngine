@@ -1,13 +1,13 @@
 #ifndef FC_KEYBOARD_STATE_H
 #define FC_KEYBOARD_STATE_H
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "win32hle.h"
 
 /* Preserve the side-specific virtual keys used by controls.txt. The
    presenter still sends ordinary generic Shift and Ctrl key messages.
    The same key array is cleared on focus loss and entry to a panel. */
-static inline void fc_keyboard_binding_state(int scancode,int down){
+static inline void fc_keyboard_binding_state(int scancode,int down,SDL_Keymod modifiers){
     unsigned vk;
     switch(scancode){
     case SDL_SCANCODE_LSHIFT: vk=0xa0;break;
@@ -15,7 +15,7 @@ static inline void fc_keyboard_binding_state(int scancode,int down){
     case SDL_SCANCODE_LCTRL:
     case SDL_SCANCODE_RCTRL:
         /* The presenter reserves Ctrl+GUI to release the mouse. */
-        if(down && (SDL_GetModState()&KMOD_GUI))return;
+        if(down && (modifiers&SDL_KMOD_GUI))return;
         vk=scancode==SDL_SCANCODE_LCTRL?0xa2:0xa3;
         break;
     case SDL_SCANCODE_APPLICATION:

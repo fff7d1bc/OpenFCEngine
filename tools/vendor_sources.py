@@ -3,19 +3,29 @@ import argparse
 import hashlib
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import tarfile
 
 PACKAGES = {
-    'SDL2': ('SDL2-2.32.10', '5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165'),
-    'SDL2_ttf': ('SDL2_ttf-2.24.0', '0b2bf1e7b6568adbdbc9bb924643f79d9dedafe061fa1ed687d1d9ac4e453bfd'),
+    'SDL3': ('SDL3-3.4.22', '60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427'),
+    'SDL3_ttf': ('SDL3_ttf-3.2.2', '63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d'),
 }
 TREES = {
-    'SDL2': '766b2f298df5839e862484fc75545ab80e5495b2885fc52199c17a6eed4f186c',
-    'SDL2_ttf': 'd642b97b512c0b110350ae91fe7359c5ae6bbc71a33693f1e6d0a3ace27cf2ec',
+    'SDL3': '8879827ba52697c4ddf67645a667b81793fc9e8d9db913d5d1abbcad19b44b71',
+    'SDL3_ttf': 'b303fe086730b93be37898d6b8e8323c172017ea6b3b13c48064a592e67d40d3',
 }
+# The SDL3_ttf source release omits the external libraries. Keep the two
+# reviewed font trees, including their notice files, from the older release.
+FONT_RELEASE = ('SDL2_ttf-2.24.0', '0b2bf1e7b6568adbdbc9bb924643f79d9dedafe061fa1ed687d1d9ac4e453bfd')
+FONTS = {
+    'freetype': '0d895bef82f17fad50523232dc31a1590d99a0f6f59d46143ccca1a186f8865e',
+    'harfbuzz': '7cdf590ed0d537ea961cca7e339f4008d7924fac80b89f83abf81bac0ab4d2ad',
+}
+
 # These are release-specific inputs, not a generic C/C++ filter. HarfBuzz reads
 # configure.ac and two Makefile.sources files even for a normal CMake build.
 OMIT = (
+    'examples', 'src/test', 'src/hidapi/documentation', 'AGENTS.md', 'CLAUDE.md',
     'test', 'visualtest', 'docs', 'VisualC', 'VisualC-GDK', 'VisualC-WinRT',
     'Xcode', 'Xcode-iOS', 'android-project', 'android-project-ant', 'Android.mk',
     'acinclude', 'aclocal.m4', 'autogen.sh', 'build-scripts', 'configure', 'configure.ac',
@@ -48,16 +58,27 @@ def check_text(path, data):
         raise ValueError('Binary input '+str(path))
     data.decode('utf-8')
 
-def import_source(src, vendor):
-    paths = {}
-    for package, (name, pin) in PACKAGES.items():
+def check_fonts(external):
+    if external.is_symlink():
+        raise ValueError('Linked font directory '+str(external))
+    for font, pin in FONTS.items():
+        if tree_digest(external/font)[0] != pin:
+            raise ValueError('Unexpected font source '+font)
+
+def import_source(src, vendor, font_source=None):
+    if font_source:
+        check_fonts(font_source)
+    inputs = list(PACKAGES.items())
+    if not font_source:
+        inputs.append(('SDL3_ttf', FONT_RELEASE))
+    paths = []
+    for package, (name, pin) in inputs:
         path = src / (name+'.tar.gz')
         if digest(path.read_bytes()) != pin:
             raise ValueError('Upstream checksum mismatch '+str(path))
-        paths[package] = path
+        paths.append((package, name, path))
     vendor.mkdir(parents=True, exist_ok=False)
-    for package, path in paths.items():
-        name = PACKAGES[package][0]
+    for package, name, path in paths:
         with tarfile.open(path,'r:gz') as archive:
             for entry in archive:
                 if entry.isdir():
@@ -65,6 +86,9 @@ def import_source(src, vendor):
                 rel = PurePosixPath(entry.name).relative_to(name)
                 if '..' in rel.parts or '\\' in str(rel):
                     raise ValueError('Unexpected path '+str(rel))
+                if name == FONT_RELEASE[0] and not (
+                        len(rel.parts) > 2 and rel.parts[0] == 'external' and rel.parts[1] in FONTS):
+                    continue
                 if not keep(rel):
                     continue
                 if not entry.isfile():
@@ -76,6 +100,11 @@ def import_source(src, vendor):
                 with dest.open('xb') as f:
                     f.write(data)
                 dest.chmod(0o755 if entry.mode&0o111 else 0o644)
+    external = vendor/'SDL3_ttf/external'
+    if font_source:
+        for font in FONTS:
+            shutil.copytree(font_source/font, external/font, symlinks=True)
+    check_fonts(external)
 
 def tree_digest(directory):
     if not directory.is_dir() or directory.is_symlink():
@@ -101,9 +130,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('vendor',type=Path)
     parser.add_argument('--import-from',type=Path,help='Import from preverified local release sources into a new directory')
+    parser.add_argument('--font-source', type=Path,
+                        help='Reuse reviewed freetype and harfbuzz folders under this external directory')
     args=parser.parse_args()
+    if args.font_source and not args.import_from:
+        parser.error('--font-source requires --import-from')
     if args.import_from:
-        import_source(args.import_from,args.vendor)
+        import_source(args.import_from,args.vendor,args.font_source)
     for folder in PACKAGES:
         tree,count,size=tree_digest(args.vendor/folder)
         print(folder,tree,count,'files',size,'bytes')

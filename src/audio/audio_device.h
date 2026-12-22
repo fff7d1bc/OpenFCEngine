@@ -3,8 +3,9 @@
 
 #include <stdint.h>
 
-/* The software mixer fills interleaved stereo, signed 16-bit samples. */
-typedef void (*FcAudioMixer)(void *user,uint8_t *pcm,int bytes);
+/* Interleaved signed 16-bit stereo. A single device request may need
+   several calls. first_frame is the output offset in that request. */
+typedef void (*FcAudioMixer)(int first_frame,uint8_t *pcm,int bytes);
 typedef struct {
     int frames, longest_ms, late_callbacks;
 } FcAudioStats;

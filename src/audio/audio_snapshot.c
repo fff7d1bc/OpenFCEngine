@@ -1,6 +1,6 @@
 /* Link this translation unit in place of the archive's dsound.o. Reuse the
    pinned mixer and its lock without modifying the reference checkout. */
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "video/movie.h"
 #include "replay/replay_session.h"
 #include "audio_device.h"
@@ -14,12 +14,12 @@ static int open_output(int rate,FcAudioMixer mixer){
 /* Stock Cwav effects are all 16-bit mono. The PC gain curve has an
    audible floor even at zero. Silence just this family at the endpoint.
    The 8-bit voice and music buffers retain the game's own controls. */
-static SDL_atomic_t effects_muted;
+static SDL_AtomicInt effects_muted;
 void fc_effects_level(int value){
-    SDL_AtomicSet(&effects_muted,value<=0);
+    SDL_SetAtomicInt(&effects_muted,value<=0);
     if(instrument) fprintf(stderr,"effects level=%d\n",value);
 }
-#define FC_MUTE_BUFFER(b) ((b)->channels==1 && (b)->bits==16 && SDL_AtomicGet(&effects_muted))
+#define FC_MUTE_BUFFER(b) ((b)->channels==1 && (b)->bits==16 && SDL_GetAtomicInt(&effects_muted))
 #define FC_OPEN_OUTPUT open_output
 #include "dsound.c"
 #undef FC_OPEN_OUTPUT
@@ -70,7 +70,7 @@ void fc_audio_mark(const char *point,unsigned tick,unsigned visit_id){
     pthread_mutex_unlock(&g_mix);
     FcAudioStats output=fc_audio_device_stats();
     fprintf(stderr,"mix point=%s visit=%u tick=%u ms=%u pcm=%d fx=%u music=%u voice=%u other=%u fx_db100=%d music_db100=%d voice_db100=%d gap_ms=%d late=%d\n",
-            point,visit_id,tick,SDL_GetTicks(),output.frames,fx,music,voice,other,fx_max,music_max,voice_max,
+            point,visit_id,tick,(unsigned)SDL_GetTicks(),output.frames,fx,music,voice,other,fx_max,music_max,voice_max,
             output.longest_ms,output.late_callbacks);
 }
 void fc_audio_snapshot(void) {

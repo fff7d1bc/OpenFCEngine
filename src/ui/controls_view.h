@@ -139,8 +139,8 @@ static void dpad(int x,int y,Uint32 bits){
     cross(x,y,31,91,CV_INK);
     cross(x,y,24,85,0xff223f6c);
     static const int arrow[][3]={
-        {0,-1,SDL_CONTROLLER_BUTTON_DPAD_UP},{0,1,SDL_CONTROLLER_BUTTON_DPAD_DOWN},
-        {-1,0,SDL_CONTROLLER_BUTTON_DPAD_LEFT},{1,0,SDL_CONTROLLER_BUTTON_DPAD_RIGHT}
+        {0,-1,SDL_GAMEPAD_BUTTON_DPAD_UP},{0,1,SDL_GAMEPAD_BUTTON_DPAD_DOWN},
+        {-1,0,SDL_GAMEPAD_BUTTON_DPAD_LEFT},{1,0,SDL_GAMEPAD_BUTTON_DPAD_RIGHT}
     };
     for(int i=0;i<4;i++){
         int dx=arrow[i][0],dy=arrow[i][1],on=bits&(1u<<arrow[i][2]);
@@ -205,10 +205,10 @@ static void draw_gamepad(const fc_control_view *v,int preset){
         pad_key(x,174,s?"RT":"LT",trigger,CV_BLUE,84,42);
         pad_key(x,216,s?"RB":"LB",bumper,CV_WATER,124,36);
     }
-    int pushed=buttons&(1u<<SDL_CONTROLLER_BUTTON_LEFTSTICK);
+    int pushed=buttons&(1u<<SDL_GAMEPAD_BUTTON_LEFT_STICK);
     int moved=p->stick_active;
     thumb(492,307,a[0],a[1],pushed||moved,"L");
-    thumb(707,401,a[2],a[3],p->right_stick_active || (buttons&(1u<<SDL_CONTROLLER_BUTTON_RIGHTSTICK)),"R");
+    thumb(707,401,a[2],a[3],p->right_stick_active || (buttons&(1u<<SDL_GAMEPAD_BUTTON_RIGHT_STICK)),"R");
     dpad(565,400,buttons);
     pad_key(585,299,"BACK",held&(1u<<FC_PAD_BACK),CV_BLUE,68,31);
     pad_key(672,299,"START",p->start_held,CV_BLUE,78,31);
@@ -221,8 +221,8 @@ static void draw_gamepad(const fc_control_view *v,int preset){
         control_text(x,y,30,letters[i],3,on?CV_CREAM:face[i]);
         pad_callout(1,rows[i],letters[i],names[i],on,face[i]);
     }
-    unsigned directions=(1u<<SDL_CONTROLLER_BUTTON_DPAD_UP)|(1u<<SDL_CONTROLLER_BUTTON_DPAD_DOWN)|
-                        (1u<<SDL_CONTROLLER_BUTTON_DPAD_LEFT)|(1u<<SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+    unsigned directions=(1u<<SDL_GAMEPAD_BUTTON_DPAD_UP)|(1u<<SDL_GAMEPAD_BUTTON_DPAD_DOWN)|
+                        (1u<<SDL_GAMEPAD_BUTTON_DPAD_LEFT)|(1u<<SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
     pad_callout(-1,2,"L",v->direct?fc_stick_name(v->layout->left_stick):"ARROW KEYS",
                 v->direct?stick_in_use(v->layout->left_stick,moved):moved,CV_WATER);
     pad_callout(-1,3,"D-PAD",v->direct?"MOVE / TURN":"ARROW KEYS",buttons&directions,CV_WATER);

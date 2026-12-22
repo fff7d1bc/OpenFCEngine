@@ -22,7 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "platform/game_window.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "win32hle.h"
 #include "replay_session.h"
 #include "replay_bookmarks.h"
@@ -82,7 +82,7 @@ static void poll_owner(watch_session *s){
     SDL_Event e;
     while(SDL_PollEvent(&e)){
         if(!fc_game_event(&e))continue;
-        if(e.type==SDL_QUIT || (e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_CLOSE)){
+        if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
             if(!cancel_child(s))hle_post_message(hle_first_hwnd(),0x10,0,0);
         }
     }
@@ -331,27 +331,27 @@ static int pause_requested,mark_requested,cancel_loading,started;
 static uint64_t deadline;
 static int viewer_input(const SDL_Event *event){
     switch(event->type){
-    case SDL_KEYDOWN:
-        if(!event->key.repeat && !(event->key.keysym.mod&(KMOD_CTRL|KMOD_GUI|KMOD_ALT))){
-            SDL_Scancode key=event->key.keysym.scancode;
+    case SDL_EVENT_KEY_DOWN:
+        if(!event->key.repeat && !(event->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI|SDL_KMOD_ALT))){
+            SDL_Scancode key=event->key.scancode;
             if(!last_tick && key==SDL_SCANCODE_ESCAPE)cancel_loading=1;
             if(key==SDL_SCANCODE_ESCAPE || key==SDL_SCANCODE_SPACE || key==SDL_SCANCODE_PAUSE)
                 pause_requested=1;
             if(key==SDL_SCANCODE_F8)mark_requested=pause_requested=1;
         }
         return 1;
-    case SDL_CONTROLLERBUTTONDOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         if(fc_pad_enabled() && SDL_GetKeyboardFocus()==fc_game_window() &&
-           event->cbutton.button==SDL_CONTROLLER_BUTTON_START){
+           event->gbutton.button==SDL_GAMEPAD_BUTTON_START){
             if(!last_tick)cancel_loading=1;
             pause_requested=1;
         }
         return 1;
-    case SDL_MOUSEBUTTONDOWN:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if(event->button.button==SDL_BUTTON_LEFT || event->button.button==SDL_BUTTON_RIGHT)
             pause_requested=1;
         return 1;
-    case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: case SDL_MOUSEWHEEL: case SDL_KEYUP:
+    case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_WHEEL: case SDL_EVENT_KEY_UP:
         return 1;
     default:
         return 0;
@@ -492,7 +492,7 @@ void fc_watch_step(unsigned tick,unsigned delta){
     if(target)return;
     /* 300 clock units per second. Accumulate sub-millisecond fractions
        and abandon accumulated lag, never catch up by dropping inputs. */
-    uint64_t now=SDL_GetTicks64()*300;
+    uint64_t now=SDL_GetTicks()*300;
     if(!deadline || now>deadline+30000)deadline=now;
     else deadline+=(uint64_t)delta*rates[rate].ms;
     if(deadline>now)SDL_Delay((Uint32)((deadline-now)/300));

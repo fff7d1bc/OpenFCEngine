@@ -1,7 +1,7 @@
 #ifndef FC_PC_SCREEN_H
 #define FC_PC_SCREEN_H
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 /* The PC surface owns the palette, blits, cursor and Windows messages.
    At a pump it offers the player the event translator. At a refresh it

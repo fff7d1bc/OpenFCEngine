@@ -6,7 +6,7 @@ if(WIN32)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rc}")
     foreach(row IN LISTS resources)
         string(REGEX REPLACE ".*RCDATA \"([^\"]+)\".*" "\\1" rel "${row}")
-        if(rel MATCHES "/(SDL2|SDL2_ttf)-LICENSE.txt$")
+        if(rel MATCHES "/(SDL3|SDL3_ttf)-LICENSE.txt$")
             set(source "vendor/${CMAKE_MATCH_1}/LICENSE.txt")
         elseif(rel MATCHES "/MINGW-W64-COPYING.txt$")
             set(source port/notices/MINGW-W64-COPYING.txt)
@@ -29,13 +29,13 @@ if(WIN32)
     return()
 endif()
 
-set(credits LICENSE NOTICE vendor/pcrecomp/LICENSE port/notices/SDL2-COMPONENTS.txt
-    port/notices/SDL2_ttf-COMPONENTS.txt)
+set(credits LICENSE NOTICE vendor/pcrecomp/LICENSE port/notices/SDL3-COMPONENTS.txt
+    port/notices/SDL3_ttf-COMPONENTS.txt)
 if(NOT OPENFC_USE_SYSTEM_SDL)
-    list(APPEND credits vendor/SDL2/LICENSE.txt vendor/SDL2_ttf/LICENSE.txt
-        vendor/SDL2_ttf/external/freetype/LICENSE.TXT
-        vendor/SDL2_ttf/external/freetype/docs/FTL.TXT
-        vendor/SDL2_ttf/external/harfbuzz/COPYING)
+    list(APPEND credits vendor/SDL3/LICENSE.txt vendor/SDL3_ttf/LICENSE.txt
+        vendor/SDL3_ttf/external/freetype/LICENSE.TXT
+        vendor/SDL3_ttf/external/freetype/docs/FTL.TXT
+        vendor/SDL3_ttf/external/harfbuzz/COPYING)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${credits})
 foreach(credit IN LISTS credits)
@@ -46,11 +46,24 @@ endforeach()
 # Keep the notices with the binaries even on hosts that enable only one backend.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT OPENFC_USE_SYSTEM_SDL)
     file(GLOB protocols CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/vendor/SDL2/wayland-protocols/*.xml")
-    foreach(source IN ITEMS vendor/SDL2/src/video/x11/edid-parse.c
-            vendor/SDL2/src/events/imKStoUCS.c ${protocols})
+        "${CMAKE_CURRENT_SOURCE_DIR}/vendor/SDL3/wayland-protocols/*.xml")
+    foreach(source IN ITEMS vendor/SDL3/src/video/x11/edid-parse.c
+            vendor/SDL3/src/events/imKStoUCS.c ${protocols})
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
         file(READ "${source}" text)
+        # This upstream XML contains no copyright element. Keep it intact
+        # and recheck the file if the source package ever changes.
+        if(source STREQUAL "vendor/SDL3/wayland-protocols/pointer-gestures-unstable-v1.xml")
+            file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${source}" protocol_digest)
+            if(NOT protocol_digest STREQUAL "657ed2fd332704fbdbd1a0818321082a7064de47eaac9912cfe23b0bf43bf594")
+                message(FATAL_ERROR "Review SDL pointer gesture protocol attribution")
+            endif()
+            string(APPEND licenses "--- ${source} ---\n"
+                "Source archive https://www.libsdl.org/release/SDL3-3.4.22.tar.gz\n"
+                "The archive supplies the following file without a copyright element.\n\n"
+                "${text}\n\n")
+            continue()
+        endif()
         if(source MATCHES "[.]xml$")
             string(REGEX MATCH "<copyright>([^<]+)</copyright>" block "${text}")
             string(REPLACE "&lt;" "<" notice "${CMAKE_MATCH_1}")

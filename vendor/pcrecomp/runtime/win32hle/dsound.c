@@ -1,5 +1,5 @@
 /*
- * dsound.c - DirectSound on SDL2 audio: IDirectSound and IDirectSoundBuffer,
+ * dsound.c - DirectSound on SDL3 audio: IDirectSound and IDirectSoundBuffer,
  * with a software mixer.
  *
  * A secondary buffer is guest memory the game Locks and writes, as it would
@@ -10,7 +10,7 @@
  * at the device's rate. One mutex covers the buffers' state, between the
  * mixer and the shims.
  *
- * With no audio device (SDL_AUDIODRIVER=dummy, a headless box) SDL's dummy
+ * With no audio device (SDL_AUDIO_DRIVER=dummy, a headless box) SDL's dummy
  * driver still runs the callback in real time, so the cursors still move.
  */
 #define _GNU_SOURCE
@@ -20,7 +20,7 @@
 #include <string.h>
 #include <math.h>
 #include <pthread.h>
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "win32hle.h"
 
 #define DS_OK               0u
@@ -45,6 +45,8 @@ typedef struct {
     int playing, looping, primary;
     double pos;                 /* where the mixer has read to, in frames */
     double pos0;                /* ...and where its last mix began */
+    int first_frame;            /* starts or seeks partway through a device request */
+    int laps;                   /* wraps since pos0, including in longer requests */
     int mixed;                  /* pos0 is from the last mix (not set since) */
     int volume, pan;            /* hundredths of a dB; -10000..10000 */
     float gl, gr;
@@ -58,7 +60,6 @@ static struct { float pos[3], front[3], top[3], rolloff, distf; } g_lis = { { 0,
 static pthread_mutex_t g_mix = PTHREAD_MUTEX_INITIALIZER;
 #define MAX_BUFS 256
 static dsbuf *g_buf[MAX_BUFS];
-static SDL_AudioDeviceID g_dev;
 static int g_audio_ok = -1;
 static float g_master = 1.0f;
 static uint64_t g_mix_at;       /* when the last mix ran (SDL's counter) */
@@ -156,8 +157,7 @@ void hle_audio_stream_close(int id) {
     pthread_mutex_unlock(&g_mix);
 }
 
-static void mix(void *ud, Uint8 *stream, int len) {
-    (void)ud;
+static void mix(int first_frame, Uint8 *stream, int len) {
     int frames = len / 4;
     static float acc[2 * 8192];
     if (frames > 8192) frames = 8192;
@@ -175,12 +175,23 @@ static void mix(void *ud, Uint8 *stream, int len) {
             (b->bits != 8 && b->bits != 16) || b->block < b->channels * (b->bits / 8)) continue;
         fc_pcm pcm = {b->data, nframes, b->block, b->bits, b->looping};
         double step = (double)b->rate / OUT_RATE;
-        b->pos0 = b->pos, b->mixed = 1;
+        /* Interpolate from the start of the device request, even if the
+           stream needed several calls to fill it. A newly started buffer
+           only contributes from this block onward. */
+        if (!first_frame || !b->mixed) {
+            b->pos0 = b->pos;
+            b->first_frame = first_frame;
+            b->laps = 0;
+            b->mixed = 1;
+        }
         for (int f = 0; f < frames && b->playing; f++) {
             uint32_t at = (uint32_t)b->pos;
             if (at >= nframes) {
-                if (b->looping) { b->pos -= nframes; at = (uint32_t)b->pos; if (at >= nframes) b->pos = 0, at = 0; }
-                else { b->playing = 0; b->pos = 0; break; }
+                if (!b->looping) { b->playing = 0; b->pos = 0; break; }
+                b->pos -= nframes;
+                b->laps++;
+                at = (uint32_t)b->pos;
+                if (at >= nframes) b->pos = 0, at = 0;
             }
             double frac = b->pos - at;
             float l = fc_interpolate(&pcm, at, frac, 0);
@@ -190,7 +201,8 @@ static void mix(void *ud, Uint8 *stream, int len) {
             b->pos += step;
         }
     }
-    g_mix_at = SDL_GetPerformanceCounter(), g_mix_frames = frames;
+    if (!first_frame) g_mix_at = SDL_GetPerformanceCounter();
+    g_mix_frames = first_frame + frames;
     for (int i = 0; i < MAX_STREAMS; i++) {
         if (!g_stream[i].used) continue;
         double step = (double)g_stream[i].rate / OUT_RATE;
@@ -261,7 +273,7 @@ static void *audio_feeder(void *arg) {
         uint32_t used = wr - rd, now = hle_ticks_ms();
         if (rd != last_rd) last_rd = rd, moved_at = now;
         if (used < RING_KEEP && RING_FRAMES - used >= 1024u) {
-            mix(NULL, chunk, sizeof chunk);
+            mix(0, chunk, sizeof chunk);
             for (uint32_t i = 0; i < 1024u; i++) {
                 uint32_t f = (wr + i) & (RING_FRAMES - 1);
                 g_ring[2 * f] = ((int16_t *)chunk)[2 * i];
@@ -273,7 +285,7 @@ static void *audio_feeder(void *arg) {
              * the background): the mixer runs anyway, into nothing, so the
              * buffers' play cursors keep moving and a game watching them
              * (streaming music, waiting for a sound to end) goes on */
-            mix(NULL, chunk, sizeof chunk);
+            mix(0, chunk, sizeof chunk);
             usleep(1024u * 1000u / OUT_RATE * 1000u);
         } else {
             usleep(5000);
@@ -301,24 +313,9 @@ static int audio_open(void) {
 #ifdef FC_OPEN_OUTPUT
     return g_audio_ok = FC_OPEN_OUTPUT(OUT_RATE, mix);
 #else
-    SDL_AudioSpec want, have;
-    SDL_zero(want);
-    want.freq = OUT_RATE, want.format = AUDIO_S16SYS, want.channels = 2, want.samples = 1024, want.callback = mix;
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-    if (!g_dev) {
-        /* No sound card (a server, a container): a silent device whose
-         * cursors still move, rather than DirectSound failing. A game whose
-         * sound DLL takes the failure for granted (Civilization III's
-         * sound.dll) would fault on it. */
-        fprintf(stderr, "[dsound] no audio device (%s): silent\n", SDL_GetError());
-        SDL_QuitSubSystem(SDL_INIT_AUDIO);
-        SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
-        if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-        if (!g_dev) { fprintf(stderr, "[dsound] no audio: %s\n", SDL_GetError()); return 0; }
-    }
-    SDL_PauseAudioDevice(g_dev, 0);
-    fprintf(stderr, "[dsound] %s, %d Hz\n", SDL_GetCurrentAudioDriver(), have.freq);
-    return g_audio_ok = 1;
+    /* The runtime tests use the same device as the player. */
+    extern int fc_audio_device_open(int,void (*)(int,uint8_t *,int),int);
+    return g_audio_ok = fc_audio_device_open(OUT_RATE,mix,0);
 #endif
 }
 #endif
@@ -336,11 +333,14 @@ static uint32_t cursor(const dsbuf *b) {
     if (b->playing && b->mixed && g_mix_frames) {
         double out = (double)(SDL_GetPerformanceCounter() - g_mix_at) * OUT_RATE / (double)SDL_GetPerformanceFrequency();
         if (out > g_mix_frames) out = g_mix_frames;
+        out = out > b->first_frame ? out - b->first_frame : 0;
         double nframes = (double)(b->bytes / (uint32_t)b->block);
-        double end = b->pos < b->pos0 ? b->pos + nframes : b->pos;   /* the mix wrapped */
         pos = b->pos0 + out * b->rate / OUT_RATE;
+        /* A frequency change can accelerate the estimate. Never report
+           play beyond the data actually read into this device request. */
+        double end = b->pos + nframes * b->laps;
         if (pos > end) pos = end;
-        if (pos >= nframes) pos -= nframes;
+        if (pos >= nframes && nframes > 0) pos = fmod(pos, nframes);
     }
     return ((uint32_t)pos * (uint32_t)b->block) % b->bytes;
 }
@@ -392,10 +392,10 @@ static void b_GetCurrentPosition(void) {                 /* (this, &play, &write
     pthread_mutex_lock(&g_mix);
     uint32_t play = cursor(b);
     uint32_t lead = b->block ? (uint32_t)(b->rate / 100) * (uint32_t)b->block : 0;   /* 10 ms ahead */
+    uint32_t write = b->bytes ? (play + (b->playing ? lead : 0)) % b->bytes : 0;
     pthread_mutex_unlock(&g_mix);
-    if (b->bytes) play %= b->bytes;
     if (A32(1)) MEM32(A32(1)) = play;
-    if (A32(2)) MEM32(A32(2)) = b->bytes ? (play + (b->playing ? lead : 0)) % b->bytes : 0;
+    if (A32(2)) MEM32(A32(2)) = write;
     RET(DS_OK, 3);
 }
 static void b_GetFormat(void) {                          /* (this, &wfx, size, &written) */
@@ -415,7 +415,12 @@ static void b_GetPan(void)       { dsbuf *b = buf_of(A32(0)); if (A32(1) && b) M
 static void b_GetFrequency(void) { dsbuf *b = buf_of(A32(0)); if (A32(1) && b) MEM32(A32(1)) = (uint32_t)b->rate; RET(b ? DS_OK : DSERR_INVALIDPARAM, 2); }
 static void b_GetStatus(void) {
     dsbuf *b = buf_of(A32(0));
-    if (A32(1) && b) MEM32(A32(1)) = (b->playing ? DSBSTATUS_PLAYING : 0u) | (b->playing && b->looping ? DSBSTATUS_LOOPING : 0u);
+    if (A32(1) && b) {
+        pthread_mutex_lock(&g_mix);
+        uint32_t flags = b->playing ? DSBSTATUS_PLAYING | (b->looping ? DSBSTATUS_LOOPING : 0u) : 0u;
+        pthread_mutex_unlock(&g_mix);
+        MEM32(A32(1)) = flags;
+    }
     RET(b ? DS_OK : DSERR_INVALIDPARAM, 2);
 }
 static void b_Initialize(void) { RET(DSERR_INVALIDCALL, 3); }   /* already initialized */

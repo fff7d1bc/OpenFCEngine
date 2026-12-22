@@ -1,21 +1,23 @@
 /* A synthetic mixer on SDL's silent driver exercises both sound sources. */
 #include <assert.h>
-#include <SDL.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include "audio/audio_device.h"
 #include "video/movie.h"
 #include "replay/replay_session.h"
 
-static SDL_atomic_t fills;
-static void mix(void *user,uint8_t *pcm,int bytes){
-    (void)user;
+static SDL_AtomicInt fills,period_bytes;
+static void mix(int first_frame,uint8_t *pcm,int bytes){
+    assert(first_frame==0);
     assert(bytes>0 && bytes%4==0);
+    SDL_SetAtomicInt(&period_bytes,bytes);
     SDL_memset(pcm,1,bytes);
-    SDL_AtomicAdd(&fills,1);
+    SDL_AddAtomicInt(&fills,1);
 }
 static void wait_for_mix(void){
-    int before=SDL_AtomicGet(&fills);
-    for(unsigned i=0;i<800 && SDL_AtomicGet(&fills)<before+3;i++)SDL_Delay(5);
-    assert(SDL_AtomicGet(&fills)>=before+3);
+    int before=SDL_GetAtomicInt(&fills);
+    for(unsigned i=0;i<800 && SDL_GetAtomicInt(&fills)<before+3;i++)SDL_Delay(5);
+    assert(SDL_GetAtomicInt(&fills)>=before+3);
 }
 int main(void){
     SDL_SetMainReady();
@@ -43,8 +45,16 @@ int main(void){
     fc_audio_device_close();
     fc_audio_device_close();
     assert(!SDL_WasInit(SDL_INIT_AUDIO));
+    /* A device may negotiate a longer period. Advancing the DirectSound
+       cursor twice for that period makes its first half appear played. */
+    assert(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,"2048",SDL_HINT_OVERRIDE));
+    assert(fc_audio_device_open(44100,mix,1));
+    wait_for_mix();
+    assert(SDL_GetAtomicInt(&period_bytes)==2048*4);
+    fc_audio_device_close();
+    SDL_ResetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES);
     /* Keep an unrelated user's subsystem reference on a second start. */
-    assert(SDL_InitSubSystem(SDL_INIT_AUDIO)==0);
+    assert(SDL_InitSubSystem(SDL_INIT_AUDIO));
     assert(fc_audio_device_open(44100,mix,0));
     wait_for_mix();
     assert(!fc_audio_device_stats().frames);

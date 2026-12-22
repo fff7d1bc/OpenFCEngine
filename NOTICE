@@ -16,7 +16,7 @@ The MIT notice appears in vendor/pl_mpeg/pl_mpeg.h and in the Windows executable
 The decoder credits Zoltan Korandi's Java MPEG-1 video decoder and player
 as inspiration, and Martin J. Fiedler's kjmp2 for audio.
 
-SDL2 2.32.10 and SDL2_ttf 2.24.0
+SDL3 3.4.22 and SDL3_ttf 3.2.2
 The default build uses the source packages identified in vendor/README.md.
 The Windows executable includes their license texts and the component
 notices in port/notices for the graphics API headers, FreeType and HarfBuzz.

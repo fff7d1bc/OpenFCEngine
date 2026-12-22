@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "platform/game_window.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "win32hle.h"
 #include "frontend.h"
 #include "core/live_report.h"
@@ -801,8 +801,8 @@ static int refresh_controls(void *context){
             /* Closing on unplug is intentional. A deliberate switch with
              * both devices still present can keep the live meter open. */
             if(d->info.connected){
-                SDL_GameController *old=SDL_GameControllerFromInstanceID(d->info.instance);
-                if(!old || !SDL_GameControllerGetAttached(old))return -1;
+                SDL_Gamepad *old=SDL_GetGamepadFromID(d->info.instance);
+                if(!old || !SDL_GamepadConnected(old))return -1;
             }
         }else if(info.start_held && !d->start_held)return -1;
         d->start_held=info.start_held;

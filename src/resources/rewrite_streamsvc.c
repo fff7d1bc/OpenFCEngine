@@ -734,7 +734,7 @@ done:
 
 #if defined(FC_DESKTOP_PLAYER) && defined(FC_COMPILED_BOOT)
 #include "win32hle.h"
-#include <SDL_timer.h>
+#include <SDL3/SDL_timer.h>
 #endif
 void fc_guest_closestream(void) {
     uint32_t sp=g_esp;

@@ -66,5 +66,5 @@ FutureCop-logs/
 !/tests/gameplay/missions/*_test.c
 
 # SDL source and the FreeType module list match installation ignore rules.
-!/vendor/SDL2/src/video/
-!/vendor/SDL2_ttf/external/freetype/modules.cfg
+!/vendor/SDL3/src/video/
+!/vendor/SDL3_ttf/external/freetype/modules.cfg

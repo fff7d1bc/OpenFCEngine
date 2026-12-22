@@ -3,7 +3,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
-#include <SDL.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include "win32hle.h"
 #include "host.h"
 #include "platform/platform.h"
@@ -62,7 +63,7 @@ static int defer_refresh(int flip,int unchanged,Uint32 elapsed){
 }
 
 static void close_player(void){
-    SDL_DelEventWatch(watch_focus,NULL);
+    SDL_RemoveEventWatch(watch_focus,NULL);
     fc_input_filter=NULL;
     SDL_zero(fc_screen_player);
     fc_audio_shutdown();
@@ -81,7 +82,7 @@ static void finished(int code) {
     if(!code && window_exit_reason)reason=window_exit_reason;
     /* A failed process or a probe timeout can still run the exit hook.
        Keep the accepted prefix without writing a replayable footer. */
-    else if(writer.thread)SDL_AtomicSet(&writer.failed,1);
+    else if(writer.thread)SDL_SetAtomicInt(&writer.failed,1);
 #endif
     visit_close(reason);
 #ifdef FC_DESKTOP_PLAYER
@@ -95,7 +96,7 @@ static void finished(int code) {
     close_player();
 #endif
     summary();
-    fprintf(stderr, "exit=%d elapsed=%u frames=%u polls=%u close=%d\n",code,SDL_GetTicks()-start,frames,polls,closing);
+    fprintf(stderr, "exit=%d elapsed=%u frames=%u polls=%u close=%d\n",code,(Uint32)SDL_GetTicks()-start,frames,polls,closing);
 }
 static void poll(void){
     polls++;
@@ -125,12 +126,12 @@ static void poll(void){
         /* FC_PAD_OFF services hotplug but cannot feed the recorded game.
            Only the viewer handles physical keys and controller presses. */
         fc_watch_poll(tape_tick);
-        tape_drive(SDL_GetTicks()-start);
+        tape_drive((Uint32)SDL_GetTicks()-start);
         return;
     }
 #endif
     if (!probe) return;
-    unsigned t=SDL_GetTicks()-start;
+    unsigned t=(Uint32)SDL_GetTicks()-start;
 #ifdef FC_DESKTOP_PLAYER
     if(reader.file)tape_drive(t);
     else
@@ -146,7 +147,7 @@ static void poll(void){
 /* Modal input belongs to the panel, including for probes. Avoid pumping
    guest events recursively or waiting past the probe deadline. */
 static int modal_drive(void) {
-    unsigned ms=SDL_GetTicks()-start;
+    unsigned ms=(Uint32)SDL_GetTicks()-start;
     if(ms>stop) { fprintf(stderr,"modal deadline expired\n"); return 0; }
     drive(ms);
     return 1;
@@ -171,7 +172,7 @@ static void frame(const uint8_t *px,int w,int h,int pitch,int bpp){
     if(!fc_scene_active())fc_panel_game_frame(px,w,h,pitch,bpp);
 #endif
     capture(px,w,h,pitch,bpp);
-    if (++frames<5 || frames%500==0) fprintf(stderr,"frame %u %dx%d pitch=%d bpp=%d elapsed=%u\n",frames,w,h,pitch,bpp,SDL_GetTicks()-start);
+    if (++frames<5 || frames%500==0) fprintf(stderr,"frame %u %dx%d pitch=%d bpp=%d elapsed=%u\n",frames,w,h,pitch,bpp,(Uint32)SDL_GetTicks()-start);
 }
 int main(int argc, char **argv){
     probe=argc==2 && !strcmp(argv[1],"--probe");
@@ -218,8 +219,7 @@ int main(int argc, char **argv){
 #ifdef _WIN32
     int wine=fc_pad_prepare_drivers();
     fprintf(stderr,"controller platform=%s wgi=%d\n",wine?"wine":"windows",
-            (int)SDL_GetHintBoolean(SDL_HINT_JOYSTICK_WGI,SDL_TRUE));
-    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS,"permonitorv2");
+            (int)SDL_GetHintBoolean(SDL_HINT_JOYSTICK_WGI,false));
 #endif
     start=SDL_GetTicks();
     if (probe) {

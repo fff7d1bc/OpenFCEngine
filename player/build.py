@@ -21,7 +21,7 @@ from startup import require
 TARGET = 'x86_64-w64-mingw32'
 MINGW_NOTICE = 'MINGW-W64-COPYING.txt'
 NOTICE_FILES = (MINGW_NOTICE, 'GCC-COPYING3.txt', 'GCC-RUNTIME.txt', 'MINGW-W64-EXTRA.txt',
-                'MINGW-W64-RUNTIME.txt', 'SDL2-COMPONENTS.txt', 'SDL2_ttf-COMPONENTS.txt')
+                'MINGW-W64-RUNTIME.txt', 'SDL3-COMPONENTS.txt', 'SDL3_ttf-COMPONENTS.txt')
 
 
 def digest(path):

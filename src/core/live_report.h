@@ -1,6 +1,6 @@
 #ifndef FC_LIVE_REPORT_H
 #define FC_LIVE_REPORT_H
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 /* A report is an explicit player action. Samples are from the game's
    submission hook, before window scaling. They cannot establish scanout. */

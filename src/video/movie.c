@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include "platform/game_window.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "win32hle.h"
 #include "movie.h"
 #include "input/pad.h"
@@ -50,17 +50,18 @@ typedef struct {
 static movie *in_menu;
 
 static void paint(movie *m,SDL_Rect box){
-    if(SDL_RenderCopy(m->renderer,m->texture,NULL,&box)){
+    SDL_FRect dst;
+    SDL_RectToFRect(&box,&dst);
+    if(!SDL_RenderTexture(m->renderer,m->texture,NULL,&dst)){
         m->error=1;
         return;
     }
     if(!m->shown && m->captures){
         char path[2048];
         snprintf(path,sizeof path,"%s/movie-%s.bmp",m->captures,m->name);
-        SDL_Surface *s=SDL_CreateRGBSurfaceWithFormat(0,box.w,box.h,32,SDL_PIXELFORMAT_ARGB8888);
-        if(s && !SDL_RenderReadPixels(m->renderer,&box,s->format->format,s->pixels,s->pitch))
-            SDL_SaveBMP(s,path);
-        if(s)SDL_FreeSurface(s);
+        SDL_Surface *s=SDL_RenderReadPixels(m->renderer,&box);
+        if(s)SDL_SaveBMP(s,path);
+        if(s)SDL_DestroySurface(s);
     }
     m->shown++;
 }
@@ -79,7 +80,7 @@ static int inset(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int 
 static void video(plm_t *decoder,plm_frame_t *frame,void *user){
     (void)decoder;
     movie *m=user;
-    if(SDL_UpdateYUVTexture(m->texture,NULL,frame->y.data,frame->y.width,
+    if(!SDL_UpdateYUVTexture(m->texture,NULL,frame->y.data,frame->y.width,
                             frame->cb.data,frame->cb.width,frame->cr.data,frame->cr.width))
         m->error=1;
     m->frames++;
@@ -105,7 +106,7 @@ static int render(movie *m){
         /* Start/end clips occupy the original 640 by 398 box. Center at
            that display aspect on the actual drawable, allowing black bars. */
         int width,height;
-        if(SDL_GetRendererOutputSize(m->renderer,&width,&height))return 0;
+        if(!SDL_GetCurrentRenderOutputSize(m->renderer,&width,&height))return 0;
         int w=SDL_min(width,height*m->logical.w/m->logical.h);
         int h=w*m->logical.h/m->logical.w;
         SDL_SetRenderDrawColor(m->renderer,0,0,0,255);
@@ -133,7 +134,7 @@ int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
         plm_destroy(decoder);
         return 0;
     }
-    SDL_SetTextureScaleMode(m.texture,SDL_ScaleModeLinear);
+    SDL_SetTextureScaleMode(m.texture,SDL_SCALEMODE_LINEAR);
     plm_set_video_decode_callback(decoder,video,&m);
     int rate=plm_get_num_audio_streams(decoder)?plm_get_samplerate(decoder):0;
     int sound=rate>0 && fc_movie_audio_open(rate);
@@ -145,8 +146,8 @@ int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
     fprintf(stderr,"movie open=%s source=%dx%d box=%d,%d,%d,%d rate=%d sound=%d volume=%d\n",
             file,width,height,x,y,w,h,rate,sound,volume);
     for(unsigned key=1;key<256;key++)if(hle_input_vk(key)&128)hle_input_key_state(key,0);
-    int cursor=SDL_ShowCursor(SDL_QUERY);
-    SDL_ShowCursor(SDL_DISABLE);
+    int cursor=SDL_CursorVisible();
+    SDL_HideCursor();
     Uint32 start=SDL_GetTicks(),last=start-1,progress=start;
     const char *reason="error";
     while(!m.error){
@@ -167,17 +168,17 @@ int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
         fc_pad_pump(FC_PAD_PANEL);
         SDL_Event e;
         if(!SDL_WaitEventTimeout(&e,5) || !fc_game_event(&e))continue;
-        if(e.type==SDL_QUIT || (e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_CLOSE)){
+        if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
             hle_post_message(hle_first_hwnd(),0x10,0,0);
             reason="quit";
             break;
         }
-        if(e.type==SDL_MOUSEBUTTONDOWN && e.button.button==SDL_BUTTON_LEFT){
+        if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_LEFT){
             reason="click";
             break;
         }
-        if(e.type==SDL_KEYDOWN && !e.key.repeat && !(e.key.keysym.mod&KMOD_ALT)){
-            SDL_Scancode key=e.key.keysym.scancode;
+        if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat && !(e.key.mod&SDL_KMOD_ALT)){
+            SDL_Scancode key=e.key.scancode;
             if(key==SDL_SCANCODE_ESCAPE || key==SDL_SCANCODE_SPACE ||
                key==SDL_SCANCODE_RETURN || key==SDL_SCANCODE_KP_ENTER){
                 reason="key";
@@ -187,10 +188,10 @@ int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
     }
     unsigned pcm=sound?fc_movie_audio_close():0;
     fc_pad_pump(FC_PAD_OFF);
-    SDL_ShowCursor(cursor);
+    if(cursor)SDL_ShowCursor();else SDL_HideCursor();
     SDL_DestroyTexture(m.texture);
     plm_destroy(decoder);
     fprintf(stderr,"movie close=%s reason=%s frames=%u shown=%d pcm=%u ms=%u\n",
-            file,reason,m.frames,m.shown,pcm,SDL_GetTicks()-start);
+            file,reason,m.frames,m.shown,pcm,(Uint32)SDL_GetTicks()-start);
     return SDL_strcmp(reason,"error")!=0;
 }

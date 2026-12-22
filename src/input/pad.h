@@ -1,6 +1,6 @@
 #ifndef FC_PREVIEW_PAD_H
 #define FC_PREVIEW_PAD_H
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "pad_layout.h"
 #ifdef _WIN32
 /* Call before the first SDL joystick initialization, including test
@@ -36,7 +36,8 @@ int fc_pad_prepare_drivers(void);
  * (see fc_pad_begin_play). During rearm the press thresholds
  * define neutral, as in Test Gamepad. Call on the SDL main thread only. */
 #include "pad_policy.h"
-enum { FC_PAD_AUTO=-1 };
+/* SDL assigns nonzero IDs for the lifetime of an attachment. */
+enum { FC_PAD_AUTO=0 };
 #define FC_PAD_ACTIVE_AUTO 1
 /* Applying a changed layout requires neutral input. Invalid layouts do nothing. */
 int fc_pad_set_layout(const fc_pad_layout *layout);
@@ -72,7 +73,7 @@ typedef struct {
     unsigned held; /* one bit per control in fc_pad_layout order */
     Uint32 buttons; /* physical buttons for the illustrated tester */
     int horizontal,vertical,stick_active,right_stick_active;
-    int percent[SDL_CONTROLLER_AXIS_MAX];
+    int percent[SDL_GAMEPAD_AXIS_COUNT];
     char name[32],input[56];
 } fc_pad_info;
 int fc_pad_scan_begin(void); /* Idempotent. Returns 1 on success. */
@@ -84,7 +85,7 @@ void fc_pad_describe(SDL_JoystickID device,fc_pad_info *info);
 void fc_pad_preview(SDL_JoystickID device,int deadzone,fc_pad_info *info);
 /* Keep press and release thresholds consistent across successive tester
  * samples. Start a meter at zero. A new connection starts unpressed. */
-typedef struct { SDL_JoystickID instance; int zone,right_role,axis[SDL_CONTROLLER_AXIS_MAX]; } fc_pad_meter;
+typedef struct { SDL_JoystickID instance; int zone,right_role,axis[SDL_GAMEPAD_AXIS_COUNT]; } fc_pad_meter;
 void fc_pad_monitor(SDL_JoystickID device,int deadzone,int right_role,fc_pad_meter *meter,fc_pad_info *info);
 /* Pin the device observed when selecting an action. Arm only fresh
  * presses, including taps shorter than the settings meter interval. */

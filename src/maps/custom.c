@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <io.h>
 #else
-#include <SDL_ttf.h>
+#include <SDL3_ttf/SDL_ttf.h>
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
@@ -232,7 +232,7 @@ static struct timespec map_modified(const struct stat *st){
 }
 /* Use the SDL font backend for names outside the stroke font. */
 int fc_custom_mask(int i,int w,int h,uint32_t *pixels){
-    if(!fc_custom_filename(i) || w<1 || h<1 || !pixels || (!TTF_WasInit() && TTF_Init()))return 0;
+    if(!fc_custom_filename(i) || w<1 || h<1 || !pixels || (!TTF_WasInit() && !TTF_Init()))return 0;
 #ifdef __APPLE__
     TTF_Font *font=TTF_OpenFont("/System/Library/Fonts/Supplemental/Arial Unicode.ttf",h*4/5);
     if(!font)font=TTF_OpenFont("/System/Library/Fonts/Supplemental/Arial.ttf",h*4/5);
@@ -241,19 +241,19 @@ int fc_custom_mask(int i,int w,int h,uint32_t *pixels){
     TTF_Font *font=TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",h*4/5);
 #endif
     if(!font)return 0;
-    SDL_Surface *text=TTF_RenderUTF8_Blended(font,maps[i].utf8,(SDL_Color){255,255,255,255});
+    SDL_Surface *text=TTF_RenderText_Blended(font,maps[i].utf8,0,(SDL_Color){255,255,255,255});
     TTF_CloseFont(font);
     if(!text)return 0;
-    SDL_Surface *canvas=SDL_CreateRGBSurfaceWithFormatFrom(pixels,w,h,32,w*4,SDL_PIXELFORMAT_ARGB8888);
+    SDL_Surface *canvas=SDL_CreateSurfaceFrom(w,h,SDL_PIXELFORMAT_ARGB8888,pixels,w*4);
     int ok=0;
     if(canvas){
         SDL_Rect rect={0,(h-text->h)/2,text->w,text->h};
-        SDL_FillRect(canvas,NULL,0);
+        SDL_FillSurfaceRect(canvas,NULL,0);
         SDL_SetSurfaceBlendMode(text,SDL_BLENDMODE_NONE);
-        ok=!SDL_BlitSurface(text,NULL,canvas,&rect);
-        SDL_FreeSurface(canvas);
+        ok=SDL_BlitSurface(text,NULL,canvas,&rect);
+        SDL_DestroySurface(canvas);
     }
-    SDL_FreeSurface(text);
+    SDL_DestroySurface(text);
     return ok;
 }
 static int map_dir(void){

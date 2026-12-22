@@ -4,7 +4,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "platform/game_window.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "win32hle.h"
 #include "panel.h"
 #include "input/pad.h"
@@ -47,8 +47,8 @@ static uint32_t *pixels;
    actual press changes the hints. Ignore pointer drift and releases. */
 static int panel_pad_hints;
 static int panel_hint_change(const SDL_Event *e){
-    if(e->type!=SDL_KEYDOWN && e->type!=SDL_MOUSEBUTTONDOWN)return 0;
-    if(e->type==SDL_KEYDOWN && e->key.repeat)return 0;
+    if(e->type!=SDL_EVENT_KEY_DOWN && e->type!=SDL_EVENT_MOUSE_BUTTON_DOWN)return 0;
+    if(e->type==SDL_EVENT_KEY_DOWN && e->key.repeat)return 0;
     int was=panel_pad_hints;
     panel_pad_hints=fc_pad_sent_press(e);
     return was!=panel_pad_hints;
@@ -56,8 +56,8 @@ static int panel_hint_change(const SDL_Event *e){
 /* Modal panels read SDL events before the window pump can see them.
    Use the modifier on this press. Alt may be released by the next poll. */
 static int panel_alt_shortcut(const SDL_KeyboardEvent *key){
-    SDL_Scancode code=key->keysym.scancode;
-    return (key->keysym.mod&KMOD_ALT) &&
+    SDL_Scancode code=key->scancode;
+    return (key->mod&SDL_KMOD_ALT) &&
            (code==SDL_SCANCODE_TAB || code==SDL_SCANCODE_RETURN || code==SDL_SCANCODE_KP_ENTER);
 }
 /* A panel can consume both sides of a focus change. Complete the same
@@ -65,7 +65,7 @@ static int panel_alt_shortcut(const SDL_KeyboardEvent *key){
 extern int (*fc_input_filter)(const SDL_Event *,int);
 static int panel_wait(SDL_Event *event){
     if(!SDL_WaitEventTimeout(event,12) || !fc_game_event(event))return 0;
-    if(event->type==SDL_WINDOWEVENT && fc_input_filter)fc_input_filter(event,0);
+    if(fc_is_window_event(event->type) && fc_input_filter)fc_input_filter(event,0);
     return 1;
 }
 void fc_panel_init(int interactive_probe,int (*pump)(void),const char *logs){
@@ -212,7 +212,7 @@ static int hit(int x,int y,SDL_Window *win,double *panel_x){
     int w,h,pw,ph;
     SDL_GetWindowSize(win,&w,&h);
     SDL_Renderer *ren=SDL_GetRenderer(win);
-    if(w<1 || h<1 || !ren || SDL_GetRendererOutputSize(ren,&pw,&ph) || pw<2 || ph<2)return -1;
+    if(w<1 || h<1 || !ren || !SDL_GetCurrentRenderOutputSize(ren,&pw,&ph) || pw<2 || ph<2)return -1;
     SDL_Rect dst=panel_rect(pw,ph);
     double cx=((double)x*pw/w-dst.x)*640/dst.w;
     double cy=((double)y*ph/h-dst.y)*480/dst.h;
@@ -269,7 +269,7 @@ static struct {
     SDL_Texture *scene,*menu;
     uint32_t *canvas;
     int w,h,inspecting;
-    SDL_RendererFlip flip;
+    SDL_FlipMode flip;
 } backdrop;
 void fc_panel_pause_end(void){
     software_ready=0;
@@ -283,35 +283,37 @@ void fc_panel_pause_begin(void){
     SDL_Renderer *ren=win?SDL_GetRenderer(win):NULL;
     if(!ren)return;
     SDL_Surface *frame=fc_scene_pause_frame();
-    SDL_ScaleMode scale=SDL_ScaleModeLinear;
+    SDL_ScaleMode scale=SDL_SCALEMODE_LINEAR;
     if(frame)backdrop.flip=SDL_FLIP_VERTICAL;
     else if(software_ready && !fc_scene_active()){
-        frame=SDL_CreateRGBSurfaceWithFormatFrom(software,640,480,16,sizeof software[0],SDL_PIXELFORMAT_RGB565);
+        frame=SDL_CreateSurfaceFrom(640,480,SDL_PIXELFORMAT_RGB565,software,sizeof software[0]);
         const char *filter=hle_screen_settings(NULL,NULL);
-        if(!strcmp(filter,"integer") || !strcmp(filter,"nearest"))scale=SDL_ScaleModeNearest;
+        if(!strcmp(filter,"integer") || !strcmp(filter,"nearest"))scale=SDL_SCALEMODE_NEAREST;
         if(frame)fprintf(stderr,"pause backdrop software 640x480\n");
     }
     if(!frame)return;
     backdrop.w=frame->w;backdrop.h=frame->h;
     backdrop.scene=SDL_CreateTextureFromSurface(ren,frame);
-    SDL_FreeSurface(frame);
+    SDL_DestroySurface(frame);
     backdrop.menu=SDL_CreateTexture(ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,1280,960);
     backdrop.canvas=SDL_malloc(1280*960*sizeof *backdrop.canvas);
     if(!backdrop.scene || !backdrop.menu || !backdrop.canvas ||
-       SDL_SetTextureBlendMode(backdrop.scene,SDL_BLENDMODE_NONE) ||
-       SDL_SetTextureScaleMode(backdrop.scene,scale) ||
-       SDL_SetTextureBlendMode(backdrop.menu,SDL_BLENDMODE_BLEND) ||
-       SDL_SetTextureScaleMode(backdrop.menu,SDL_ScaleModeLinear))
+       !SDL_SetTextureBlendMode(backdrop.scene,SDL_BLENDMODE_NONE) ||
+       !SDL_SetTextureScaleMode(backdrop.scene,scale) ||
+       !SDL_SetTextureBlendMode(backdrop.menu,SDL_BLENDMODE_BLEND) ||
+       !SDL_SetTextureScaleMode(backdrop.menu,SDL_SCALEMODE_LINEAR))
         fc_panel_pause_end();
 }
 static int draw_pause(SDL_Window *win){
     if(!backdrop.scene)return 0;
     SDL_Renderer *ren=SDL_GetRenderer(win);
     int w,h;
-    if(!ren || SDL_GetRendererOutputSize(ren,&w,&h) || w<2 || h<2)return 0;
+    if(!ren || !SDL_GetCurrentRenderOutputSize(ren,&w,&h) || w<2 || h<2)return 0;
     int dw=SDL_min(w,(int)((int64_t)h*backdrop.w/backdrop.h));
     int dh=SDL_min(h,(int)((int64_t)w*backdrop.h/backdrop.w));
-    SDL_Rect scene={(w-dw)/2,(h-dh)/2,dw,dh},panel=panel_rect(w,h);
+    SDL_FRect scene={(w-dw)/2,(h-dh)/2,dw,dh},panel;
+    SDL_Rect bounds=panel_rect(w,h);
+    SDL_RectToFRect(&bounds,&panel);
     if(backdrop.flip==SDL_FLIP_NONE)scene=panel;
     if(!backdrop.inspecting)paint(backdrop.canvas,0);
     Uint8 r,g,b,a;
@@ -319,16 +321,16 @@ static int draw_pause(SDL_Window *win){
     SDL_GetRenderDrawBlendMode(ren,&blend);
     SDL_GetRenderDrawColor(ren,&r,&g,&b,&a);
     SDL_SetRenderDrawColor(ren,0,0,0,255);
-    int ok=(backdrop.inspecting || !SDL_UpdateTexture(backdrop.menu,NULL,backdrop.canvas,1280*4)) &&
-           !SDL_RenderClear(ren) &&
-           !SDL_RenderCopyEx(ren,backdrop.scene,NULL,&scene,0,NULL,backdrop.flip);
+    int ok=(backdrop.inspecting || SDL_UpdateTexture(backdrop.menu,NULL,backdrop.canvas,1280*4)) &&
+           SDL_RenderClear(ren) &&
+           SDL_RenderTextureRotated(ren,backdrop.scene,NULL,&scene,0,NULL,backdrop.flip);
     /* A single black veil keeps the brightness consistent. SDL's
        software renderer can apply color modulation twice when scaling. */
     if(ok && !backdrop.inspecting)
-        ok=!SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND) &&
-           !SDL_SetRenderDrawColor(ren,0,0,0,115) &&
-           !SDL_RenderFillRect(ren,&scene) &&
-           !SDL_RenderCopy(ren,backdrop.menu,NULL,&panel);
+        ok=SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND) &&
+           SDL_SetRenderDrawColor(ren,0,0,0,115) &&
+           SDL_RenderFillRect(ren,&scene) &&
+           SDL_RenderTexture(ren,backdrop.menu,NULL,&panel);
     SDL_SetRenderDrawBlendMode(ren,blend);
     SDL_SetRenderDrawColor(ren,r,g,b,a);
     if(ok)SDL_RenderPresent(ren);
@@ -343,8 +345,8 @@ int fc_panel_inspect_frame(int (*abort_check)(void *)){
     if(!win || !backdrop.scene || backdrop.inspecting || active || hle_screen_overlay_hook)return -1;
     if(fc_window_close_requested())return 0;
     backdrop.inspecting=1;
-    int cursor=SDL_ShowCursor(SDL_QUERY),redraw=1,result=0;
-    SDL_ShowCursor(SDL_DISABLE);
+    int cursor=SDL_CursorVisible(),redraw=1,result=0;
+    SDL_HideCursor();
     for(;;){
         if(abort_check && abort_check(NULL)<0)break;
         if(redraw && !(SDL_GetWindowFlags(win)&SDL_WINDOW_MINIMIZED)){
@@ -354,21 +356,21 @@ int fc_panel_inspect_frame(int (*abort_check)(void *)){
         fc_pad_pump(FC_PAD_PANEL);
         SDL_Event e;
         if(!panel_wait(&e))continue;
-        if(e.type==SDL_QUIT || (e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_CLOSE)){
+        if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
             hle_post_message(hle_first_hwnd(),0x10,0,0);
             break;
         }
-        if(e.type==SDL_WINDOWEVENT && (e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED ||
-           e.window.event==SDL_WINDOWEVENT_EXPOSED || e.window.event==SDL_WINDOWEVENT_RESTORED))redraw=1;
-        if(e.type==SDL_MOUSEBUTTONDOWN)break;
-        if(e.type!=SDL_KEYDOWN || e.key.repeat || (e.key.keysym.mod&(KMOD_CTRL|KMOD_GUI|KMOD_ALT)))continue;
-        SDL_Scancode key=e.key.keysym.scancode;
+        if(e.type==SDL_EVENT_WINDOW_RESIZED || e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+           e.type==SDL_EVENT_WINDOW_EXPOSED || e.type==SDL_EVENT_WINDOW_RESTORED)redraw=1;
+        if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN)break;
+        if(e.type!=SDL_EVENT_KEY_DOWN || e.key.repeat || (e.key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI|SDL_KMOD_ALT)))continue;
+        SDL_Scancode key=e.key.scancode;
         if(key==SDL_SCANCODE_RIGHT){result=1;break;}
         if(key==SDL_SCANCODE_ESCAPE || key==SDL_SCANCODE_RETURN ||
            key==SDL_SCANCODE_KP_ENTER || key==SDL_SCANCODE_SPACE)break;
     }
     fc_pad_pump(FC_PAD_OFF);
-    SDL_ShowCursor(cursor);
+    if(cursor)SDL_ShowCursor();else SDL_HideCursor();
     backdrop.inspecting=0;
     if(result>=0)fprintf(stderr,"replay inspect frame=%dx%d step=%d\n",backdrop.w,backdrop.h,result);
     return result;
@@ -400,7 +402,7 @@ static void note_update(note_editor *note,fc_panel *p,const char *warning){
 static int note_event(note_editor *note,fc_panel *p,const SDL_Event *e){
     const char *warning=NULL;
     char *text=note->text;
-    if(e->type==SDL_TEXTINPUT){
+    if(e->type==SDL_EVENT_TEXT_INPUT){
         for(const unsigned char *s=(const unsigned char *)e->text.text;*s;s++){
             int c=*s;
             if(c>='a' && c<='z')c+='A'-'a';
@@ -416,8 +418,8 @@ static int note_event(note_editor *note,fc_panel *p,const SDL_Event *e){
             text[note->caret++]=(char)c;
             note->length++;
         }
-    }else if(e->type==SDL_KEYDOWN){
-        switch(e->key.keysym.scancode){
+    }else if(e->type==SDL_EVENT_KEY_DOWN){
+        switch(e->key.scancode){
         case SDL_SCANCODE_SPACE:return 1; /* text input, never a button press */
         case SDL_SCANCODE_LEFT:if(note->caret)note->caret--;break;
         case SDL_SCANCODE_RIGHT:if(note->caret<note->length)note->caret++;break;
@@ -448,7 +450,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     int guide=p==&pc_guide;
     int testing=view && view->page==FC_CONTROLS_TEST;
     int remap=view && view->page==FC_CONTROLS_REMAP;
-    SDL_JoystickID tester=testing?view->info->instance:-1;
+    SDL_JoystickID tester=testing?view->info->instance:FC_PAD_AUTO;
     int start_held=testing && view->info->start_held;
     fc_pad_mode mode=testing && view->follow_auto?FC_PAD_TEST:
                      testing || capture?FC_PAD_OFF:FC_PAD_PANEL;
@@ -462,7 +464,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     if(!view && 94+32*p->rows+extra>460)return FC_BACK;
     top=240-(94+32*p->rows+extra)/2;
     row_y=top+78+extra;
-    /* The panel consumes SDL_KEYUP events, including the release of the
+    /* The panel consumes SDL_EVENT_KEY_UP events, including the release of the
        key that opened Pause. Clear the host device state on the change of
        focus or the guest keeps seeing held controls after Resume. */
     for(unsigned key=1;key<256;key++) {
@@ -473,14 +475,14 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     control_page=view;
     painted=0;
     if(p->inactive&(1u<<p->focus)) move(1);
-    int old=SDL_ShowCursor(SDL_QUERY);
-    SDL_ShowCursor(SDL_ENABLE);
+    int old=SDL_CursorVisible();
+    SDL_ShowCursor();
     fprintf(stderr,"panel open %s focus=%d\n",p->title,p->focus);
     hle_screen_overlay_hook=draw;
     Uint32 refreshed=SDL_GetTicks();
     int connected=fc_pad_connected();
     for(;;){
-        if(refresh && SDL_GetTicks()-refreshed>=50){
+        if(refresh && (Uint32)SDL_GetTicks()-refreshed>=50){
             refreshed=SDL_GetTicks();
             int state=refresh(context);
             if(state<0)break;
@@ -502,8 +504,8 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             if(scripted && captures && !note) {
                 char path[2048];
                 snprintf(path,sizeof path,"%s/panel-%03d.bmp",captures,sequence++);
-                SDL_Surface *s=SDL_CreateRGBSurfaceWithFormatFrom(pixels,1280,960,32,5120,SDL_PIXELFORMAT_ARGB8888);
-                if(s){ SDL_SaveBMP(s,path); SDL_FreeSurface(s); }
+                SDL_Surface *s=SDL_CreateSurfaceFrom(1280,960,SDL_PIXELFORMAT_ARGB8888,pixels,5120);
+                if(s){ SDL_SaveBMP(s,path); SDL_DestroySurface(s); }
             }
         }
         fc_pad_pump(mode);
@@ -516,7 +518,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
         SDL_Event e;
         if(!panel_wait(&e))continue;
         panel_hint_change(&e);
-        if(e.type==SDL_QUIT || (e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_CLOSE)){
+        if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
             hle_post_message(hle_first_hwnd(),0x10,0,0);
             break;
         }
@@ -528,28 +530,29 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
         }
         /* A quick Start tap can fall entirely between meter refreshes.
          * Ignore presses from other controllers and a held entry key. */
-        if(tester>=0 && (e.type==SDL_CONTROLLERBUTTONDOWN || e.type==SDL_CONTROLLERBUTTONUP) &&
-           e.cbutton.which==tester && e.cbutton.button==SDL_CONTROLLER_BUTTON_START){
-            if(e.type==SDL_CONTROLLERBUTTONUP)start_held=0;
+        if(tester!=FC_PAD_AUTO && (e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type==SDL_EVENT_GAMEPAD_BUTTON_UP) &&
+           e.gbutton.which==tester && e.gbutton.button==SDL_GAMEPAD_BUTTON_START){
+            if(e.type==SDL_EVENT_GAMEPAD_BUTTON_UP)start_held=0;
             else if(!start_held)break;
         }
-        if(e.type==SDL_WINDOWEVENT){
-            if(e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event==SDL_WINDOWEVENT_EXPOSED) painted=0;
-            if(e.window.event==SDL_WINDOWEVENT_FOCUS_LOST) pressed=-1;
-        }else if(e.type==SDL_MOUSEWHEEL){
-            if(!e.wheel.y)continue;
-            int direction=e.wheel.y>0?-1:1;
+        if(fc_is_window_event(e.type)){
+            if(e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type==SDL_EVENT_WINDOW_RESIZED ||
+               e.type==SDL_EVENT_WINDOW_EXPOSED) painted=0;
+            if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST) pressed=-1;
+        }else if(e.type==SDL_EVENT_MOUSE_WHEEL){
+            if(!e.wheel.integer_y)continue;
+            int direction=e.wheel.integer_y>0?-1:1;
             move(e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-direction:direction);
-        }else if(e.type==SDL_MOUSEMOTION){
+        }else if(e.type==SDL_EVENT_MOUSE_MOTION){
             int i=hit(e.motion.x,e.motion.y,win,NULL);
             if(i>=0 && i!=p->focus){p->focus=i;painted=0;}
-        }else if(e.type==SDL_MOUSEBUTTONDOWN){
+        }else if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN){
             if(e.button.button==SDL_BUTTON_RIGHT) break;
             if(e.button.button==SDL_BUTTON_LEFT) {
                 pressed=hit(e.button.x,e.button.y,win,NULL);
                 if(pressed>=0){p->focus=pressed;painted=0;}
             }
-        }else if(e.type==SDL_MOUSEBUTTONUP && e.button.button==SDL_BUTTON_LEFT){
+        }else if(e.type==SDL_EVENT_MOUSE_BUTTON_UP && e.button.button==SDL_BUTTON_LEFT){
             double x;
             if(pressed>=0 && pressed==hit(e.button.x,e.button.y,win,&x)){
                 /* The topic already follows focus. Only Back dismisses it. */
@@ -558,8 +561,8 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
                 break;
             }
             pressed=-1;
-        }else if(e.type==SDL_KEYDOWN && !e.key.repeat){
-            SDL_Scancode key=e.key.keysym.scancode;
+        }else if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat){
+            SDL_Scancode key=e.key.scancode;
             if(panel_alt_shortcut(&e.key))continue;
             if(key==SDL_SCANCODE_ESCAPE) break;
             if(guide){
@@ -586,7 +589,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             }
             if(capture && (key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_RIGHT))continue;
             if(key==SDL_SCANCODE_DOWN) move(1);
-            if(key==SDL_SCANCODE_TAB) move(e.key.keysym.mod&KMOD_SHIFT?-1:1);
+            if(key==SDL_SCANCODE_TAB) move(e.key.mod&SDL_KMOD_SHIFT?-1:1);
             if(key==SDL_SCANCODE_UP) move(-1);
             if(key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_RIGHT ||
                key==SDL_SCANCODE_RETURN || key==SDL_SCANCODE_KP_ENTER || key==SDL_SCANCODE_SPACE){
@@ -600,7 +603,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     active=NULL;
     columns=(setting_columns){0};
     control_page=NULL;
-    SDL_ShowCursor(old);
+    if(old)SDL_ShowCursor();else SDL_HideCursor();
     fprintf(stderr,"panel close %s action=%d\n",p->title,answer);
     return answer;
 }
@@ -614,10 +617,12 @@ int fc_panel_note(char *text,size_t capacity,int (*abort_check)(void *)){
     note_editor note={.limit=(int)SDL_min(capacity-1,(size_t)FC_REPLAY_NOTE_MAX)};
     fc_panel panel={"BOOKMARK NOTE",note.body,2,0,{"SAVE NOTE","CANCEL"},0};
     note_update(&note,&panel,NULL);
-    SDL_bool typing=SDL_IsTextInputActive();
-    if(!typing)SDL_StartTextInput();
+    SDL_Window *win=fc_game_window();
+    if(!win)return 0;
+    bool typing=SDL_TextInputActive(win);
+    if(!typing && !SDL_StartTextInput(win))return 0;
     int result=show(&panel,abort_check,NULL,NULL,NULL,NULL,&note);
-    if(!typing)SDL_StopTextInput();
+    if(!typing)SDL_StopTextInput(win);
     if(result!=0 || panel.inactive || fc_window_close_requested() ||
        (abort_check && abort_check(NULL)<0))return 0;
     memcpy(text,note.text,note.length+1);
@@ -648,22 +653,22 @@ static SDL_Surface *ribbon(const char *text,int scale,int flip,int selected){
     int len=(int)strlen(text);
     if(!len || len>55 || scale<1 || scale>8)return NULL;
     int w=(len*6+5)*scale,h=13*scale;
-    SDL_Surface *s=SDL_CreateRGBSurfaceWithFormat(0,w,h,32,SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface *s=SDL_CreateSurface(w,h,SDL_PIXELFORMAT_RGBA32);
     if(!s)return NULL;
-    uint32_t fill=selected?SDL_MapRGB(s->format,41,24,0):SDL_MapRGB(s->format,3,14,35);
-    uint32_t ink=selected?SDL_MapRGB(s->format,255,239,184):SDL_MapRGB(s->format,189,226,255);
-    uint32_t line=selected?SDL_MapRGB(s->format,254,191,19):SDL_MapRGB(s->format,29,116,218);
-    SDL_FillRect(s,NULL,fill);
+    uint32_t fill=selected?SDL_MapSurfaceRGB(s,41,24,0):SDL_MapSurfaceRGB(s,3,14,35);
+    uint32_t ink=selected?SDL_MapSurfaceRGB(s,255,239,184):SDL_MapSurfaceRGB(s,189,226,255);
+    uint32_t line=selected?SDL_MapSurfaceRGB(s,254,191,19):SDL_MapSurfaceRGB(s,29,116,218);
+    SDL_FillSurfaceRect(s,NULL,fill);
     SDL_Rect edge={0,0,w,scale};
-    SDL_FillRect(s,&edge,line);
-    edge.y=h-scale;SDL_FillRect(s,&edge,line);
+    SDL_FillSurfaceRect(s,&edge,line);
+    edge.y=h-scale;SDL_FillSurfaceRect(s,&edge,line);
     for(int i=0;i<len;i++){
         const char *g=strchr(alphabet,toupper((unsigned char)text[i]));
         if(!g)continue;
         for(int r=0;r<7;r++)for(int x=0;x<5;x++)
             if(glyphs[g-alphabet][r] & (16>>x)){
                 SDL_Rect box={(3+i*6+x)*scale,(3+(flip?6-r:r))*scale,scale,scale};
-                SDL_FillRect(s,&box,ink);
+                SDL_FillSurfaceRect(s,&box,ink);
             }
     }
     return s;
@@ -701,7 +706,7 @@ static int compare_image(SDL_Renderer *ren,comparison views[2],int look,int mode
     if(!bmp)return 0;
     views[0].w=bmp->w;views[0].h=bmp->h;
     SDL_Texture *image=views[0].image=SDL_CreateTextureFromSurface(ren,bmp);
-    SDL_FreeSurface(bmp);
+    SDL_DestroySurface(bmp);
     if(!image)return 0;
     SDL_SetTextureBlendMode(image,SDL_BLENDMODE_NONE);
     return 1;
@@ -726,11 +731,13 @@ static int draw_compare_label(SDL_Renderer *ren,const char *text,int selected,
     SDL_Surface *s=ribbon(text,4,0,selected);
     if(!s)return 0;
     SDL_Texture *t=SDL_CreateTextureFromSurface(ren,s);
-    SDL_FreeSurface(s);
+    SDL_DestroySurface(s);
     if(!t)return 0;
-    SDL_SetTextureScaleMode(t,SDL_ScaleModeLinear);
+    SDL_SetTextureScaleMode(t,SDL_SCALEMODE_LINEAR);
     if(warn)SDL_SetTextureColorMod(t,255,177,76);
-    int ok=SDL_RenderCopy(ren,t,NULL,&dst)==0;
+    SDL_FRect box;
+    SDL_RectToFRect(&dst,&box);
+    int ok=SDL_RenderTexture(ren,t,NULL,&box);
     SDL_DestroyTexture(t);
     return ok;
 }
@@ -787,22 +794,23 @@ int fc_panel_compare(int *appearance,int *texture){
     int look=*appearance,mode=*texture,trial=mode?mode:FC_TEXTURE_4X;
     int changed=1,hidden=0,zoom=0,cursor=0,result=0,pad=fc_pad_connected();
     SDL_Rect boxes[TOOLS]={0};
-    int old=SDL_ShowCursor(SDL_QUERY),rw=0,rh=0;
+    int old=SDL_CursorVisible(),rw=0,rh=0;
     Uint8 red,green,blue,alpha;
     SDL_GetRenderDrawColor(ren,&red,&green,&blue,&alpha);
     for(;;){
         int alternate=mode?FC_TEXTURE_ORIGINAL:trial;
         if(changed){
-            SDL_ShowCursor(hidden?SDL_DISABLE:SDL_ENABLE);
-            if(SDL_GetRendererOutputSize(ren,&rw,&rh) || rw<=0 || rh<=0 ||
+            if(hidden)SDL_HideCursor();else SDL_ShowCursor();
+            if(!SDL_GetCurrentRenderOutputSize(ren,&rw,&rh) || rw<=0 || rh<=0 ||
                !compare_image(ren,views,look,mode)){result=-1;break;}
             int w=views[0].w,h=views[0].h;
             int ww=SDL_min(rw,(int)((int64_t)rh*w/h)),hh=SDL_min(rh,(int)((int64_t)rw*h/w));
             SDL_Rect dst={(rw-ww)/2,(rh-hh)/2,ww,hh};
-            SDL_Rect crop={w/3,h/3,w/3,h/3};
-            SDL_SetTextureScaleMode(views[0].image,zoom?SDL_ScaleModeNearest:SDL_ScaleModeLinear);
+            SDL_FRect crop={w/3,h/3,w/3,h/3},box;
+            SDL_RectToFRect(&dst,&box);
+            SDL_SetTextureScaleMode(views[0].image,zoom?SDL_SCALEMODE_NEAREST:SDL_SCALEMODE_LINEAR);
             SDL_SetRenderDrawColor(ren,0,0,0,255);SDL_RenderClear(ren);
-            if(SDL_RenderCopyEx(ren,views[0].image,zoom?&crop:NULL,&dst,0,NULL,SDL_FLIP_VERTICAL) ||
+            if(!SDL_RenderTextureRotated(ren,views[0].image,zoom?&crop:NULL,&box,0,NULL,SDL_FLIP_VERTICAL) ||
                (!hidden && !compare_tools(ren,dst,boxes,views,cursor,zoom,alternate))){result=-1;break;}
             SDL_RenderPresent(ren);
             fprintf(stderr,"appearance inspect=%d hidden=%d zoom=%d focus=%d texture=%d\n",
@@ -819,14 +827,14 @@ int fc_panel_compare(int *appearance,int *texture){
         SDL_Event e;
         if(!panel_wait(&e))continue;
         if(panel_hint_change(&e))changed=1;
-        if(e.type==SDL_QUIT || (e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_CLOSE)){
+        if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
             hle_post_message(hle_first_hwnd(),0x10,0,0);break;
         }
-        if(e.type==SDL_WINDOWEVENT && (e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED ||
-            e.window.event==SDL_WINDOWEVENT_EXPOSED))changed=1;
+        if(e.type==SDL_EVENT_WINDOW_RESIZED || e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+            e.type==SDL_EVENT_WINDOW_EXPOSED)changed=1;
         int action=-1,direction=1;
-        if(e.type==SDL_MOUSEBUTTONDOWN && e.button.button==SDL_BUTTON_RIGHT)action=KEEP;
-        if(e.type==SDL_MOUSEBUTTONDOWN && e.button.button==SDL_BUTTON_LEFT){
+        if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_RIGHT)action=KEEP;
+        if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_LEFT){
             int lw,lh;
             SDL_GetWindowSize(win,&lw,&lh);
             if(lw<=0 || lh<=0)continue;
@@ -836,8 +844,8 @@ int fc_panel_compare(int *appearance,int *texture){
             if(action==MODE && p.x<boxes[MODE].x+boxes[MODE].w/2)direction=-1;
             if(action==TEXTURE_LABEL)action=MODE;
         }
-        if(e.type==SDL_KEYDOWN && !e.key.repeat){
-            SDL_Scancode k=e.key.keysym.scancode;
+        if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat){
+            SDL_Scancode k=e.key.scancode;
             if(panel_alt_shortcut(&e.key))continue;
             switch(k){
             case SDL_SCANCODE_ESCAPE:case SDL_SCANCODE_RETURN:case SDL_SCANCODE_KP_ENTER:
@@ -848,7 +856,7 @@ int fc_panel_compare(int *appearance,int *texture){
             case SDL_SCANCODE_SPACE:action=HIDE;break;
             case SDL_SCANCODE_S:action=SHADOWS;break;
             case SDL_SCANCODE_T:action=FILTER;break;
-            case SDL_SCANCODE_X:action=MODE;direction=(e.key.keysym.mod&KMOD_SHIFT)?-1:1;break;
+            case SDL_SCANCODE_X:action=MODE;direction=(e.key.mod&SDL_KMOD_SHIFT)?-1:1;break;
             case SDL_SCANCODE_V:action=SWAP;break;
             case SDL_SCANCODE_M:action=MSAA;break;
             case SDL_SCANCODE_Z:action=ZOOM;break;
@@ -877,7 +885,7 @@ int fc_panel_compare(int *appearance,int *texture){
         if(action==HIDE)hidden=!hidden;
         changed=1;
     }
-    SDL_ShowCursor(old);
+    if(old)SDL_ShowCursor();else SDL_HideCursor();
     SDL_SetRenderDrawColor(ren,red,green,blue,alpha);
     for(int i=0;i<2;i++)SDL_DestroyTexture(views[i].image);
     fc_pad_pump(FC_PAD_OFF);

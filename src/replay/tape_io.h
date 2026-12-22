@@ -31,8 +31,8 @@ enum { TAPE_LINE=1024, TAPE_QUEUE=2048, TAPE_LIMIT=256*1024*1024 };
 enum { TAPE_FLUSH_ROWS=64, TAPE_ENDS=TAPE_QUEUE+TAPE_FLUSH_ROWS };
 static struct {
     SDL_Thread *thread;
-    SDL_sem *ready;
-    SDL_atomic_t head,tail,done,failed;
+    SDL_Semaphore *ready;
+    SDL_AtomicInt head,tail,done,failed;
     FILE *stream;
     unsigned n,bytes,ends[TAPE_ENDS];
 #ifdef _WIN32
@@ -44,24 +44,24 @@ static int SDLCALL tape_write_thread(void *unused) {
     (void)unused;
     int tail=0;
     while(1){
-        SDL_SemWait(writer.ready);
-        if(tail==SDL_AtomicGet(&writer.head)){
-            if(SDL_AtomicGet(&writer.done)) break;
+        SDL_WaitSemaphore(writer.ready);
+        if(tail==SDL_GetAtomicInt(&writer.head)){
+            if(SDL_GetAtomicInt(&writer.done)) break;
             continue;
         }
         if(fputs(writer.rows[tail],writer.stream)<0 || (!(tail%TAPE_FLUSH_ROWS) && fflush(writer.stream))){
-            SDL_AtomicSet(&writer.failed,1);
+            SDL_SetAtomicInt(&writer.failed,1);
             return 1;
         }
         tail=(tail+1)%TAPE_QUEUE;
-        SDL_AtomicSet(&writer.tail,tail);
+        SDL_SetAtomicInt(&writer.tail,tail);
     }
     return 0;
 }
 static void tape_row(char kind,const char *fmt,...) {
-    if(!writer.thread || SDL_AtomicGet(&writer.failed)) return;
-    int head=SDL_AtomicGet(&writer.head),next=(head+1)%TAPE_QUEUE;
-    if(next==SDL_AtomicGet(&writer.tail)) goto fail;
+    if(!writer.thread || SDL_GetAtomicInt(&writer.failed)) return;
+    int head=SDL_GetAtomicInt(&writer.head),next=(head+1)%TAPE_QUEUE;
+    if(next==SDL_GetAtomicInt(&writer.tail)) goto fail;
     char *buf=writer.rows[head], *body=buf+9;
     int n=snprintf(body,40,"%c n=%u ",kind,writer.n);
     va_list ap;va_start(ap,fmt);
@@ -75,11 +75,11 @@ static void tape_row(char kind,const char *fmt,...) {
     writer.bytes=bytes;
     writer.ends[writer.n%TAPE_ENDS]=bytes;
     writer.n++;
-    SDL_AtomicSet(&writer.head,next);
-    SDL_SemPost(writer.ready);
+    SDL_SetAtomicInt(&writer.head,next);
+    SDL_SignalSemaphore(writer.ready);
     return;
 fail:
-    SDL_AtomicSet(&writer.failed,1);
+    SDL_SetAtomicInt(&writer.failed,1);
     fprintf(stderr,"recording stopped at row=%u (capacity or disk error)\n",writer.n);
 }
 static int tape_last_failure;
@@ -87,8 +87,8 @@ static void tape_stop_writer(void){
     if(!writer.stream) return;
     int io_error=0;
     if(writer.thread) {
-        SDL_AtomicSet(&writer.done,1);
-        SDL_SemPost(writer.ready);
+        SDL_SetAtomicInt(&writer.done,1);
+        SDL_SignalSemaphore(writer.ready);
         SDL_WaitThread(writer.thread,&io_error);
     }
     if(writer.ready) SDL_DestroySemaphore(writer.ready);
@@ -106,7 +106,7 @@ static void tape_stop_writer(void){
             while(writer.n && writer.ends[(writer.n-1)%TAPE_ENDS]>writer.bytes)--writer.n;
         }else fprintf(stderr,"recording size unavailable, reporting queued rows and bytes\n");
     }
-    int failed=io_error || !writer.thread || SDL_AtomicGet(&writer.failed);
+    int failed=io_error || !writer.thread || SDL_GetAtomicInt(&writer.failed);
 #ifdef _WIN32
     int status=writer.retention && !failed ?
         fc_retention_close(writer.retention,writer.stream,writer.path,writer.bytes) :

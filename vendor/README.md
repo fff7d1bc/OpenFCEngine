@@ -7,10 +7,10 @@ chosen build directory.
 
 | Directory | Source | License |
 | --- | --- | --- |
-| [SDL2](SDL2/) | [SDL 2.32.10](https://www.libsdl.org/release/SDL2-2.32.10.tar.gz) | [zlib](SDL2/LICENSE.txt) |
-| [SDL2_ttf](SDL2_ttf/) | [SDL_ttf 2.24.0](https://www.libsdl.org/projects/SDL_ttf/release/SDL2_ttf-2.24.0.tar.gz) | [zlib](SDL2_ttf/LICENSE.txt) |
-| [FreeType](SDL2_ttf/external/freetype/) | 2.13.2, included in the SDL_ttf release | [FreeType license](SDL2_ttf/external/freetype/docs/FTL.TXT) |
-| [HarfBuzz](SDL2_ttf/external/harfbuzz/) | 8.1.1, included in the SDL_ttf release | [Notices](SDL2_ttf/external/harfbuzz/COPYING) |
+| [SDL3](SDL3/) | [SDL 3.4.22](https://www.libsdl.org/release/SDL3-3.4.22.tar.gz) | [zlib](SDL3/LICENSE.txt) |
+| [SDL3_ttf](SDL3_ttf/) | [SDL_ttf 3.2.2](https://www.libsdl.org/projects/SDL_ttf/release/SDL3_ttf-3.2.2.tar.gz) | [zlib](SDL3_ttf/LICENSE.txt) |
+| [FreeType](SDL3_ttf/external/freetype/) | 2.13.2, from [SDL_ttf 2.24.0](https://www.libsdl.org/projects/SDL_ttf/release/SDL2_ttf-2.24.0.tar.gz) | [FreeType license](SDL3_ttf/external/freetype/docs/FTL.TXT) |
+| [HarfBuzz](SDL3_ttf/external/harfbuzz/) | 8.1.1, from [SDL_ttf 2.24.0](https://www.libsdl.org/projects/SDL_ttf/release/SDL2_ttf-2.24.0.tar.gz) | [Notices](SDL3_ttf/external/harfbuzz/COPYING) |
 
 These are reduced distributions. We kept each included file byte for byte.
 Omissions include sample programs and their assets, test data, prebuilt
@@ -36,13 +36,17 @@ Run `python3 tools/vendor_sources.py vendor` to compare the local files with
 the recorded source hashes. This is a maintainer check. The build always
 compiles your working tree, including local edits.
 
-To recreate the import, place the two original source releases in a separate
+To recreate the import, place the three original source releases in a separate
 directory and run the following command with a fresh destination.
 
 ```sh
 python3 tools/vendor_sources.py /tmp/new-vendor --import-from /path/to/archives
 ```
 
-The importer verifies both upstream hashes before writing any file. Review
+The importer verifies all three upstream hashes before writing any file. Review
 the inclusion rules, notices, generated diff and desktop builds for every
 version change. Keep release archives and build products outside this tree.
+
+To reuse the two reviewed font trees, pass `--font-source` with the path to
+the existing `SDL3_ttf/external` directory. This option replaces the older
+SDL_ttf archive and checks both font libraries before importing.

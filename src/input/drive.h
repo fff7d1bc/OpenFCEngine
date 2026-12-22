@@ -24,15 +24,15 @@ static void drive(unsigned t) {
     }
 }
 static void capture(const uint8_t *px,int w,int h,int pitch,int bpp) {
-    unsigned ms=SDL_GetTicks()-start;
+    unsigned ms=(Uint32)SDL_GetTicks()-start;
     if (!interval || !run || ms<snap || bpp!=16) return;
     snap=ms+interval;
     char path[2048];
     snprintf(path,sizeof path,"%s/%06u.bmp",run,ms);
     int rgb=MEM8(0x511ee0);
-    SDL_Surface *s=SDL_CreateRGBSurfaceFrom((void*)px,w,h,16,pitch,rgb?0xf800:0x7c00,rgb?0x7e0:0x3e0,31,0);
-    if(!s || SDL_SaveBMP(s,path)) { fprintf(stderr,"capture error %s\n",SDL_GetError()); exit(73); }
-    SDL_FreeSurface(s);
+    SDL_Surface *s=SDL_CreateSurfaceFrom(w,h,rgb?SDL_PIXELFORMAT_RGB565:SDL_PIXELFORMAT_XRGB1555,(void*)px,pitch);
+    if(!s || !SDL_SaveBMP(s,path)) { fprintf(stderr,"capture error %s\n",SDL_GetError()); exit(73); }
+    SDL_DestroySurface(s);
     fprintf(stderr,"snap %u ms=%u format=%d\n",frames,ms,rgb);
 }
 /* Each event is an ordinary virtual key transition before input sample N. */
@@ -44,7 +44,7 @@ static void replay(unsigned n) {
         if(sscanf(s,"%u:%x:%u:%x",&e.time,&e.vk,&e.state,&e.scan)!=4 ||
            e.time<n || e.vk>=256 || e.state>1) exit(64);
         if(e.time>n) break;
-        fprintf(stderr,"key sample=%u ms=%u vk=%x down=%u\n",n,SDL_GetTicks()-start,e.vk,e.state);
+        fprintf(stderr,"key sample=%u ms=%u vk=%x down=%u\n",n,(Uint32)SDL_GetTicks()-start,e.vk,e.state);
         inject(e.vk,e.state,e.scan);
         s=strchr(s,',');
         if(s) s++;

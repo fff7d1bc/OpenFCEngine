@@ -7,7 +7,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <math.h>
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "win32hle.h"
 #include "mainmenu.h"
 #include "frontend.h"
@@ -398,7 +398,7 @@ int fc_frontend_key(int scancode,int down,SDL_Keymod modifiers){
     int page=l.custom && (scancode==SDL_SCANCODE_PAGEUP || scancode==SDL_SCANCODE_PAGEDOWN);
     /* A plain press owns its release even if Alt was pressed later.
        The whole chord can be queued before SDL_GetModState is read. */
-    if(confirm && (down || scancode!=keyheld) && (modifiers&KMOD_ALT))return 0;
+    if(confirm && (down || scancode!=keyheld) && (modifiers&SDL_KMOD_ALT))return 0;
     if(!arrow && !confirm && !page && scancode!=SDL_SCANCODE_TAB &&
        scancode!=SDL_SCANCODE_UP && scancode!=SDL_SCANCODE_DOWN)return 0;
     if(!down){
@@ -435,7 +435,7 @@ int fc_frontend_key(int scancode,int down,SDL_Keymod modifiers){
     if(arrow && l.sky)focus=scancode==SDL_SCANCODE_LEFT?LEVEL_DOWN:LEVEL_UP;
     else if(!confirm){
         int backwards=scancode==SDL_SCANCODE_UP || scancode==SDL_SCANCODE_LEFT ||
-                      (scancode==SDL_SCANCODE_TAB && (SDL_GetModState()&KMOD_SHIFT));
+                      (scancode==SDL_SCANCODE_TAB && (modifiers&SDL_KMOD_SHIFT));
         int from=focus;
         focus=neighbour(&l,from,backwards);
         /* The catalogue is one control when entered from either side.
@@ -510,7 +510,7 @@ static int letters(SDL_Renderer *r,const SDL_Rect *fit){
     if(cell<10)cell=10;
     if(cell>96)cell=96;
     if(video.font && video.renderer==r && video.cell==cell)return 1;
-    SDL_Surface *s=SDL_CreateRGBSurfaceWithFormat(0,cell*10,cell*((sizeof paths/sizeof *paths+9)/10),32,SDL_PIXELFORMAT_ARGB8888);
+    SDL_Surface *s=SDL_CreateSurface(cell*10,cell*((sizeof paths/sizeof *paths+9)/10),SDL_PIXELFORMAT_ARGB8888);
     if(!s)return 0;
     float unit=cell/11.f;
     for(unsigned c=0;c<sizeof paths/sizeof *paths;c++){
@@ -532,9 +532,9 @@ static int letters(SDL_Renderer *r,const SDL_Rect *fit){
         }
     }
     SDL_Texture *font=SDL_CreateTextureFromSurface(r,s);
-    SDL_FreeSurface(s);
+    SDL_DestroySurface(s);
     if(!font)return 0;
-    SDL_SetTextureScaleMode(font,SDL_ScaleModeLinear);
+    SDL_SetTextureScaleMode(font,SDL_SCALEMODE_LINEAR);
     SDL_SetTextureBlendMode(font,SDL_BLENDMODE_BLEND);
     if(video.font && video.renderer==r)SDL_DestroyTexture(video.font);
     video.font=font;video.renderer=r;video.cell=cell;
@@ -542,15 +542,15 @@ static int letters(SDL_Renderer *r,const SDL_Rect *fit){
 }
 static int xpixel(int x){return video.fit.x+(int)lround(x*video.fit.w/640.0);}
 static int ypixel(int y){return video.fit.y+(int)lround(y*video.fit.h/480.0);}
-static SDL_Rect area(int x,int y,int w,int h){
+static SDL_FRect area(int x,int y,int w,int h){
     int x0=xpixel(x),y0=ypixel(y);
-    return (SDL_Rect){x0,y0,xpixel(x+w)-x0,ypixel(y+h)-y0};
+    return (SDL_FRect){x0,y0,xpixel(x+w)-x0,ypixel(y+h)-y0};
 }
 static void ink(unsigned color){
     SDL_SetRenderDrawColor(video.renderer,color>>16,color>>8,color,255);
 }
 static void fill(int x,int y,int w,int h,unsigned color){
-    SDL_Rect a=area(x,y,w,h);
+    SDL_FRect a=area(x,y,w,h);
     ink(color);
     SDL_RenderFillRect(video.renderer,&a);
 }
@@ -566,9 +566,9 @@ static void label(int x,int cy,int width,int h,int centered,const char *name,uns
         const char *p=strchr(alphabet,name[i]);
         if(!p)continue;
         int n=(int)(p-alphabet);
-        SDL_Rect src={(n%10)*cell,(n/10)*cell,cell,cell};
-        SDL_Rect dst={(int)lround(origin+i*step),ypixel(cy)-height/2,(int)lround(step),height};
-        SDL_RenderCopy(video.renderer,video.font,&src,&dst);
+        SDL_FRect src={(n%10)*cell,(n/10)*cell,cell,cell};
+        SDL_FRect dst={(int)lround(origin+i*step),ypixel(cy)-height/2,(int)lround(step),height};
+        SDL_RenderTexture(video.renderer,video.font,&src,&dst);
     }
 }
 enum { WHITE=0xd6e8ff,BLUE=0x70bfff,GOLD=0xffbf32,MUTED=0x6a7894,DARK=0x01031b,
@@ -594,7 +594,7 @@ static int highlight_district(const layout *l,int id){
     if(!texture || renderer!=video.renderer || image!=marker || panel!=l->panel || selected!=held){
         district d;
         if(!district_art(l,id,&d))return 0;
-        SDL_Surface *s=SDL_CreateRGBSurfaceWithFormat(0,d.marker.w,d.marker.h,32,SDL_PIXELFORMAT_ARGB8888);
+        SDL_Surface *s=SDL_CreateSurface(d.marker.w,d.marker.h,SDL_PIXELFORMAT_ARGB8888);
         if(!s)return 0;
         for(int y=0;y<s->h;y++){
             uint32_t *row=(uint32_t *)((uint8_t *)s->pixels+y*s->pitch);
@@ -603,16 +603,16 @@ static int highlight_district(const layout *l,int id){
         if(texture && renderer==video.renderer)SDL_DestroyTexture(texture);
         renderer=video.renderer;marker=image;panel=l->panel;held=selected;
         texture=SDL_CreateTextureFromSurface(renderer,s);
-        SDL_FreeSurface(s);
+        SDL_DestroySurface(s);
         if(!texture)return 0;
         SDL_SetTextureBlendMode(texture,SDL_BLENDMODE_BLEND);
-        SDL_SetTextureScaleMode(texture,SDL_ScaleModeNearest);
+        SDL_SetTextureScaleMode(texture,SDL_SCALEMODE_NEAREST);
     }
     SDL_Rect b=l->buttons[id].hit;
-    SDL_Rect dst=area(b.x,b.y,b.w,b.h);
-    return !SDL_RenderCopy(renderer,texture,NULL,&dst);
+    SDL_FRect dst=area(b.x,b.y,b.w,b.h);
+    return SDL_RenderTexture(renderer,texture,NULL,&dst);
 }
-static void pill_background(SDL_Rect a,int selected,int muted){
+static void pill_background(SDL_FRect a,int selected,int muted){
     float rad=a.h*.5f;
     /* Inset highlight, double rim and dark enamel center. */
     for(int i=0;i<a.h;i++){
@@ -622,11 +622,11 @@ static void pill_background(SDL_Rect a,int selected,int muted){
         unsigned rim=muted?0x283963:selected?0xffbe1e:0x1467ff;
         unsigned shade=(unsigned)(y*y/(rad*rad)*55);
         ink(rim);
-        SDL_RenderDrawLine(video.renderer,a.x+cap,a.y+i,a.x+a.w-cap-1,a.y+i);
+        SDL_RenderLine(video.renderer,a.x+cap,a.y+i,a.x+a.w-cap-1,a.y+i);
         if(edge>w){
             int d=(int)(rad-sqrtf((rad-w)*(rad-w)-y*y)+.5f);
             ink(selected?0x251000+shade*0x020100:0x020624+shade*0x000103);
-            SDL_RenderDrawLine(video.renderer,a.x+d,a.y+i,a.x+a.w-d-1,a.y+i);
+            SDL_RenderLine(video.renderer,a.x+d,a.y+i,a.x+a.w-d-1,a.y+i);
         }
     }
 }
@@ -638,15 +638,15 @@ static void pill(int id,const target *b,const char *name,int width){
     label(b->x,b->y,width-17,9,1,name,muted?MUTED:selected?AMBER_TEXT:WHITE);
 }
 static void frame(const target *t){
-    SDL_Rect a=area(t->hit.x,t->hit.y,t->hit.w,t->hit.h);
+    SDL_FRect a=area(t->hit.x,t->hit.y,t->hit.w,t->hit.h);
     int line=video.fit.h/360;
     ink(GOLD);
     do {
-        SDL_RenderDrawRect(video.renderer,&a);
+        SDL_RenderRect(video.renderer,&a);
         a.x++;a.y++;a.w-=2;a.h-=2;
     } while(--line>0);
 }
-static int wide_label(int row,int n,SDL_Rect rect,unsigned color){
+static int wide_label(int row,int n,SDL_FRect rect,unsigned color){
     static struct cached {
         SDL_Renderer *renderer;
         SDL_Texture *texture;
@@ -660,15 +660,15 @@ static int wide_label(int row,int n,SDL_Rect rect,unsigned color){
         if(c->texture && c->renderer==video.renderer)SDL_DestroyTexture(c->texture);
         *c=(struct cached){.renderer=video.renderer,.width=rect.w,.height=rect.h};
         wcscpy(c->name,name);
-        SDL_Surface *s=SDL_CreateRGBSurfaceWithFormat(0,rect.w,rect.h,32,SDL_PIXELFORMAT_ARGB8888);
+        SDL_Surface *s=SDL_CreateSurface(rect.w,rect.h,SDL_PIXELFORMAT_ARGB8888);
         if(s && s->pitch==rect.w*4 && fc_custom_mask(n,rect.w,rect.h,s->pixels))
             c->texture=SDL_CreateTextureFromSurface(video.renderer,s);
-        if(s)SDL_FreeSurface(s);
+        if(s)SDL_DestroySurface(s);
     }
     if(!c->texture)return 0;
     SDL_SetTextureBlendMode(c->texture,SDL_BLENDMODE_BLEND);
     SDL_SetTextureColorMod(c->texture,color>>16,color>>8,color);
-    return !SDL_RenderCopy(video.renderer,c->texture,NULL,&rect);
+    return SDL_RenderTexture(video.renderer,c->texture,NULL,&rect);
 }
 /* Fit the original map recess. Keep the Start and equipment rows at
    their PC coordinates in both menu appearances. */
@@ -801,27 +801,27 @@ static void extend(SDL_Texture *tex,int width){
      * controls and the handles. Keep both handles at their authored aspect. */
     int gap=video.fit.x;
     if(gap<1)return;
-    SDL_Rect source={245,0,26,324};
+    SDL_FRect source={245,0,26,324};
     for(int side=0;side<2;side++){
         int outer=side?width-video.fit.x-video.fit.w:gap;
         int left=xpixel(581);
         int w=xpixel(59)-gap;
-        SDL_Rect dest={side?width-w:0,video.fit.y,w,ypixel(324)-video.fit.y};
-        SDL_Rect handle={side?581:0,0,59,324};
-        SDL_RenderCopy(video.renderer,tex,&handle,&dest);
+        SDL_FRect dest={side?width-w:0,video.fit.y,w,ypixel(324)-video.fit.y};
+        SDL_FRect handle={side?581:0,0,59,324};
+        SDL_RenderTexture(video.renderer,tex,&handle,&dest);
         int start=side?left:w, stripe=xpixel(26)-gap;
         for(int x=start;x<start+outer;x+=stripe){
             int span=SDL_min(stripe,start+outer-x);
-            SDL_Rect strip={x,dest.y,span,dest.h};
-            SDL_RenderCopy(video.renderer,tex,&source,&strip);
+            SDL_FRect strip={x,dest.y,span,dest.h};
+            SDL_RenderTexture(video.renderer,tex,&source,&strip);
         }
         /* The original lower panel is split into two independently
          * animated layouts. Extend only the surrounding blue metal. */
         int bottom=side?width-outer:0;
-        SDL_Rect metal={245,0,26,156};
+        SDL_FRect metal={245,0,26,156};
         for(int x=bottom;x<bottom+outer;x+=stripe){
-            SDL_Rect strip={x,ypixel(324),SDL_min(stripe,bottom+outer-x),ypixel(480)-ypixel(324)};
-            SDL_RenderCopy(video.renderer,tex,&metal,&strip);
+            SDL_FRect strip={x,ypixel(324),SDL_min(stripe,bottom+outer-x),ypixel(480)-ypixel(324)};
+            SDL_RenderTexture(video.renderer,tex,&metal,&strip);
         }
     }
 }
@@ -834,11 +834,11 @@ static void capture(SDL_Renderer *renderer,int w,int h,const layout *l){
     prior=focus;last=ms;
     char path[2048];
     snprintf(path,sizeof path,"%s/menu-%03u.bmp",captures,serial);
-    SDL_Surface *s=SDL_CreateRGBSurfaceWithFormat(0,w,h,32,SDL_PIXELFORMAT_ARGB8888);
-    if(s && !SDL_RenderReadPixels(renderer,NULL,s->format->format,s->pixels,s->pitch) && !SDL_SaveBMP(s,path))
+    SDL_Surface *s=SDL_RenderReadPixels(renderer,NULL);
+    if(s && SDL_SaveBMP(s,path))
         fprintf(stderr,"menu shot=%03u size=%dx%d focus=%d campaign=%d map=%d level=%d available=%d two=%d\n",
             serial,w,h,focus,l->campaign,l->map,l->level,l->max,l->two);
-    if(s)SDL_FreeSurface(s);
+    if(s)SDL_DestroySurface(s);
     serial++;
 }
 static int paint(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int h){
@@ -853,7 +853,7 @@ static int paint(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int 
             Uint8 red,green,blue,alpha;
             SDL_GetRenderDrawColor(r,&red,&green,&blue,&alpha);
             SDL_SetRenderDrawColor(r,0,0,0,255);
-            SDL_Rect edges[]={{0,0,fit->x,h},{fit->x+fit->w,0,w-fit->x-fit->w,h},
+            SDL_FRect edges[]={{0,0,fit->x,h},{fit->x+fit->w,0,w-fit->x-fit->w,h},
                               {0,0,w,fit->y},{0,fit->y+fit->h,w,h-fit->y-fit->h}};
             SDL_RenderFillRects(r,edges,4);
             SDL_SetRenderDrawColor(r,red,green,blue,alpha);

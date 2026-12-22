@@ -33,7 +33,7 @@ unsigned fc_load_limit(void){
     unsigned want=reader.batches[reader.batch_index];
     if(ready>=want){reader.batch_wait=0;return want;}
     if(!reader.batch_wait)reader.batch_wait=SDL_GetTicks();
-    if(SDL_GetTicks()-reader.batch_wait>2000)hle_fatal("replay load batch stalled at %u",reader.batch_index);
+    if((uint32_t)SDL_GetTicks()-reader.batch_wait>2000)hle_fatal("replay load batch stalled at %u",reader.batch_index);
     reader.held++;
     return 0;
 }

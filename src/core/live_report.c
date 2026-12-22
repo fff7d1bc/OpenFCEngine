@@ -27,7 +27,7 @@ static struct {
 
 static struct {
     SDL_Thread *thread;
-    SDL_atomic_t done;
+    SDL_AtomicInt done;
     SDL_Surface *pixels;
     fc_report_display display;
     unsigned count,appearance,texture,serial,visit;
@@ -74,7 +74,7 @@ static int save_report(void){
 #else
     if(mkdir(file,0700))return 0;
 #endif
-    SDL_Surface *rgb=SDL_ConvertSurfaceFormat(src,SDL_PIXELFORMAT_RGB24,0);
+    SDL_Surface *rgb=SDL_ConvertSurface(src,SDL_PIXELFORMAT_RGB24);
     if(!rgb)return 0;
     if(d->hd){
         /* OpenGL and the software frame have opposite row order. */
@@ -88,11 +88,11 @@ static int save_report(void){
     char utf8[3*FC_OUTPUT_CAP];
     int ok=report_path("/frame.bmp",file) &&
            WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,file,-1,utf8,sizeof utf8,NULL,NULL) &&
-           !SDL_SaveBMP(rgb,utf8);
+           SDL_SaveBMP(rgb,utf8);
 #else
-    int ok=report_path("/frame.bmp",file) && !SDL_SaveBMP(rgb,file);
+    int ok=report_path("/frame.bmp",file) && SDL_SaveBMP(rgb,file);
 #endif
-    SDL_FreeSurface(rgb);
+    SDL_DestroySurface(rgb);
     if(!ok || !fc_report_digest(file,sha))return 0;
 #ifdef _WIN32
     FILE *f=_wfopen(staging,L"wb");
@@ -135,13 +135,13 @@ static int save_report(void){
 static int SDLCALL write_report(void *unused){
     (void)unused;
     int ok=save_report();
-    SDL_FreeSurface(job.pixels);
-    SDL_AtomicSet(&job.done,1);
+    SDL_DestroySurface(job.pixels);
+    SDL_SetAtomicInt(&job.done,1);
     return ok;
 }
 
 static void reap(int wait){
-    if(!job.thread || (!wait && !SDL_AtomicGet(&job.done)))return;
+    if(!job.thread || (!wait && !SDL_GetAtomicInt(&job.done)))return;
     int ok=0;
     SDL_WaitThread(job.thread,&ok);
     job.thread=NULL;
@@ -225,7 +225,7 @@ void fc_report_submit(fc_report_sample s,const uint8_t *px,int pitch,
         if(job.pixels){
             job.thread=SDL_CreateThread(write_report,"report",NULL);
             if(job.thread)return;
-            SDL_FreeSurface(job.pixels);
+            SDL_DestroySurface(job.pixels);
         }
     }
     live.status="REPORT FAILED. CHECK LOG FOLDER AND VIDEO.";

@@ -83,7 +83,7 @@ void fc_session_request_exit(void){
             tape_closed_paused=phase==FC_PHASE_PAUSE && tape_dialog_tick!=tape_tick;
             if(writer.thread && (!visit.active || !visit.live || visit.leaving || !tape_tick || tape_input ||
                (phase!=FC_PHASE_PLAY && phase!=FC_PHASE_BOARD && phase!=FC_PHASE_PAUSE)))
-                SDL_AtomicSet(&writer.failed,1);
+                SDL_SetAtomicInt(&writer.failed,1);
         }
     }
 }

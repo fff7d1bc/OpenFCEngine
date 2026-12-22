@@ -2,30 +2,32 @@
    looking up ID 1 cannot accidentally find the game window. */
 #include <assert.h>
 #include <stdio.h>
+#include <SDL3/SDL_main.h>
 #include "platform/game_window.h"
 
 static void check_events(Uint32 id,int expected){
     SDL_Event events[]={
-        {.window={.type=SDL_WINDOWEVENT,.windowID=id,.event=SDL_WINDOWEVENT_FOCUS_LOST}},
-        {.window={.type=SDL_WINDOWEVENT,.windowID=id,.event=SDL_WINDOWEVENT_CLOSE}},
-        {.key={.type=SDL_KEYDOWN,.windowID=id}},
-        {.key={.type=SDL_KEYUP,.windowID=id}},
-        {.text={.type=SDL_TEXTINPUT,.windowID=id}},
-        {.edit={.type=SDL_TEXTEDITING,.windowID=id}},
-        {.motion={.type=SDL_MOUSEMOTION,.windowID=id}},
-        {.button={.type=SDL_MOUSEBUTTONDOWN,.windowID=id}},
-        {.button={.type=SDL_MOUSEBUTTONUP,.windowID=id}},
-        {.wheel={.type=SDL_MOUSEWHEEL,.windowID=id}},
+        {.window={.type=SDL_EVENT_WINDOW_FOCUS_LOST,.windowID=id}},
+        {.window={.type=SDL_EVENT_WINDOW_CLOSE_REQUESTED,.windowID=id}},
+        {.key={.type=SDL_EVENT_KEY_DOWN,.windowID=id}},
+        {.key={.type=SDL_EVENT_KEY_UP,.windowID=id}},
+        {.edit_candidates={.type=SDL_EVENT_TEXT_EDITING_CANDIDATES,.windowID=id}},
+        {.text={.type=SDL_EVENT_TEXT_INPUT,.windowID=id}},
+        {.edit={.type=SDL_EVENT_TEXT_EDITING,.windowID=id}},
+        {.motion={.type=SDL_EVENT_MOUSE_MOTION,.windowID=id}},
+        {.button={.type=SDL_EVENT_MOUSE_BUTTON_DOWN,.windowID=id}},
+        {.button={.type=SDL_EVENT_MOUSE_BUTTON_UP,.windowID=id}},
+        {.wheel={.type=SDL_EVENT_MOUSE_WHEEL,.windowID=id}},
     };
     for(size_t i=0;i<SDL_arraysize(events);i++)assert(fc_game_event(&events[i])==expected);
-    assert(fc_game_event(&(SDL_Event){.type=SDL_QUIT}));
-    assert(fc_game_event(&(SDL_Event){.type=SDL_CONTROLLERDEVICEADDED}));
-    assert(fc_game_event(&(SDL_Event){.type=SDL_DISPLAYEVENT}));
+    assert(fc_game_event(&(SDL_Event){.type=SDL_EVENT_QUIT}));
+    assert(fc_game_event(&(SDL_Event){.type=SDL_EVENT_GAMEPAD_ADDED}));
+    assert(fc_game_event(&(SDL_Event){.type=SDL_EVENT_DISPLAY_ADDED}));
 }
 
 static unsigned consumed,received;
 static int consume(SDL_Event const *event){
-    if(event->type!=SDL_KEYDOWN)return 0;
+    if(event->type!=SDL_EVENT_KEY_DOWN)return 0;
     assert(event->key.windowID==fc_game_window_id());
     consumed++;
     return 1;
@@ -33,33 +35,33 @@ static int consume(SDL_Event const *event){
 static void deliver(SDL_Event event){
     /* Close the other window, type into this window, then close this one.
        Only one close should arrive even with an application quit queued. */
-    if(event.type==SDL_QUIT)received++;
-    else assert(event.type!=SDL_WINDOWEVENT && event.type!=SDL_KEYDOWN);
+    if(event.type==SDL_EVENT_QUIT)received++;
+    else assert(!fc_is_window_event(event.type) && event.type!=SDL_EVENT_KEY_DOWN);
 }
 static void check_pump(Uint32 other,Uint32 game){
     SDL_Event events[]={
-        {.window={.type=SDL_WINDOWEVENT,.event=SDL_WINDOWEVENT_CLOSE,.windowID=other}},
-        {.key={.type=SDL_KEYDOWN,.windowID=other}},
-        {.key={.type=SDL_KEYDOWN,.windowID=game}},
-        {.window={.type=SDL_WINDOWEVENT,.event=SDL_WINDOWEVENT_CLOSE,.windowID=game}},
-        {.type=SDL_QUIT},
+        {.window={.type=SDL_EVENT_WINDOW_CLOSE_REQUESTED,.windowID=other}},
+        {.key={.type=SDL_EVENT_KEY_DOWN,.windowID=other}},
+        {.key={.type=SDL_EVENT_KEY_DOWN,.windowID=game}},
+        {.window={.type=SDL_EVENT_WINDOW_CLOSE_REQUESTED,.windowID=game}},
+        {.type=SDL_EVENT_QUIT},
     };
-    SDL_FlushEvents(SDL_FIRSTEVENT,SDL_LASTEVENT);
+    SDL_FlushEvents(SDL_EVENT_FIRST,SDL_EVENT_LAST);
     consumed=received=0;
-    for(size_t i=0;i<SDL_arraysize(events);i++)assert(SDL_PushEvent(&events[i])==1);
+    for(size_t i=0;i<SDL_arraysize(events);i++)assert(SDL_PushEvent(&events[i]));
     fc_pump_game_events(deliver,consume);
     assert(consumed==1 && received==1);
-    /* With a second window open there is no SDL_QUIT. */
-    assert(SDL_PushEvent(&events[0])==1);
+    /* With a second window open there is no SDL_EVENT_QUIT. */
+    assert(SDL_PushEvent(&events[0]));
     fc_pump_game_events(deliver,consume);
     assert(received==1);
-    assert(SDL_PushEvent(&events[3])==1);
+    assert(SDL_PushEvent(&events[3]));
     fc_pump_game_events(deliver,consume);
     assert(received==2);
 }
 
 static SDL_Window *open_window(void){
-    SDL_Window *w=SDL_CreateWindow("test",0,0,320,240,SDL_WINDOW_HIDDEN);
+    SDL_Window *w=SDL_CreateWindow("test",320,240,SDL_WINDOW_HIDDEN);
     assert(w && SDL_GetWindowID(w));
     return w;
 }
@@ -67,7 +69,7 @@ static SDL_Window *open_window(void){
 int main(void){
     SDL_SetMainReady();
     assert(!fc_game_window() && !fc_game_window_id());
-    assert(SDL_Init(SDL_INIT_VIDEO)==0);
+    assert(SDL_Init(SDL_INIT_VIDEO));
     SDL_Window *other=open_window();
     Uint32 other_id=SDL_GetWindowID(other),old_id=0;
     for(int pass=0;pass<2;pass++){

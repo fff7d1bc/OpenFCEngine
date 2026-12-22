@@ -1,5 +1,5 @@
 /*
- * gdidc.c - GDI device contexts, fonts and text, on SDL2_ttf.
+ * gdidc.c - GDI device contexts, fonts and text, on SDL3_ttf.
  *
  * A DC is a small state record (font, colours, background mode, alignment,
  * origins) that may be bound to pixels: a DirectDraw surface's, through its
@@ -19,8 +19,8 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
-#include <SDL.h>
-#include <SDL_ttf.h>
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
 #include "win32hle.h"
 
 #define TRANSPARENT 1
@@ -124,7 +124,7 @@ static int font_data(const char *path) {                 /* its slot, read on fi
 static TTF_Font *open_font(const char *path, int size) {
     int i = font_data(path);
     if (i < 0) return TTF_OpenFont(path, size);
-    return TTF_OpenFontRW(SDL_RWFromConstMem(g_font_files[i].data, (int)g_font_files[i].n), 1, size);
+    return TTF_OpenFontIO(SDL_IOFromConstMem(g_font_files[i].data, g_font_files[i].n), true, (float)size);
 }
 /* Whether Windows smooths this face at this size: its 'gasp' table says,
  * range by range (GASP_DOGRAY); with none, it does. Civilization III's
@@ -184,19 +184,19 @@ static void g_AddFontResourceA(void) {
     for (int i = 0; i < g_nfot; i++) if (!strcasecmp(g_fot[i].fot, name)) path = g_fot[i].ttf;
     if (!path && hle_host_path(name, host, sizeof host)) path = host;
     for (int i = 0; path && i < g_nadded; i++) if (!strcmp(g_added[i].path, path)) RET(1, 1);   /* added already */
-    if (!path || (!TTF_WasInit() && TTF_Init() != 0)) {
+    if (!path || (!TTF_WasInit() && !TTF_Init())) {
         fprintf(stderr, "[gdi] AddFontResourceA(\"%s\"): no such file\n", name);
         RET(0, 1);
     }
     TTF_Font *f = open_font(path, 12);
-    const char *family = f ? TTF_FontFaceFamilyName(f) : NULL;
+    const char *family = f ? TTF_GetFontFamilyName(f) : NULL;
     if (family && g_nadded < MAX_ADDED) {
         snprintf(g_added[g_nadded].family, sizeof g_added[0].family, "%s", family);
         snprintf(g_added[g_nadded++].path, sizeof g_added[0].path, "%s", path);
         fprintf(stderr, "[gdi] font \"%s\" from %s\n", family, path);
     }
     if (f) TTF_CloseFont(f);
-    if (!family) fprintf(stderr, "[gdi] AddFontResourceA(\"%s\"): no font in %s (%s)\n", name, path, TTF_GetError());
+    if (!family) fprintf(stderr, "[gdi] AddFontResourceA(\"%s\"): no font in %s (%s)\n", name, path, SDL_GetError());
     RET(family ? 1u : 0u, 1);
 }
 static void g_RemoveFontResourceA(void) { RET(1, 1); }
@@ -246,7 +246,7 @@ static font_t *FONT(uint32_t h) {
 }
 static TTF_Font *ttf_of(font_t *f) {
     if (f->ttf) return f->ttf;
-    if (!TTF_WasInit() && TTF_Init() != 0) return NULL;
+    if (!TTF_WasInit() && !TTF_Init()) return NULL;
     const char *file = hle_font_file(f->face, f->weight >= 600, f->italic);
     if (!file) { fprintf(stderr, "[gdi] no TrueType font for \"%s\": text is not drawn\n", f->face); return NULL; }
     /* A negative height is the em in pixels; a positive one the cell (ascent
@@ -600,9 +600,31 @@ static void g_ModifyWorldTransform(void) { RET(1, 3); }
  * own is the TrueType face stretched or squeezed across, so that its average
  * width (tmAveCharWidth, an 'x' here) is that. 1.0 when the width is 0, the
  * face's own. */
+/* The ANSI routines supplied Latin-1 bytes to SDL_ttf 2. Keep the
+   original count for GDI positioning, including the per-byte bold pass.
+   Both input buffers hold at most 1023 bytes plus the terminator. */
+enum { GDI_TEXT_CAPACITY = 1024 };
+static size_t font_utf8(const char *text, char out[2 * GDI_TEXT_CAPACITY]) {
+    size_t n = 0;
+    for (size_t i = 0; i < GDI_TEXT_CAPACITY - 1 && text[i]; ++i) {
+        unsigned c = (uint8_t)text[i];
+        if (c >= 128) {
+            out[n++] = (char)(0xc0 | (c >> 6));
+            c = 0x80 | (c & 63);
+        }
+        out[n++] = (char)c;
+    }
+    out[n] = 0;
+    return n;
+}
+static bool font_measure(TTF_Font *t, const char *s, int *w, int *h) {
+    char text[2 * GDI_TEXT_CAPACITY];
+    size_t size = font_utf8(s, text);
+    return TTF_GetStringSize(t, text, size, w, h);
+}
 static float hscale(const font_t *f, TTF_Font *t) {
     int ave = 0, h;
-    if (!f || f->width <= 0 || !t || TTF_SizeText(t, "x", &ave, &h) != 0 || ave <= 0) return 1.0f;
+    if (!f || f->width <= 0 || !t || !TTF_GetStringSize(t, "x", 1, &ave, &h) || ave <= 0) return 1.0f;
     return (float)f->width / (float)ave;
 }
 static int scaled(int w, float sx) { return sx == 1.0f ? w : (int)((float)w * sx + 0.5f); }
@@ -613,14 +635,14 @@ static void g_GetTextExtentPoint32A(void) {              /* (hdc, text, n, &SIZE
     TTF_Font *t = ttf_of(f);
     int n = (int)A32(2), w = 6 * n, h = 13;
     if (t && n > 0) {
-        char buf[1024];
+        char buf[GDI_TEXT_CAPACITY];
         if (n >= (int)sizeof buf) n = sizeof buf - 1;
         memcpy(buf, APTR(1), (size_t)n), buf[n] = 0;
-        TTF_SizeText(t, buf, &w, &h);
+        font_measure(t, buf, &w, &h);
         w = scaled(w, hscale(f, t));
         if (f->synth_bold) w += n;                       /* a pixel more per character */
     } else if (t) {
-        w = 0, h = TTF_FontHeight(t);
+        w = 0, h = TTF_GetFontHeight(t);
     }
     if (A32(3)) MEM32(A32(3)) = (uint32_t)w, MEM32(A32(3) + 4) = (uint32_t)h;
     RET(1, 4);
@@ -632,8 +654,8 @@ static void g_GetTextMetricsA(void) {                    /* TEXTMETRICA */
     uint32_t m = A32(1);
     if (!m) RET(0, 2);
     memset(hle_ptr(m), 0, 56);
-    int asc = t ? TTF_FontAscent(t) : 10, desc = t ? -TTF_FontDescent(t) : 3, ave = 6, max = 12;
-    if (t) { int w; TTF_SizeText(t, "x", &ave, &w); TTF_SizeText(t, "W", &max, &w); }
+    int asc = t ? TTF_GetFontAscent(t) : 10, desc = t ? -TTF_GetFontDescent(t) : 3, ave = 6, max = 12;
+    if (t) { int w; TTF_GetStringSize(t, "x", 1, &ave, &w); TTF_GetStringSize(t, "W", 1, &max, &w); }
     if (f->width > 0) max = scaled(max, hscale(f, t)), ave = f->width;
     int em = f->height < 0 ? -f->height : f->height > 0 ? f->height * 87 / 100 : 11, bold = f->synth_bold;
     MEM32(m) = (uint32_t)(asc + desc), MEM32(m + 4) = (uint32_t)asc, MEM32(m + 8) = (uint32_t)desc;
@@ -697,12 +719,12 @@ static uint32_t mix(const dc_t *d, uint32_t under, uint32_t over, int a) {
  * (a face with no bold file) is Windows': every glyph drawn twice, a pixel
  * apart, and every advance a pixel wider. */
 static void ink_from(uint8_t *ink, int iw, int ih, int x0, SDL_Surface *s) {
-    SDL_LockSurface(s);
+    if (!SDL_LockSurface(s)) return;
     for (int j = 0; j < s->h && j < ih; j++)
         for (int i = 0; i < s->w; i++) {
             int x = x0 + i, a;
             if (x < 0 || x >= iw) continue;
-            if (s->format->BytesPerPixel == 1) a = ((const uint8_t *)s->pixels)[j * s->pitch + i] ? 255 : 0;
+            if (SDL_BYTESPERPIXEL(s->format) == 1) a = ((const uint8_t *)s->pixels)[j * s->pitch + i] ? 255 : 0;
             else a = (int)(((const uint32_t *)((const uint8_t *)s->pixels + j * s->pitch))[i] >> 24);
             if (a > ink[j * iw + x]) ink[j * iw + x] = (uint8_t)a;
         }
@@ -710,7 +732,9 @@ static void ink_from(uint8_t *ink, int iw, int ih, int x0, SDL_Surface *s) {
 }
 static SDL_Surface *render(const font_t *f, TTF_Font *t, const char *s) {
     SDL_Color white = { 255, 255, 255, 255 };
-    return f->crisp ? TTF_RenderText_Solid(t, s, white) : TTF_RenderText_Blended(t, s, white);
+    char text[2 * GDI_TEXT_CAPACITY];
+    size_t size = font_utf8(s, text);
+    return f->crisp ? TTF_RenderText_Solid(t, text, size, white) : TTF_RenderText_Blended(t, text, size, white);
 }
 /* The ink stretched or squeezed across to a width of nw, each new column
  * the average of the old ones it covers. */
@@ -732,20 +756,20 @@ static uint8_t *ink_scale(uint8_t *ink, int iw, int ih, int nw) {
 }
 static uint8_t *text_ink(const font_t *f, TTF_Font *t, const char *buf, int n, int *iw, int *ih) {
     int w, h;
-    if (TTF_SizeText(t, buf, &w, &h) != 0) return NULL;
+    if (!font_measure(t, buf, &w, &h)) return NULL;
     *iw = w + (f->synth_bold ? n + 1 : 0), *ih = h;
     uint8_t *ink = (uint8_t *)calloc((size_t)*iw * *ih + 1, 1);
     if (!f->synth_bold) {
         SDL_Surface *s = render(f, t, buf);
-        if (s) ink_from(ink, *iw, *ih, 0, s), SDL_FreeSurface(s);
+        if (s) ink_from(ink, *iw, *ih, 0, s), SDL_DestroySurface(s);
         return ink;
     }
     for (int k = 0, x = 0; k < n; k++) {
         char one[2] = { buf[k], 0 };
         int adv = 0;
-        if (TTF_GlyphMetrics(t, (uint8_t)buf[k], NULL, NULL, NULL, NULL, &adv) != 0) TTF_SizeText(t, one, &adv, NULL);
+        if (!TTF_GetGlyphMetrics(t, (uint8_t)buf[k], NULL, NULL, NULL, NULL, &adv)) font_measure(t, one, &adv, NULL);
         SDL_Surface *s = render(f, t, one);
-        if (s) ink_from(ink, *iw, *ih, x, s), ink_from(ink, *iw, *ih, x + 1, s), SDL_FreeSurface(s);
+        if (s) ink_from(ink, *iw, *ih, x, s), ink_from(ink, *iw, *ih, x + 1, s), SDL_DestroySurface(s);
         x += adv + 1;
     }
     return ink;
@@ -758,7 +782,7 @@ static void g_TextOutA(void) {                           /* (hdc, x, y, text, n)
     font_t *f = FONT(d->font);
     TTF_Font *t = ttf_of(f);
     if (!t) RET(1, 5);
-    char buf[1024];
+    char buf[GDI_TEXT_CAPACITY];
     if (n >= (int)sizeof buf) n = sizeof buf - 1;
     memcpy(buf, APTR(3), (size_t)n), buf[n] = 0;
     int iw, ih;
@@ -772,7 +796,7 @@ static void g_TextOutA(void) {                           /* (hdc, x, y, text, n)
     int x = (int)A32(1) - d->wox + d->vox, y = (int)A32(2) - d->woy + d->voy;
     if ((d->align & 6) == 6) x -= iw / 2;                /* TA_CENTER */
     else if (d->align & 2) x -= iw;                      /* TA_RIGHT */
-    if ((d->align & 24) == 24) y -= TTF_FontAscent(t);   /* TA_BASELINE */
+    if ((d->align & 24) == 24) y -= TTF_GetFontAscent(t);   /* TA_BASELINE */
     else if (d->align & 8) y -= ih;                      /* TA_BOTTOM */
     uint32_t fg = pack(d, d->text), bg = pack(d, d->bk);
     for (int j = 0; j < ih; j++) {

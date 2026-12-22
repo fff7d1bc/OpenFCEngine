@@ -335,6 +335,29 @@ class BuildBoundary(unittest.TestCase):
             self.assertGreater(count, 0)
             self.assertGreater(size, 0)
 
+    def test_font_source_pins(self):
+        external = sources.ROOT/'vendor/SDL3_ttf/external'
+        vendor_sources.check_fonts(external)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in vendor_sources.FONTS:
+                (root/name).mkdir()
+                (root/name/'LICENSE').write_text('changed')
+            out = root/'vendor'
+            with self.assertRaisesRegex(ValueError, 'Unexpected font source'):
+                vendor_sources.import_source(root, out, root)
+            self.assertFalse(out.exists())
+
+    def test_complete_desktop_notices(self):
+        rc = (sources.ROOT/'src/platform/notices.rc').read_text(encoding='ascii')
+        resources = re.findall(r'^\w+\s+RCDATA\s+"([^"]+)"', rc, re.M)
+        expected = {'LICENSE', 'NOTICE', 'vendor/pcrecomp/LICENSE',
+                    'port/stage/licenses/SDL3-LICENSE.txt', 'port/stage/licenses/SDL3_ttf-LICENSE.txt',
+                    'port/stage/licenses/'+build.MINGW_NOTICE}
+        expected.update('port/notices/'+n for n in build.NOTICE_FILES if n != build.MINGW_NOTICE)
+        self.assertEqual(len(resources), 12)
+        self.assertEqual(set(resources), expected)
+
     def test_vendor_digest_changes_with_names_and_contents(self):
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)

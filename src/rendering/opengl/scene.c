@@ -9,8 +9,8 @@
 #include <windows.h>
 #endif
 #include "platform/game_window.h"
-#include <SDL.h>
-#include <SDL_opengl.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_opengl.h>
 #include "win32hle.h"
 #include "hd_render.h"
 #include "scene.h"
@@ -28,7 +28,7 @@
 static struct {
     SDL_Window *window;
     SDL_GLContext context,previous;
-    SDL_threadID thread;
+    SDL_ThreadID thread;
     hd_render *renderer;
     PFNGLGENFRAMEBUFFERSPROC Gen;
     PFNGLDELETEFRAMEBUFFERSPROC Delete;
@@ -83,38 +83,42 @@ void fc_scene_request(int height,int aspect,int probe,const char *logs) {
     SDL_SetHint(SDL_HINT_RENDER_DRIVER,"opengl");
     fprintf(stderr,"scene request=%dx%d aspect=%d\n",scene.w,scene.h,aspect);
 }
+static void *load_gl(const char *name){return (void *)SDL_GL_GetProcAddress(name);}
 static int enter(void) {
-    if(!scene.context || scene.thread!=SDL_ThreadID())return 0;
+    if(!scene.context || scene.thread!=SDL_GetCurrentThreadID())return 0;
     scene.previous=SDL_GL_GetCurrentContext();
-    return SDL_GL_MakeCurrent(scene.window,scene.context)==0;
+    return SDL_GL_MakeCurrent(scene.window,scene.context);
 }
 static void leave(void) {
-    if(SDL_GL_MakeCurrent(scene.window,scene.previous))
+    if(!SDL_GL_MakeCurrent(scene.window,scene.previous))
         fprintf(stderr,"scene failed to restore SDL context: %s\n",SDL_GetError());
 }
-typedef struct { int ww,wh,rw,rh,gw,gh,display,fullscreen; } screen_size;
+typedef struct { int ww,wh,rw,rh,gw,gh,fullscreen; SDL_DisplayID display; } screen_size;
 static screen_size last;
-static SDL_atomic_t dirty={1};
-static int SDLCALL video_event(void *arg,SDL_Event *e){
+static SDL_AtomicInt dirty={1};
+static bool SDLCALL video_event(void *arg,SDL_Event *e){
     (void)arg;
-    if((e->type==SDL_WINDOWEVENT && fc_game_event(e)) || e->type==SDL_DISPLAYEVENT)SDL_AtomicSet(&dirty,1);
+    if((fc_is_window_event(e->type) && fc_game_event(e)) ||
+       (e->type>=SDL_EVENT_DISPLAY_FIRST && e->type<=SDL_EVENT_DISPLAY_LAST))
+        SDL_SetAtomicInt(&dirty,1);
     return 1;
 }
 static void measure(SDL_Window *w){
     if(!w)return;
     screen_size v={0};
-    v.display=SDL_GetWindowDisplayIndex(w);
+    v.display=SDL_GetDisplayForWindow(w);
     v.fullscreen=!!(SDL_GetWindowFlags(w)&SDL_WINDOW_FULLSCREEN);
     SDL_GetWindowSize(w,&v.ww,&v.wh);
     SDL_Renderer *renderer=SDL_GetRenderer(w);
-    if(renderer)SDL_GetRendererOutputSize(renderer,&v.rw,&v.rh);
-    if(scene.context)SDL_GL_GetDrawableSize(w,&v.gw,&v.gh);
-    if(SDL_AtomicSet(&dirty,0) || memcmp(&v,&last,sizeof v)){
-        SDL_DisplayMode desktop={0};float dpi=0;
-        SDL_GetDesktopDisplayMode(v.display,&desktop);
-        SDL_GetDisplayDPI(v.display,&dpi,NULL,NULL);
-        fprintf(stderr,"video display=%d desktop=%dx%d dpi=%.1f window=%dx%d output=%dx%d drawable=%dx%d requested=%dx%d fullscreen=%d\n",
-            v.display,desktop.w,desktop.h,dpi,v.ww,v.wh,v.rw,v.rh,v.gw,v.gh,scene.w,scene.h,v.fullscreen);
+    if(renderer)SDL_GetCurrentRenderOutputSize(renderer,&v.rw,&v.rh);
+    if(scene.context)SDL_GetWindowSizeInPixels(w,&v.gw,&v.gh);
+    if(SDL_SetAtomicInt(&dirty,0) || memcmp(&v,&last,sizeof v)){
+        const SDL_DisplayMode *desktop=SDL_GetDesktopDisplayMode(v.display);
+        /* SDL reports the OS content scale relative to 96 logical DPI. */
+        float dpi=96.0f*SDL_GetWindowDisplayScale(w);
+        fprintf(stderr,"video display=%u desktop=%dx%d dpi=%.1f window=%dx%d output=%dx%d drawable=%dx%d requested=%dx%d fullscreen=%d\n",
+            v.display,desktop?desktop->w:0,desktop?desktop->h:0,dpi,
+            v.ww,v.wh,v.rw,v.rh,v.gw,v.gh,scene.w,scene.h,v.fullscreen);
         last=v;
     }
 }
@@ -138,18 +142,18 @@ static int map_pass;
 void fc_scene_map(int enabled){ map_pass=enabled; }
 static int tactical(void){return map_pass && MEM32(0x511fb8)==4;}
 static int overlay(SDL_Renderer *ren,SDL_Texture *tex,const SDL_Rect *dst,int w,int h){
-    if(SDL_AtomicGet(&dirty))measure(fc_game_window());
+    if(SDL_GetAtomicInt(&dirty))measure(fc_game_window());
     if((tactical()||MEM32(0x511fb8)==13) && *fc_mission()){
         SDL_Surface *s=fc_ribbon(fc_mission(),dst->h/480+1,0);
         if(s){
             SDL_Texture *caption=SDL_CreateTextureFromSurface(ren,s);
             if(caption){
                 int height=dst->h/30;
-                SDL_Rect box={dst->x+dst->h/60,dst->y+dst->h-3*height/2,s->w*height/s->h,height};
-                SDL_RenderCopy(ren,caption,NULL,&box);
+                SDL_FRect box={dst->x+dst->h/60,dst->y+dst->h-3*height/2,s->w*height/s->h,height};
+                SDL_RenderTexture(ren,caption,NULL,&box);
                 SDL_DestroyTexture(caption);
             }
-            SDL_FreeSurface(s);
+            SDL_DestroySurface(s);
         }
         return 1;
     }
@@ -168,7 +172,7 @@ static void map_label(int split){
         glTexSubImage2D(GL_TEXTURE_2D,0,view*w+(w-area)/2+scene.h/60,scene.h/60,
                         s->w,s->h,GL_RGBA,GL_UNSIGNED_BYTE,s->pixels);
     glBindTexture(GL_TEXTURE_2D,0);
-    SDL_FreeSurface(s);
+    SDL_DestroySurface(s);
 }
 int fc_scene_present(int w,int h) {
     SDL_Window *window=fc_game_window();
@@ -180,9 +184,8 @@ int fc_scene_present(int w,int h) {
        Active panels and the next gameplay or menu frame draw normally. */
     if(phase==8 || (phase==4 && scene.pending))return 1;
     if(!scene.ready || phase!=4 || !enter())return 0;
-    SDL_GL_GetDrawableSize(window,&w,&h);
-    if(w<1 || h<1){leave();return 0;}
-    int changed=SDL_AtomicGet(&dirty) || w!=last.gw || h!=last.gh;
+    if(!SDL_GetWindowSizeInPixels(window,&w,&h) || w<1 || h<1){leave();return 0;}
+    int changed=SDL_GetAtomicInt(&dirty) || w!=last.gw || h!=last.gh;
     if(changed)measure(window);
     int dw=w,dh=h;
     fit_scene(&dw,&dh);
@@ -192,14 +195,21 @@ int fc_scene_present(int w,int h) {
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
     scene.Blit(0,0,scene.w,scene.h,x,y,x+dw,y+dh,GL_COLOR_BUFFER_BIT,GL_LINEAR);
-    int ok=glGetError()==GL_NO_ERROR;
-    if(ok){
+    int ok=0;
+    if(glGetError()!=GL_NO_ERROR){
+        fprintf(stderr,"scene blit failed, reverting to software\n");
+        scene.disabled=1;scene.ready=0;
+    }else if(!SDL_GL_SwapWindow(window)){
+        /* A surface can be briefly unavailable during a display change.
+           Retry HD on the next frame and keep Pause on the last good one. */
+        if(scene.skipped++<5)fprintf(stderr,"scene swap failed: %s\n",SDL_GetError());
+    }else{
         if(changed || !scene.shown)fprintf(stderr,"scene display=%dx%d viewport=%d,%d %dx%d fullscreen=%d\n",
             w,h,x,y,dw,dh,(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN)!=0);
-        SDL_GL_SwapWindow(window);scene.shown++;scene.displayed=scene.submitted;
+        scene.shown++;scene.displayed=scene.submitted;
         scene.display_texture=hd_render_texture(scene.renderer);
+        ok=1;
     }
-    else {fprintf(stderr,"scene blit failed, reverting to software\n");scene.disabled=1;scene.ready=0;}
     leave();
     return ok;
 }
@@ -214,7 +224,7 @@ void fc_scene_open(const char *binary) {
     if(!scene.window || !(SDL_GetWindowFlags(scene.window)&SDL_WINDOW_OPENGL)){
         fprintf(stderr,"scene fallback: window has no OpenGL surface\n");return;
     }
-    scene.thread=SDL_ThreadID();
+    scene.thread=SDL_GetCurrentThreadID();
     scene.previous=SDL_GL_GetCurrentContext();
 #ifdef __APPLE__
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,4);
@@ -238,7 +248,7 @@ void fc_scene_open(const char *binary) {
 #undef PROC
     scene.Gen(1,&scene.read_fbo);
     char err[512]={0};
-    scene.renderer=hd_render_create(SDL_GL_GetProcAddress,err,sizeof err);
+    scene.renderer=hd_render_create(load_gl,err,sizeof err);
     if(scene.renderer){
         fc_texture_enable(1);
         if(binary){
@@ -257,7 +267,7 @@ void fc_scene_prepare_textures(void) {
     int warm=hd_render_prepare_effects(scene.renderer,scene.texture_mode,fc_appearance());
     int details=fc_look_details(fc_appearance());
     if(details)fprintf(stderr,"HD details=%d mode=%d\n",details,scene.texture_mode);
-    if(warm)fprintf(stderr,"scene prepare blends=%d ms=%u\n",warm,SDL_GetTicks()-start);
+    if(warm)fprintf(stderr,"scene prepare blends=%d ms=%u\n",warm,(Uint32)SDL_GetTicks()-start);
     if(!scene.texture_mode){leave();return;}
     start=SDL_GetTicks();
     fc_texture_page pages[FC_TEXTURE_SHEETS];
@@ -270,7 +280,7 @@ void fc_scene_prepare_textures(void) {
     scene.art_uploads+=s.art_uploads;
     scene.art_failures+=s.art_failures;
     fprintf(stderr,"texture ready mode=%d sheets=%u uploads=%u bytes=%u failures=%u ms=%u\n",
-            scene.texture_mode,loaded,s.art_uploads,s.art_bytes,s.art_failures,SDL_GetTicks()-start);
+            scene.texture_mode,loaded,s.art_uploads,s.art_bytes,s.art_failures,(Uint32)SDL_GetTicks()-start);
 }
 void fc_scene_clear(void) {
     map_pass=0;
@@ -306,7 +316,7 @@ void fc_scene_report(unsigned visit) {
     scene.art_uploads=scene.art_draws=scene.art_failures=scene.art_deferred=0;
 }
 void fc_scene_close(void) {
-    SDL_DelEventWatch(video_event,NULL);
+    SDL_RemoveEventWatch(video_event,NULL);
     fc_texture_cache_end();
     fc_menu_paint=menu_draw;
     if(scene.context){
@@ -316,11 +326,11 @@ void fc_scene_close(void) {
             if(scene.read_fbo)scene.Delete(1,&scene.read_fbo);
             leave();
         }
-        SDL_GL_DeleteContext(scene.context);
+        SDL_GL_DestroyContext(scene.context);
     }
     SDL_zero(scene);
     SDL_zero(last);
-    SDL_AtomicSet(&dirty,1);
+    SDL_SetAtomicInt(&dirty,1);
 }
 int fc_scene_active(void){return scene.renderer && !scene.disabled;}
 int fc_scene_wide(void){
@@ -360,13 +370,13 @@ static int save_shot(unsigned tick,int mode,GLuint texture){
     SDL_Surface *bmp=read_frame(texture);
     if(!bmp)return 0;
     uint8_t *row=malloc(bmp->pitch);
-    if(!row){SDL_FreeSurface(bmp);return 0;}
+    if(!row){SDL_DestroySurface(bmp);return 0;}
     for(int y=0;y<scene.h/2;y++){
         uint8_t *a=(uint8_t*)bmp->pixels+y*bmp->pitch,*b=(uint8_t*)bmp->pixels+(scene.h-y-1)*bmp->pitch;
         memcpy(row,a,bmp->pitch);memcpy(a,b,bmp->pitch);memcpy(b,row,bmp->pitch);
     }
-    int ok=!SDL_SaveBMP(bmp,path);
-    free(row);SDL_FreeSurface(bmp);
+    int ok=SDL_SaveBMP(bmp,path);
+    free(row);SDL_DestroySurface(bmp);
     return ok;
 }
 
@@ -530,12 +540,12 @@ static SDL_Surface *read_frame(GLuint texture){
     scene.Bind(GL_READ_FRAMEBUFFER,scene.read_fbo);
     scene.Attach(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture,0);
     if(scene.Status(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE){
-        bmp=SDL_CreateRGBSurfaceWithFormat(0,scene.w,scene.h,32,SDL_PIXELFORMAT_RGBA32);
+        bmp=SDL_CreateSurface(scene.w,scene.h,SDL_PIXELFORMAT_RGBA32);
         if(bmp)glReadPixels(0,0,scene.w,scene.h,GL_RGBA,GL_UNSIGNED_BYTE,bmp->pixels);
     }
     scene.Attach(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,
                  hd_render_texture(scene.renderer),0);
-    if(glGetError()!=GL_NO_ERROR){SDL_FreeSurface(bmp);bmp=NULL;}
+    if(glGetError()!=GL_NO_ERROR){SDL_DestroySurface(bmp);bmp=NULL;}
     return bmp;
 }
 
@@ -556,7 +566,7 @@ SDL_Surface *fc_report_pixels(fc_report_display *d,const uint8_t *px,int pitch){
     }
     d->output_w=last.rw;d->output_h=last.rh;
     strcpy(d->device,"Software RGB565");
-    SDL_Surface *copy=SDL_CreateRGBSurfaceWithFormat(0,640,480,16,SDL_PIXELFORMAT_RGB565);
+    SDL_Surface *copy=SDL_CreateSurface(640,480,SDL_PIXELFORMAT_RGB565);
     if(copy)for(int y=0;y<480;y++)memcpy((Uint8*)copy->pixels+y*copy->pitch,px+y*pitch,1280);
     return copy;
 }

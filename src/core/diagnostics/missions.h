@@ -99,7 +99,7 @@ static void visit_open(const char *name) {
     tape_open(name,sha,id);
     if(!reader.file)fc_report_visit(id,name,sha);
 #endif
-    fprintf(stderr,"visit-open id=%u archive=%s sha256=%s ms=%u%s\n",id,name,sha,SDL_GetTicks()-start,suffix);
+    fprintf(stderr,"visit-open id=%u archive=%s sha256=%s ms=%u%s\n",id,name,sha,(Uint32)SDL_GetTicks()-start,suffix);
 }
 static void observe_file(void) {
     const char *path=ASTR(0), *base=path;
@@ -162,7 +162,7 @@ static void visit_frame(unsigned submitted,unsigned phase,unsigned update,unsign
     if(!visit.active || !visit.live) return;
     if(!visit.visible){
         fprintf(stderr,"visit-frame id=%u tick=%u phase=%u ms=%u\n",
-                visit.id,updates,phase,SDL_GetTicks()-start);
+                visit.id,updates,phase,(Uint32)SDL_GetTicks()-start);
         visit.visible=1;
     }
     if(phase==4 && visit.last) {

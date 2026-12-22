@@ -43,7 +43,7 @@ void fc_record_answer(int yes){
     fprintf(stderr,"record answer=%d\n",tape_enabled);
 }
 int fc_record_status(void){
-    if(tape_last_failure || (writer.thread && SDL_AtomicGet(&writer.failed)))return -1;
+    if(tape_last_failure || (writer.thread && SDL_GetAtomicInt(&writer.failed)))return -1;
     return !!writer.thread;
 }
 void fc_record_bookmark(void){
@@ -417,9 +417,9 @@ static void tape_video(const uint8_t *px,int w,int h,int pitch,int bpp,unsigned 
             if(strtoul(s,NULL,10)==tape_tick){
                 char path[2048];
                 snprintf(path,sizeof path,"%s/sample-%07u.bmp",run,tape_tick);
-                SDL_Surface *bmp=SDL_CreateRGBSurfaceFrom((void*)px,w,h,16,pitch,0xf800,0x7e0,0x1f,0);
-                if(!bmp || SDL_SaveBMP(bmp,path))hle_fatal("replay image capture");
-                SDL_FreeSurface(bmp);break;
+                SDL_Surface *bmp=SDL_CreateSurfaceFrom(w,h,SDL_PIXELFORMAT_RGB565,(void*)px,pitch);
+                if(!bmp || !SDL_SaveBMP(bmp,path))hle_fatal("replay image capture");
+                SDL_DestroySurface(bmp);break;
             }
             s=strchr(s,','); if(s)s++;
         }
@@ -427,7 +427,7 @@ static void tape_video(const uint8_t *px,int w,int h,int pitch,int bpp,unsigned 
 }
 static void tape_drive(unsigned ms){
     static replay_menu menu;
-    unsigned age=SDL_GetTicks()-tape_return_at;
+    unsigned age=(Uint32)SDL_GetTicks()-tape_return_at;
     int watch=fc_watching();
     int action=replay_menu_action(ms,age,reader.loaded,reader.started,reader.finished,
                                   tape_pending || tape_following,watch);
