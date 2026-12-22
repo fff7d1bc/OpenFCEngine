@@ -89,6 +89,7 @@ tests/rendering/effects/native_sprites_rules_test.c src/rendering/effects/native
 tests/platform/native_startupsvc_rules_test.c
 tests/rendering/effects/native_strand_rules_test.c src/rendering/effects/native_strand.c src/math/native_vector.c
 tests/gameplay/ai/native_strategy_rules_test.c src/math/native_vector.c src/gameplay/ai/sky_captain_rules.c
+tests/gameplay/ai/rewrite_flight_strategy_test.c src/gameplay/combat/rewrite_aircraft.c src/gameplay/combat/native_combat.c src/gameplay/ai/rewrite_flight.c src/gameplay/ai/native_flight.c src/gameplay/ai/sky_captain.c src/gameplay/ai/sky_captain_rules.c src/math/native_vector.c
 tests/platform/runtime/native_streamlife_rules_test.c
 tests/resources/native_streamsvc_rules_test.c src/resources/native_streamsvc.c
 tests/rendering/view/native_terrain_rules_test.c

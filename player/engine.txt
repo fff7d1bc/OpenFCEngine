@@ -115,6 +115,7 @@ src/rendering/effects/native_generation.c
 src/rendering/effects/rewrite_generation.c
 src/gameplay/combat/native_combat.c
 src/gameplay/combat/rewrite_combat.c
+src/gameplay/combat/rewrite_aircraft.c
 src/gameplay/actors/native_actorsvc.c
 src/gameplay/actors/rewrite_actorsvc.c
 src/rendering/models/native_modelsvc.c

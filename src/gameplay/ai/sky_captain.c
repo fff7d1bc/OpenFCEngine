@@ -728,14 +728,13 @@ static void escort(void) {
     }
 }
 
-/* A player in weapon range may draw fire without winning the patrol
-   ranking. Keep the current aim on the selected tank or Dreadnought. */
+/* Patrol already chose the course. Read the weapon again after any
+   target setters. The player can draw fire without changing that course. */
 static void consider_player_aim(void) {
-    g_esi = candidate(FC_SKY_PLAYER);
-    if (!g_esi) return;
-    g_eax = MEM32(g_ebx + PC_AIRCRAFT_CADENCE + PC_CADENCE_TARGET);
-    if (g_eax == g_esi || (g_eax && (g_eax == candidate(FC_SKY_OP_28) ||
-                                    g_eax == candidate(FC_SKY_OP_5)))) return;
+    uint32_t player = g_esi = candidate(FC_SKY_PLAYER);
+    if (!player) return;
+    uint32_t aim = g_eax = MEM32(g_ebx + PC_AIRCRAFT_CADENCE + PC_CADENCE_TARGET);
+    if (fc_sky_keep_aim(aim, player, candidate)) return;
     measure_target(FC_SKY_PLAYER_OVERRIDE);
     if (in_range(g_eax, g_edx)) {
         set_aim(g_esi);
@@ -811,7 +810,8 @@ static SkyPhase visit_actor(void) {
     if (kind - 1 > 35) return SKY_ADVANCE;
     SkyPhase phase = SKY_ADVANCE;
     switch (kind) {
-    case 1: case 5: case 6: case 8: case 9: case 28: case 36:
+    case FC_CLASS_PLAYER: case FC_CLASS_ANIMATED: case 6: case FC_CLASS_TURRET:
+    case FC_CLASS_AIRCRAFT: case FC_CLASS_SQUAD: case FC_CLASS_CAPTURE:
         phase = SKY_INSPECT;
     }
     check_route(phase, kind - 1, 0x422a6c, 0x422a54);
@@ -827,7 +827,7 @@ static void rank_from_player_start(unsigned kind, uint32_t owner) {
     uint32_t dx = x - MEM32(owner + PC_CAPTAIN_PLAYER_START);
     uint32_t dz = z - MEM32(owner + PC_CAPTAIN_PLAYER_START + 8);
     int32_t d = fc_sky_planar(dx, dz);
-    uint8_t damage = kind == 9 ? MEM8(g_esi + PC_ACTOR_DAMAGE_KIND) : 0;
+    uint8_t damage = kind == FC_CLASS_AIRCRAFT ? MEM8(g_esi + PC_ACTOR_DAMAGE_KIND) : 0;
     FcSkySight ally = fc_sky_friendly(kind, damage, d);
     if (ally.slot != FC_SKY_NO_TARGET && record_best(ally.slot, d) && ally.weight)
         LOCAL(ESCORT_WEIGHT) += ally.weight;
@@ -840,13 +840,15 @@ static SkyPhase inspect_actor(void) {
     uint32_t owner = owner_of(self);
     unsigned other = MEM8(owner + PC_CAPTAIN_OTHER);
     MEM8(g_ebp - OPPONENT) = other;
-    if (side != other && !(kind == FC_CLASS_CAPTURE && side != MEM8(self + PC_ACTOR_TEAM)) && kind != 8) {
+    if (side != other && !(kind == FC_CLASS_CAPTURE && side != MEM8(self + PC_ACTOR_TEAM)) &&
+        kind != FC_CLASS_TURRET) {
         if (side == MEM8(self + PC_ACTOR_TEAM)) rank_from_player_start(kind, owner);
         return SKY_ADVANCE;
     }
     /* These classes get a separate ranking relative to home before
        the captain-relative scan continues. */
-    if (kind != FC_CLASS_ANIMATED && kind != 8 && kind != 9 && kind != FC_CLASS_SQUAD)
+    if (kind != FC_CLASS_ANIMATED && kind != FC_CLASS_TURRET &&
+        kind != FC_CLASS_AIRCRAFT && kind != FC_CLASS_SQUAD)
         return SKY_OPPONENT;
     uint32_t x = MEM32(g_esi + PC_ACTOR_X);
     uint32_t dx = x - MEM32(owner + PC_CAPTAIN_HOME);
@@ -857,8 +859,8 @@ static SkyPhase inspect_actor(void) {
     SkyPhase phase;
     switch (category) {
     case FC_CLASS_ANIMATED: phase = SKY_HOME_TANK; break;
-    case 8: phase = SKY_COUNT_HOME; break;
-    case 9: phase = SKY_HOME_AIRCRAFT; break;
+    case FC_CLASS_TURRET: phase = SKY_COUNT_HOME; break;
+    case FC_CLASS_AIRCRAFT: phase = SKY_HOME_AIRCRAFT; break;
     case FC_CLASS_SQUAD: phase = SKY_HOME_DREADNOUGHT; break;
     default: return SKY_OPPONENT;
     }
@@ -875,11 +877,11 @@ static void rank_at_home(SkyPhase phase) {
     case SKY_HOME_DREADNOUGHT: kind = FC_CLASS_SQUAD; break;
     case SKY_HOME_TANK: kind = FC_CLASS_ANIMATED; break;
     case SKY_HOME_AIRCRAFT:
-        kind = 9;
+        kind = FC_CLASS_AIRCRAFT;
         damage = MEM8(g_esi + PC_ACTOR_DAMAGE_KIND);
         break;
     case SKY_COUNT_HOME:
-        kind = 8;
+        kind = FC_CLASS_TURRET;
         own = MEM8(g_esi + PC_ACTOR_TEAM) == MEM8(ARG + PC_ACTOR_TEAM);
         break;
     default: return;
@@ -906,7 +908,7 @@ static SkyPhase weigh_opponent(void) {
     switch (g_eax + 1) {
     case FC_CLASS_PLAYER: phase = SKY_PLAYER; break;
     case FC_CLASS_ANIMATED: phase = SKY_TANK; break;
-    case 9: phase = SKY_AIRCRAFT; break;
+    case FC_CLASS_AIRCRAFT: phase = SKY_AIRCRAFT; break;
     case FC_CLASS_SQUAD: phase = SKY_DREADNOUGHT; break;
     default: phase = SKY_CAPTURE_TARGET; break;
     }

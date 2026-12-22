@@ -159,6 +159,7 @@ def actor_index(output, mission=False):
 # Keep the walk in reading order even when the compilers run in parallel.
 EXAMPLES = {
     'native_strategy_rules': 'Sky Captain on patrol',
+    'rewrite_flight_strategy': 'How ordinary aircraft and Sky Captain choose a destination',
     'native_route_policy_rules': 'Tank at a four-way junction',
     'rewrite_route_policy': 'From a tank’s exit choice to its next turn',
     'rewrite_cadence_rules': 'Turret between bursts',
@@ -186,7 +187,7 @@ def run(case, work, cc, mission=None):
     if name == 'compiled_boot':
         synthetic_input(folder)
         flags = ['-DFC_INSTALLED_DATA', '-I', folder]
-    if name in ('rewrite_selector', 'rewrite_route_policy'):
+    if name in ('rewrite_selector', 'rewrite_route_policy', 'rewrite_flight_strategy'):
         # Exercise the actual adapters with synthetic memory and
         # the same callback declarations as the desktop player.
         header = sources.entry_points.named_declarations(sources.entries())

@@ -201,7 +201,22 @@ static void escort_boundary(void) {
     assert(fc_sky_escort(dreadnought,tank)==FC_SKY_FRIEND_28);
 }
 
+static unsigned reads;
+static uint32_t aimed_actor(FcSkyChoice key) {
+    assert(key==(reads?FC_SKY_OP_5:FC_SKY_OP_28));
+    ++reads;
+    return key==FC_SKY_OP_28?12:13;
+}
+
 static void course_and_aim(void) {
+    /* Only these three actors suppress a new player range check. */
+    assert(!fc_sky_keep_aim(0,11,aimed_actor) && !reads);
+    assert(fc_sky_keep_aim(11,11,aimed_actor) && !reads);
+    assert(fc_sky_keep_aim(12,11,aimed_actor) && reads==1);
+    reads=0;
+    assert(fc_sky_keep_aim(13,11,aimed_actor) && reads==2);
+    reads=0;
+    assert(!fc_sky_keep_aim(14,11,aimed_actor) && reads==2);
     FcSkyTargets target={.movement_state=1,.default_delay=17};
     FcSkyRef player={3,12}, dreadnought={7,45};
     assert(fc_sky_move(&target,dreadnought));

@@ -60,7 +60,7 @@ FcSkySight fc_sky_friendly(uint8_t kind, uint8_t damage_kind, int32_t distance) 
         return (FcSkySight){FC_SKY_FRIEND_5, 1};
     if (kind == FC_CLASS_SQUAD && distance <= ESCORT_DREADNOUGHT_RANGE)
         return (FcSkySight){FC_SKY_FRIEND_28, 10};
-    if (kind == 9 && damage_kind >= HEAVY_SPLIT)
+    if (kind == FC_CLASS_AIRCRAFT && damage_kind >= HEAVY_SPLIT)
         return (FcSkySight){FC_SKY_FRIEND_9_HIGH, 0};
     return (FcSkySight){FC_SKY_NO_TARGET, 0};
 }
@@ -70,9 +70,9 @@ FcSkySight fc_sky_home(uint8_t kind, uint8_t damage_kind, int32_t distance, bool
         return (FcSkySight){FC_SKY_HOME_5, 0};
     if (kind == FC_CLASS_SQUAD && distance <= HOME_DREADNOUGHT_RANGE)
         return (FcSkySight){FC_SKY_HOME_28, 0};
-    if (kind == 9)
+    if (kind == FC_CLASS_AIRCRAFT)
         return (FcSkySight){damage_kind < HEAVY_SPLIT ? FC_SKY_HOME_9_LOW : FC_SKY_HOME_9_HIGH, 0};
-    return (FcSkySight){FC_SKY_NO_TARGET, kind == 8 && own && distance < HOME_COUNT_RANGE};
+    return (FcSkySight){FC_SKY_NO_TARGET, kind == FC_CLASS_TURRET && own && distance < HOME_COUNT_RANGE};
 }
 
 FcSkyChoice fc_sky_heavy_opponent(uint8_t damage_kind) {
@@ -129,6 +129,12 @@ uint32_t fc_sky_square(uint32_t delta) {
    threshold is fc_flight_threshold. A quarter is already too healthy. */
 bool fc_sky_wounded(int16_t player_health, int16_t maximum) {
     return player_health < fc_sky_signed(fc_shift_signed((uint32_t)maximum, 2));
+}
+
+/* Keep aim on the selected player, Dreadnought or tank. Read the scan
+   slots in that order and stop at the first match. */
+bool fc_sky_keep_aim(uint32_t aim, uint32_t player, uint32_t (*candidate)(FcSkyChoice key)) {
+    return aim && (aim == player || aim == candidate(FC_SKY_OP_28) || aim == candidate(FC_SKY_OP_5));
 }
 
 /* First qualifying rank wins, even if a later actor is closer. Scores

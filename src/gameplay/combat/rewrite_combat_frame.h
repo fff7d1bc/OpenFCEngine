@@ -2,10 +2,38 @@
 #ifndef FC_REWRITE_COMBAT_FRAME_H
 #define FC_REWRITE_COMBAT_FRAME_H
 #include "core/abi/rewrite_transfer.h"
+#include "math/native_integer.h"
 #include "rewrite_combat.h"
 #ifndef FC_SWITCH
 #define FC_SWITCH(address) ((void)0)
 #endif
+
+static inline uint32_t battle_shift_right(uint32_t value,unsigned n) {
+    uint32_t result=fc_asr32(value,n);
+    player_shift(result,(value>>(n-1))&1);
+    return result;
+}
+
+static inline uint32_t battle_shift_left(uint32_t value,unsigned n) {
+    player_shift(value<<n,(value>>(32-n))&1);
+    return value<<n;
+}
+
+static inline void battle_save_frame(uint32_t sp,unsigned locals) {
+    MEM32(sp-4)=g_ebp;
+    g_ebp=sp-4;
+    MEM32(g_ebp-locals-4)=g_ebx;
+    MEM32(g_ebp-locals-8)=g_esi;
+    MEM32(g_ebp-locals-12)=g_edi;
+}
+
+static inline void battle_return_frame(uint32_t f) {
+    g_edi=MEM32(f);
+    g_esi=MEM32(f+4);
+    g_ebx=MEM32(f+8);
+    g_esp=g_ebp+8;
+    g_ebp=MEM32(g_ebp);
+}
 
 static inline uint32_t combat_read(uint32_t p,unsigned width) {
     uint32_t value=fc_frame_load(p,width);

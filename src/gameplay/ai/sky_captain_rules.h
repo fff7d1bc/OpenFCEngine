@@ -101,6 +101,7 @@ enum {
 };
 bool fc_sky_wounded(int16_t player_health, int16_t maximum);
 FcSkyPursuit fc_sky_pursuit(const FcSkyRank *ranks, bool player_wounded);
+bool fc_sky_keep_aim(uint32_t aim, uint32_t player, uint32_t (*candidate)(FcSkyChoice key));
 int32_t fc_sky_capacity(int32_t count);
 int32_t fc_sky_limit(int32_t requested, int32_t count);
 FcSkyBatch fc_sky_batch(FcSkyDraw kind, int32_t difficulty, uint32_t random, uint32_t event);

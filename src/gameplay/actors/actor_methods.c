@@ -496,6 +496,16 @@ enum fly_action {
     FLY_COMMON
 };
 
+static enum fly_action fly_method(uint32_t method) {
+    switch (method) {
+    case FC_ACTOR_SIZE_METHOD: return FLY_SIZE;
+    case FC_ACTOR_INIT_METHOD: return FLY_INIT;
+    case FC_ACTOR_TICK_METHOD: return FLY_TICK;
+    case FC_ACTOR_DEATH_METHOD: return FLY_STOP;
+    default: return FLY_COMMON;
+    }
+}
+
 static void fly_scatter(uint32_t f) {
     g_edx=g_esi+PC_AIRCRAFT_DIRECTION;
     g_ecx=g_esi+PC_AIRCRAFT_GOAL;
@@ -562,11 +572,12 @@ static void fly_command(enum fly_action action) {
         g_edx=MEM32(f+16);
         ROUTERSVC_INVOKE(f,0x420275,FC_ENTRY(fc_guest_flightinit),g_edi,g_edx,g_ecx,g_eax);
         break;
-    case FLY_TICK:
-        g_eax=MEM32(f+20);
-        g_ecx=MEM32(f+16);
-        ROUTERSVC_INVOKE(f,0x42028b,FC_ENTRY(fc_guest_flightstep),g_edi,g_ecx,g_eax);
+    case FLY_TICK: {
+        uint32_t elapsed=g_eax=MEM32(f+20);
+        uint32_t aircraft=g_ecx=MEM32(f+16);
+        ROUTERSVC_INVOKE(f,0x42028b,FC_ENTRY(fc_guest_flightstep),g_edi,aircraft,elapsed);
         break;
+    }
     case FLY_STOP:
         if (fly_stop(f)) {router_zero(); break;}
         /* fall through */
@@ -582,7 +593,6 @@ static void fly_command(enum fly_action action) {
 /* Ordinary aircraft and La Cantina's Sky Fortress share class 9.
    The class 37 handler can also delegate individual messages here. */
 void fc_guest_aircraft_method(void) {
-    static const enum fly_action routes[]={FLY_SIZE,FLY_INIT,FLY_COMMON,FLY_STOP,FLY_COMMON,FLY_TICK};
     MEM32(g_esp-4)=g_esi;
     MEM32(g_esp-8)=g_edi;
     g_esi=MEM32(g_esp+8);
@@ -591,7 +601,7 @@ void fc_guest_aircraft_method(void) {
     g_eax=g_edi-1;
     player_sub(g_eax,5);
     if (g_eax<6) FC_SWITCH(0x420364+4*g_eax);
-    fly_command(g_eax<6?routes[g_eax]:FLY_COMMON);
+    fly_command(fly_method(g_edi));
 }
 
 void fc_guest_resume_aircraft_method_0(void) { fly_command(FLY_SIZE); }
@@ -655,12 +665,12 @@ static void lead_command(enum lead_action action) {
         forward=0;
         break;
     case LEAD_TICK: {
-        g_eax=MEM32(f+16);
-        uint32_t state=routersvc_byte(g_eax+PC_AIRCRAFT_MOVEMENT);
+        uint32_t captain=g_eax=MEM32(f+16);
+        uint32_t state=routersvc_byte(captain+PC_AIRCRAFT_MOVEMENT);
         if (state!=FC_AIRCRAFT_WAIT_RESET) {
             fc_frame_cmp8(state,FC_AIRCRAFT_WAIT_RESET);
-            g_ecx=MEM32(f+20);
-            ROUTERSVC_INVOKE(f,0x4210f0,FC_ENTRY(fc_guest_recovery),g_edi,g_eax,g_ecx);
+            uint32_t elapsed=g_ecx=MEM32(f+20);
+            ROUTERSVC_INVOKE(f,0x4210f0,FC_ENTRY(fc_guest_recovery),g_edi,captain,elapsed);
         }
         router_zero();
         forward=0;
