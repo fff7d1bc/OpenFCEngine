@@ -164,6 +164,12 @@ static void turns(void) {
     assert(fc_route_bank(-2048)==768);
     assert(fc_route_bank(2049)==767);
     assert(fc_route_bank(-2049)==0u-767);
+    FcRouteYaw positive=fc_route_yaw(0,2048);
+    FcRouteYaw negative=fc_route_yaw(2048,0);
+    assert(positive.change==2048 && negative.change==2048);
+    assert(positive.difference==2048 && negative.difference==-2048);
+    assert(fc_route_yaw(4090,12).change==18);
+    assert(fc_route_yaw(12,4090).change==-18);
 }
 
 static void corner_speed(void) {
@@ -172,16 +178,36 @@ static void corner_speed(void) {
     for (uint32_t gap=0;gap<4096;gap++) {
         uint32_t other=4096-gap;
         uint32_t shorter=gap<other?gap:other;
-        uint32_t turn=fc_drive_limit(gap);
+        FcRouteYaw yaw=fc_route_yaw(0,(int16_t)gap);
+        assert(yaw.gap==gap);
+        assert(yaw.change==(gap<=2048?(int32_t)gap:-(int32_t)other));
+        uint32_t turn=fc_drive_limit(yaw.gap);
         assert(turn==(shorter<1024?shorter:1024));
 
         /* With a speed factor of 2048 out of 4096, a 45-degree bend
            takes the target from 100 to 75. At 90 degrees it reaches 50. */
         uint32_t factor=fc_drive_corner_factor(turn,4096-2048);
         uint32_t target=fc_fixed_product(factor,100);
+        assert(target==100*(2048-turn)/2048);
         if (shorter==512) assert(target==75);
         if (shorter>=1024) assert(target==50);
     }
+    assert(fc_route_corner_action(0)==FC_CORNER_KEEP);
+    assert(fc_route_corner_action(FC_ROUTE_APPROACH)==FC_CORNER_ENTER);
+    assert(fc_route_corner_action(FC_ROUTE_DEPART)==FC_CORNER_ENTER);
+    assert(fc_route_corner_action(FC_ROUTE_TURN_SPEED|FC_ROUTE_DEPART)==FC_CORNER_KEEP);
+    assert(fc_route_corner_action(FC_ROUTE_TURN_SPEED)==FC_CORNER_LEAVE);
+}
+
+static void velocity(void) {
+    uint32_t step=fc_drive_step(20,8).step;
+    assert(step==10);
+    assert(fc_drive_adjust((FcDriveSpeed){100,75},step)==90);
+    assert(fc_drive_adjust((FcDriveSpeed){80,75},step)==75);
+    assert(fc_drive_adjust((FcDriveSpeed){70,75},step)==75);
+    assert(fc_drive_adjust((FcDriveSpeed){75,75},step)==75);
+    assert(fc_drive_adjust((FcDriveSpeed){5,-10},step)==0);
+    assert(fc_drive_adjust((FcDriveSpeed){-20,-5},step)==0u-10);
 }
 
 int main(void) {
@@ -192,5 +218,6 @@ int main(void) {
     crossing();
     turns();
     corner_speed();
+    velocity();
     return 0;
 }

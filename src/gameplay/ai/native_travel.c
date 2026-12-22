@@ -60,6 +60,22 @@ FcDriveStep fc_drive_step(uint32_t rate,uint32_t elapsed) {
     return (FcDriveStep){(uint32_t)((int32_t)product/16),product>>31?15:0};
 }
 
+/* Apply one permitted change before computing distance. The signed
+   comparison follows the wrapping addition or subtraction. Only
+   braking clamps a negative result to zero. */
+uint32_t fc_drive_adjust(FcDriveSpeed speed,uint32_t step) {
+    uint32_t actual=(uint32_t)speed.actual;
+    if (speed.actual<speed.target) {
+        actual+=step;
+        if ((int32_t)actual>speed.target) actual=(uint32_t)speed.target;
+    } else if (speed.actual>speed.target) {
+        actual-=step;
+        if ((int32_t)actual<speed.target) actual=(uint32_t)speed.target;
+        if ((int32_t)actual<0) actual=0;
+    }
+    return actual;
+}
+
 uint32_t fc_drive_pitch(uint32_t angle) {
     return angle>1000 && angle<3072?1000:angle;
 }

@@ -732,6 +732,8 @@ void fc_guest_capturepoint(void) {
     actor_return(sp);
 }
 
+/* Service commands first. A ground vehicle then enters
+   fc_guest_routedrive with the resulting flags and the same elapsed time. */
 void fc_guest_routebranch(void) {
     uint32_t sp=g_esp;
     MEM32(sp-4)=g_esi;
@@ -769,6 +771,9 @@ void fc_guest_routebranch(void) {
     g_esi=MEM32(sp-4);
     g_esp=sp+4;
 }
+
+#include "gameplay/actors/rewrite_animated_layout.h"
+#include "gameplay/actors/native_actorsvc.h"
 
 static void travel_fall(uint32_t sp) {
     uint32_t tilt=actor_word(g_esi+176);
@@ -810,32 +815,34 @@ static void travel_fall(uint32_t sp) {
     g_ebx=2;
 }
 
+/* The route occupies part of the animated actor. fc_guest_routebranch
+   updates its movement before the model pose and bounds are refreshed. */
 void fc_guest_routecontact(void) {
     uint32_t sp=g_esp;
     actor_save(sp);
-    g_esi=MEM32(sp+8);
-    g_edi=MEM32(sp+12);
-    MEM32(sp-20)=g_esi;
-    MEM32(sp-24)=g_edi;
-    MEM32(sp-28)=g_eax=g_esi+220;
+    uint32_t actor=g_esi=MEM32(sp+8);
+    uint32_t elapsed=g_edi=MEM32(sp+12);
+    MEM32(sp-20)=actor;
+    MEM32(sp-24)=elapsed;
+    MEM32(sp-28)=g_eax=actor+PC_ANIMATED_ROUTE;
     actor_call(0x424d35,FC_ENTRY(fc_guest_routebranch),sp-32,3);
-    g_ebp=actor_word(g_esi+280);
+    g_ebp=actor_word(g_esi+PC_ANIMATED_ROUTE_FLAGS);
     g_ecx=g_ebp&0xc0000000u;
     g_ebx=g_eax;
-    if (g_ecx==0x40000000u) travel_fall(sp);
+    if (g_ecx==FC_ROUTE_FALLING) travel_fall(sp);
     player_test(g_ebx);
     if (g_ebx) {
-        if ((g_ebx&2) || (g_ebp&512)) {
+        if ((g_ebx&2) || (g_ebp&FC_ROUTE_REFRESH_POSE)) {
             if (g_ebx&2) player_flags(FK_NARROW(FK_TEST,24),g_ebx<<24,2u<<24,0);
-            else player_flags(FK_TEST,g_ebp,512,0);
+            else player_flags(FK_TEST,g_ebp,FC_ROUTE_REFRESH_POSE,0);
             MEM32(sp-20)=g_esi;
             actor_call(0x424e2c,FC_ENTRY(fc_guest_vehiclepose),sp-24,1);
         }
-        uint32_t pose=actor_i16(g_esi+112);
-        g_edx=actor_word(g_esi+40);
-        MEM32(sp-20)=g_esi+92;
-        g_esi+=44;
-        g_eax=actor_word(g_edx+52);
+        uint32_t pose=actor_i16(g_esi+PC_ANIMATED_MODEL_FRAME);
+        g_edx=actor_word(g_esi+PC_ACTOR_MODEL);
+        MEM32(sp-20)=g_esi+PC_ACTOR_BOUND_CENTER;
+        g_esi+=PC_ACTOR_BASIS;
+        g_eax=actor_word(g_edx+PC_MODEL_CONTACT_BOXES);
         g_ecx=(pose<<4)+g_eax+8;
         player_shift(pose<<4,(pose>>28)&1);
         MEM32(sp-24)=g_ecx;
@@ -886,68 +893,90 @@ static void drive_timer(uint32_t sp) {
     actor_store16(g_esi+PC_ROUTE_TIMER,left);
 }
 
-static uint32_t drive_speed(uint32_t elapsed) {
-    uint32_t target=actor_i16(g_esi+PC_ROUTE_TARGET_SPEED);
-    uint32_t speed=actor_word(g_ebx+PC_VEHICLE_SPEED);
-    if ((int32_t)speed<(int32_t)target && !actor_half(g_esi+PC_ROUTE_TIMER)) {
-        FcDriveStep add=fc_drive_step(actor_i16(g_esi+PC_ROUTE_ACCEL),elapsed);
-        g_edx=add.bias;
-        speed+=add.step;
-        if ((int32_t)speed>(int32_t)target) speed=target;
-    } else if ((int32_t)speed>(int32_t)target) {
-        FcDriveStep sub=fc_drive_step(actor_i16(g_esi+PC_ROUTE_DECEL),elapsed);
-        g_edx=sub.bias;
-        speed-=sub.step;
-        if ((int32_t)speed<(int32_t)target) speed=target;
-        if (speed>>31) speed=0;
+/* This tick's motion uses the target left by the preceding update or
+   timer. A running timer prevents acceleration but still permits braking. */
+static uint32_t drive_speed(uint32_t route,uint32_t actor,uint32_t elapsed) {
+    FcDriveSpeed speed;
+    speed.target=(int16_t)actor_half(route+PC_ROUTE_TARGET_SPEED);
+    speed.actual=(int32_t)actor_word(actor+PC_VEHICLE_SPEED);
+    uint32_t velocity=(uint32_t)speed.actual;
+    if (speed.actual>speed.target ||
+        (speed.actual<speed.target && !actor_half(route+PC_ROUTE_TIMER))) {
+        unsigned rate=speed.actual>speed.target?PC_ROUTE_DECEL:PC_ROUTE_ACCEL;
+        FcDriveStep change=fc_drive_step(actor_i16(route+rate),elapsed);
+        g_edx=change.bias;
+        velocity=fc_drive_adjust(speed,change.step);
     }
-    actor_store(g_ebx+PC_VEHICLE_SPEED,speed);
-    return speed*elapsed;
+    actor_store(actor+PC_VEHICLE_SPEED,velocity);
+    return velocity*elapsed;
 }
 
+/* An unheld target below one eighth of base speed returns to base.
+   This also applies to a target just set on entering a turn. */
 static void drive_trim(uint32_t sp) {
-    uint32_t speed=actor_i16(g_esi+PC_ROUTE_SPEED);
-    g_ecx=actor_lo(g_ecx,fc_shift_signed(speed,3));
-    uint32_t target=actor_half(g_esi+PC_ROUTE_TARGET_SPEED);
-    fc_frame_cmp16(target,g_ecx);
-    if ((int16_t)target<(int16_t)g_ecx) {
-        uint32_t hold=actor_half(g_esi+PC_ROUTE_TIMER);
+    uint32_t route=g_esi;
+    uint32_t base=actor_i16(route+PC_ROUTE_SPEED);
+    int16_t minimum=(int16_t)fc_shift_signed(base,3);
+    g_ecx=actor_lo(g_ecx,(uint16_t)minimum);
+    int16_t target=(int16_t)actor_half(route+PC_ROUTE_TARGET_SPEED);
+    fc_frame_cmp16((uint16_t)target,g_ecx);
+    if (target<minimum) {
+        uint32_t hold=actor_half(route+PC_ROUTE_TIMER);
         fc_frame_cmp16(hold,0);
-        if (!hold) actor_store16(g_esi+PC_ROUTE_TARGET_SPEED,speed);
+        if (!hold) actor_store16(route+PC_ROUTE_TARGET_SPEED,base);
     }
     g_eax=MEM32(sp+8);
     drive_return(sp);
 }
 
+static void drive_scaled_target(uint32_t sp,uint32_t route,uint32_t gap) {
+    uint32_t turn=g_ecx=fc_drive_limit(gap);
+    uint32_t factor=g_edx=actor_i16(route+PC_ROUTE_SPEED_FACTOR);
+    int32_t reduction=4096-(int32_t)factor;
+    if (reduction<=0) return;
+    uint32_t base=actor_i16(route+PC_ROUTE_SPEED);
+    uint32_t scale=g_ecx=fc_drive_corner_factor(turn,(uint32_t)reduction);
+    MEM32(sp+12)=base;
+    MEM32(sp+4)=scale;
+    uint32_t target=fc_fixed_product(scale,base);
+    g_edx=target&0xffff0000u;
+    actor_store16(route+PC_ROUTE_TARGET_SPEED,target);
+}
+
+/* Use the whole bend, independent of how far the vehicle has already
+   turned. Reread the live headings here since pose calls can intervene. */
+static void drive_enter_turn(uint32_t sp,uint32_t route,uint32_t flags) {
+    int16_t next=(int16_t)actor_half(route+PC_ROUTE_NEXT_YAW);
+    int16_t start=(int16_t)actor_half(route+PC_ROUTE_START_YAW);
+    g_edx=actor_lo(g_edx,(uint16_t)start);
+    FcRouteYaw yaw=fc_route_yaw(start,next);
+    if (!yaw.gap) return;
+    if (flags&FC_ROUTE_QUARTER_SPEED) {
+        uint32_t base=actor_i16(route+PC_ROUTE_SPEED);
+        actor_store16(route+PC_ROUTE_TARGET_SPEED,fc_shift_signed(base,2));
+    } else {
+        drive_scaled_target(sp,route,yaw.gap);
+        flags=actor_word(route+PC_ROUTE_FLAGS);
+    }
+    actor_store(route+PC_ROUTE_FLAGS,flags|FC_ROUTE_TURN_SPEED);
+}
+
+/* This late decision changes the target for a later drive_speed call.
+   The actor has already moved at this tick's actual velocity. */
 static void drive_corner_rate(uint32_t sp) {
-    g_ecx=actor_word(g_esi+PC_ROUTE_FLAGS);
-    uint32_t turning=g_ecx&FC_ROUTE_TURN;
-    if ((g_ecx&FC_ROUTE_TURN_SPEED) && !turning) {
-        g_ecx&=~(uint32_t)FC_ROUTE_TURN_SPEED;
-        actor_store(g_esi+PC_ROUTE_FLAGS,g_ecx);
-        actor_store16(g_esi+PC_ROUTE_TARGET_SPEED,actor_half(g_esi+PC_ROUTE_SPEED));
-    } else if (!(g_ecx&FC_ROUTE_TURN_SPEED) && turning) {
-        uint32_t yaw=actor_half(g_esi+PC_ROUTE_NEXT_YAW);
-        g_edx=actor_lo(g_edx,actor_half(g_esi+PC_ROUTE_START_YAW));
-        uint32_t gap=(yaw-g_edx)&4095;
-        if (gap && (g_ecx&FC_ROUTE_QUARTER_SPEED)) {
-            actor_store16(g_esi+PC_ROUTE_TARGET_SPEED,fc_shift_signed(actor_i16(g_esi+PC_ROUTE_SPEED),2));
-            actor_store(g_esi+PC_ROUTE_FLAGS,g_ecx|FC_ROUTE_TURN_SPEED);
-        } else if (gap) {
-            g_ecx=fc_drive_limit(gap);
-            g_edx=actor_i16(g_esi+PC_ROUTE_SPEED_FACTOR);
-            uint32_t limit=4096-g_edx;
-            if ((int32_t)limit>0) {
-                uint32_t speed=actor_i16(g_esi+PC_ROUTE_SPEED);
-                g_ecx=fc_drive_corner_factor(g_ecx,limit);
-                MEM32(sp+12)=speed;
-                MEM32(sp+4)=g_ecx;
-                uint32_t target=fc_fixed_product(g_ecx,speed);
-                g_edx=target&0xffff0000u;
-                actor_store16(g_esi+PC_ROUTE_TARGET_SPEED,target);
-            }
-            actor_store(g_esi+PC_ROUTE_FLAGS,actor_word(g_esi+PC_ROUTE_FLAGS)|FC_ROUTE_TURN_SPEED);
-        }
+    uint32_t route=g_esi;
+    uint32_t flags=g_ecx=actor_word(route+PC_ROUTE_FLAGS);
+    switch (fc_route_corner_action(flags)) {
+    case FC_CORNER_ENTER:
+        drive_enter_turn(sp,route,flags);
+        break;
+    case FC_CORNER_LEAVE:
+        g_ecx=flags&~(uint32_t)FC_ROUTE_TURN_SPEED;
+        actor_store(route+PC_ROUTE_FLAGS,g_ecx);
+        actor_store16(route+PC_ROUTE_TARGET_SPEED,actor_half(route+PC_ROUTE_SPEED));
+        break;
+    case FC_CORNER_KEEP:
+        break;
     }
     drive_trim(sp);
 }
@@ -972,6 +1001,16 @@ static void drive_end(uint32_t sp) {
     drive_return(sp);
 }
 
+/* fc_guest_routestep plans a blend on approach. At a crossing it must
+   supply a direction immediately. The approach shares stack cleanup
+   with the last direction update. */
+static void drive_plan_segment(uint32_t sp,int approaching) {
+    MEM32(sp-24)=approaching;
+    MEM32(sp-28)=g_ebx;
+    MEM32(sp-32)=g_esi;
+    actor_call(approaching?0x4407d2:0x4403af,FC_ENTRY(fc_guest_routestep),sp-36,approaching?0:3);
+}
+
 /* While passing a node, first update the link direction and only
  * then roll the two pending angles forward. */
 static int drive_refresh(uint32_t sp) {
@@ -979,10 +1018,7 @@ static int drive_refresh(uint32_t sp) {
     uint32_t next=actor_half(g_esi+PC_ROUTE_NEXT);
     if ((int16_t)next<0) {
         fc_frame_cmp16(next,0);
-        MEM32(sp-24)=0;
-        MEM32(sp-28)=g_ebx;
-        MEM32(sp-32)=g_esi;
-        actor_call(0x4403af,FC_ENTRY(fc_guest_routestep),sp-36,3);
+        drive_plan_segment(sp,0);
         if ((int16_t)actor_half(g_esi+PC_ROUTE_NEXT)<0) return 0;
         MEM32(sp+8)|=g_edi;
         return 1;
@@ -1230,10 +1266,7 @@ static void drive_before_node(uint32_t sp) {
     uint32_t next=actor_half(g_esi+PC_ROUTE_NEXT);
     if ((int16_t)next<0) {
         fc_frame_cmp16(next,0);
-        MEM32(sp-24)=1;
-        MEM32(sp-28)=g_ebx;
-        MEM32(sp-32)=g_esi;
-        actor_call(0x4407d2,FC_ENTRY(fc_guest_routestep),sp-36,0);
+        drive_plan_segment(sp,1);
         drive_cleanup(sp);
     } else drive_corner_rate(sp);
 }
@@ -1277,13 +1310,14 @@ void fc_guest_routedrive(void) {
     g_esi=MEM32(sp+4);
     drive_timer(sp);
     g_ebx=MEM32(sp+12);
-    g_ecx=drive_speed(MEM32(sp+8));
-    if ((int32_t)g_ecx<=0) {
+    uint32_t elapsed=MEM32(sp+8);
+    uint32_t distance=g_ecx=drive_speed(g_esi,g_ebx,elapsed);
+    if ((int32_t)distance<=0) {
         player_test(g_eax=0);
         drive_return(sp);
         return;
     }
-    uint32_t progress=actor_word(g_esi+PC_ROUTE_PROGRESS)+g_ecx;
+    uint32_t progress=actor_word(g_esi+PC_ROUTE_PROGRESS)+distance;
     MEM32(sp+8)=0;
     g_edi=2;
     g_ecx=actor_i16(g_esi+PC_ROUTE_LENGTH);

@@ -25,5 +25,9 @@ typedef struct { uint32_t first,angle,length,scratch; } FcRouteFlat;
 FcRouteFlat fc_route_flat(uint32_t x,uint32_t z,uint32_t scratch);
 uint32_t fc_route_speed(uint32_t speed);
 uint32_t fc_route_turn(int32_t current,int32_t progress,int32_t next);
+/* Banking needs the unwrapped difference. The speed limit takes a
+   12-bit gap, while steering takes the signed shortest turn. */
+typedef struct { int32_t difference; uint32_t gap; int16_t change; } FcRouteYaw;
+FcRouteYaw fc_route_yaw(int16_t from,int16_t to);
 uint32_t fc_route_bank(int32_t difference);
 #endif

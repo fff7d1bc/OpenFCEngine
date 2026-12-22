@@ -205,7 +205,9 @@ void fc_guest_routerise(void) {
  * reverse order with a new draw for each equal candidate. The older
  * history entry (-1) is still a legal fallback, even if blocked. */
 enum { N_GRAPH=16, N_SCORES=20, N_LINKS=36, N_MODE=56, N_INDEX=60, N_SOURCE=64 };
-enum { OPEN_LINKS, CHECK_LINK, DRAW_SCORE, USE_NODE, USE_ACTOR, PROJECT, UNUSED, APPLY_LOAD, NEXT_LINK };
+enum RoutePhase {
+    OPEN_LINKS, CHECK_LINK, DRAW_SCORE, USE_NODE, USE_ACTOR, PROJECT, UNUSED, APPLY_LOAD, NEXT_LINK
+};
 
 /* A positive threshold can turn this junction into a random choice.
  * The same thing happens on a failed actor search. Modes 6 and 14 name
@@ -281,38 +283,44 @@ static void route_open_links(uint32_t f) {
     g_edx=exits.node[1];
 }
 
-/* For a tank, examine its previous two nodes before the closed flag.
- * Normally the immediate return loses outright and the older node stays
- * eligible as a last resort. Allowing returns sends both through the
- * usual closed-node, direction or draw, and occupancy checks. */
-static int route_score_phase(uint32_t f) {
-    uint32_t candidate=g_eax=MEM32(f+N_LINKS+g_esi);
-    uint32_t out=f+N_SCORES+g_esi;
-    if (candidate==FC_NODE_UNUSED) {
-        MEM32(out)=FC_ROUTE_UNUSED;
-        return NEXT_LINK;
+/* Look back before testing the gate. The immediate return loses outright
+   and the older node remains a last resort, even when closed. A vehicle
+   allowed to return subjects both nodes to the ordinary gate test. */
+static enum FcRouteScore route_admission(uint32_t route,uint32_t graph,uint32_t candidate) {
+    if (candidate==FC_NODE_UNUSED) return FC_ROUTE_UNUSED;
+    for (unsigned age=0;age<2;age++) {
+        uint32_t previous=g_edx=sim_i16(route+PC_ROUTE_PREVIOUS+2*age);
+        if (candidate!=previous) continue;
+        uint8_t flags=sim_read(route+PC_ROUTE_FLAGS,1);
+        enum FcRouteScore score=fc_route_revisit(age,flags);
+        if (score!=FC_ROUTE_EVALUATE) return score;
     }
-    for (unsigned i=0;i<2;i++) {
-        g_edx=sim_i16(g_ebx+PC_ROUTE_PREVIOUS+2*i);
-        if (candidate!=g_edx) continue;
-        enum FcRouteScore score=fc_route_revisit(i,sim_read(g_ebx+PC_ROUTE_FLAGS,1));
-        if (score!=FC_ROUTE_EVALUATE) {
-            MEM32(out)=score;
-            return NEXT_LINK;
-        }
-    }
-    g_ebp=pc_route_node(g_ecx,candidate);
-    g_eax=(candidate*3&~255u)|sim_read(g_ebp+PC_NODE_LINKS,1);
-    if (g_eax&FC_NODE_CLOSED) {
-        MEM32(out)=FC_ROUTE_BLOCKED;
-        return NEXT_LINK;
-    }
+    /* Preserve the candidate record for the traffic read after scoring. */
+    g_ebp=pc_route_node(graph,candidate);
+    uint8_t flags=sim_read(g_ebp+PC_NODE_LINKS,1);
+    g_eax=(candidate*3&~255u)|flags;
+    return flags&FC_NODE_CLOSED?FC_ROUTE_BLOCKED:FC_ROUTE_EVALUATE;
+}
+
+static enum FcRouteMethod route_scoring_method(uint32_t f) {
     g_eax=MEM32(f+N_MODE);
-    if (g_eax>FC_ROUTE_LAST_MODE) return UNUSED;
+    if (g_eax>FC_ROUTE_LAST_MODE) return FC_ROUTE_DISABLED;
     FC_CLASSIFIER(0x441250+g_eax);
     g_edx=fc_route_policy(g_eax);
     FC_SWITCH(0x441238+4*g_edx);
-    switch (fc_route_method(g_edx)) {
+    return fc_route_method(g_edx);
+}
+
+/* Closed links consume no score draw. A busy link still competes.
+   Its traffic is sampled only after the draw or projection returns. */
+static enum RoutePhase route_score_phase(uint32_t f) {
+    uint32_t candidate=g_eax=MEM32(f+N_LINKS+g_esi);
+    enum FcRouteScore admission=route_admission(g_ebx,g_ecx,candidate);
+    if (admission!=FC_ROUTE_EVALUATE) {
+        MEM32(f+N_SCORES+g_esi)=admission;
+        return NEXT_LINK;
+    }
+    switch (route_scoring_method(f)) {
     case FC_ROUTE_DRAW:
         player_test(0);
         return DRAW_SCORE;
@@ -322,7 +330,7 @@ static int route_score_phase(uint32_t f) {
     }
 }
 
-static void route_direction(uint32_t f,int phase) {
+static void route_direction(uint32_t f,enum RoutePhase phase) {
     if (phase==USE_NODE) {
         uint32_t target=pc_route_node(g_ecx,sim_i16(g_ebx+PC_ROUTE_SELECTOR));
         g_esi=sim_i16(g_edi+PC_NODE_X);
@@ -389,28 +397,35 @@ static void route_best(uint32_t f) {
     g_esp=f+56;
 }
 
-static void route_choose(uint32_t f,int phase) {
+/* A resumed link can already have a direction or score. Do exactly the
+   remaining work before advancing to the next link in file order. */
+static void route_score_link(uint32_t f,enum RoutePhase phase) {
+    if (phase==CHECK_LINK) phase=route_score_phase(f);
+    if (phase==NEXT_LINK) return;
+    if (phase==DRAW_SCORE) {
+        sim_call(0x441101,FC_ENTRY(fc_guest_rng_draw_primary),f-4,0);
+        g_edx=g_eax&65535;
+    } else if (phase==UNUSED) g_edx=FC_ROUTE_UNUSED;
+    else if (phase!=APPLY_LOAD) route_direction(f,phase);
+    uint32_t score=g_edx;
+    uint8_t traffic=sim_read(g_ebp+PC_NODE_TAIL,1);
+    g_edx=fc_route_load(score,traffic);
+    g_ecx=MEM32(f+N_GRAPH);
+    MEM32(f+N_SCORES+g_esi)=g_edx;
+}
+
+static void route_choose(uint32_t f,enum RoutePhase phase) {
     if (phase==OPEN_LINKS) {
         route_open_links(f);
         phase=CHECK_LINK;
     }
-    for (;;) {
-        if (phase==CHECK_LINK) phase=route_score_phase(f);
-        if (phase==DRAW_SCORE) {
-            sim_call(0x441101,FC_ENTRY(fc_guest_rng_draw_primary),f-4,0);
-            g_edx=g_eax&65535;
-        } else if (phase==UNUSED) g_edx=FC_ROUTE_UNUSED;
-        else if (phase>=USE_NODE && phase<=PROJECT) route_direction(f,phase);
-        if (phase!=NEXT_LINK) {
-            g_edx=fc_route_load(g_edx,sim_read(g_ebp+PC_NODE_TAIL,1));
-            g_ecx=MEM32(f+N_GRAPH);
-            MEM32(f+N_SCORES+g_esi)=g_edx;
-        }
+    do {
+        route_score_link(f,phase);
         g_esi+=4;
         MEM32(f+N_INDEX)=g_esi;
-        if (g_esi>=4*FC_ROUTE_EXITS) break;
         phase=CHECK_LINK;
-    }
+    } while (g_esi<4*FC_ROUTE_EXITS);
+    /* Only now visit the scores in reverse and break ties. */
     route_best(f);
 }
 
@@ -474,7 +489,7 @@ static void route_step_vector(uint32_t sp) {
     sim_call(0x4409c5,FC_ENTRY(fc_guest_scale_xyz),sp-28,2);
 }
 
-static void route_step_angles(uint32_t sp) {
+static int route_step_angles(uint32_t sp) {
     uint32_t state=g_esi;
     g_eax=fc_frame_low16(g_eax,sim_read(state+PC_ROUTE_NEXT,2));
     int reverse=(uint16_t)g_eax==sim_read(state+PC_ROUTE_PREVIOUS,2);
@@ -518,7 +533,9 @@ static void route_step_angles(uint32_t sp) {
         nav_half(state+PC_ROUTE_BANK_AMOUNT,0);
         nav_half(state+PC_ROUTE_BANK,0);
     }
+    /* Read the approach argument after the heading calls. */
     g_edx=(uint8_t)MEM32(sp+12);
+    return g_edx!=0;
 }
 
 static void route_step_snap(uint32_t sp) {
@@ -625,13 +642,14 @@ static void route_step_turn(uint32_t sp) {
         nav_half(state+PC_ROUTE_PITCH_CHANGE,0);
         return finish_route_step(sp);
     }
-    uint32_t target=sim_i16(state+PC_ROUTE_NEXT_YAW);
+    int16_t target=(int16_t)sim_i16(state+PC_ROUTE_NEXT_YAW);
     g_edx=sim_i16(state+PC_ROUTE_START_YAW);
-    /* Banking uses the raw turn. Both half-turns give yaw 2048 after
-       masking, but +2048 and -2048 bank in opposite directions. */
-    MEM32(sp+12)=target-g_edx;
-    g_ebx=(target-g_edx)&4095;
-    if (!g_ebx) nav_half(state+PC_ROUTE_YAW_CHANGE,0);
+    int16_t start=(int16_t)g_edx;
+    FcRouteYaw yaw=fc_route_yaw(start,target);
+    /* Save the raw difference for banking. Steering uses the signed change. */
+    MEM32(sp+12)=(uint32_t)yaw.difference;
+    g_ebx=yaw.gap;
+    if (!yaw.change) nav_half(state+PC_ROUTE_YAW_CHANGE,0);
     if (g_ecx&FC_ROUTE_LOCK_PITCH) g_eax=0;
     else {
         g_ecx=fc_frame_low16(g_ecx,sim_read(state+PC_ROUTE_START_PITCH,2));
@@ -639,7 +657,7 @@ static void route_step_turn(uint32_t sp) {
     }
     if (g_eax>2048) g_eax-=4096;
     nav_half(state+PC_ROUTE_PITCH_CHANGE,g_eax);
-    if (!g_eax && !g_ebx) {
+    if (!g_eax && !yaw.change) {
         player_test(0);
         return finish_route_step(sp);
     }
@@ -650,8 +668,8 @@ static void route_step_turn(uint32_t sp) {
     nav_half(state+PC_ROUTE_TURN_EXTENT,g_ecx);
     uint32_t factor=g_ecx?((0x80000000u/(g_ecx<<7))>>10):32767;
     nav_half(state+PC_ROUTE_TURN_SCALE,factor);
-    if (!g_ebx) return route_step_incoming(sp);
-    if (g_ebx>2048) g_ebx-=4096;
+    if (!yaw.change) return route_step_incoming(sp);
+    g_ebx=(uint32_t)yaw.change;
     nav_half(state+PC_ROUTE_YAW_CHANGE,g_ebx);
     if (!MEM32(sp+4)) return route_step_incoming(sp);
     g_edi=fc_route_bank((int32_t)MEM32(sp+12));
@@ -664,6 +682,21 @@ static void route_step_turn(uint32_t sp) {
     route_step_lean(sp);
 }
 
+/* Ask fc_guest_routepick about the junction at the end of the current
+   segment. Publish its answer before any geometry or heading calls. */
+static int16_t route_pick_next(uint32_t sp,uint32_t route,uint32_t actor) {
+    uint32_t junction=g_eax=sim_i16(route+PC_ROUTE_CURRENT);
+    g_edi=sim_word(route+PC_ROUTE_GRAPH);
+    MEM32(sp-20)=junction;
+    MEM32(sp-24)=actor;
+    MEM32(sp-28)=route;
+    sim_call(0x440935,FC_ENTRY(fc_guest_routepick),sp-32,3);
+    g_ebx=0;
+    player_flags(FK_NARROW(FK_CMP,16),g_eax<<16,0,0);
+    nav_half(g_esi+PC_ROUTE_NEXT,g_eax);
+    return (int16_t)g_eax;
+}
+
 void fc_guest_routestep(void) {
     uint32_t sp=g_esp;
     MEM32(sp-4)=g_ebp;
@@ -673,19 +706,13 @@ void fc_guest_routestep(void) {
     MEM32(sp-12)=g_esi;
     g_esi=MEM32(sp+4);
     MEM32(sp-16)=g_edi;
-    g_eax=sim_i16(g_esi+PC_ROUTE_CURRENT);
-    g_edi=sim_word(g_esi+PC_ROUTE_GRAPH);
-    MEM32(sp-20)=g_eax;
-    MEM32(sp-24)=g_ecx;
-    MEM32(sp-28)=g_esi;
-    sim_call(0x440935,FC_ENTRY(fc_guest_routepick),sp-32,3);
-    g_ebx=0;
-    player_flags(FK_NARROW(FK_CMP,16),g_eax<<16,0,0);
-    nav_half(g_esi+PC_ROUTE_NEXT,g_eax);
-    if ((int16_t)g_eax<0) return finish_route_step(sp);
+    int16_t next=route_pick_next(sp,g_esi,g_ecx);
+    if (next<0) return finish_route_step(sp);
     route_step_vector(sp);
-    route_step_angles(sp);
-    if (g_edx) return route_step_turn(sp);
+    /* The caller can plan a gradual turn before arrival or install
+       the next direction immediately when already crossing the node. */
+    int approaching=route_step_angles(sp);
+    if (approaching) return route_step_turn(sp);
     route_step_snap(sp);
     finish_route_step(sp);
 }

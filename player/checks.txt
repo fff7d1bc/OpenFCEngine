@@ -113,6 +113,7 @@ tests/platform/runtime/rewrite_file_layout_test.c
 tests/gameplay/scripts/rewrite_message_layout_test.c
 tests/resources/rewrite_reader_shutdown_test.c
 tests/gameplay/ai/rewrite_route_layout_test.c
+tests/gameplay/ai/rewrite_route_policy_test.c src/gameplay/ai/rewrite_navigation.c src/gameplay/ai/rewrite_travel.c src/gameplay/ai/native_navigation.c src/gameplay/ai/native_travel.c src/math/native_vector.c
 tests/gameplay/actors/rewrite_teleport_layout_test.c
 tests/core/abi/rewrite_transfer_rules_test.c
 tests/gameplay/weapons/rewrite_weapon_layout_test.c

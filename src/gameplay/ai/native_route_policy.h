@@ -11,7 +11,7 @@ enum {
     FC_ROUTE_ALLOW_RETURN=1, FC_ROUTE_QUARTER_SPEED=2,
     FC_ROUTE_ASCEND=16, FC_ROUTE_ENABLE_BANK=32, FC_ROUTE_STOP=64,
     FC_ROUTE_VERTICAL=FC_ROUTE_ASCEND|FC_ROUTE_STOP,
-    FC_ROUTE_LOCK_PITCH=256, FC_ROUTE_REVERSE=1024, FC_ROUTE_SNAP=2048,
+    FC_ROUTE_LOCK_PITCH=256, FC_ROUTE_REFRESH_POSE=512, FC_ROUTE_REVERSE=1024, FC_ROUTE_SNAP=2048,
     FC_ROUTE_LOCK_YAW=4096, FC_ROUTE_RETIRE_AT_END=32768, FC_ROUTE_TURN_SPEED=65536,
     FC_ROUTE_APPROACH=0x10000000, FC_ROUTE_DEPART=0x20000000,
     FC_ROUTE_TURN=FC_ROUTE_APPROACH|FC_ROUTE_DEPART
@@ -110,5 +110,14 @@ typedef struct { uint32_t distance; int crossed; } FcRouteProgress;
 static inline FcRouteProgress fc_route_progress(uint32_t progress,int16_t length) {
     uint32_t distance=fc_asr32(progress,8);
     return (FcRouteProgress){distance,(int32_t)distance>=length};
+}
+
+/* A single speed setting spans both sides of the junction. The latch
+   stays set even when the authored factor leaves the target unchanged. */
+enum FcCornerAction { FC_CORNER_KEEP, FC_CORNER_ENTER, FC_CORNER_LEAVE };
+static inline enum FcCornerAction fc_route_corner_action(uint32_t flags) {
+    if (flags&FC_ROUTE_TURN_SPEED)
+        return flags&FC_ROUTE_TURN?FC_CORNER_KEEP:FC_CORNER_LEAVE;
+    return flags&FC_ROUTE_TURN?FC_CORNER_ENTER:FC_CORNER_KEEP;
 }
 #endif

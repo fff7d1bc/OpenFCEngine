@@ -79,6 +79,14 @@ uint32_t fc_route_turn(int32_t current,int32_t progress,int32_t next) {
     return extent>0?(uint32_t)extent:0;
 }
 
+FcRouteYaw fc_route_yaw(int16_t from,int16_t to) {
+    int32_t difference=(int32_t)to-from;
+    uint32_t gap=(uint32_t)difference&4095;
+    /* Either exact half-turn steers in the positive direction. */
+    int32_t change=gap>2048?(int32_t)gap-4096:(int32_t)gap;
+    return (FcRouteYaw){difference,gap,(int16_t)change};
+}
+
 uint32_t fc_route_bank(int32_t difference) {
     if (difference>2048) difference-=4096;
     else if (difference< -2048) difference+=4096;

@@ -27,6 +27,8 @@ uint32_t fc_capture_side(uint32_t first_team,uint32_t entrant);
 
 typedef struct { uint32_t step,bias; } FcDriveStep;
 FcDriveStep fc_drive_step(uint32_t rate,uint32_t elapsed);
+typedef struct { int32_t actual; int16_t target; } FcDriveSpeed;
+uint32_t fc_drive_adjust(FcDriveSpeed speed,uint32_t step);
 uint32_t fc_drive_pitch(uint32_t angle);
 uint32_t fc_drive_limit(uint32_t difference);
 uint32_t fc_drive_corner_factor(uint32_t turn,uint32_t limit);

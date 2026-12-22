@@ -160,6 +160,7 @@ def actor_index(output, mission=False):
 EXAMPLES = {
     'native_strategy_rules': 'Sky Captain on patrol',
     'native_route_policy_rules': 'Tank at a four-way junction',
+    'rewrite_route_policy': 'From a tank’s exit choice to its next turn',
     'rewrite_cadence_rules': 'Turret between bursts',
     'native_dispatchsvc_rules': 'Can the turret fire in this direction?',
     'native_lock_rules': 'Player target selection',
@@ -185,8 +186,8 @@ def run(case, work, cc, mission=None):
     if name == 'compiled_boot':
         synthetic_input(folder)
         flags = ['-DFC_INSTALLED_DATA', '-I', folder]
-    if name == 'rewrite_selector':
-        # Exercise the actual command adapters with synthetic memory and
+    if name in ('rewrite_selector', 'rewrite_route_policy'):
+        # Exercise the actual adapters with synthetic memory and
         # the same callback declarations as the desktop player.
         header = sources.entry_points.named_declarations(sources.entries())
         (folder/'recomp_funcs.h').write_text(header, encoding='ascii')

@@ -879,8 +879,11 @@ static void svc_cycle_tick(uint32_t f,enum SvcCycle phase) {
         g_ecx=MEM32(f+28);
         ACTORSVC_INVOKE(f,0x4250dc,FC_ENTRY(fc_guest_cadenceupdate),g_eax,g_ecx,g_esi,0,1);
     }
-    g_edx=MEM32(f+28);
-    ACTORSVC_INVOKE(f,0x4250eb,FC_ENTRY(fc_guest_routecontact),g_ebp,g_esi,g_edx);
+    /* After the weapon callback, hand the live actor and the elapsed
+       time from its tick message to fc_guest_routecontact. */
+    uint32_t actor=g_esi;
+    uint32_t elapsed=g_edx=MEM32(f+28);
+    ACTORSVC_INVOKE(f,0x4250eb,FC_ENTRY(fc_guest_routecontact),g_ebp,actor,elapsed);
 }
 
 static void svc_cycle_release(uint32_t f) {
@@ -984,7 +987,7 @@ void fc_guest_animated_actor_method(void) {
     static const enum SvcCycle methods[]={
         [FC_ACTOR_SIZE_METHOD]=CYCLE_SIZE, [FC_ACTOR_INIT_METHOD]=CYCLE_INIT, [3]=CYCLE_DRAW,
         [FC_ACTOR_DEATH_METHOD]=CYCLE_TERMINAL, [FC_ACTOR_RELEASE_METHOD]=CYCLE_RELEASE,
-        [6]=CYCLE_TICK, [7]=CYCLE_COMMON, [8]=CYCLE_COMMON,
+        [FC_ACTOR_TICK_METHOD]=CYCLE_TICK, [7]=CYCLE_COMMON, [8]=CYCLE_COMMON,
         [FC_HIT_PACKET]=CYCLE_DAMAGE, [10]=CYCLE_COMMON, [FC_HIT_CONTACT]=CYCLE_CONTACT,
         [12]=CYCLE_QUERY, [13]=CYCLE_EVENT, [FC_HIT_IMPACT]=CYCLE_DAMAGE,
         [15]=CYCLE_HEADING, [16]=CYCLE_COLOR
