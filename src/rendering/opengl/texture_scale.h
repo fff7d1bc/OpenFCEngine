@@ -8,8 +8,6 @@
    A page is 256 x 256 RGB555 pixels. All coverage and half-blend decisions
    still belong to the indexed PC draw. These classes prevent those pixels
    from contributing colour to the other side of a cutout. */
-enum { FC_PAGE_SIDE=256, FC_PAGE_PIXELS=256*256 };
-
 typedef struct fc_art_pixel {
     int r,g,b;
 } fc_art_pixel;

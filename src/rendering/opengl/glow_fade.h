@@ -3,10 +3,10 @@
 /* The PC sorts each tile as a whole. A radial effect between two rows
    of floor tiles can end at a hard line. Only feather that line when
    both the fan and a continuous crossing can be proven in this view.
-   Include after the renderer's struct draw and struct vertex. */
+   The camera owns the vertices until the next decode. */
 #include <math.h>
 #include <stdint.h>
-#include "shadow.h"
+#include "rendering/scene_data.h"
 #include "rendering/rewrite_draw_layout.h"
 
 enum { FC_GLOW_WEDGES=20, FC_GLOW_RINGS=8, FC_GLOW_TILES=192, FC_GLOW_EDGES=32 };
@@ -17,19 +17,19 @@ struct glow_corner {
 };
 struct glow_edge {struct glow_corner a,b;};
 
-static int glow_same(const struct vertex *a,const struct vertex *b){
+static int glow_same(const hd_vertex *a,const hd_vertex *b){
     return a->x==b->x && a->y==b->y && a->r==b->r && a->g==b->g && a->b==b->b;
 }
 
 /* After sorting, the packet key is gone. Check the actual projected
    20-sector circle, including the complete rim and the original packet
    stride. An isolated additive triangle or a star cannot qualify. */
-static float glow_radius(struct vertex *ring[],float scale){
-    const struct vertex *center=ring[0],*rim=center+1;
+static float glow_radius(hd_vertex *ring[],float scale){
+    const hd_vertex *center=ring[0],*rim=center+1;
     float radius=hypotf(rim->x-center->x,rim->y-center->y);
     if(radius<64*scale)return 0;
     for(unsigned i=0;i<FC_GLOW_WEDGES;i++){
-        const struct vertex *v=ring[i],*a=v+1,*b=v+2,*next=ring[(i+1)%FC_GLOW_WEDGES];
+        const hd_vertex *v=ring[i],*a=v+1,*b=v+2,*next=ring[(i+1)%FC_GLOW_WEDGES];
         if(!glow_same(v,center) || !glow_same(b,next+1) ||
            a->r!=rim->r || a->g!=rim->g || a->b!=rim->b)return 0;
         for(unsigned j=0;j<3;j++){
@@ -59,13 +59,13 @@ static float glow_side(struct glow_corner a,struct glow_corner b,float x,float y
 /* Only a level quad with an unambiguous near (far) edge can precede
    (follow) the fan. Orient every matching edge toward the same side. */
 static int glow_tile(struct glow_edge *out,const struct fc_terrain_polygon *face,
-                     const struct vertex *v,int before,const struct vertex *center,float radius){
+                     const hd_vertex *v,int before,const hd_vertex *center,float radius){
     if(face->count!=4)return 0;
     struct glow_corner p[4];
     for(unsigned i=0;i<4;i++){
         const struct fc_terrain_corner *w=&face->p[i];
         if(w->y!=face->p[0].y || w->depth<=0)return 0;
-        const struct vertex *q=&v[i==3?5:i];
+        const hd_vertex *q=&v[i==3?5:i];
         p[i]=(struct glow_corner){q->x,q->y,w};
     }
     for(unsigned i=0;i<4;i++){
@@ -90,7 +90,7 @@ static int glow_tile(struct glow_edge *out,const struct fc_terrain_polygon *face
 /* The common edges must form one straight, connected chain. Endpoints
    may differ from the fitted line by projection rounding only. */
 static int glow_span(struct glow_edge *edges,unsigned count,float scale,
-                     const struct vertex *center,float radius,struct glow_edge *span,float *width){
+                     const hd_vertex *center,float radius,struct glow_edge *span,float *width){
     if(!count)return 0;
     struct glow_corner a=edges[0].a,b=edges[0].b;
     for(unsigned i=1;i<count;i++){
@@ -124,13 +124,13 @@ static int glow_span(struct glow_edge *edges,unsigned count,float scale,
     return 1;
 }
 
-static int glow_crossing(const struct fc_terrain_pass *pass,const struct draw *draws,
-                         struct vertex *vertices,unsigned count,const uint16_t *order,
-                         unsigned first,struct vertex *ring[],float radius,float scale){
+static int glow_crossing(const struct fc_terrain_pass *pass,const hd_draw *draws,
+                         hd_vertex *vertices,unsigned count,const uint16_t *order,
+                         unsigned first,hd_vertex *ring[],float radius,float scale){
     struct glow_edge early[FC_GLOW_TILES],common[FC_GLOW_EDGES];
     unsigned n=0,m=0;
     for(unsigned i=0;i<count;i++){
-        const struct draw *d=&draws[order?order[i]:i];
+        const hd_draw *d=&draws[order?order[i]:i];
         if(d->count!=6 || d->glow_packet<pass->base)continue;
         uint32_t off=d->glow_packet-pass->base;
         if(off%FC_DRAW_PACKET_BYTES || off/FC_DRAW_PACKET_BYTES>=pass->count)continue;
@@ -150,7 +150,7 @@ static int glow_crossing(const struct fc_terrain_pass *pass,const struct draw *d
     float width;
     if(!glow_span(common,m,scale,ring[0],radius,&edge,&width))return 0;
     for(unsigned i=0;i<FC_GLOW_WEDGES;i++)for(unsigned j=0;j<3;j++){
-        struct vertex *v=ring[i]+j;
+        hd_vertex *v=ring[i]+j;
         v->shadow.surface[0]=glow_side(edge.a,edge.b,v->x,v->y)/width;
         v->shadow.surface[3]=-1.f;
     }
@@ -159,19 +159,19 @@ static int glow_crossing(const struct fc_terrain_pass *pass,const struct draw *d
 
 /* Decode once in the actual HD draw order. Only the resulting signed
    vertex distances survive for a held Pause comparison. */
-static unsigned fc_glow_fade(const struct fc_terrain_pass *pass,const struct draw *draws,
-                             struct vertex *vertices,unsigned count,const uint16_t *order,float scale){
+static unsigned fc_glow_fade(const struct fc_terrain_pass *pass,const hd_draw *draws,
+                             hd_vertex *vertices,unsigned count,const uint16_t *order,float scale){
     if(!pass || !pass->base || !pass->faces || !pass->count || !(scale>0))return 0;
     unsigned tested=0,faded=0;
     for(unsigned i=0;i+FC_GLOW_WEDGES<=count && tested<FC_GLOW_RINGS;i++){
-        const struct draw *start=&draws[order?order[i]:i];
+        const hd_draw *start=&draws[order?order[i]:i];
         uint32_t va=start->glow_packet;
         if(start->count!=3 || va<pass->base ||
            (va-pass->base)/FC_DRAW_PACKET_BYTES<pass->count)continue;
-        struct vertex *ring[FC_GLOW_WEDGES];
+        hd_vertex *ring[FC_GLOW_WEDGES];
         unsigned j=0;
         for(;j<FC_GLOW_WEDGES;j++){
-            const struct draw *d=&draws[order?order[i+j]:i+j];
+            const hd_draw *d=&draws[order?order[i+j]:i+j];
             if(d->count!=3 || !d->glow_packet || d->glow_packet!=va+j*FC_DRAW_PACKET_BYTES)break;
             ring[j]=vertices+d->first;
         }

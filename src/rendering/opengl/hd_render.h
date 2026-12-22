@@ -1,8 +1,6 @@
 #ifndef FC_HD_RENDER_H
 #define FC_HD_RENDER_H
-#include <stddef.h>
-#include <stdint.h>
-#include "texture_mode.h"
+#include "rendering/scene_data.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -12,49 +10,6 @@ typedef void *(*hd_get_proc)(const char *name);
    whether it came from a verified entry. Never used during a live draw. */
 typedef int (*hd_enlarge)(uint16_t *dst,const uint16_t *source,
                           const uint8_t *indices,const uint8_t *neutral,int mode);
-/* Return NULL for unreadable spans. The renderer never writes guest memory. */
-typedef const uint8_t *(*hd_read)(void *opaque,uint32_t address,size_t bytes);
-/* Resolve a PC bitmap only while decoding the live frame. Pause, capture
-   and comparison must use owned snapshots, even across a camera change. */
-typedef uint64_t (*hd_original)(unsigned slot,uint32_t pixels,const uint8_t *indices,
-                                const uint8_t *palette,uint64_t known,uint16_t *out);
-enum { HD_ASPECT_FIT=0, HD_ASPECT_EXPAND=1 };
-enum { HD_VIEW_SINGLE=0, HD_VIEW_LEFT=1, HD_VIEW_RIGHT=2 };
-enum { HD_BUFFERED=2 };
-typedef struct hd_frame {
-    hd_read read;
-    void *opaque;
-    uint32_t head;
-    uint32_t world_begin;             /* zero, or first admitted arena packet */
-    /* Exclusive guest arena address. Zero draws every packet. Nonzero
-       excludes packets at/after this cursor (normally the HUD boundary). */
-    uint32_t world_end;
-    int width,height;                 /* physical output pixels */
-    int source_width,source_height;   /* original software display mode */
-    int aspect;                      /* FIT preserves 4:3; EXPAND adds side space */
-    uint8_t clear_rgba[4];
-    int smooth_textures,antialias; /* independent and opt-in */
-    int surface_shadows;
-    const struct fc_shadow_pass *shadows;
-    int edge_hud;                    /* expand tagged groups to the output edges */
-    int (*hud_side)(uint32_t va);    /* ±1 optional edges, ±2 fixed edges, 0 centered */
-    const struct fc_occlusion_pass *occlusion; /* optional per-corner visibility evidence */
-    int view;                         /* one camera, or two sequential local cameras */
-    uint32_t serial;                  /* same game loop iteration for both halves */
-    hd_original original;
-    int texture_mode;
-    int details;                     /* optional HD materials for this view */
-    const struct fc_terrain_pass *terrain; /* borrowed only while decoding the camera */
-    const struct fc_light_pass *lights;
-} hd_frame;
-typedef struct hd_stats {
-    unsigned packets,triangles,lines,points,textures,uploads,cache_hits;
-    unsigned skipped,msaa;
-    unsigned art_uploads,art_draws,art_failures,art_bytes,art_deferred;
-    unsigned light_sources,lit_faces,soft_glows,missing_details;
-    uint32_t refused_address;
-    char reason[160];
-} hd_stats;
 /* All calls require the same current OpenGL >=3.3 core context, on one thread.
    No SDL/GL link dependency: pass SDL_GL_GetProcAddress as the loader. */
 hd_render *hd_render_create(hd_get_proc loader,char *error,size_t error_size);

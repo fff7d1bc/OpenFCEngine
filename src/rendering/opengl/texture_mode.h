@@ -6,7 +6,7 @@
 /* Transient read-only view of the loader's private copies. A terrain
    page has 256 x 256 source pixels, matching coverage indices, and a
    256-entry neutral lighting row. A zero serial means an empty slot. */
-enum { FC_TEXTURE_SHEETS=11 };
+enum { FC_TEXTURE_SHEETS=11, FC_PAGE_SIDE=256, FC_PAGE_PIXELS=FC_PAGE_SIDE*FC_PAGE_SIDE };
 typedef struct fc_texture_page {
     uint64_t serial;
     const uint16_t *source;

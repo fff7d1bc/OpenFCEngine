@@ -176,6 +176,7 @@ EXAMPLES = {
     'native_routersvc_rules': 'Who receives a linked model’s hit?',
     'native_viewsvc_rules': 'Which terrain corners need a visit?',
     'native_drawpacket_rules': 'Does blend selector zero turn off blending?',
+    'scene_data': 'Which camera keeps the wall in front?',
     'native_streamsvc_rules': 'Can two identical game states show different pictures?',
     'native_schedule_rules': 'A mission waiting for three objectives',
 }
