@@ -1,0 +1,22 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "native",
+      "displayName": "Native desktop",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    },
+    {
+      "name": "windows-x64",
+      "displayName": "Windows x64 from Linux with MinGW-w64",
+      "inherits": "native",
+      "toolchainFile": "${sourceDir}/cmake/windows-x64.cmake"
+    }
+  ],
+  "buildPresets": [
+    { "name": "native", "configurePreset": "native" },
+    { "name": "windows-x64", "configurePreset": "windows-x64" }
+  ]
+}

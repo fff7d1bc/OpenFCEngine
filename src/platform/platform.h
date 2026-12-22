@@ -6,7 +6,7 @@ static void get_work_area(void) {
     r[2]=640; r[3]=480;
     RET(1,4);
 }
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 int fc_ui_sound(const uint8_t *samples,unsigned length);
 #endif
 int fc_menu_effect(unsigned id,unsigned *length);

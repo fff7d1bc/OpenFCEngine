@@ -1,4 +1,4 @@
-name: Windows x64
+name: Desktop
 
 "on":
   push:
@@ -10,7 +10,35 @@ permissions:
   contents: read
 
 jobs:
+  native:
+    if: github.event_name == 'pull_request' || !github.event.deleted
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config libssl-dev libgl-dev libasound2-dev \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev libxfixes-dev libxss-dev
+
+      - name: Build the native player and run engine checks
+        run: |
+          cmake --preset native
+          cmake --build --preset native --parallel 3
+          ctest --test-dir build/native --output-on-failure --no-tests=error
+
   check:
+    name: Windows x64
     if: github.event_name == 'pull_request' || !github.event.deleted
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -39,12 +67,11 @@ jobs:
 
       - name: Build and verify the Windows player
         id: build
-        if: steps.tag.outputs.object != ''
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
-          python3 -B player/build.py --installed-data --strip \
-            --work "$RUNNER_TEMP/player" --cache "$RUNNER_TEMP/sdl" --fetch
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++-mingw-w64-x86-64-posix
+          cmake --preset windows-x64 -B "$RUNNER_TEMP/player"
+          cmake --build "$RUNNER_TEMP/player" --parallel 4
           python3 -B player/verify.py "$RUNNER_TEMP/player"
           digest=$(sha256sum "$RUNNER_TEMP/player/OpenFCEngine.exe")
           echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
@@ -59,7 +86,7 @@ jobs:
           retention-days: 1
 
   publish:
-    needs: check
+    needs: [check, native]
     if: github.event_name == 'push' && github.ref_type == 'tag' && needs.check.outputs.tag != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 5

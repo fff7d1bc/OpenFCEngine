@@ -22,9 +22,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #define WIN32_LEAN_AND_MEAN
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #endif
 #include "win32hle.h"
 #include "wide.h"
@@ -68,7 +70,7 @@ static struct {
     int running,margin,failed,terrain_ready,sorted_ready;
     uint8_t *saved_data;
     const char *failure;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     winport_read_cache reads;
 #endif
 } wide;
@@ -114,7 +116,7 @@ static void restore_machine(const struct machine *s) {
 }
 static int readable(uint32_t va,uint32_t n) {
     if(!va || !n || n>4*1024*1024 || va>0x7f000000u-n)return 0;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     return winport_readable(&wide.reads,hle_ptr(va),n);
 #else
     return 1;
@@ -258,7 +260,7 @@ void fc_wide_terrain(void (*stock)(void)) {
     wide.point_count=0;
     wide.stock_occluders.count=wide.extra_occluders.count=wide.merged_occluders.count=0;
     int margin=policy(),z_count=0,x_count=0;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     wide.reads.count=0;
 #endif
     if(!margin)return;
@@ -954,7 +956,7 @@ uint32_t fc_wide_address(uint32_t original) {
     return wide.base+MERGE_OFF+(uint32_t)offset;
 }
 void fc_wide_close(void) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fprintf(stderr,"wide validation checks=%u queries=%u\n",wide.reads.checks,wide.reads.queries);
 #endif
 #ifdef FC_CHECK_MODEL_RESTORE

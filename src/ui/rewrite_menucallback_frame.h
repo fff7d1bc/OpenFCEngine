@@ -4,7 +4,7 @@
 #include "rewrite_menucallback.h"
 #include "native_menucallback.h"
 
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
 extern int fc_custom_cycle(void);
 #endif
 

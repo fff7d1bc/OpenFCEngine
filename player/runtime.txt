@@ -35,4 +35,5 @@ win32hle/win32hle.h
 win32hle/winmm.c
 win32hle/winport.c
 win32hle/winport.h
+win32hle/winport_posix.c
 win32hle/wsock32.c

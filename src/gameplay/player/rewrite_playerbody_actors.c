@@ -10,7 +10,7 @@
 #include "rewrite_form_layout.h"
 #include "gameplay/weapons/rewrite_weapon_layout.h"
 #include "rewrite_playerbody_frame.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/local_lights.h"
 #endif
 
@@ -623,11 +623,11 @@ void fc_guest_proxybeam(void) {
         g_edx=playerbody_word(0x48c540+4*column);
         playerbody_store(0x48c530,g_edx);
         player_test(0);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         uint32_t first=MEM32(FC_DRAW_CURSOR);
 #endif
         playerbody_call(0x4480b8,FC_ENTRY(fc_guest_beamstrip),f-16,3);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         /* Far end of the accepted flash quad, after the beam's color gain. */
         if (MEM32(FC_DRAW_CURSOR)==first+FC_DRAW_PACKET_BYTES)
             fc_light_emit(FC_LIGHT_FLASH,fc_light_position_at(end),0,
@@ -826,7 +826,7 @@ static void pba_draw_glows(uint32_t f) {
         MEM32(f-12)=g_edi;
         player_test(0);
         playerbody_call(0x447cec,FC_ENTRY(fc_guest_frame_socket),f-16,3);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         /* Projection overwrites the world position with the camera offset. */
         struct fc_light_position socket=fc_light_position_at(f+28);
 #endif
@@ -839,11 +839,11 @@ static void pba_draw_glows(uint32_t f) {
         g_edx=playerbody_word(0x4a2bf8);
         g_eax=playerbody_word(0x48c4e0);
         g_ecx=f+20;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         uint32_t first=MEM32(FC_DRAW_CURSOR);
 #endif
         PLAYERBODY_INVOKE(f,0x447da3,FC_ENTRY(fc_guest_glowfan),g_ecx,g_eax,g_edx,4,64,512,0);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         if (MEM32(FC_DRAW_CURSOR)>first)
             fc_light_emit(FC_LIGHT_BEACON,socket,0,MEM32(fc_draw_colour(first,0)));
 #endif

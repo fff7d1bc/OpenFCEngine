@@ -7,10 +7,15 @@
 #include "rendering/opengl/scene.h"
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "platform/win_output.h"
-
+#else
+#include <limits.h>
+#define MAX_PATH PATH_MAX
+#define FC_OUTPUT_CAP PATH_MAX
+#endif
 enum { HISTORY=96 };
 static struct {
     unsigned visit,serial,used,next;
@@ -43,23 +48,32 @@ static void json_text(FILE *f,const char *s){
 
 /* The caller supplies the probe directory. Only engine-generated names
    are eligible for the extended game-directory path. */
-static int report_path(const char *suffix,wchar_t path[FC_OUTPUT_CAP]){
+static int report_path(const char *suffix,fc_report_char path[FC_OUTPUT_CAP]){
     char relative[MAX_PATH];
     int n=snprintf(relative,sizeof relative,"%s%s",job.dir,suffix);
     if(n<1 || (size_t)n>=sizeof relative)return 0;
+#ifdef _WIN32
     if(job.probe)return MultiByteToWideChar(CP_ACP,0,relative,-1,path,FC_OUTPUT_CAP)>0;
     return fc_output_path(relative,path);
+#else
+    strcpy(path,relative);
+    return 1;
+#endif
 }
 
 static int save_report(void){
     fc_report_display *d=&job.display;
     SDL_Surface *src=job.pixels;
-    wchar_t file[FC_OUTPUT_CAP],staging[FC_OUTPUT_CAP];
-    char utf8[3*FC_OUTPUT_CAP],sha[65];
+    fc_report_char file[FC_OUTPUT_CAP],staging[FC_OUTPUT_CAP];
+    char sha[65];
     /* Private launch directory, then a new directory per report. Refuse an
        existing name. A partial write has no completed report.json. */
-    if(!report_path("/report.json.tmp",staging) || !report_path("",file) ||
-       !CreateDirectoryW(file,NULL))return 0;
+    if(!report_path("/report.json.tmp",staging) || !report_path("",file))return 0;
+#ifdef _WIN32
+    if(!CreateDirectoryW(file,NULL))return 0;
+#else
+    if(mkdir(file,0700))return 0;
+#endif
     SDL_Surface *rgb=SDL_ConvertSurfaceFormat(src,SDL_PIXELFORMAT_RGB24,0);
     if(!rgb)return 0;
     if(d->hd){
@@ -70,12 +84,21 @@ static int save_report(void){
             for(int i=0;i<rgb->pitch;i++){Uint8 tmp=a[i];a[i]=b[i];b[i]=tmp;}
         }
     }
+#ifdef _WIN32
+    char utf8[3*FC_OUTPUT_CAP];
     int ok=report_path("/frame.bmp",file) &&
            WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,file,-1,utf8,sizeof utf8,NULL,NULL) &&
            !SDL_SaveBMP(rgb,utf8);
+#else
+    int ok=report_path("/frame.bmp",file) && !SDL_SaveBMP(rgb,file);
+#endif
     SDL_FreeSurface(rgb);
     if(!ok || !fc_report_digest(file,sha))return 0;
+#ifdef _WIN32
     FILE *f=_wfopen(staging,L"wb");
+#else
+    FILE *f=fopen(staging,"wbx");
+#endif
     if(!f)return 0;
     fprintf(f,"{\"version\":2,\"visit\":%u,\"serial\":%u,\"engine\":\"%s\","
             "\"archive\":\"%s\",\"mission_sha256\":\"%s\",\"recording\":",
@@ -99,7 +122,14 @@ static int save_report(void){
     fputs("]}\n",f);
     ok=!ferror(f);
     if(fclose(f) || !ok)return 0;
-    return report_path("/report.json",file) && MoveFileW(staging,file);
+    if(!report_path("/report.json",file))return 0;
+#ifdef _WIN32
+    return MoveFileW(staging,file)!=0;
+#elif defined(__APPLE__)
+    return !renamex_np(staging,file,RENAME_EXCL);
+#else
+    return !renameat2(AT_FDCWD,staging,AT_FDCWD,file,RENAME_NOREPLACE);
+#endif
 }
 
 static int SDLCALL write_report(void *unused){

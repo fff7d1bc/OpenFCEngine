@@ -7,7 +7,7 @@
 #include "rendering/effects/rewrite_cloud_layout.h"
 #include "native_viewsvc.h"
 #include "rewrite_projectsvc_frame.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/wide.h"
 #include "rendering/opengl/shadow.h"
 #include "rendering/effects/muzzle_policy.h"
@@ -74,7 +74,7 @@ static void project_bounds(enum FcFrustum kind) {
     } else {
         unsigned split=projectsvc_byte(PC_SPLIT);
         uint32_t x=fc_frustum_side(kind,split,projectsvc_i16(point));
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         if (inclusive) x=fc_wide_horizontal(x);
 #endif
         g_ecx=fc_view_side_limit(depth,radius,split);
@@ -124,7 +124,7 @@ void fc_guest_projectpoints(void) {
                 uint32_t sy=projectsvc_word(sp+12);
                 uint32_t column=fc_project_component(FC_PROJECT_X,center,x,sx),margin=0;
                 g_edx=fc_project_component(FC_PROJECT_Y,center,y,sy);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
                 margin=fc_wide_margin();
 #endif
                 code=fc_projection_code(column,g_edx,center,margin);
@@ -667,7 +667,7 @@ void fc_guest_castshade(void) {
         if ((int32_t)g_esi>=0) {
             shade_points(s);
             if (g_eax==192) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
                 fc_shadow_cast(s,g_esi);
 #endif
                 shade_packets(s);
@@ -810,7 +810,7 @@ enum beam_stage { BEAM_START, BEAM_CORNER, BEAM_COLOURS, BEAM_SURFACE,
                   BEAM_DEPTH, BEAM_TEST, BEAM_OTHER };
 
 static void beam_strip(uint32_t s,enum beam_stage step) {
-#if defined(_WIN32) && FC_MUZZLE_DIAGNOSTICS
+#if defined(FC_DESKTOP_PLAYER) && FC_MUZZLE_DIAGNOSTICS
     uint32_t before=MEM32(FC_DRAW_CURSOR);
     unsigned serial=step==BEAM_START?fc_muzzle_begin(MEM32(s+48),MEM32(s+52),MEM32(s+56)):0;
 #endif
@@ -830,7 +830,7 @@ static void beam_strip(uint32_t s,enum beam_stage step) {
 corner:
     g_ebp=640;
     projectsvc_store16(g_eax+54,g_ecx);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #if FC_MUZZLE_DIAGNOSTICS
     fc_muzzle_corners(serial,g_eax);
 #endif
@@ -861,7 +861,7 @@ surface:
     beam_texture(g_eax,MEM32(s+56));
 depth:
     projectsvc_store(g_eax,(uint32_t)(int16_t)MEM16(s+24));
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_muzzle_gain(g_eax,MEM32(s+56));
 #endif
     g_ecx=projectsvc_word(FC_DRAW_CURSOR);
@@ -889,7 +889,7 @@ other:
     projectsvc_store(g_eax+36,0);
     projectsvc_store(g_eax+32,0);
 done:
-#if defined(_WIN32) && FC_MUZZLE_DIAGNOSTICS
+#if defined(FC_DESKTOP_PLAYER) && FC_MUZZLE_DIAGNOSTICS
     fc_muzzle_end(serial,before);
 #endif
     fc_frame_return(s+16);

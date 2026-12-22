@@ -4,7 +4,7 @@
 #include "rewrite_viewloop.h"
 #include "native_viewloop.h"
 
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
 extern unsigned fc_replay_map_clock(unsigned live);
 #endif
 

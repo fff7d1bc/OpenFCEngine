@@ -128,7 +128,7 @@ void fc_guest_nextstage(void) {
         g_eax=mo_low(g_eax,0);
         mo_test_al();
     } else {
-#if defined(_WIN32) || defined(FC_MENUOPS_PREVIEW)
+#if defined(FC_DESKTOP_PLAYER) || defined(FC_MENUOPS_PREVIEW)
         if (!fc_mission_start_ok(1)) goto unavailable;
 #endif
         MO_NOARGS(frame,0x40a6a9,FC_ENTRY(fc_guest_selectedmission));
@@ -146,7 +146,7 @@ void fc_guest_nextstage(void) {
             }
             mo_loading_art(frame,1);
         } else {
-#if defined(_WIN32) || defined(FC_MENUOPS_PREVIEW)
+#if defined(FC_DESKTOP_PLAYER) || defined(FC_MENUOPS_PREVIEW)
 unavailable:
 #endif
             mo_store_byte(MO_PATH,0);
@@ -591,7 +591,7 @@ void fc_guest_pressbutton(void) {
     mo_test_byte(g_eax,12);
     g_esp=frame;
     int admitted=!(g_eax&12);
-#if defined(_WIN32) || defined(FC_MENUOPS_PREVIEW)
+#if defined(FC_DESKTOP_PLAYER) || defined(FC_MENUOPS_PREVIEW)
     if (admitted && fc_custom_blocks_button(g_esi)) admitted=0;
 #endif
     int handled=admitted && mo_update_button(frame);
@@ -874,7 +874,7 @@ void fc_guest_consume_pending_weapon_rows(void) {
    ESI. A launch rejected by the preview consumes the pending action. */
 static void mo_consume_action(void) {
     const uint32_t frame=g_esp;
-#if defined(_WIN32) || defined(FC_MENUOPS_PREVIEW)
+#if defined(FC_DESKTOP_PLAYER) || defined(FC_MENUOPS_PREVIEW)
     if (g_esi==4 && !fc_mission_start_ok(0)) g_esi=0;
 #endif
     player_sub(g_esi,4);

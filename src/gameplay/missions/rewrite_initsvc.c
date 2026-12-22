@@ -13,7 +13,7 @@
 #include "gameplay/weapons/rewrite_weapon_layout.h"
 #include "gameplay/combat/rewrite_cadence_layout.h"
 #include "rewrite_initsvc_frame.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/texture_source.h"
 #endif
 
@@ -397,7 +397,7 @@ static void terrain_buffer(uint32_t frame,uint32_t alloc,uint32_t size,
     for (unsigned n=0;n<(g_edx&3);++n) initsvc_store8(g_edi++,0);
 }
 void fc_guest_initterrain(void) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_texture_reset();
 #endif
     uint32_t sp=g_esp;

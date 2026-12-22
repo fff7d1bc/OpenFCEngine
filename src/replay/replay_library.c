@@ -42,8 +42,8 @@ static void describe(FILE *file,fc_replay_entry *e){
     e->status=replay_tail(file,e);
 }
 
-/* The read-only handle remains open and denies writers throughout the
-   validator and this second pass. Do not retain the whole tape in memory. */
+/* Keep the selected file pinned through validation and the second pass.
+   Windows denies writers. POSIX locks coordinate cooperating processes. */
 static char *record_fields(char row[REPLAY_LINE]){
     size_t len=strlen(row);
     if(len<16 || row[len-1]!='\n')return NULL;
@@ -115,6 +115,31 @@ static int annotated_copy(FILE *source,FILE *dest,const fc_replay_mark *marks,un
     }
     return at==count && feof(source) && !ferror(source) && !fflush(dest) &&
            fc_replay_validate(dest);
+}
+
+#if defined(_WIN32) || defined(FC_DESKTOP_PLAYER)
+FILE *fc_replay_open(const fc_replay_entry *e){
+    return e && e->status==FC_REPLAY_READY && e->size?fc_replay_pin(e):NULL;
+}
+
+static int newest(const fc_replay_entry *a,const fc_replay_entry *b){
+    if(a->modified!=b->modified)return a->modified>b->modified;
+    if(a->legacy!=b->legacy)return a->legacy<b->legacy;
+    return wcscmp(a->file,b->file)<0;
+}
+
+static void catalog_add(fc_replay_catalog *c,const fc_replay_entry *e){
+    unsigned lo=0,hi=c->count;
+    while(lo<hi){
+        unsigned mid=(lo+hi)/2;
+        if(newest(e,&c->entries[mid]))hi=mid;
+        else lo=mid+1;
+    }
+    if(c->count==FC_REPLAY_LIMIT)++c->omitted;
+    else ++c->count;
+    if(lo>=c->count)return;
+    memmove(c->entries+lo+1,c->entries+lo,(c->count-lo-1)*sizeof *e);
+    c->entries[lo]=*e;
 }
 
 #ifdef _WIN32
@@ -228,30 +253,6 @@ FILE *fc_replay_pin(const fc_replay_entry *e){
     FILE *file=open_entry(&root,&copy,0);
     CloseHandle(root.handle);
     return file;
-}
-
-FILE *fc_replay_open(const fc_replay_entry *e){
-    return e && e->status==FC_REPLAY_READY && e->size?fc_replay_pin(e):NULL;
-}
-
-static int newest(const fc_replay_entry *a,const fc_replay_entry *b){
-    if(a->modified!=b->modified)return a->modified>b->modified;
-    if(a->legacy!=b->legacy)return a->legacy<b->legacy;
-    return wcscmp(a->file,b->file)<0;
-}
-
-static void catalog_add(fc_replay_catalog *c,const fc_replay_entry *e){
-    unsigned lo=0,hi=c->count;
-    while(lo<hi){
-        unsigned mid=(lo+hi)/2;
-        if(newest(e,&c->entries[mid]))hi=mid;
-        else lo=mid+1;
-    }
-    if(c->count==FC_REPLAY_LIMIT)++c->omitted;
-    else ++c->count;
-    if(lo>=c->count)return;
-    memmove(c->entries+lo+1,c->entries+lo,(c->count-lo-1)*sizeof *e);
-    c->entries[lo]=*e;
 }
 
 static void catalog_dir(fc_replay_catalog *c,replay_root *r,unsigned legacy){
@@ -388,4 +389,169 @@ int fc_replay_save(const fc_replay_entry *entry,const fc_replay_mark *marks,
 }
 
 #include "replay_retention_impl.h"
+#else
+#include <dirent.h>
+#include <limits.h>
+#include <errno.h>
+#include <sys/file.h>
+#ifndef __APPLE__
+#include <sys/random.h>
+#endif
+#include <string.h>
+#include <strings.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <time.h>
+
+static int replay_dir(unsigned legacy,int create){
+    const char *path=legacy?"OpenFC-replays":"OpenFCEngine-replays";
+    if(create && mkdir(path,0700) && errno!=EEXIST)return -1;
+    return open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+}
+static uint64_t modified(const struct stat *st){
+#ifdef __APPLE__
+    struct timespec time=st->st_mtimespec;
+#else
+    struct timespec time=st->st_mtim;
+#endif
+    return time.tv_sec*UINT64_C(1000000000)+time.tv_nsec;
+}
+static int replay_name(const char *name){
+    size_t n=strlen(name);
+    return n>4 && !strchr(name,'/') && !strchr(name,'\\') && !strcasecmp(name+n-4,".fcr");
+}
+static int matched(const fc_replay_entry *e,const struct stat *st){
+    return S_ISREG(st->st_mode) && st->st_nlink==1 && e->file_id==st->st_ino &&
+        e->volume==(uint32_t)st->st_dev && e->modified==modified(st) && e->size==(uint64_t)st->st_size;
+}
+static int pinned_dir(const fc_replay_entry *e,char name[PATH_MAX]){
+    struct stat st;
+    if(!e || e->legacy>1 || e->size>REPLAY_BYTES || e->file[255] ||
+       wcstombs(name,e->file,PATH_MAX)>=PATH_MAX || !replay_name(name))return -1;
+    int dir=replay_dir(e->legacy,0);
+    if(dir<0)return -1;
+    if(!fstat(dir,&st) && e->directory_id==st.st_ino && e->volume==(uint32_t)st.st_dev)return dir;
+    close(dir);
+    return -1;
+}
+FILE *fc_replay_pin(const fc_replay_entry *e){
+    char name[PATH_MAX];
+    int dir=pinned_dir(e,name);
+    if(dir<0)return NULL;
+    int fd=openat(dir,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+    close(dir);
+    if(fd<0)return NULL;
+    struct stat st;
+    FILE *f=NULL;
+    if(!fstat(fd,&st) && matched(e,&st) && !flock(fd,LOCK_SH|LOCK_NB))f=fdopen(fd,"rb");
+    if(!f)close(fd);
+    return f;
+}
+static void scan_dir(fc_replay_catalog *c,unsigned legacy){
+    int fd=replay_dir(legacy,0);
+    if(fd<0){if(errno!=ENOENT)c->errors++;return;}
+    struct stat parent;
+    DIR *dir=!fstat(fd,&parent)?fdopendir(fd):NULL;
+    if(!dir){close(fd);c->errors++;return;}
+    for(;;){
+        errno=0;
+        struct dirent *row=readdir(dir);
+        if(!row){if(errno)c->errors++;break;}
+        const char *name=row->d_name;
+        struct stat st;
+        if(!replay_name(name) || fstatat(fd,name,&st,AT_SYMLINK_NOFOLLOW) ||
+           !S_ISREG(st.st_mode) || st.st_nlink!=1 || st.st_size>REPLAY_BYTES)continue;
+        fc_replay_entry e={.legacy=legacy,.directory_id=parent.st_ino,.volume=(uint32_t)parent.st_dev,
+                           .file_id=st.st_ino,.size=st.st_size,.modified=modified(&st),
+                           .saved=!legacy && !strncasecmp(name,"saved-",6)};
+        if(mbstowcs(e.file,name,256)>=256)continue;
+        struct tm local;
+        if(localtime_r(&st.st_mtime,&local))strftime(e.date,sizeof e.date,"%Y-%m-%d %H:%M",&local);
+        catalog_add(c,&e);
+    }
+    closedir(dir);
+}
+void fc_replay_scan(fc_replay_catalog *c){
+    c->count=c->omitted=c->errors=0;
+    scan_dir(c,0);
+    scan_dir(c,1);
+    unsigned kept=0;
+    for(unsigned i=0;i<c->count;i++){
+        fc_replay_entry *e=c->entries+i;
+        FILE *file=fc_replay_pin(e);
+        if(!file){c->errors++;continue;}
+        describe(file,e);
+        fclose(file);
+        c->entries[kept++]=*e;
+    }
+    c->count=kept;
+}
+/* A competing save must never replace an existing recording. */
+static int publish(int dir,const char *temporary,const char *name){
+#ifdef __APPLE__
+    return renameatx_np(dir,temporary,dir,name,RENAME_EXCL)==0;
+#else
+    return renameat2(dir,temporary,dir,name,RENAME_NOREPLACE)==0;
+#endif
+}
+
+static int save_id(unsigned long long *id){
+#ifdef __APPLE__
+    *id=((uint64_t)arc4random()<<32)|arc4random();
+    return 1;
+#else
+    /* Linux before glibc 2.36 has getrandom but lacks arc4random. */
+    ssize_t n;
+    do n=getrandom(id,sizeof *id,0);while(n<0 && errno==EINTR);
+    return n==(ssize_t)sizeof *id;
+#endif
+}
+
+int fc_replay_save(const fc_replay_entry *e,const fc_replay_mark *marks,
+                   unsigned count,fc_replay_entry *saved){
+    FILE *src=fc_replay_open(e);
+    if(!src)return FC_SAVE_FAILED;
+    int result=FC_SAVE_FAILED;
+    int dir=replay_dir(0,1);
+    if(dir>=0){
+        char tmp[64],name[64];
+        unsigned long long id;
+        if(!save_id(&id)){close(dir);fclose(src);return FC_SAVE_FAILED;}
+        snprintf(tmp,sizeof tmp,".saved-%016llx.tmp",id);
+        snprintf(name,sizeof name,"saved-%016llx.fcr",id);
+        int fd=openat(dir,tmp,O_CREAT|O_EXCL|O_RDWR|O_CLOEXEC,0600);
+        if(fd>=0){
+            FILE *dst=fdopen(fd,"w+b");
+            struct stat st;
+            int ok=dst && annotated_copy(src,dst,marks,count) && !fsync(fd) &&
+                !fstat(fd,&st) && st.st_nlink==1;
+            if(dst){if(fclose(dst))ok=0;}else close(fd);
+            if(ok && publish(dir,tmp,name)){
+                if(saved)*saved=(fc_replay_entry){.file_id=st.st_ino,.volume=(uint32_t)st.st_dev};
+                result=FC_SAVE_DONE;
+            }else unlinkat(dir,tmp,0);
+        }
+        close(dir);
+    }
+    fclose(src);
+    return result;
+}
+int fc_replay_delete(const fc_replay_entry *e,FILE *pin){
+    if(!pin)return FC_DELETE_FAILED;
+    int result=FC_DELETE_FAILED;
+    char name[PATH_MAX];
+    int dir=pinned_dir(e,name);
+    if(dir>=0){
+        int fd=fileno(pin);
+        struct stat st;
+        if(!flock(fd,LOCK_EX|LOCK_NB) && !fstat(fd,&st) && matched(e,&st) &&
+           !fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW) && matched(e,&st) &&
+           !unlinkat(dir,name,0))result=FC_DELETE_DONE;
+        close(dir);
+    }
+    fclose(pin);
+    return result;
+}
+#endif
 #endif

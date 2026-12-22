@@ -437,7 +437,7 @@ static void vl_update_world(uint32_t frame,int split) {
         VL_NOARGS(frame,split?0x407870:0x407446,FC_ENTRY(fc_guest_playticks));
         MEM32(frame-4)=1;
         g_esp=frame-4;
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
         g_eax=fc_replay_map_clock(g_eax);
 #endif
         vl_put(PC_MISSION_CLOCK,g_eax);

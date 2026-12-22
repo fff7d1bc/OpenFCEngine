@@ -2,7 +2,7 @@
    Restore the clock and delta first. Publish actions after key binding and
    quick Escape, before the timed consumers. The world still simulates each
    update, including scripts, AI decisions and contacts between actors. */
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
 #include "gameplay/rewrite_session_layout.h"
 #include "rendering/hud/rewrite_radio_layout.h"
 #include "gameplay/missions/mission_slots.h"
@@ -16,7 +16,6 @@ static int tape_following;
 static uint32_t tape_actor_health(int debris,unsigned kind,uint32_t method,uint32_t word){
     return debris && kind==4 && method==0x429910 ? word&0xffffu : word;
 }
-#ifdef _WIN32
 #include "ui/rewrite_setup_layout.h"
 #include "input/rewrite_input_layout.h"
 #include "replay_menu.h"
@@ -136,7 +135,9 @@ static void tape_open(const char *archive,const char *sha,unsigned id){
         if(reader.file) hle_fatal("replay comparison log unavailable");
         return;
     }
+#ifdef _WIN32
     if(!probe && !reader.file && writer.thread)writer.retention=fc_retention_start();
+#endif
     tape_visual=tape_tick=tape_max_uid=tape_player=0;
     tape_dialog_tick=tape_closed_paused=0;
     tape_pads=reader.file?reader.pads:!tape_initial[FC_SAVE_MODE];
@@ -151,7 +152,6 @@ static void tape_open(const char *archive,const char *sha,unsigned id){
     tape_seed_count=0;tape_pending=0;
     if(reader.file)reader.started=1;
 }
-#endif
 /* The next visit shares this process. Keep the game's own progress and
  * surviving mission words. tape_open checks both before script loading. */
 static void tape_advance(void){
@@ -207,7 +207,6 @@ static void tape_retry(unsigned mode,unsigned phase,volatile uint8_t *queued){
         hle_fatal("invalid %s replay continuation",campaign?"CW":"PA");
     fprintf(stderr,"replay following %s archive=%s\n",action,reader.archive);
 }
-#ifdef _WIN32
 static void tape_close(const char *reason,const char *outcome){
     if(!tape_running())return;
     /* A real viewer stop is not a recorded game event. Only a scripted
@@ -383,10 +382,15 @@ static void tape_state(void){
 static int tape_read_word(uint32_t address,uint32_t *out){
     if(address<0x400000 || address>0x7efffffc)return 0;
     uintptr_t at=(uintptr_t)hle_ptr(address);
+#ifdef _WIN32
     MEMORY_BASIC_INFORMATION m;
     if(!VirtualQuery((void *)at,&m,sizeof m) || m.State!=MEM_COMMIT ||
        (m.Protect&(PAGE_NOACCESS|PAGE_GUARD)) ||
        at+4>(uintptr_t)m.BaseAddress+m.RegionSize)return 0;
+#else
+    winport_read_cache cache={0};
+    if(!winport_readable(&cache,(void *)at,4))return 0;
+#endif
     memcpy(out,(const void *)at,4);
     return 1;
 }
@@ -436,5 +440,4 @@ static void tape_drive(unsigned ms){
                             action,menu.attempts,frames,ms);
     if(event>0)hle_input_mouse(event,menu.x,menu.y);
 }
-#endif
 #endif

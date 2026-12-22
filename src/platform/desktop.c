@@ -1,4 +1,5 @@
-/* Physical Windows paths are isolated from the guest's virtual C: drive. */
+/* Keep host filesystem paths separate from the virtual C: drive. */
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
@@ -6,13 +7,23 @@
 #include <tlhelp32.h>
 #include <fcntl.h>
 #include <io.h>
+#include "win_output.h"
+#else
+#include <locale.h>
+#include <dirent.h>
+#include <errno.h>
+#include <limits.h>
+#include <sys/resource.h>
+#include <SDL.h>
+#define MAX_PATH PATH_MAX
+#include "posix_digest.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 #include "core/app_title.h"
 #include "winport.h"
 #include "stock.h"
 #include "gameplay/missions/mission_slots.h"
-#include "win_output.h"
 
 /* The guest already resolves names component by component. Check the
    physical spelling separately before boot so a case-sensitive directory
@@ -20,6 +31,7 @@
    are fixed relative ASCII names from the supported edition. */
 static char session_logs[MAX_PATH];
 const char *fc_session_logs(void){return session_logs[0]?session_logs:NULL;}
+#ifdef _WIN32
 static int data_path(const char *file,char path[MAX_PATH]){
     path[0]=0;
     const char *part=file;
@@ -53,10 +65,41 @@ static int data_path(const char *file,char path[MAX_PATH]){
         part=sep+1;
     }
 }
+#else
+static int data_path(const char *file,char path[MAX_PATH]){
+    path[0]=0;
+    for(const char *part=file;;){
+        const char *sep=strchr(part,'/');
+        size_t len=sep?(size_t)(sep-part):strlen(part),at=strlen(path);
+        if(!len || at+len+2>MAX_PATH)return 0;
+        DIR *dir=opendir(at?path:".");
+        if(!dir)return 0;
+        unsigned count=0;
+        errno=0;
+        struct dirent *row;
+        while((row=readdir(dir))){
+            if(strlen(row->d_name)==len && !strncasecmp(part,row->d_name,len)){
+                count++;
+                memcpy(path+at,row->d_name,len+1);
+            }
+        }
+        int err=errno;
+        closedir(dir);
+        if(count>1)return -1;
+        struct stat st;
+        if(err || count!=1 || stat(path,&st))return 0;
+        if(!sep)return S_ISREG(st.st_mode);
+        if(!S_ISDIR(st.st_mode))return 0;
+        strcpy(path+at+len,"/");
+        part=sep+1;
+    }
+}
+#endif
 int fc_has_legacy_controls(void){
     char path[MAX_PATH];
     return data_path("controls.txt",path)==1;
 }
+#ifdef _WIN32
 static int data_digest(FILE *f,unsigned char *block,unsigned size,char hex[65]) {
     if (!f && !block) return 0;
     BCRYPT_ALG_HANDLE alg=NULL;
@@ -79,6 +122,23 @@ done:
     if(alg) BCryptCloseAlgorithmProvider(alg,0);
     return ok;
 }
+#else
+static int data_digest(FILE *f,unsigned char *block,unsigned size,char hex[65]){
+    fc_digest ctx;
+    unsigned char buf[16384],digest[32];
+    if(!fc_digest_begin(&ctx))return 0;
+    int ok=1;
+    if(f){
+        size_t n;
+        while(ok && (n=fread(buf,1,sizeof buf,f))>0)
+            ok=fc_digest_write(&ctx,buf,(unsigned)n);
+        ok=ok && !ferror(f);
+    }else ok=block && fc_digest_write(&ctx,block,size);
+    if(!fc_digest_finish(&ctx,digest) || !ok)return 0;
+    for(unsigned i=0;i<sizeof digest;i++)snprintf(hex+i*2,3,"%02x",digest[i]);
+    return 1;
+}
+#endif
 int fc_stream_digest(FILE *f,char hex[65]) {
     return data_digest(f,NULL,0,hex);
 }
@@ -96,7 +156,11 @@ static const char *read_installed_data(const char *file) {
     const char *unreadable="Check read access to FCopLAPD.exe and try again.";
     int found=data_path(file,path);
     if(found<0)return "Several names match FCopLAPD.exe. Keep one original file in this folder.";
+#ifdef _WIN32
     if(!found)return "Place the original FCopLAPD.exe from the English PC installation or CD beside the engine.";
+#else
+    if(!found)return "Place the original FCopLAPD.exe from the English PC installation or CD beside the engine or set FC_GAME_DIR to the game directory.";
+#endif
     FILE *stream=fopen(path,"rb");
     if(!stream)return unreadable;
     const char *samples=NULL;
@@ -115,9 +179,15 @@ static int hash_and_close(FILE *f,char hex[65]){
     fclose(f);
     return ok;
 }
+#ifdef _WIN32
 int fc_report_digest(const wchar_t *file,char hex[65]){
     return hash_and_close(_wfopen(file,L"rb"),hex);
 }
+#else
+int fc_report_digest(const char *file,char hex[65]){
+    return hash_and_close(fopen(file,"rb"),hex);
+}
+#endif
 int fc_file_identity(const char *file, char hex[65]) {
     char path[MAX_PATH];
     if(data_path(file,path)!=1)return 0;
@@ -137,7 +207,11 @@ const char *fc_mission_problem(const char *name){
     if(!f)return "FILE MISSING OR UNREADABLE.";
     uint32_t header[6];
     int read=fread(header,1,sizeof header,f)==sizeof header;
+#ifdef _WIN32
     __int64 size=_filelengthi64(_fileno(f));
+#else
+    off_t size=winport_file_size(fileno(f));
+#endif
     fclose(f);
     if(!read || memcmp(header,"LRTC",4) || header[1]!=sizeof header)
         return "INVALID PC MISSION HEADER.";
@@ -146,6 +220,7 @@ const char *fc_mission_problem(const char *name){
         return "INCOMPLETE PC MISSION FILE.";
     return NULL;
 }
+#ifdef _WIN32
 void fc_process_snapshot(void) {
     PROCESS_MEMORY_COUNTERS_EX info={0};
     info.cb=sizeof info;
@@ -219,7 +294,30 @@ static void open_session_log(void){
     if(fd>=0 && !_dup2(_fileno(log),fd))_setmode(fd,_O_BINARY);
     fclose(log);
 }
+#else
+void fc_process_snapshot(void) {
+    struct rusage stats;
+    if(getrusage(RUSAGE_SELF,&stats))return;
+#ifdef __APPLE__
+    stats.ru_maxrss/=1024;
+#endif
+    fprintf(stderr,"max_rss_kib=%ld\n",stats.ru_maxrss);
+}
+static int startup_error(int probe,const char *detail,const char *advice){
+    fprintf(stderr,"startup failed %s %s\n",detail,advice);
+    return 0;
+}
+static void open_session_log(void){
+    struct stat st;
+    if((mkdir("FutureCop-logs",0700) && errno!=EEXIST) ||
+       lstat("FutureCop-logs",&st) || !S_ISDIR(st.st_mode))return;
+    char name[]="FutureCop-logs/native-XXXXXX";
+    if(mkdtemp(name))strcpy(session_logs,name);
+}
+#endif
+
 int desktop_init(int probe,char identity[65]) {
+#ifdef _WIN32
     WCHAR module[4096];
     DWORD length=GetModuleFileNameW(NULL,module,_countof(module));
     if(!length || length>=_countof(module) || !game_directory(module))
@@ -231,14 +329,42 @@ int desktop_init(int probe,char identity[65]) {
     if(!hash_and_close(_wfopen(module,L"rb"),identity))
         return startup_error(probe,"Cannot read the running engine executable.",
             "Check read access to the engine file and try again.");
+#else
+#ifdef __APPLE__
+    setlocale(LC_CTYPE,"UTF-8");
+#else
+    setlocale(LC_CTYPE,"");
+#endif
+    char module[PATH_MAX],dir[PATH_MAX];
+    if(!winport_exe_path(module,sizeof module) || !hash_and_close(fopen(module,"rb"),identity))
+        return startup_error(probe,"Cannot read engine binary.",strerror(errno));
+    strcpy(dir,module);
+    char *end=strrchr(dir,'/');
+    if(!end)return 0;
+    end[1]=0;
+    const char *override=getenv("FC_GAME_DIR");
+    if(chdir(override && *override?override:dir))
+        return startup_error(probe,"Cannot open game directory.",strerror(errno));
+    if(getcwd(dir,sizeof dir)){
+        fprintf(stderr,"game directory=%s\n",dir);
+        if(override && *override)setenv("FC_GAME_DIR",dir,1);
+    }
+#endif
     fprintf(stderr,"preview sha256=%s\n",identity);
     fprintf(stderr,"window title=%s\n",FC_PC_APP_BUILD_TITLE);
     /* Checksum differences inside missions/ identify mods for comparison.
        Shared resources are required at boot. Individual maps and loading
        pictures can be absent. Read only the nine menu sounds from the EXE. */
+#ifdef _WIN32
     DWORD began=GetTickCount();
+#else
+    Uint32 began=SDL_GetTicks();
+#endif
     const char *advice=read_installed_data("FCopLAPD.exe");
     if(advice)return startup_error(probe,"Cannot read original FCopLAPD.exe data.",advice);
+#ifndef _WIN32
+    if(!probe)open_session_log();
+#endif
     unsigned files=0,custom=0,missing=0;
     for(unsigned i=0;i<sizeof stock_files/sizeof *stock_files;i++) {
         const char *file=stock_files[i].path;
@@ -268,9 +394,14 @@ int desktop_init(int probe,char identity[65]) {
         }
         files++;
     }
+#ifdef _WIN32
+    unsigned long elapsed=GetTickCount()-began;
+#else
+    unsigned long elapsed=SDL_GetTicks()-began;
+#endif
     if(custom || missing)
         fprintf(stderr,"data catalogued files=%u custom=%u unavailable=%u elapsed_ms=%lu\n",
-                files,custom,missing,(unsigned long)(GetTickCount()-began));
-    else fprintf(stderr,"data verified files=%u elapsed_ms=%lu\n",files,(unsigned long)(GetTickCount()-began));
+                files,custom,missing,elapsed);
+    else fprintf(stderr,"data verified files=%u elapsed_ms=%lu\n",files,elapsed);
     return 1;
 }

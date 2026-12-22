@@ -283,11 +283,11 @@ void fc_guest_register_rpns(void) {
 
 /* Apply player health loss and the separate screen shake and meter scales.
  * Keep the original division domain. Zero capacity is invalid game data. */
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 extern int fc_dev_block_player(unsigned actor);
 #endif
 static inline int aux_protected(uint32_t actor) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     return fc_dev_block_player(actor);
 #else
     (void)actor;

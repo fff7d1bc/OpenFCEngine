@@ -5,7 +5,9 @@
 #include <string.h>
 #include <stdint.h>
 #define WIN32_LEAN_AND_MEAN
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <SDL.h>
 #include <SDL_opengl.h>
 #include "win32hle.h"
@@ -26,7 +28,7 @@ extern int (*fc_scene_present)(SDL_Window *,int,int);
 static struct {
     SDL_Window *window;
     SDL_GLContext context,previous;
-    Uint32 thread;
+    SDL_threadID thread;
     hd_render *renderer;
     PFNGLGENFRAMEBUFFERSPROC Gen;
     PFNGLDELETEFRAMEBUFFERSPROC Delete;
@@ -214,8 +216,13 @@ void fc_scene_open(const char *binary) {
     }
     scene.thread=SDL_ThreadID();
     scene.previous=SDL_GL_GetCurrentContext();
+#ifdef __APPLE__
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,1);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,3);
+#endif
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_CORE);
     scene.context=SDL_GL_CreateContext(scene.window);
     if(!scene.context){fprintf(stderr,"scene fallback: %s\n",SDL_GetError());return;}

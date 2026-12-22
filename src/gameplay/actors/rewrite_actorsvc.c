@@ -327,11 +327,11 @@ void fc_guest_resume_actorquery_8(void) { svc_query(g_esp,QUERY_ZERO); }
 
 /* The optional PA test assist suppresses only the subtraction. Keep the
    original flags, stores, health refresh, and scripted notifications. */
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
 #include "ui/developer.h"
 #endif
 static inline uint32_t svc_after_damage(uint32_t actor,uint32_t current,uint32_t amount) {
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
     if (fc_dev_block_tank(actor)) return current;
 #else
     (void)actor;

@@ -1,12 +1,19 @@
-/* Disposable, local Windows colour pages. No game paths, texture names,
+/* Disposable, local colour pages. No game paths, texture names,
    player options or dynamic lighting data are stored here. */
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shlobj.h>
 #include <bcrypt.h>
 #include <stdio.h>
-#include <string.h>
 #include "platform/win_output.h"
+#else
+#include <limits.h>
+#include <errno.h>
+#include <sys/file.h>
+#include "platform/posix_digest.h"
+#endif
+#include <string.h>
 #include "texture_cache.h"
 #include "texture_scale.h"
 
@@ -27,12 +34,17 @@ typedef struct {
 _Static_assert(sizeof(PageRecord)==56 && sizeof(PageIndex)==88+56*BLOCK_COUNT,"cache index layout");
 static const char format[16]="OpenFC-HD-art-2";
 static struct {
+#ifdef _WIN32
     HANDLE file;
     BCRYPT_ALG_HANDLE algorithm;
+#else
+    int fd;
+#endif
     char binary[65];
     PageIndex index;
     unsigned hits,generated,stored,rejected;
     int unavailable;
+#ifdef _WIN32
 } cache;
 
 static void close_store(void){
@@ -41,13 +53,24 @@ static void close_store(void){
     cache.file=NULL;
     cache.algorithm=NULL;
 }
+#else
+} cache={.fd=-1};
+static void close_store(void){
+    if(cache.fd>=0)close(cache.fd);
+    cache.fd=-1;
+}
+#endif
 
 void fc_texture_cache_end(void){
     if(cache.hits || cache.generated)
         fprintf(stderr,"texture cache hits=%u generated=%u stored=%u rejected=%u unavailable=%d\n",
                 cache.hits,cache.generated,cache.stored,cache.rejected,cache.unavailable);
     close_store();
+#ifdef _WIN32
     memset(&cache,0,sizeof cache);
+#else
+    cache=(typeof(cache)){.fd=-1};
+#endif
 }
 
 void fc_texture_cache_begin(const char *binary){
@@ -56,6 +79,7 @@ void fc_texture_cache_begin(const char *binary){
         memcpy(cache.binary,binary,64);
 }
 
+#ifdef _WIN32
 static int position(unsigned offset){
     LARGE_INTEGER to;
     to.QuadPart=offset;
@@ -111,6 +135,58 @@ static int start_store(void){
     if(cache.file)return 1;
     return !BCryptOpenAlgorithmProvider(&cache.algorithm,BCRYPT_SHA256_ALGORITHM,NULL,0) && open_store();
 }
+#else
+static int read_at(unsigned offset,void *data,unsigned size){
+    return pread(cache.fd,data,size,offset)==size;
+}
+static int write_at(unsigned offset,const void *data,unsigned size){
+    return pwrite(cache.fd,data,size,offset)==size;
+}
+static int start_store(void){
+    if(cache.fd>=0)return 1;
+    const char *home=getenv("HOME");
+#ifdef __APPLE__
+    const char *suffix="/Library/Caches/OpenFCEngine";
+#else
+    const char *suffix="/.cache/OpenFCEngine";
+    const char *xdg=getenv("XDG_CACHE_HOME");
+    if(xdg && xdg[0]=='/'){
+        home=xdg;
+        suffix="/OpenFCEngine";
+    }
+#endif
+    if(!home || home[0]!='/')return 0;
+    char path[PATH_MAX];
+    int written=snprintf(path,sizeof path,"%s%s",home,suffix);
+    if(written<1 || written>=(int)sizeof path)return 0;
+    if(mkdir(path,0700) && errno!=EEXIST)return 0;
+    int dir=open(path,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+    if(dir<0)return 0;
+    const char *name="WorldTextures.cache";
+    int flags=O_RDWR|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK;
+    int fd=openat(dir,name,flags|O_CREAT|O_EXCL,0600);
+    int existing=fd<0 && errno==EEXIST;
+    if(existing)fd=openat(dir,name,flags);
+    close(dir);
+    if(fd<0)return 0;
+    cache.fd=fd;
+    struct stat st;
+    if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid!=getuid() ||
+       st.st_nlink!=1 || flock(fd,LOCK_EX|LOCK_NB))return 0;
+    if(existing){
+        char tag[sizeof format];
+        if(!read_at(0,tag,sizeof tag) || memcmp(tag,format,sizeof tag))return 0;
+        if(st.st_size<=sizeof cache.index+BLOCK_COUNT*BLOCK_BYTES &&
+           read_at(0,&cache.index,sizeof cache.index) &&
+           !memcmp(cache.index.binary,cache.binary,sizeof cache.index.binary) &&
+           cache.index.next<=BLOCK_COUNT)return 1;
+    }
+    memset(&cache.index,0,sizeof cache.index);
+    memcpy(cache.index.format,format,sizeof format);
+    memcpy(cache.index.binary,cache.binary,sizeof cache.index.binary);
+    return write_at(0,&cache.index,sizeof cache.index) && !ftruncate(fd,sizeof cache.index);
+}
+#endif
 
 static void disable_store(void){
     close_store();
@@ -123,6 +199,7 @@ typedef struct {
 } Piece;
 
 static int digest(uint8_t out[DIGEST_SIZE],const Piece *pieces,unsigned count){
+#ifdef _WIN32
     BCRYPT_HASH_HANDLE hash=NULL;
     if(BCryptCreateHash(cache.algorithm,&hash,NULL,0,NULL,0,0))return 0;
     int ok=1;
@@ -131,6 +208,14 @@ static int digest(uint8_t out[DIGEST_SIZE],const Piece *pieces,unsigned count){
     if(ok)ok=!BCryptFinishHash(hash,out,DIGEST_SIZE,0);
     BCryptDestroyHash(hash);
     return ok;
+#else
+    fc_digest hash;
+    if(!fc_digest_begin(&hash))return 0;
+    int ok=1;
+    for(unsigned i=0;ok && i<count;i++)
+        ok=fc_digest_write(&hash,pieces[i].data,pieces[i].size);
+    return fc_digest_finish(&hash,out) && ok;
+#endif
 }
 
 static unsigned offset(unsigned block){

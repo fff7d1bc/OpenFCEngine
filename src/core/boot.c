@@ -11,7 +11,7 @@
 
 static unsigned frames, polls, start;
 static int closing, probe, window_probe;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "ui/frontend.h"
 #include "live_report.h"
 #include "rendering/hud/rewrite_radio_layout.h"
@@ -32,21 +32,21 @@ int fc_compiled_boot(void);
 static int cursor(void) { return !updates || MEM32(0x511fb8)!=4; }
 static void finished(int code) {
     const char *reason="exit";
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(!code && window_exit_reason)reason=window_exit_reason;
     /* A failed process or a probe timeout can still run the exit hook.
        Keep the accepted prefix without writing a replayable footer. */
     else if(writer.thread)SDL_AtomicSet(&writer.failed,1);
 #endif
     visit_close(reason);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(fc_watching()){
         if(!reader.finished)fc_watch_finish(0);
         if(reader.file)fclose(reader.file);
         reader.file=NULL;
     }
 #endif
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_display_close();
     fc_scene_close();
     fc_wide_close();
@@ -58,7 +58,7 @@ static void finished(int code) {
 }
 static void poll(void){
     polls++;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     release_unfocused();
     if(!reader.file)fc_watch_library_poll();
     if(fc_pad_enabled()) {
@@ -90,7 +90,7 @@ static void poll(void){
 #endif
     if (!probe) return;
     unsigned t=SDL_GetTicks()-start;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(reader.file)tape_drive(t);
     else
 #endif
@@ -101,7 +101,7 @@ static void poll(void){
         hle_post_message(hle_first_hwnd(),0x10,0,0);
     }
 }
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 /* Modal input belongs to the panel, including for probes. Avoid pumping
    guest events recursively or waiting past the probe deadline. */
 static int modal_drive(void) {
@@ -112,13 +112,13 @@ static int modal_drive(void) {
 }
 #endif
 static void frame(const uint8_t *px,int w,int h,int pitch,int bpp){
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     int playable=pending && !reader.file && visit.active && visit.live && !visit.leaving &&
                  MEM32(0x511fb8)==4 && px && w==640 && h==480 && bpp==16 && pitch>=1280;
     unsigned previous=visit.last;
 #endif
     timing();
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(playable){
         const char *recording=fc_record_status()==1 && tape_tick?writer.path:NULL;
         fc_report_sample s={.tick=recording?tape_tick:0,.update=updates,.clock=MEM32(0x511ee4),
@@ -135,14 +135,14 @@ static void frame(const uint8_t *px,int w,int h,int pitch,int bpp){
 int main(int argc, char **argv){
     probe=argc==2 && !strcmp(argv[1],"--probe");
     int watch=0;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     watch=argc==3 && !strcmp(argv[1],"--watch");
     const char *replay_path=(argc==3 || argc==4) && !strcmp(argv[1],"--replay")?argv[2]:NULL;
     if(replay_path && argc==4)tape_follow=argv[3];
     if(replay_path)probe=1;
 #endif
     if (argc>1 && !probe && !watch) return 64;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(!desktop_init(probe,tape_exe)) return 66;
     if(replay_path && !tape_read_header(replay_path)){fprintf(stderr,"invalid or incomplete replay\n");return 65;}
     /* Only check the initial stream. A linked run opens its second
@@ -183,13 +183,13 @@ int main(int argc, char **argv){
     start=SDL_GetTicks();
     if (probe) {
         configure();
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         if(reader.file){if(!run)run=".";stop=4u*3600000u;}
 #endif
         if (!run) return 64;
         window_probe=getenv("WINDOW_PROBE")!=NULL;
     }
-#ifndef _WIN32
+#ifndef FC_DESKTOP_PLAYER
     if(getenv("DEBUG")) alarm(atoi(getenv("DEBUG")));
 #endif
     hle_set_drive('C',".");
@@ -200,7 +200,7 @@ int main(int argc, char **argv){
     hle_screen_confine(0);
     hle_screen_poll_hook=poll;
     hle_screen_frame_hook=frame;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(probe) fc_audio_instrument();
     int panel_test=probe && window_probe && getenv("MENU_TEST");
     fc_register_ui(watch || (probe && !panel_test),probe?modal_drive:NULL,panel_test && interval?run:NULL);
@@ -219,7 +219,7 @@ int main(int argc, char **argv){
     hle_reg_set_dword(root,"SOFTWARE\\Electronic Arts\\Future Cop\\1.0","Language",1);
     win32hle_trace=probe && getenv("TRACE")!=NULL;
     if (hle_screen_open(FC_PC_APP_BUILD_TITLE,0,probe && !window_probe)!=0) return 65;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     /* Automated captures must not inherit or publish a player's cache. */
     fc_scene_open(probe?NULL:tape_exe);
     fc_display_restore();
@@ -233,7 +233,7 @@ int main(int argc, char **argv){
 #endif
     if(!fc_compiled_boot()){fprintf(stderr,"compiled startup failed\n");return 66;}
     if(!fc_dialog_bound()){fprintf(stderr,"frontend dialog binding failed\n");return 66;}
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     SDL_AddEventWatch(watch_focus,NULL);
     fc_input_filter=host_input;
 #endif

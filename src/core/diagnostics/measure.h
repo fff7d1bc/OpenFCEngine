@@ -8,7 +8,7 @@ static unsigned micros(void) {
     }
     return (unsigned)((SDL_GetPerformanceCounter()-epoch)*1000000ULL/frequency);
 }
-#if defined(_WIN32) && defined(FC_COMPILED_BOOT)
+#if defined(FC_DESKTOP_PLAYER) && defined(FC_COMPILED_BOOT)
 #include "ui/rewrite_front_wait.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/missions/native_frame_wait.h"

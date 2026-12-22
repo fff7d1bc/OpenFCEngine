@@ -134,7 +134,7 @@ def actor_index(output, mission=False):
         records = mission_records(inventory, loaders)
     trivia = re.compile(r"""/\*.*?\*/|//(?:\\\n|[^\n])*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
     definition = re.compile(r'^[ \t]*void\s+(fc_guest_\w+)\s*\(\s*(?:void\s*)?\)\s*\{', re.M)
-    for file in sources.windows():
+    for file in sources.engine():
         source = (ROOT/file).read_text(encoding='utf-8')
         text = trivia.sub(lambda m: ' ' + '\n' * m[0].count('\n'), source)
         for match in definition.finditer(text):
@@ -187,10 +187,10 @@ def run(case, work, cc, mission=None):
         flags = ['-DFC_INSTALLED_DATA', '-I', folder]
     if name == 'rewrite_selector':
         # Exercise the actual command adapters with synthetic memory and
-        # the same callback declarations as the Windows build.
+        # the same callback declarations as the desktop player.
         header = sources.entry_points.named_declarations(sources.entries())
         (folder/'recomp_funcs.h').write_text(header, encoding='ascii')
-        flags = ['-fno-strict-aliasing', '-I', folder, '-I', ROOT/'pcrecomp/runtime/recomp32']
+        flags = ['-fno-strict-aliasing', '-I', folder, '-I', ROOT/'vendor/pcrecomp/runtime/recomp32']
     command = [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-UNDEBUG',
                *flags, '-I', ROOT/'src', ROOT/test, *(ROOT/c for c in support), '-lm', '-o', program]
     catalog = name == 'rewrite_actor_callbacks'

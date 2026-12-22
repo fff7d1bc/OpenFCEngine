@@ -8,7 +8,7 @@ static uint32_t ring[512];
 #include "input/rewrite_input_layout.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/missions/rewrite_region_layout.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 static int close_dispatched;
 static const char *window_exit_reason;
 /* The mission pump runs between published inputs. A tactical map can
@@ -44,7 +44,7 @@ static int pa_results_input(void){
 #endif
 
 static void summary(void) {
-#if defined(_WIN32) && defined(FC_COMPILED_BOOT)
+#if defined(FC_DESKTOP_PLAYER) && defined(FC_COMPILED_BOOT)
     if (!probe) fprintf(stderr,"frame-wait ready=%u live=%u suspended=%u\n",
                         frame_waits.on_time==FC_FRAME_WARMUP,frame_waits.live_waits,
                         frame_waits.suspensions);
@@ -61,7 +61,7 @@ static void summary(void) {
 #define FC_INSPECT_NOINLINE
 #endif
 
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 /* RequestExit(-1) follows WM_QUIT. Only a dispatched window close
    changes the exit status and validates the recording boundary. */
 static void inspect_request_exit(void) {
@@ -145,7 +145,7 @@ static void inspect_pa_result(void) {
 }
 
 static FC_INSPECT_NOINLINE void inspect_mission_result(void) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_custom_result();
 #endif
     if(visit.active && MEM32(PC_SESSION)) {
@@ -156,14 +156,14 @@ static FC_INSPECT_NOINLINE void inspect_mission_result(void) {
         fprintf(stderr,"visit-result id=%u phase=%u raw=%u outcome=%s\n",visit.id,visit.phase,raw,visit.outcome);
         if(raw==FC_STATUS_RETRY){
             visit_close("retry");
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
             if(reader.file)tape_retry(MEM8(PC_SAVE_MODE),visit.phase,&MEM8(0x4cdb00));
 #endif
         }
     }
 }
 
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 static void inspect_load_failure(void) {
     /* A rejected load can re-enter setup before the first live tick.
        A scoreboard retry bypasses this boundary. Playback pins its
@@ -182,7 +182,7 @@ static FC_INSPECT_NOINLINE void inspect_sample_input(void) {
     sample_us=micros();
     if(run)replay(samples);
     before_input_sample();
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     tape_clock=0;
     tape_command_input();
 #endif
@@ -194,7 +194,7 @@ static FC_INSPECT_NOINLINE void inspect_world_update(void) {
     update_us=micros();
     int loaded=visit_update();
     if(loaded) { last_present=0; pending=0; }
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_dev_update();
     tape_state();
 #endif
@@ -202,7 +202,7 @@ static FC_INSPECT_NOINLINE void inspect_world_update(void) {
     if(run) observe_update(loaded);
 }
 
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 /* PA interactive pads have their own method-11 callback. Tag them
    separately and retain the message path even if a purchase fails. */
 static void inspect_pad_contact(void) {
@@ -229,7 +229,7 @@ static FC_INSPECT_NOINLINE void inspect_marker(void) {
 /* Only a matching VM call confirms the candidate. Keep the low halfword
    of the region ID in both the tape and the diagnostic log. */
 static FC_INSPECT_NOINLINE void inspect_region_script(void) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(writer.thread && contact_actor==tape_player)
         tape_row('E',"tick=%u kind=contact id=%u actor=%u",tape_tick,MEM16(region+PC_REGION_ID),A32(2));
 #endif
@@ -243,14 +243,14 @@ static FC_INSPECT_NOINLINE void inspect_region_script(void) {
 
 /* Keep one address switch for ordinary play, recording and diagnostics. */
 void recomp_trace_enter(uint32_t va) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(fc_wide_running()){
         return;
     }
 #endif
     ring[nentry++ & 511]=va;
     switch(va){
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     case 0x00414ad0: /* PumpMessages */
         replay_window_close(0);
         break;
@@ -293,7 +293,7 @@ void recomp_trace_enter(uint32_t va) {
         if(visit.active) visit.phase=MEM32(PC_PHASE);
         break;
     case 0x00409630: inspect_mission_result(); break;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     case 0x0040bd00: inspect_load_failure(); break;
 #endif
     case 0x0040b250:
@@ -314,7 +314,7 @@ void recomp_trace_enter(uint32_t va) {
         rendered++;
         draw_us=micros();
         pending=1;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         /* Bookmarks count published inputs. The tactical map consumes
            inputs and draws pictures while world updates are suspended. */
         fc_scene_draw(A32(0),reader.file && tape_running()?tape_tick:updates);
@@ -325,7 +325,7 @@ void recomp_trace_enter(uint32_t va) {
         if(run && A32(0)==6 && updates%4==1 && MEM8(A32(1)+PC_ACTOR_CLASS)==5) actor("unit",A32(1));
         break;
     case 0x00430e70: inspect_marker(); break;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     case 0x0041f810: inspect_pad_contact(); break;
     case 0x0043b3a0:
         if(writer.thread && tape_pads && A32(1)==122 && A32(2)==1)
@@ -335,7 +335,7 @@ void recomp_trace_enter(uint32_t va) {
 #endif
     case 0x00420150:
         if(run
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
            || writer.thread
 #endif
         ) {

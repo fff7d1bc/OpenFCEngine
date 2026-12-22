@@ -182,7 +182,7 @@ src/input/pad_layout.h
 src/input/pad_policy.h
 src/ui/panel.h
 src/ui/pc_guide.h
-third_party/pl_mpeg.h
+vendor/pl_mpeg/pl_mpeg.h
 src/platform/platform.h
 src/ui/profile.h
 src/gameplay/missions/progress_layout.h
@@ -452,6 +452,7 @@ src/gameplay/actors/rewrite_world.h
 src/rendering/opengl/scene.h
 src/input/sdl_input.h
 src/rendering/opengl/shadow.h
+src/platform/posix_digest.h
 src/platform/stock.h
 src/replay/tape.h
 src/replay/tape_io.h

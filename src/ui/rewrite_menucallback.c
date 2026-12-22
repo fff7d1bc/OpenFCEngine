@@ -184,7 +184,7 @@ void fc_guest_menumode(void) {
     const uint32_t sp=g_esp,frame=sp-32;
     if (mc_pressed(sp)) {
         g_esp=frame;
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
         /* Same point as the preview guard. A true result has already
            established a custom selection and needs just the normal click. */
         if (fc_custom_cycle()) {
@@ -205,7 +205,7 @@ void fc_guest_menumode(void) {
             MEM32(frame+4)=g_ecx;
             MC_CALL(frame,0x409d98,FC_ENTRY(fc_guest_postnotice),1,1,frame,8);
         }
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
 chime:
 #endif
         MC_CALL(frame,0x409da2,FC_ENTRY(fc_guest_menuchime),6);

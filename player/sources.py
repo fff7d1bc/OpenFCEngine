@@ -1,4 +1,4 @@
-"""Small input lists for the 64-bit Windows player and standalone C checks."""
+"""Shared source lists for the 64-bit desktop players and standalone checks."""
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -21,26 +21,27 @@ def names(filename, pattern):
 
 
 # Engine and test paths are relative to the checkout. The runtime list
-# is relative to the separate runtime tree in pcrecomp.
+# is relative to the separate runtime tree in vendor/pcrecomp.
 MODULE = r'src/(?:[a-z0-9_]+/)*[a-z0-9_]+'
 
 
-def windows():
-    files = names('windows.txt', MODULE + r'\.c')
-    require(not any(n.endswith('_test.c') for n in files), 'Test in Windows build')
+def engine():
+    """Common desktop player modules, excluding platform services and tests."""
+    files = names('engine.txt', MODULE + r'\.c')
+    require(not any(n.endswith('_test.c') for n in files), 'Test in engine source list')
     return files
 
 
 def includes():
-    files = names('includes.txt', MODULE + r'\.h|third_party/pl_mpeg\.h')
-    require(all(Path(p).name != 'pl_mpeg.h' or p == 'third_party/pl_mpeg.h' for p in files),
+    files = names('includes.txt', MODULE + r'\.h|vendor/pl_mpeg/pl_mpeg\.h')
+    require(all(Path(p).name != 'pl_mpeg.h' or p == 'vendor/pl_mpeg/pl_mpeg.h' for p in files),
             'Unexpected MPEG decoder path')
     return files
 
 
 def checks():
     """Keep test IDs unique and support files in their declared link order."""
-    modules = set(windows())
+    modules = set(engine())
     seen = set()
     lines = (TOOLS/'checks.txt').read_text(encoding='ascii').splitlines()
     require(lines, 'Empty checks.txt')

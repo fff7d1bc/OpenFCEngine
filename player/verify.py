@@ -52,7 +52,7 @@ def verify(work):
     build.verify_decoder_notice(binary)
     resources = (build.ROOT/'src/platform/notices.rc').read_text(encoding='ascii')
     paths = set(re.findall(r'^\w+\s+RCDATA\s+"([^"]+)"', resources, re.M))
-    require({'LICENSE', 'NOTICE', 'pcrecomp/LICENSE'} <= paths == info['notices'].keys(),
+    require({'LICENSE', 'NOTICE', 'vendor/pcrecomp/LICENSE'} <= paths == info['notices'].keys(),
             'Incomplete license inventory')
     for name in paths:
         data = (work/name).read_bytes()

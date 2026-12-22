@@ -52,7 +52,7 @@ static inline void fc_piece_add(const FcPieceFields *io,uint32_t piece,
 }
 static inline FcPieceStep fc_piece_step(const FcPieceFields *io,uint32_t owner,
                                         uint32_t piece,uint32_t elapsed) {
-    if (!io->read(piece,FC_PIECE_GRAVITY)) return (FcPieceStep){FC_PIECE_IDLE};
+    if (!io->read(piece,FC_PIECE_GRAVITY)) return (FcPieceStep){.state=FC_PIECE_IDLE};
     int16_t y=io->read(piece,FC_PIECE_Y);
     int16_t floor=io->floor(owner);
     if (y<floor) {

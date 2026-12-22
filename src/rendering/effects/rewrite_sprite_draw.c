@@ -9,7 +9,7 @@
 #include "rewrite_sprite_layout.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rewrite_sprites_frame.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/local_lights.h"
 #endif
 
@@ -1311,7 +1311,7 @@ void fc_guest_spritedraw(void) {
     uint32_t flags=sprites_byte(g_ebp+PC_SPRITE_FLAGS);
     enum SpriteDrawStage stage=(flags&FC_SPRITE_BILLBOARD)?
         sprite_billboard(f,camera):sprite_draw_oriented(f);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     /* A projected billboard has reserved its packet at this point.
        Finish overwrites the argument slots and restores the registers. */
     if(stage!=SPRITE_END && (flags&FC_SPRITE_BILLBOARD) && fc_sprite_blend(flags)==2)

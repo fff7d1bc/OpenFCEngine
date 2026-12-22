@@ -6,7 +6,7 @@
 
 enum { PC_ROW_REMAINING_MS=0x4876a8 };
 
-#if defined(_WIN32) && defined(FC_COMPILED_BOOT)
+#if defined(FC_DESKTOP_PLAYER) && defined(FC_COMPILED_BOOT)
 void fc_wait_frontend(void);
 int fc_opening_begin(void);
 int fc_opening_pressed(void);

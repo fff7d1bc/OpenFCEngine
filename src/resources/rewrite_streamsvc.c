@@ -6,7 +6,7 @@
 #include "rewrite_streamsvc_frame.h"
 
 #include "rewrite_stream_layout.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/texture_source.h"
 #endif
 
@@ -728,7 +728,7 @@ done:
     player_test(g_eax=0);
 }
 
-#if defined(_WIN32) && defined(FC_COMPILED_BOOT)
+#if defined(FC_DESKTOP_PLAYER) && defined(FC_COMPILED_BOOT)
 #include "win32hle.h"
 #include <SDL_timer.h>
 #endif
@@ -758,7 +758,7 @@ void fc_guest_closestream(void) {
            can clear BUSY. Keep the handle open and resample under the lock.
            Only the file owner can have an outstanding read to drain. */
         while (streamsvc_byte(STREAM_BUSY)) {
-#if defined(_WIN32) && defined(FC_COMPILED_BOOT)
+#if defined(FC_DESKTOP_PLAYER) && defined(FC_COMPILED_BOOT)
             hle_block_begin();
             SDL_Delay(1);
             hle_block_end();
@@ -1014,7 +1014,7 @@ void fc_guest_nearestcolour(void) {
     g_esp=sp+4;
 }
 
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 static const uint8_t *bitmap_read(uint32_t address,size_t bytes) {
     winport_read_cache cache={0};
     const uint8_t *data=(const uint8_t *)ADDR(address);
@@ -1026,7 +1026,7 @@ static const uint8_t *bitmap_read(uint32_t address,size_t bytes) {
    sources feed the palette search before the renderer sees them. */
 void fc_guest_uploadbitmap(void) {
     uint32_t sp=g_esp,top=sp-24;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     /* The parameters become loop counters and a descriptor below. */
     uint32_t asset=MEM32(sp+4),size=MEM32(sp+8),slot=MEM32(sp+12);
     fc_texture_forget(slot);
@@ -1093,7 +1093,7 @@ void fc_guest_uploadbitmap(void) {
             MEM32(sp+8)=MEM32(sp+8)-1;
         }
     }
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if (MEM32(sp-8)==16 && MEM8(0x511ee0))
         fc_texture_capture(slot,g_ebx,asset,size,MEM32(sp+12),bitmap_read);
 #endif

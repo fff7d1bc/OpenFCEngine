@@ -1,12 +1,24 @@
 /* Read-only PC mission catalogue. Only the local picker supplies a path.
    Recordings select by content, including when a file has been renamed. */
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <io.h>
 #include <fcntl.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <io.h>
+#else
+#include <SDL_ttf.h>
+#include <dirent.h>
+#include <errno.h>
+#include <limits.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 #include "custom.h"
 #include "custom_validate.h"
 #include "gameplay/missions/mission_slots.h"
@@ -14,17 +26,29 @@
 int fc_stream_digest(FILE *,char [65]);
 int fc_file_identity(const char *,char [65]);
 
+enum { MAP_NAME_CAP=260 };
 typedef struct {
-    WCHAR file[MAX_PATH];
-    char label[MAX_PATH];
+    wchar_t file[MAP_NAME_CAP];
+    char label[MAP_NAME_CAP];
+#ifdef _WIN32
     ULONGLONG size;
     FILETIME updated;
+#else
+    char utf8[PATH_MAX];
+    off_t size;
+    struct timespec updated;
+    ino_t inode;
+    dev_t device;
+#endif
     int selection_checked;
     char selected_sha[65];
 } entry;
 static entry *maps;
 static int count,choice=-1,active,bound=-1;
-static WCHAR folder[MAX_PATH],preferred[MAX_PATH];
+static wchar_t preferred[MAP_NAME_CAP];
+#ifdef _WIN32
+static WCHAR folder[MAX_PATH];
+#endif
 static const char *status;
 static FILE *pinned;
 static char digest[65];
@@ -38,14 +62,25 @@ const wchar_t *fc_custom_filename(int i){return i>=0 && i<count?maps[i].file:NUL
 
 static int compare(const void *left,const void *right){
     const entry *a=left,*b=right;
+#ifdef _WIN32
     return CompareStringOrdinal(a->file,-1,b->file,-1,TRUE)-CSTR_EQUAL;
+#else
+    return strcasecmp(a->utf8,b->utf8);
+#endif
+}
+static int preferred_name(const entry *e){
+#ifdef _WIN32
+    return CompareStringOrdinal(preferred,-1,e->file,-1,TRUE)==CSTR_EQUAL;
+#else
+    return !wcscmp(preferred,e->file);
+#endif
 }
 static void display_name(entry *e){
     /* Match the uppercase, squared PC labels. Retain the exact wide name
        separately for file access, so spaces and dotted versions survive. */
     int j=0;
-    for(const WCHAR *p=e->file;*p;p++){
-        WCHAR c=*p;
+    for(const wchar_t *p=e->file;*p;p++){
+        wchar_t c=*p;
         if(c>=L'a' && c<=L'z')c-=L'a'-L'A';
         if(c>=0xdc00 && c<=0xdfff && p>e->file && p[-1]>=0xd800 && p[-1]<=0xdbff)continue;
         e->label[j++]=c>=32 && c<127?(char)c:'?';
@@ -53,6 +88,19 @@ static void display_name(entry *e){
     e->label[j]=0;
 }
 
+/* Keep one bounded list for the picker and replay resolution. */
+static const char *reserve_entry(int *capacity){
+    if(count<*capacity)return NULL;
+    if(*capacity>=32768)return "TOO MANY FILES IN FOLDER.";
+    int size=*capacity?2*(*capacity):16;
+    entry *next=realloc(maps,size*sizeof *maps);
+    if(!next)return "CANNOT ALLOCATE MAP LIST.";
+    *capacity=size;
+    maps=next;
+    return NULL;
+}
+
+#ifdef _WIN32
 /* Preserve names outside the stroke font using the Windows text renderer
    already on the host. The menu caches one tinted mask per visible row.
    A missing font or failed GDI allocation leaves the normal label usable. */
@@ -145,6 +193,128 @@ static FILE *stream(const entry *e){
     if(!f)_close(fd);
     return f;
 }
+static const char *collect_files(void){
+    const char *problem=open_folder();
+    if(problem)return problem;
+    WCHAR pattern[MAX_PATH];
+    wcscpy(pattern,folder);
+    wcscat(pattern,L"*");
+    WIN32_FIND_DATAW row;
+    HANDLE dir=FindFirstFileW(pattern,&row);
+    if(dir==INVALID_HANDLE_VALUE)return "CANNOT READ MAP FOLDER.";
+    int capacity=0;
+    do {
+        if(row.cFileName[0]==L'.' || (row.dwFileAttributes&
+           (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_REPARSE_POINT)))continue;
+        problem=reserve_entry(&capacity);
+        if(problem)break;
+        entry *e=&maps[count++];
+        *e=(entry){0};
+        wcscpy(e->file,row.cFileName);
+        e->size=((ULONGLONG)row.nFileSizeHigh<<32)|row.nFileSizeLow;
+        e->updated=row.ftLastWriteTime;
+    }while(FindNextFileW(dir,&row));
+    DWORD err=GetLastError();
+    FindClose(dir);
+    if(problem || err!=ERROR_NO_MORE_FILES){
+        count=0;
+        return problem?problem:"CANNOT READ MAP FOLDER.";
+    }
+    return NULL;
+}
+#else
+static struct timespec map_modified(const struct stat *st){
+#ifdef __APPLE__
+    return st->st_mtimespec;
+#else
+    return st->st_mtim;
+#endif
+}
+/* Use the SDL font backend for names outside the stroke font. */
+int fc_custom_mask(int i,int w,int h,uint32_t *pixels){
+    if(!fc_custom_filename(i) || w<1 || h<1 || !pixels || (!TTF_WasInit() && TTF_Init()))return 0;
+#ifdef __APPLE__
+    TTF_Font *font=TTF_OpenFont("/System/Library/Fonts/Supplemental/Arial Unicode.ttf",h*4/5);
+    if(!font)font=TTF_OpenFont("/System/Library/Fonts/Supplemental/Arial.ttf",h*4/5);
+    if(!font)font=TTF_OpenFont("/System/Library/Fonts/Helvetica.ttc",h*4/5);
+#else
+    TTF_Font *font=TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",h*4/5);
+#endif
+    if(!font)return 0;
+    SDL_Surface *text=TTF_RenderUTF8_Blended(font,maps[i].utf8,(SDL_Color){255,255,255,255});
+    TTF_CloseFont(font);
+    if(!text)return 0;
+    SDL_Surface *canvas=SDL_CreateRGBSurfaceWithFormatFrom(pixels,w,h,32,w*4,SDL_PIXELFORMAT_ARGB8888);
+    int ok=0;
+    if(canvas){
+        SDL_Rect rect={0,(h-text->h)/2,text->w,text->h};
+        SDL_FillRect(canvas,NULL,0);
+        SDL_SetSurfaceBlendMode(text,SDL_BLENDMODE_NONE);
+        ok=!SDL_BlitSurface(text,NULL,canvas,&rect);
+        SDL_FreeSurface(canvas);
+    }
+    SDL_FreeSurface(text);
+    return ok;
+}
+static int map_dir(void){
+    int mods=open("mods",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(mods<0)return -1;
+    int dir=openat(mods,"custom_missions",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int err=errno;
+    close(mods);
+    errno=err;
+    return dir;
+}
+static int read_map(const entry *e){
+    int dir=map_dir();
+    if(dir<0)return -1;
+    int fd=openat(dir,e->utf8,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+    close(dir);
+    if(fd<0)return -1;
+    struct stat st;
+    if(!fstat(fd,&st) && S_ISREG(st.st_mode) && e->size==st.st_size &&
+       e->device==st.st_dev && e->inode==st.st_ino){
+        struct timespec updated=map_modified(&st);
+        if(e->updated.tv_sec==updated.tv_sec && e->updated.tv_nsec==updated.tv_nsec)return fd;
+    }
+    close(fd);
+    return -1;
+}
+static FILE *stream(const entry *e){
+    int fd=read_map(e);
+    if(fd<0)return NULL;
+    FILE *f=fdopen(fd,"rb");
+    if(!f)close(fd);
+    return f;
+}
+static const char *collect_files(void){
+    const char *problem=NULL;
+    int fd=map_dir();
+    if(fd<0)return errno==ENOENT?"NO CUSTOM MISSIONS YET.":"CANNOT READ MAP FOLDER.";
+    DIR *dir=fdopendir(fd);
+    if(!dir){close(fd);return "CANNOT READ MAP FOLDER.";}
+    int capacity=0;
+    for(;;){
+        errno=0;
+        struct dirent *row=readdir(dir);
+        if(!row){if(errno)problem="CANNOT READ MAP FOLDER.";break;}
+        struct stat st;
+        if(row->d_name[0]=='.' || fstatat(fd,row->d_name,&st,AT_SYMLINK_NOFOLLOW) ||
+           !S_ISREG(st.st_mode))continue;
+        problem=reserve_entry(&capacity);
+        if(problem)break;
+        entry *e=&maps[count];
+        *e=(entry){.size=st.st_size,.device=st.st_dev,.inode=st.st_ino,.updated=map_modified(&st)};
+        if(strlen(row->d_name)>=sizeof e->utf8 || mbstowcs(e->file,row->d_name,MAP_NAME_CAP)>=MAP_NAME_CAP)continue;
+        strcpy(e->utf8,row->d_name);
+        count++;
+    }
+    closedir(dir);
+    if(problem){count=0;return problem;}
+    return NULL;
+}
+#endif
+
 void fc_custom_select(int i){
     if(i<0 || i>=count || (pinned && i!=bound))return;
     choice=i;
@@ -163,37 +333,8 @@ void fc_custom_select(int i){
     fprintf(stderr,"custom selection=%d count=%d\n",i+1,count);
 }
 static const char *collect(void){
-    const char *problem=open_folder();
+    const char *problem=collect_files();
     if(problem)return problem;
-    WCHAR pattern[MAX_PATH];
-    wcscpy(pattern,folder);
-    wcscat(pattern,L"*");
-    WIN32_FIND_DATAW row;
-    HANDLE dir=FindFirstFileW(pattern,&row);
-    if(dir==INVALID_HANDLE_VALUE)return "CANNOT READ MAP FOLDER.";
-    int capacity=0;
-    do {
-        if(row.cFileName[0]==L'.' || (row.dwFileAttributes&
-           (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_REPARSE_POINT)))continue;
-        if(count==capacity){
-            if(capacity>=32768){problem="TOO MANY FILES IN FOLDER.";break;}
-            capacity=capacity?capacity*2:16;
-            entry *next=realloc(maps,capacity*sizeof *maps);
-            if(!next){problem="CANNOT ALLOCATE MAP LIST.";break;}
-            maps=next;
-        }
-        entry *e=&maps[count++];
-        *e=(entry){0};
-        wcscpy(e->file,row.cFileName);
-        e->size=((ULONGLONG)row.nFileSizeHigh<<32)|row.nFileSizeLow;
-        e->updated=row.ftLastWriteTime;
-    }while(FindNextFileW(dir,&row));
-    DWORD err=GetLastError();
-    FindClose(dir);
-    if(problem || err!=ERROR_NO_MORE_FILES){
-        count=0;
-        return problem?problem:"CANNOT READ MAP FOLDER.";
-    }
     if(!count)return "NO CUSTOM MISSIONS YET.";
     qsort(maps,count,sizeof *maps,compare);
     int valid=0,skipped=0;
@@ -210,7 +351,7 @@ static const char *collect(void){
         }
         if(!why){
             display_name(e);
-            if(CompareStringOrdinal(preferred,-1,e->file,-1,TRUE)==CSTR_EQUAL)choice=valid;
+            if(preferred_name(e))choice=valid;
             if(valid!=i)maps[valid]=*e;
             valid++;
         }else{
@@ -280,8 +421,10 @@ const char *fc_custom_prepare(void){
     if(pinned)return NULL;
     if(choice<0 || choice>=count)return "SELECT A VALID PC PA MAP.";
     if(!maps[choice].selected_sha[0])return "FILE CHANGED OR UNREADABLE.";
+#ifdef _WIN32
     const char *problem=open_folder();
     if(problem)return problem;
+#endif
     return pin(choice,NULL);
 }
 const char *fc_custom_digest(const char *archive){
@@ -291,12 +434,19 @@ int fc_custom_open(void){
     if(!pinned || bound<0 || bound>=count)return -1;
     int fd=read_map(&maps[bound]);
     if(fd<0)return -1;
+#ifdef _WIN32
     BY_HANDLE_FILE_INFORMATION a,b;
     if(GetFileInformationByHandle((HANDLE)_get_osfhandle(_fileno(pinned)),&a) &&
        GetFileInformationByHandle((HANDLE)_get_osfhandle(fd),&b) &&
        a.dwVolumeSerialNumber==b.dwVolumeSerialNumber &&
        a.nFileIndexHigh==b.nFileIndexHigh && a.nFileIndexLow==b.nFileIndexLow)return fd;
     _close(fd);
+#else
+    struct stat a,b;
+    if(!fstat(fileno(pinned),&a) && !fstat(fd,&b) &&
+       a.st_dev==b.st_dev && a.st_ino==b.st_ino)return fd;
+    close(fd);
+#endif
     return -1;
 }
 /* Resolve a label only when the player opens a recording. The same map

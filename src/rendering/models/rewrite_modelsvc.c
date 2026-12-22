@@ -9,7 +9,7 @@
 #include "rewrite_modelsvc_frame.h"
 #include "rewrite_modelsvc_material.h"
 #include "rewrite_modelsvc_pose.h"
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
 #include "rendering/opengl/wide.h"
 #endif
 
@@ -1272,7 +1272,7 @@ static void model_glow_fan(uint32_t f) {
 }
 
 void fc_guest_glowfan(void) {
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
     /* Auxiliary draws must reserve the entire fan before changing any
        packet, frame byte, register or arithmetic flag. */
     if (fc_wide_running() && !fc_wide_fan_room(MEM32(g_esp+16))) {
@@ -1530,7 +1530,7 @@ static void model_primitive(uint32_t f,uint32_t shape) {
 }
 
 void fc_guest_modelprimitive(void) {
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
     if (!fc_wide_packet_room()) {
         g_eax=0;
         g_esp+=4;

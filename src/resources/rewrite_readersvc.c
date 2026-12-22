@@ -233,7 +233,7 @@ void fc_guest_readerrecycle(void) {
     g_esp+=4;
 }
 
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 extern unsigned fc_load_limit(void);
 extern void fc_load_taken(unsigned delivered);
 #endif
@@ -273,7 +273,7 @@ static void rdr_deliver_one(void) {
     player_sub(0,0);
 }
 static void rdr_drain_ready(void) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     unsigned limit=fc_load_limit(),delivered=0;
     if (!limit) return;
 #endif
@@ -282,15 +282,15 @@ static void rdr_drain_ready(void) {
         g_edx=rdr_word(rdr_slot(RDR_READY,g_eax));
         player_sub(g_edx,0);
         if (!g_edx) break;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         ++delivered;
 #endif
         rdr_deliver_one();
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         if (rdr_delivery_limit(delivered,limit)) break;
 #endif
     }
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if (delivered) fc_load_taken(delivered);
 #endif
 }

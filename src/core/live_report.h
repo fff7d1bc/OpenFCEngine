@@ -15,7 +15,12 @@ typedef struct {
 } fc_report_display;
 
 const char *fc_session_logs(void);
-int fc_report_digest(const wchar_t *file,char hex[65]);
+#ifdef _WIN32
+typedef wchar_t fc_report_char;
+#else
+typedef char fc_report_char;
+#endif
+int fc_report_digest(const fc_report_char *file,char hex[65]);
 SDL_Surface *fc_report_pixels(fc_report_display *display,const uint8_t *px,int pitch);
 void fc_report_visit(unsigned id,const char *archive,const char *sha);
 void fc_report_finish(void);

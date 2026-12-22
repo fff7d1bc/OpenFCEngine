@@ -3,7 +3,7 @@
    Two spare packets can precede this chain for split views. */
 #include "rewrite_drawpacket_frame.h"
 #include "platform/rewrite_display.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/wide.h"
 #endif
 
@@ -219,7 +219,7 @@ static void packet_present(uint32_t frame,uint32_t head) {
     dp_child(0x40cc22,FC_ENTRY(fc_guest_bucketreset),frame,0);
 }
 void fc_guest_submitpackets(void) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_wide_capture();
 #endif
     uint32_t sp=g_esp;

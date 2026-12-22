@@ -1,6 +1,6 @@
 /* Link this translation unit in place of the archive's dsound.o. Reuse the
    pinned mixer and its lock without modifying the reference checkout. */
-#include <SDL2/SDL.h>
+#include <SDL.h>
 #include "video/movie.h"
 #include "replay/replay_session.h"
 static int instrument;

@@ -1,8 +1,23 @@
 /* Playback owns a fresh simulation. No save/load round trip, no borrowed
    player pointers, no additional recording. One unnamed mapping carries
    the selected catalog entry to our own child and new observations back. */
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <spawn.h>
+#include <stdatomic.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#endif
+#endif
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,8 +40,13 @@ extern int (*fc_opening_input)(const SDL_Event *);
 enum { SIGNATURE=0x46565731 };
 typedef struct {
     unsigned signature;
+#ifdef _WIN32
     DWORD owner_id;
     volatile LONG cancel, result;
+#else
+    pid_t owner_id;
+    _Atomic int cancel, result;
+#endif
     fc_replay_entry entry;
     unsigned selected;
     fc_replay_details details;
@@ -34,7 +54,6 @@ typedef struct {
 } watch_session;
 
 static watch_session *viewer;
-static HANDLE owner;
 static int stopping,finished,inspecting;
 static unsigned target,selected_mark,last_tick;
 static uint64_t elapsed;
@@ -50,6 +69,47 @@ static unsigned rate=NORMAL_RATE;
 int fc_watching(void){return viewer!=NULL;}
 uint32_t fc_watch_custom_bytes(void){return viewer? viewer->details.custom_bytes : 0;}
 int fc_watch_stopping(void){return stopping || (viewer && fc_window_close_requested());}
+
+static int cancel_child(watch_session *s){
+#ifdef _WIN32
+    return InterlockedExchange(&s->cancel,1);
+#else
+    return atomic_exchange(&s->cancel,1);
+#endif
+}
+static void poll_owner(watch_session *s){
+    SDL_Event e;
+    while(SDL_PollEvent(&e)){
+        if(e.type==SDL_QUIT || (e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_CLOSE)){
+            if(!cancel_child(s))hle_post_message(hle_first_hwnd(),0x10,0,0);
+        }
+    }
+    if(fc_window_close_requested())cancel_child(s);
+}
+static int child_result(const watch_session *s,int failed,fc_watch_edits *edits){
+    int status=s->result;
+    if(failed && status!=FC_WATCH_MISSING && status!=FC_WATCH_INCOMPATIBLE)status=FC_WATCH_FAILED;
+    if(s->edits.count<=FC_REPLAY_MARK_LIMIT)*edits=s->edits;
+    return status;
+}
+
+#ifdef _WIN32
+typedef HANDLE watch_channel;
+static HANDLE owner;
+
+static watch_session *create_session(watch_channel *out){
+    SECURITY_ATTRIBUTES security={sizeof security,NULL,TRUE};
+    HANDLE channel=CreateFileMappingW(INVALID_HANDLE_VALUE,&security,PAGE_READWRITE,0,sizeof(watch_session),NULL);
+    if(!channel)return NULL;
+    watch_session *s=MapViewOfFile(channel,FILE_MAP_WRITE,0,0,sizeof *s);
+    if(!s){CloseHandle(channel);return NULL;}
+    s->owner_id=GetCurrentProcessId();
+    *out=channel;
+    return s;
+}
+static void unmap_session(watch_session *s){UnmapViewOfFile(s);}
+static void close_channel(watch_channel channel){CloseHandle(channel);}
+static int owner_closed(void){return viewer->cancel || WaitForSingleObject(owner,0)!=WAIT_TIMEOUT;}
 
 /* Pass only this mapping. Neither a custom mission nor a recording ever
    contributes characters to a command line or supplies an executable. */
@@ -75,19 +135,114 @@ static int start_child(HANDLE channel,PROCESS_INFORMATION *process){
     free(si.lpAttributeList);
     return started;
 }
-static void wait_for_child(watch_session *s,HANDLE process){
+static int run_child(watch_channel channel,watch_session *s,unsigned seek,fc_watch_edits *edits){
+    PROCESS_INFORMATION process={0};
+    if(!start_child(channel,&process)){
+        fprintf(stderr,"viewer launch failed error=%lu\n",(unsigned long)GetLastError());
+        return FC_WATCH_FAILED;
+    }
+    CloseHandle(process.hThread);
+    fprintf(stderr,"viewer started pid=%lu archive=%s target=%u\n",
+            (unsigned long)process.dwProcessId,s->entry.archive,seek);
+    while(WaitForSingleObject(process.hProcess,20)==WAIT_TIMEOUT)poll_owner(s);
+    DWORD code=0;
+    int status=FC_WATCH_FAILED;
+    if(GetExitCodeProcess(process.hProcess,&code) && code!=STILL_ACTIVE)
+        status=child_result(s,code!=0,edits);
+    fprintf(stderr,"viewer returned exit=%lu result=%d marks=%u\n",
+            (unsigned long)code,status,edits->count);
+    CloseHandle(process.hProcess);
+    return status;
+}
+static watch_session *receive_session(const char *token){
+    if(!token || !*token || strlen(token)>16 || strspn(token,"0123456789abcdef")!=strlen(token))return NULL;
+    HANDLE channel=(HANDLE)(uintptr_t)strtoull(token,NULL,16);
+    watch_session *s=MapViewOfFile(channel,FILE_MAP_WRITE,0,0,sizeof *s);
+    if(!s)return NULL;
+    CloseHandle(channel);
+    if(s->owner_id==GetCurrentProcessId()){unmap_session(s);return NULL;}
+    return s;
+}
+#else
+typedef int watch_channel;
+
+/* The child receives an unlinked shared file as descriptor 3. Keep the
+   original descriptor above 3 so dup2 also clears close-on-exec. */
+static watch_session *create_session(watch_channel *out){
+    FILE *tmp=tmpfile();
+    if(!tmp)return NULL;
+    int channel=fcntl(fileno(tmp),F_DUPFD_CLOEXEC,4);
+    fclose(tmp);
+    if(channel<0)return NULL;
+    watch_session *s=MAP_FAILED;
+    if(!ftruncate(channel,sizeof *s))
+        s=mmap(NULL,sizeof *s,PROT_READ|PROT_WRITE,MAP_SHARED,channel,0);
+    if(s==MAP_FAILED){close(channel);return NULL;}
+    s->owner_id=getpid();
+    *out=channel;
+    return s;
+}
+static void unmap_session(watch_session *s){munmap(s,sizeof *s);}
+static void close_channel(watch_channel channel){close(channel);}
+static int owner_closed(void){return viewer->cancel || getppid()!=viewer->owner_id;}
+
+static int start_child(int channel,pid_t *pid){
+    char image[PATH_MAX];
+    if(!winport_exe_path(image,sizeof image))return 0;
+    char *args[]={image,"--watch","3",NULL};
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attr;
+    if(posix_spawn_file_actions_init(&actions))return 0;
+    int ok=0;
+    if(!posix_spawnattr_init(&attr)){
+#ifdef __APPLE__
+        ok=!posix_spawnattr_setflags(&attr,POSIX_SPAWN_CLOEXEC_DEFAULT) &&
+           !posix_spawn_file_actions_addinherit_np(&actions,STDOUT_FILENO) &&
+           !posix_spawn_file_actions_addinherit_np(&actions,STDERR_FILENO) &&
+           !posix_spawn_file_actions_adddup2(&actions,channel,3) &&
+           !posix_spawn(pid,image,&actions,&attr,args,*_NSGetEnviron());
+#else
+        ok=!posix_spawn_file_actions_adddup2(&actions,channel,3) &&
+           !posix_spawn_file_actions_addclosefrom_np(&actions,4) &&
+           !posix_spawn(pid,image,&actions,&attr,args,environ);
+#endif
+        posix_spawnattr_destroy(&attr);
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    return ok;
+}
+static int wait_for_child(watch_session *s,pid_t child){
+    int status;
     for(;;){
-        DWORD reason=WaitForSingleObject(process,20);
-        if(reason!=WAIT_TIMEOUT)break;
-        SDL_Event e;
-        while(SDL_PollEvent(&e)){
-            if(e.type==SDL_QUIT || (e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_CLOSE)){
-                if(!InterlockedExchange(&s->cancel,1))hle_post_message(hle_first_hwnd(),0x10,0,0);
-            }
-        }
-        if(fc_window_close_requested())InterlockedExchange(&s->cancel,1);
+        pid_t n=waitpid(child,&status,WNOHANG);
+        if(n==child)return WIFEXITED(status)?WEXITSTATUS(status):-1;
+        if(n<0 && errno!=EINTR)return -1;
+        poll_owner(s);
+        SDL_Delay(20);
     }
 }
+static int run_child(watch_channel channel,watch_session *s,unsigned seek,fc_watch_edits *edits){
+    (void)seek;
+    pid_t child;
+    if(!start_child(channel,&child))return FC_WATCH_FAILED;
+    int code=wait_for_child(s,child);
+    int status=child_result(s,code!=0,edits);
+    fprintf(stderr,"viewer returned exit=%d result=%d marks=%u\n",code,status,edits->count);
+    return status;
+}
+static watch_session *receive_session(const char *token){
+    if(!token || strcmp(token,"3"))return NULL;
+    struct stat st;
+    if(fstat(3,&st) || !S_ISREG(st.st_mode) || st.st_nlink!=0 ||
+       st.st_size!=sizeof(watch_session) || st.st_uid!=getuid())return NULL;
+    watch_session *s=mmap(NULL,sizeof *s,PROT_READ|PROT_WRITE,MAP_SHARED,3,0);
+    close(3);
+    if(s==MAP_FAILED)return NULL;
+    if(s->owner_id!=getppid()){unmap_session(s);return NULL;}
+    return s;
+}
+#endif
+
 int fc_watch_launch(const fc_replay_entry *entry,const fc_replay_details *details,
                     unsigned selected,fc_watch_edits *edits){
     edits->count=edits->drift=0;
@@ -97,64 +252,47 @@ int fc_watch_launch(const fc_replay_entry *entry,const fc_replay_details *detail
         return FC_WATCH_FAILED;
     unsigned seek=fc_watch_mark_tick(details,selected);
     if(seek>details->ticks)return FC_WATCH_FAILED;
-    SECURITY_ATTRIBUTES security={sizeof security,NULL,TRUE};
-    HANDLE channel=CreateFileMappingW(INVALID_HANDLE_VALUE,&security,PAGE_READWRITE,0,sizeof(watch_session),NULL);
-    if(!channel)return FC_WATCH_FAILED;
-    watch_session *s=MapViewOfFile(channel,FILE_MAP_WRITE,0,0,sizeof *s);
-    int status=FC_WATCH_FAILED;
-    if(s){
-        s->signature=SIGNATURE;
-        s->owner_id=GetCurrentProcessId();
-        s->entry=*entry;
-        s->selected=selected;
-        s->details=*details;
-        PROCESS_INFORMATION process={0};
-        int mixer=fc_watch_hold_audio(1);
-        fc_pad_pump(FC_PAD_OFF);
-        SDL_HideWindow(window);
-        if(start_child(channel,&process)){
-            CloseHandle(process.hThread);
-            fprintf(stderr,"viewer started pid=%lu archive=%s target=%u\n",(unsigned long)process.dwProcessId,
-                    entry->archive,seek);
-            wait_for_child(s,process.hProcess);
-            DWORD code=0;
-            if(GetExitCodeProcess(process.hProcess,&code) && code!=STILL_ACTIVE){
-                status=s->result;
-                if(code && status!=FC_WATCH_MISSING && status!=FC_WATCH_INCOMPATIBLE)status=FC_WATCH_FAILED;
-                if(s->edits.count<=FC_REPLAY_MARK_LIMIT)*edits=s->edits;
-            }
-            fprintf(stderr,"viewer returned exit=%lu result=%d marks=%u\n",
-                    (unsigned long)code,status,edits->count);
-            CloseHandle(process.hProcess);
-        }else fprintf(stderr,"viewer launch failed error=%lu\n",(unsigned long)GetLastError());
-        SDL_ShowWindow(window);
-        SDL_RaiseWindow(window);
-        if(mixer)fc_watch_hold_audio(0);
-        fc_pad_pump(FC_PAD_OFF);
-        UnmapViewOfFile(s);
-    }
-    CloseHandle(channel);
+    watch_channel channel;
+    watch_session *s=create_session(&channel);
+    if(!s)return FC_WATCH_FAILED;
+    s->signature=SIGNATURE;
+    s->entry=*entry;
+    s->selected=selected;
+    s->details=*details;
+
+    int mixer=fc_watch_hold_audio(1);
+    fc_pad_pump(FC_PAD_OFF);
+    SDL_HideWindow(window);
+    int status=run_child(channel,s,seek,edits);
+    SDL_ShowWindow(window);
+    SDL_RaiseWindow(window);
+    if(mixer)fc_watch_hold_audio(0);
+    fc_pad_pump(FC_PAD_OFF);
+    unmap_session(s);
+    close_channel(channel);
     return status;
 }
 FILE *fc_watch_open(const char *token){
-    if(!token || !*token || strlen(token)>16 || strspn(token,"0123456789abcdef")!=strlen(token))return NULL;
-    HANDLE channel=(HANDLE)(uintptr_t)strtoull(token,NULL,16);
-    watch_session *s=MapViewOfFile(channel,FILE_MAP_WRITE,0,0,sizeof *s);
+    watch_session *s=receive_session(token);
     if(!s)return NULL;
-    CloseHandle(channel);
-    if(s->signature!=SIGNATURE || s->owner_id==GetCurrentProcessId() || s->edits.count ||
+    if(s->signature!=SIGNATURE || s->edits.count ||
        s->details.count>FC_REPLAY_MARK_LIMIT || s->details.count>s->details.total ||
        s->selected>s->details.count || fc_watch_mark_tick(&s->details,s->selected)>s->details.ticks ||
-       s->entry.file[_countof(s->entry.file)-1] || !s->entry.file[0] ||
+       s->entry.file[SDL_arraysize(s->entry.file)-1] || !s->entry.file[0] ||
        s->entry.archive[sizeof s->entry.archive-1] || s->entry.sha[sizeof s->entry.sha-1]){
-        UnmapViewOfFile(s);
+        unmap_session(s);
         return NULL;
     }
+#ifdef _WIN32
     owner=OpenProcess(SYNCHRONIZE,FALSE,s->owner_id);
-    FILE *f=owner?fc_replay_open(&s->entry):NULL;
+    if(!owner){unmap_session(s);return NULL;}
+#endif
+    FILE *f=fc_replay_open(&s->entry);
     if(!f){
-        if(owner)CloseHandle(owner);
-        UnmapViewOfFile(s);
+#ifdef _WIN32
+        CloseHandle(owner);
+#endif
+        unmap_session(s);
         return NULL;
     }
     viewer=s;
@@ -216,9 +354,6 @@ static int viewer_input(const SDL_Event *event){
     default:
         return 0;
     }
-}
-static int owner_closed(void){
-    return viewer->cancel || WaitForSingleObject(owner,0)!=WAIT_TIMEOUT;
 }
 static void leave_viewer(int result){
     stopping=1;

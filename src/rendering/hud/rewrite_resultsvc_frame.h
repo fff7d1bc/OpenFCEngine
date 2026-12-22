@@ -5,7 +5,7 @@
 #ifndef FC_SWITCH
 #define FC_SWITCH(address) ((void)0)
 #endif
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
 #include "rendering/opengl/wide.h"
 #endif
 
@@ -81,14 +81,14 @@ static inline void resultsvc_call(uint32_t site,void (*child)(void),uint32_t slo
 } while(0)
 
 static inline void rs_side(int side) {
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
     fc_wide_hud_next(side);
 #else
     (void)side;
 #endif
 }
 static inline int rs_second_view(void) {
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
     return MEM8(0x511f54) && MEM32(0x499b24)==1;
 #else
     return 0;

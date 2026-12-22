@@ -1,10 +1,9 @@
-"""Check the Windows build contracts without a compiler, network or game files."""
+"""Check the desktop build contracts without a compiler, network or game files."""
 import ast
 from io import StringIO
 import os
 from pathlib import Path
 import re
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -18,6 +17,7 @@ import build
 import check
 import sources
 import startup
+import vendor_sources
 
 
 class SourceInputs(unittest.TestCase):
@@ -100,7 +100,7 @@ class SourceInputs(unittest.TestCase):
         # A shared callback can have many classes but only one implementation.
         rows = '1 0 00421090\n2 direct 00421090\n3 1 00421090\nchecked 2 1 0\n'
         with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'ROOT', Path(tmp)), \
-                patch.object(sources, 'windows', return_value=['src/ai/example.c']):
+                patch.object(sources, 'engine', return_value=['src/ai/example.c']):
             file = Path(tmp)/'src/ai/example.c'
             file.parent.mkdir(parents=True)
             body = 'void fc_guest_sky_captain_method(void) {}\n'
@@ -138,7 +138,7 @@ class SourceInputs(unittest.TestCase):
         records = ('mission\nCact 4 98 FC_ENTRY(fc_guest_load_actor_fire_config)\nCsac 4 98 catalog\n'
                    'Cact 6 100 catalog\nCact 7 18 catalog\nCact 6 37 catalog\nscanned 5')
         with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'ROOT', Path(tmp)), \
-                patch.object(sources, 'windows', return_value=['src/rules.c']):
+                patch.object(sources, 'engine', return_value=['src/rules.c']):
             (Path(tmp)/'src').mkdir()
             (Path(tmp)/'src/rules.c').write_text('void fc_guest_load_actor_fire_config(void) {}\n'
                                                 'void fc_guest_sky_captain_method(void) {}\n')
@@ -205,10 +205,10 @@ class SourceInputs(unittest.TestCase):
             for body in ('', '#ifdef FC_NATIVE_INITIAL_VALUES\n'+include+'#endif\n'):
                 header.write_text(body)
                 with self.assertRaisesRegex(ValueError, 'fixed engine labels'):
-                    build.materialize(Path(tmp)/'build')
+                    build.engine_inputs()
 
     def test_engine_and_standalone_inputs(self):
-        modules, headers = sources.windows(), sources.includes()
+        modules, headers = sources.engine(), sources.includes()
         cases = list(check.cases())
         self.assertTrue(cases)
         for test in check.EXAMPLES:
@@ -220,11 +220,14 @@ class SourceInputs(unittest.TestCase):
             self.assertTrue((sources.ROOT/test).is_file(),test)
         for name in modules + headers:
             self.assertTrue((sources.ROOT/name).is_file(),name)
-        with tempfile.TemporaryDirectory() as tmp:
-            files = build.materialize(Path(tmp))
-            self.assertIn('pcrecomp/LICENSE', files)
-            self.assertTrue(all('port/notices/'+n in files for n in build.NOTICE_FILES))
-            self.assertFalse(any(n.endswith(('.exe', '.o', '.dll', '.a', 'boot_data.h')) for n in files))
+        files = build.engine_inputs()
+        self.assertIn('vendor/pcrecomp/LICENSE', files)
+        self.assertIn('src/platform/posix_digest.h', headers)
+        runtime = set(sources.runtime())
+        self.assertTrue({'win32hle/winport.c', 'win32hle/winport_posix.c'} <= runtime)
+        self.assertEqual(len(files), len(set(files)))
+        self.assertTrue(all('port/notices/'+n in files for n in build.NOTICE_FILES))
+        self.assertFalse(any(n.endswith(('.exe', '.o', '.dll', '.a', 'boot_data.h')) for n in files))
 
     def test_lists_reject_traversal_and_duplicates(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(sources, 'TOOLS', Path(tmp)):
@@ -232,16 +235,16 @@ class SourceInputs(unittest.TestCase):
                         'src/./other.c', 'src/a\\other.c', '/src/maps/file.c', 'src/maps/file_test.c',
                         'src/maps/file.c\nsrc/maps/file.c', 'src/a/file.c\nsrc/b/file.c',
                         'src/a/file.c\nsrc/b/FILE.c'):
-                (Path(tmp)/'windows.txt').write_text(bad)
+                (Path(tmp)/'engine.txt').write_text(bad)
                 with self.assertRaises(ValueError):
-                    sources.windows()
-            (Path(tmp)/'windows.txt').write_text('src/maps/file.c\nsrc/math/point.c\n')
-            for bad in ('third_party/extra.h', 'src/other/pl_mpeg.h', 'src/header.h\nsrc/other/header.h', 'src/../a.h'):
+                    sources.engine()
+            (Path(tmp)/'engine.txt').write_text('src/maps/file.c\nsrc/math/point.c\n')
+            for bad in ('vendor/pl_mpeg/extra.h', 'src/other/pl_mpeg.h', 'src/header.h\nsrc/other/header.h', 'src/../a.h'):
                 (Path(tmp)/'includes.txt').write_text(bad)
                 with self.assertRaises(ValueError):
                     sources.includes()
-            (Path(tmp)/'includes.txt').write_text('src/maps/file.h\nthird_party/pl_mpeg.h\n')
-            self.assertEqual(sources.includes(), ['src/maps/file.h', 'third_party/pl_mpeg.h'])
+            (Path(tmp)/'includes.txt').write_text('src/maps/file.h\nvendor/pl_mpeg/pl_mpeg.h\n')
+            self.assertEqual(sources.includes(), ['src/maps/file.h', 'vendor/pl_mpeg/pl_mpeg.h'])
             test = 'tests/maps/file_test.c'
             support = ['src/math/point.c', 'src/maps/file.c']
             (Path(tmp)/'checks.txt').write_text(' '.join([test, *support]))
@@ -325,76 +328,55 @@ class BuildBoundary(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'mapping'):
                 startup.header()
 
-    def test_concurrent_archive_arrival(self):
-        loader = runpy.run_path(str(sources.ROOT/'port/download-deps.py'))
+    def test_vendor_import(self):
+        for tree, pin in vendor_sources.TREES.items():
+            value, count, size = vendor_sources.tree_digest(sources.ROOT/'vendor'/tree)
+            self.assertEqual(value, pin, tree)
+            self.assertGreater(count, 0)
+            self.assertGreater(size, 0)
+
+    def test_vendor_digest_changes_with_names_and_contents(self):
         with tempfile.TemporaryDirectory() as tmp:
-            archive = Path(tmp)/'archive'
-            loader['cache_verified'](archive, b'expected')
-            loader['cache_verified'](archive, b'expected')
-            with self.assertRaisesRegex(ValueError, 'conflicting cache'):
-                loader['cache_verified'](archive, b'other')
-            self.assertEqual(list(Path(tmp).iterdir()), [archive])
-            self.assertEqual(archive.read_bytes(), b'expected')
+            tree = Path(tmp)
+            data = tree/'x.h'
+            data.write_bytes(b'original')
+            original = vendor_sources.tree_digest(tree)
+            data.write_bytes(b'revision')
+            self.assertNotEqual(original, vendor_sources.tree_digest(tree))
+            data.write_bytes(b'original')
+            data.rename(tree/'y.h')
+            self.assertNotEqual(original, vendor_sources.tree_digest(tree))
 
-    def test_missing_and_modified_dependencies_stay_offline(self):
-        loader = runpy.run_path(str(sources.ROOT/'port/download-deps.py'))
-        with tempfile.TemporaryDirectory() as tmp, patch('urllib.request.urlopen') as connect:
-            cache, dest = Path(tmp), Path(tmp)/'out'
-            with self.assertRaises(FileNotFoundError):
-                loader['stage'](cache, dest, True)
-            (cache/loader['PACKAGES'][0][2]).write_bytes(b'changed')
-            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
-                loader['stage'](cache, dest, True)
-            connect.assert_not_called()
-            self.assertFalse(dest.exists())
-
-    def test_offline_retry_preserves_work_path(self):
-        loader = runpy.run_path(str(sources.ROOT/'port/download-deps.py'))
-        with tempfile.TemporaryDirectory() as tmp, patch('urllib.request.urlopen') as connect:
-            cache, work = Path(tmp), Path(tmp)/'new output'
-            with self.assertRaises(FileNotFoundError):
-                build.prepare_output(work, cache, True)
-            self.assertFalse(work.exists())
-            (cache/loader['PACKAGES'][0][2]).write_bytes(b'changed')
-            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
-                build.prepare_output(work, cache, True)
-            self.assertFalse(work.exists())
-            connect.assert_not_called()
-
-    def test_interrupted_download_without_cache(self):
-        with tempfile.TemporaryDirectory() as tmp, patch('urllib.request.urlopen',
-                side_effect=TimeoutError('interrupted')):
-            work = Path(tmp)/'output'
-            with self.assertRaises(TimeoutError):
-                build.prepare_output(work, work/'downloads', False)
-            self.assertFalse(work.exists())
-
-    def test_incomplete_or_changed_archive_set(self):
-        loader = runpy.run_path(str(sources.ROOT/'port/download-deps.py'))
-        entries = [(name, pin, b'changed') for _, _, name, pin in loader['PACKAGES']]
+    def test_vendor_binary_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
-            dest = Path(tmp)/'dependencies'
-            for packages in (entries, entries[:-1], list(reversed(entries))):
-                with self.assertRaisesRegex(ValueError, 'dependency contents'):
-                    loader['unpack'](packages, dest)
-                self.assertFalse(dest.exists())
+            root = Path(tmp)
+            (root/'x.h').write_bytes(b'text\x00binary')
+            with self.assertRaisesRegex(ValueError,'Binary input'):
+                vendor_sources.tree_digest(root)
 
-    def test_bad_build_inputs_leave_no_output(self):
+    def test_upstream_pin_checked_before_import(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            out = base/'new output'
-            for args, reason in (
-                (['--work', out], 'offline'),
-                (['--cache', base, '--work', base], 'new --work'),
-                (['--cache', base,'--work', sources.ROOT/'test'], 'outside'),
-                (['--cache', sources.ROOT, '--work', out], 'outside'),
-            ):
-                proc = subprocess.run([sys.executable, '-B', TOOLS/'build.py',
-                                       '--installed-data', *args], cwd=base,
-                                      capture_output=True, timeout=15, text=True)
-                self.assertEqual(proc.returncode, 1, proc.stderr)
-                self.assertIn(reason, proc.stderr)
-                self.assertFalse(out.exists())
+            for name, _ in vendor_sources.PACKAGES.values():
+                (base/(name+'.tar.gz')).write_bytes(b'changed')
+            out = base/'vendor'
+            with self.assertRaisesRegex(ValueError,'checksum mismatch'):
+                vendor_sources.import_source(base, out)
+            self.assertFalse(out.exists())
+
+    def test_decoder_source(self):
+        expected = '018f4f173940f6415441013434f609cdcc26a3821941e5d086cae7a53cfa5dfb'
+        self.assertEqual(build.digest(sources.ROOT/'vendor/pl_mpeg/pl_mpeg.h'), expected)
+
+    def test_build_title_is_stable(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(build, 'source_version', return_value=('a'*40, 42)):
+            directory = Path(tmp)
+            build.title(directory)
+            path = directory/'build_title.h'
+            first = path.stat().st_mtime_ns
+            build.title(directory)
+            self.assertIn('1970-01-01 | aaaaaaaaaaaa', path.read_text())
+            self.assertEqual(path.stat().st_mtime_ns, first)
 
 
 if __name__ == '__main__':

@@ -5,7 +5,11 @@
  * saved_utc:u64, crc32:u32, payload[68] = exactly 104 bytes. CRC covers the
  * entire record with its CRC field zero. Schema 1 admits the pinned PC EXE's
  * bounded frontend state, preserving all other progress bytes exactly. */
-#ifndef _WIN32
+#if defined(__APPLE__)
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#elif !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "profile.h"

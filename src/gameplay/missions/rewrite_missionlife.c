@@ -556,7 +556,7 @@ void fc_guest_resume_missionoutcome_5(void) { ms_outcome(g_esp,FC_FINISH_COMPARE
 void fc_guest_resume_missionoutcome_6(void) { ms_outcome(g_esp,FC_FINISH_OTHER); }
 void fc_guest_resume_missionoutcome_7(void) { ms_finish(g_esp); }
 
-#if defined(_WIN32) && defined(FC_COMPILED_BOOT)
+#if defined(FC_DESKTOP_PLAYER) && defined(FC_COMPILED_BOOT)
 void fc_wait_live_frame(void);
 #endif
 /* Keep both clock queries on each wait iteration. The second sample can
@@ -583,7 +583,7 @@ void fc_guest_missiontick(void) {
         g_ecx=ms_word(PC_MISSION_ACCOUNTED);
         g_eax=g_edx-g_ecx;
         if ((int32_t)g_esi>=0 || !ms_wait_for_clock(g_edx,g_ecx)) break;
-#if defined(_WIN32) && defined(FC_COMPILED_BOOT)
+#if defined(FC_DESKTOP_PLAYER) && defined(FC_COMPILED_BOOT)
         /* Never reuse a rejected pair. The next iteration samples both
            clocks again, even when the host missed its requested wake. */
         if (fc_frame_early(g_eax)) fc_wait_live_frame();

@@ -21,7 +21,7 @@
 #include "rendering/effects/rewrite_strand_layout.h"
 #include "math/native_vector.h"
 #include "rewrite_resources_frame.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/texture_source.h"
 #endif
 
@@ -1402,7 +1402,7 @@ void fc_guest_viewlistsfree(void) {
 }
 
 void fc_guest_terrainclear(void) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_texture_reset();
 #endif
     uint32_t sp=g_esp;

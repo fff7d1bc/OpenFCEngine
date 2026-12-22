@@ -16,7 +16,7 @@
 #ifndef FC_CLASSIFIER
 #define FC_CLASSIFIER(address) ((void)0)
 #endif
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/wide.h"
 #include "rendering/opengl/local_lights.h"
 #endif
@@ -897,7 +897,7 @@ void fc_guest_resume_glowmethod_3(void) { generator_glow_action(g_esp,FC_GLOW_IG
 void fc_guest_resume_glowmethod_4(void) { generator_glow_action(g_esp,FC_GLOW_ACCEPT); }
 void fc_guest_resume_glowmethod_5(void) { generator_glow_action(g_esp,FC_GLOW_RELAY); }
 
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 /* The draw preserves the resolved pose in EDI and owner in ESI.
    The fan puts the center color on vertex zero of every wedge. */
 static void generator_glow_light(enum fc_light_kind kind,uint32_t first) {
@@ -949,11 +949,11 @@ static void generator_glow_packet(uint32_t f) {
     g_ecx=f+16;
     MEM32(f-24)=g_eax;
     MEM32(f-28)=g_ecx;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     uint32_t first=MEM32(FC_DRAW_CURSOR);
 #endif
     genservice_call(0x43cd6a,FC_ENTRY(fc_guest_glowfan),f-32,7);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if (MEM32(FC_DRAW_CURSOR)>first) generator_glow_light(FC_LIGHT_GLOW,first);
 #endif
 }
@@ -1016,7 +1016,7 @@ static void generator_glow_instance(uint32_t f) {
     player_shift(g_edx,(depth>>3)&1);
     MEM16(f+20)=(uint16_t)g_edx;
     GENSERVICE_INVOKE(f,0x43ccc2,FC_ENTRY(fc_guest_clipradius),g_ecx,g_eax);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if (!(uint8_t)g_eax) {
         uint32_t first=fc_wide_glow(g_esi,f+16);
         if (first) generator_glow_light(FC_LIGHT_WIDE_GLOW,first);
@@ -1201,7 +1201,7 @@ static int generator_point_project(uint32_t f) {
     GENSERVICE_INVOKE(f,0x42ac21,FC_ENTRY(fc_guest_projectpoints),g_eax,g_edx,1);
     g_eax=fc_frame_low16(g_eax,MEM16(f+20));
     if ((uint16_t)g_eax>=2560) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         fc_wide_cloud(g_ebx,g_ebp,f+20,MEM8(f+92));
 #endif
         return 0;

@@ -6,7 +6,7 @@
 #include "rewrite_terrain_packet.h"
 #include "rewrite_view_layout.h"
 #include "rewrite_viewsvc_frame.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/wide.h"
 #include "rendering/opengl/shadow.h"
 #endif
@@ -26,7 +26,7 @@ void fc_guest_frustumsphere(void) {
         unsigned split=viewsvc_byte(PC_SPLIT);
         g_ecx=fc_view_side_limit(g_edx,radius,split);
         uint32_t side=fc_frustum_side(FC_WORLD_VOLUME,split,viewsvc_word(point));
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
         side=fc_wide_horizontal(side);
 #endif
         if (fc_inside_plane(side,g_ecx)) {
@@ -429,7 +429,7 @@ void fc_guest_projectpoint(void) {
     viewsvc_store16(dest,g_ecx);
     viewsvc_store16(dest+PC_POINT_Y,g_edx);
     uint32_t margin=0;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     margin=fc_wide_margin();
 #endif
     uint32_t column=fc_view_column_mask(g_ecx,center,margin);
@@ -613,7 +613,7 @@ static void view_terrain_points(enum TerrainEntry entry) {
     g_esp=f+80;
 }
 void fc_guest_terrainpoints(void) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_shadow_section(g_esp);
 #endif
     view_terrain_points(TR_FIRST_ROW);
@@ -987,7 +987,7 @@ static void view_face_material(uint32_t f,unsigned style,unsigned step) {
 }
 
 void fc_guest_terrainface(void) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if (!fc_wide_packet_room()) {
         player_flags(FK_NONE,0,0,0);
         g_esp+=4;
@@ -1004,7 +1004,7 @@ void fc_guest_terrainface(void) {
     uint32_t third=MEM32(f+28);
     uint32_t depth=view_face_depth(third);
     uint32_t packet=viewsvc_word(FC_DRAW_CURSOR);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_shadow_face(packet,g_esi,g_ebp,third,g_edi);
 #endif
     unsigned style=view_face_packet(f,packet,depth);

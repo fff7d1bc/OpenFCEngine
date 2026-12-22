@@ -1,4 +1,6 @@
 * text=auto eol=lf
 port/notices/*.txt -text -whitespace
-pcrecomp/** -text -whitespace
-third_party/pl_mpeg.h -text -whitespace
+vendor/pcrecomp/** -text -whitespace linguist-vendored
+vendor/pl_mpeg/** -text -whitespace linguist-vendored
+vendor/SDL2/** -text -whitespace linguist-vendored
+vendor/SDL2_ttf/** -text -whitespace linguist-vendored

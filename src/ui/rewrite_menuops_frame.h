@@ -5,7 +5,7 @@
 #include "native_menuops.h"
 #include "platform/rewrite_desktop.h"
 
-#if defined(_WIN32) || defined(FC_MENUOPS_PREVIEW)
+#if defined(FC_DESKTOP_PLAYER) || defined(FC_MENUOPS_PREVIEW)
 extern int fc_mission_start_ok(int);
 extern int fc_custom_blocks_button(unsigned);
 #endif

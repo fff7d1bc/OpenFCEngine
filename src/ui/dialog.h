@@ -9,7 +9,7 @@ static void dialog(uint32_t h, uint32_t id) {
     }
     audio_point("pause");
     int cmd=0x472;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_report_cancel();
     if(reader.file) {
         if(replay_window_close(1))return;
@@ -35,7 +35,7 @@ static void dialog(uint32_t h, uint32_t id) {
         int selected;
         if(!SDL_ShowMessageBox(&dialog,&selected) && selected==0x471) cmd=selected;
     }
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     tape_dialog_tick=tape_tick;
     tape_row('D',"tick=%u action=%s",tape_tick,cmd==0x471?"leave":"resume");
 #endif

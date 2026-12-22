@@ -102,7 +102,7 @@ void fc_guest_radioupdate(void) {
 }
 
 static void rs_radio_view(uint32_t camera,int restore) {
-#if defined(_WIN32)
+#if defined(FC_DESKTOP_PLAYER)
     if (MEM8(RS_SPLIT)) rs_side(restore?0:camera?-2:2);
 #else
     (void)camera;

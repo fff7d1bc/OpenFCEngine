@@ -10,13 +10,22 @@
 #include "ui/developer.h"
 #include "gameplay/missions/progress_layout.h"
 enum { TAPE_LINE=1024, TAPE_QUEUE=2048, TAPE_LIMIT=256*1024*1024 };
-#if defined(_WIN32) && !defined(FC_TAPE_VALIDATE_ONLY)
+#if defined(FC_DESKTOP_PLAYER) && !defined(FC_TAPE_VALIDATE_ONLY)
 #include <stdarg.h>
+#ifdef _WIN32
 #include <io.h>
 #include <fcntl.h>
 #include <windows.h>
 #include "platform/win_output.h"
 #include "replay_retention.h"
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 /* A failed write can strand the queued rows and the last batch buffered
    by stdio. Keep their end offsets until the writer has been joined. */
 enum { TAPE_FLUSH_ROWS=64, TAPE_ENDS=TAPE_QUEUE+TAPE_FLUSH_ROWS };
@@ -26,7 +35,9 @@ static struct {
     SDL_atomic_t head,tail,done,failed;
     FILE *stream;
     unsigned n,bytes,ends[TAPE_ENDS];
+#ifdef _WIN32
     uint64_t retention;
+#endif
     char path[256],rows[TAPE_QUEUE][TAPE_LINE];
 } writer;
 static int SDLCALL tape_write_thread(void *unused) {
@@ -85,22 +96,31 @@ static void tape_stop_writer(void){
     if(io_error){
         /* Count a partial final write in bytes, never as a complete row.
            Query the original handle before close, without reopening a path. */
+#ifdef _WIN32
         long length=_filelength(_fileno(writer.stream));
+#else
+        off_t length=winport_file_size(fileno(writer.stream));
+#endif
         if(length>=0){
             writer.bytes=(unsigned)length;
             while(writer.n && writer.ends[(writer.n-1)%TAPE_ENDS]>writer.bytes)--writer.n;
         }else fprintf(stderr,"recording size unavailable, reporting queued rows and bytes\n");
     }
     int failed=io_error || !writer.thread || SDL_AtomicGet(&writer.failed);
+#ifdef _WIN32
     int status=writer.retention && !failed ?
         fc_retention_close(writer.retention,writer.stream,writer.path,writer.bytes) :
         fclose(writer.stream);
+#else
+    int status=fclose(writer.stream);
+#endif
     failed|=status!=0;
     fprintf(stderr,"recording closed file=%s rows=%u bytes=%u failed=%d\n",writer.path,writer.n,writer.bytes,failed);
     writer.stream=NULL;writer.ready=NULL;writer.thread=NULL;
     tape_last_failure=failed;
 }
 static int tape_open_writer(const char *root,unsigned visit_id){
+#ifdef _WIN32
     SYSTEMTIME now;
     GetSystemTime(&now);
     memset(&writer,0,sizeof writer);
@@ -119,6 +139,34 @@ static int tape_open_writer(const char *root,unsigned visit_id){
     if(fd<0) {CloseHandle(handle);return 0;}
     writer.stream=_fdopen(fd,"wb");
     if(!writer.stream){_close(fd);return 0;}
+#else
+    memset(&writer,0,sizeof writer);
+    if(mkdir(root,0700) && errno!=EEXIST)return 0;
+    int dir=open(root,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dir<0)return 0;
+    struct timespec now;
+    struct tm utc;
+    char stamp[24],leaf[100];
+    clock_gettime(CLOCK_REALTIME,&now);
+    gmtime_r(&now.tv_sec,&utc);
+    strftime(stamp,sizeof stamp,"%Y%m%d-%H%M%S",&utc);
+    snprintf(leaf,sizeof leaf,"match-%s-%03ld-%lu-%u.fcr",stamp,now.tv_nsec/1000000,
+             (unsigned long)getpid(),visit_id);
+    int n=snprintf(writer.path,sizeof writer.path,"%s/%s",root,leaf);
+    int flags=O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC;
+#ifdef __APPLE__
+    flags|=O_EXLOCK|O_NONBLOCK;
+#endif
+    int fd=n>0 && (size_t)n<sizeof writer.path ?
+        openat(dir,leaf,flags,0600) : -1;
+    close(dir);
+    if(fd<0)return 0;
+#ifndef __APPLE__
+    if(flock(fd,LOCK_EX|LOCK_NB)){close(fd);return 0;}
+#endif
+    writer.stream=fdopen(fd,"wb");
+    if(!writer.stream){close(fd);return 0;}
+#endif
     writer.ready=SDL_CreateSemaphore(0);
     if(writer.ready)writer.thread=SDL_CreateThread(tape_write_thread,"capture",NULL);
     if(!writer.thread){tape_stop_writer();return 0;}

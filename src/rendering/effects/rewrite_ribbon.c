@@ -6,7 +6,7 @@
 #include "rendering/rewrite_draw_layout.h"
 #include "rewrite_ribbon_layout.h"
 #include "gameplay/actors/rewrite_behavior_frame.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/local_lights.h"
 #endif
 
@@ -1407,7 +1407,7 @@ static void trail_packets(uint32_t f) {
     } else if (trail_vertices(f,first,FC_RIBBON_POSITIVE)) {
         trail_split(f,first);
     } else g_ebp=MEM32(f+TRAIL_TEXTURE);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     /* Only an admitted live tip can contribute. Vertex one carries
        its color in both materials. The observer checks world space. */
     if (g_edi==TRAIL_START && MEM32(FC_DRAW_CURSOR)>first)

@@ -1,7 +1,7 @@
 /* DirectInput reads instantaneous state. Preserve a brief Escape edge between
    publications, without queuing a duplicate key message or holding it across
    a pause. The other controls keep their normal held-key semantics. */
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 #include "keyboard_state.h"
 static int pause_edge, temporary_escape;
 static Uint32 game_window_id;

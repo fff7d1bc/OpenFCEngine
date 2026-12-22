@@ -11,7 +11,9 @@
 #include "ui/frontend.h"
 #include "maps/custom.h"
 #include "platform/window_mode.h"
+#ifdef _WIN32
 #include "replay_retention.h"
+#endif
 #include "gameplay/missions/mission_slots.h"
 
 enum { PAGE=6 };
@@ -193,7 +195,11 @@ static int opened_detail(const fc_replay_entry *e,fc_replay_details *d,fc_replay
     snprintf(marks,sizeof marks,"BOOKMARKS     %u",d->total);
     if(e->custom)d->custom_bytes=fc_custom_find_name(e->sha,custom,sizeof custom);
     for(;;){
+#ifdef _WIN32
         int pending=fc_retention_tracked(e);
+#else
+        int pending=0;
+#endif
         int linked=continuation(e);
         const char *name=custom[0]?custom:entry_name(e);
         snprintf(body,sizeof body,FC_PANEL_HEADING "%.48s\n%s\n%s     %s\n%s\n%s\n%s",
@@ -218,12 +224,16 @@ static int opened_detail(const fc_replay_entry *e,fc_replay_details *d,fc_replay
             if(bookmarks(e,d,saved))return COPY_SAVED;
             continue;
         }
+#ifdef _WIN32
         if(pending<=0 || choice!=2)return UNCHANGED;
         if(!fc_retention_keep(e)){
             notice("CANNOT KEEP REPLAY","CHECK FOLDER ACCESS AND TRY AGAIN.");
             return UNCHANGED;
         }
         notice("REPLAY KEPT","AUTO CLEANUP WILL LEAVE THIS FILE ALONE.");
+#else
+        return UNCHANGED;
+#endif
     }
 }
 static int detail(const fc_replay_entry *e,fc_replay_entry *saved){
@@ -262,6 +272,7 @@ static int detail(const fc_replay_entry *e,fc_replay_entry *saved){
     return REFRESH_LIST;
 }
 static void storage(void){
+#ifdef _WIN32
     static const char *choice[]={"KEEP ALL","KEEP LATEST 100","KEEP LATEST 50","BACK"};
     const unsigned limits[]={0,100,50};
     for(;;){
@@ -295,6 +306,14 @@ static void storage(void){
             notice("CANNOT SAVE SETTING","CHECK REPLAY FOLDER ACCESS AND TRY AGAIN.");
         else return;
     }
+#else
+    /* Only the Windows player has a retention ledger. */
+#ifdef __APPLE__
+    notice("REPLAY STORAGE","THIS MAC BUILD KEEPS ALL RECORDINGS.\nDELETE INDIVIDUAL FILES IN REPLAY DETAILS.");
+#else
+    notice("REPLAY STORAGE","THIS TEST BUILD KEEPS ALL RECORDINGS.\nDELETE INDIVIDUAL FILES IN REPLAY DETAILS.");
+#endif
+#endif
 }
 /* Keep one newest-first catalog. A filter and a page are views over
    those entries, so a change of focus never rescans a recording. */

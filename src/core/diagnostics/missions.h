@@ -2,7 +2,7 @@
    frontend selection. Global update numbers stay monotonic across missions. */
 #include "gameplay/missions/mission_slots.h"
 #include "gameplay/rewrite_session_layout.h"
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
 int fc_file_identity(const char *,char [65]);
 uint32_t fc_read_handle(int);
 void fc_process_snapshot(void);
@@ -18,14 +18,14 @@ static struct {
 } visit;
 
 static void audio_point(const char *point) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(run) fc_audio_mark(point,updates,visit.id);
 #else
     (void)point;
 #endif
 }
 static void visit_snapshot(const char *point) {
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(!run) return;
     audio_point(point);
     unsigned handles=0,files=0,threads=0;
@@ -49,7 +49,7 @@ static void visit_close(const char *reason) {
     fprintf(stderr,"visit-timing id=%u intervals=%u mean_us=%u over33=%u over50=%u over100=%u worst_update=%u worst_tape=%u\n",
             visit.id,visit.intervals,visit.intervals?(unsigned)(visit.elapsed_us/visit.intervals):0,
             visit.over33,visit.over50,visit.over100,visit.slow_update,visit.slow_tape);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(visit.intervals)fprintf(stderr,"visit-stages id=%u intervals=%u mean_update_draw_us=%u mean_draw_submit_us=%u\n",
         visit.id,visit.intervals,(unsigned)(visit.update_draw_us/visit.intervals),
         (unsigned)(visit.draw_submit_us/visit.intervals));
@@ -58,7 +58,7 @@ static void visit_close(const char *reason) {
     fprintf(stderr,"visit-end id=%u archive=%s reason=%s phase=%u updates=%u frames=%u worst_us=%u\n",
             visit.id,visit.archive,reason,visit.phase,visit.live?updates-visit.first+1:0,
             visit.submitted,visit.slowest);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(!fc_watching())fc_scene_clear();
     fc_report_finish();
     tape_close(reason,visit.outcome);
@@ -71,7 +71,7 @@ static void visit_close(const char *reason) {
 static void visit_open(const char *name) {
     if(visit.active && visit.archive==name) return;
     visit_close("change");
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     /* A standalone Lax1 ends on the automatic handoff. The viewer will
        exit at the next event pump and must not begin a second visit. */
     if(fc_watching() && reader.finished)return;
@@ -83,7 +83,7 @@ static void visit_open(const char *name) {
     visit.archive=name;
     char sha[65]="unknown";
     const char *suffix="";
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     const char *custom=fc_custom_digest(name);
     if(custom){
         strcpy(sha,custom);
@@ -105,7 +105,7 @@ static void observe_file(void) {
     const char *path=ASTR(0), *base=path;
     if(path) for(const char *p=path;*p;p++) if(*p=='/' || *p=='\\') base=p+1;
     const char *hit=base && base!=path?fc_archive_name(base):NULL;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     if(fc_custom_digest(hit) && base-path>=9 && !_strnicmp(base-9,"missions",8) &&
        (base-path==9 || base[-10]=='\\' || base[-10]=='/')){
         int read_only=!(A32(1)&0x40000000u) && A32(4)==3;
@@ -131,7 +131,7 @@ static int visit_update(void) {
     visit.live=1;
     visit.first=updates;
     uint32_t entity=MEM32(0x511fd0),world=MEM32(0x511f80);
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
     fc_scene_prepare_textures();
     fc_visit_label(MEM32(world+0x4c));
     /* The archive can open before the final player count is published.
@@ -170,7 +170,7 @@ static void visit_frame(unsigned submitted,unsigned phase,unsigned update,unsign
         if(gap>visit.slowest) {
             visit.slowest=gap;
             visit.slow_update=updates-visit.first+1;
-#ifdef _WIN32
+#ifdef FC_DESKTOP_PLAYER
             visit.slow_tape=writer.thread?tape_tick:0;
 #endif
         }
