@@ -6,24 +6,52 @@ import sys
 
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
-sys.path.insert(0, str(ROOT/'src'))
+sys.path.insert(0, str(ROOT/'tools'))
 import entry_points
 from startup import require
 
 
 def names(filename, pattern):
     items = (TOOLS/filename).read_text(encoding='ascii').splitlines()
-    require(items and len(items) == len(set(items)) and all(re.fullmatch(pattern, n) for n in items),
+    # Object names omit the directory. Reject collisions even on a case-sensitive host.
+    leaves = {Path(n).name.casefold() for n in items}
+    require(items and len(items) == len(leaves) and all(re.fullmatch(pattern, n) for n in items),
             'Invalid input list '+filename)
     return items
 
 
+# Engine and test paths are relative to the checkout. The runtime list
+# is relative to the separate runtime tree in pcrecomp.
+MODULE = r'src/(?:[a-z0-9_]+/)*[a-z0-9_]+'
+
+
 def windows():
-    return names('windows.txt', r'[A-Za-z0-9_]+\.c')
+    files = names('windows.txt', MODULE + r'\.c')
+    require(not any(n.endswith('_test.c') for n in files), 'Test in Windows build')
+    return files
 
 
 def includes():
-    return names('includes.txt', r'[A-Za-z0-9_]+\.h')
+    files = names('includes.txt', MODULE + r'\.h|third_party/pl_mpeg\.h')
+    require(all(Path(p).name != 'pl_mpeg.h' or p == 'third_party/pl_mpeg.h' for p in files),
+            'Unexpected MPEG decoder path')
+    return files
+
+
+def checks():
+    """Keep test IDs unique and support files in their declared link order."""
+    modules = set(windows())
+    seen = set()
+    lines = (TOOLS/'checks.txt').read_text(encoding='ascii').splitlines()
+    require(lines, 'Empty checks.txt')
+    for line in lines:
+        test, *support = line.split(' ')
+        leaf = Path(test).name.casefold()
+        require(re.fullmatch(r'tests/(?:[a-z0-9_]+/)*[a-z0-9_]+_test\.c', test)
+                and leaf not in seen and len(support) == len(set(support))
+                and set(support) <= modules, 'Invalid test specification '+line)
+        seen.add(leaf)
+        yield test, support
 
 
 def runtime():

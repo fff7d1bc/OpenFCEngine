@@ -6,7 +6,7 @@ import re
 import sys
 
 TOOLS = Path(__file__).resolve().parent
-sys.path.insert(0, str(TOOLS.parent/'src'))
+sys.path.insert(0, str(TOOLS.parent/'tools'))
 from pause_resource import DIALOG_RVA, pause_template
 
 # The installed and CD editions contain the same nine effects. Hash

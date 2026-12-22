@@ -50,3 +50,17 @@ FutureCop-logs/
 *.[Cc][Ff][Gg]
 *.[Ff][Cc][Pp]
 *.[Ff][Cc][Ss]
+
+# These engine modules share names with installation data folders.
+!/src/video/
+/src/video/*
+!/src/video/*.[ch]
+!/src/gameplay/missions/
+/src/gameplay/missions/*
+!/src/gameplay/missions/*.[ch]
+!/tests/video/
+/tests/video/*
+!/tests/video/*_test.c
+!/tests/gameplay/missions/
+/tests/gameplay/missions/*
+!/tests/gameplay/missions/*_test.c

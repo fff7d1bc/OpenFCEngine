@@ -12,7 +12,7 @@ display, input and sound paths. See pcrecomp/LICENSE for the MIT notice.
 
 PL_MPEG
 https://github.com/phoboslab/pl_mpeg/blob/ec2011c8cfd97fb0db7c7fa3a34929d80712da32/pl_mpeg.h
-The MIT notice appears in src/pl_mpeg.h and in the Windows executable.
+The MIT notice appears in third_party/pl_mpeg.h and in the Windows executable.
 The decoder credits Zoltan Korandi's Java MPEG-1 video decoder and player
 as inspiration, and Martin J. Fiedler's kjmp2 for audio.
 

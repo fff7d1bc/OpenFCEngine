@@ -37,7 +37,7 @@ def digest(path):
 
 
 def verify_decoder_notice(binary):
-    """Keep the entire permission notice in src/movie.c through the final link."""
+    """Keep the entire permission notice in src/video/movie.c through the final link."""
     credit = b'PL_MPEG - https://github.com/phoboslab/pl_mpeg\n'
     start = binary.find(credit)
     end = binary.find(b'\0', start) if start >= 0 else -1
@@ -77,12 +77,12 @@ def materialize(work):
 
     # Startup and formatted output compile in separate translation units.
     # The formatter must see the same captions without a prior boot include.
-    formatter = (ROOT/'src/rewrite_formatter.h').read_bytes()
+    formatter = (ROOT/'src/core/startup/rewrite_formatter.h').read_bytes()
     require(b'#include "native_initial_labels.h"' in formatter and
             b'FC_NATIVE_INITIAL_VALUES' not in formatter,
             'Expected the independent source checkout with fixed engine labels')
-    for name in sources.windows()+sources.includes()+['notices.rc']:
-        copy(Path('src')/name)
+    for name in sources.windows()+sources.includes()+['src/platform/notices.rc']:
+        copy(Path(name))
     for name in sources.runtime():
         copy(Path('pcrecomp/runtime')/name, RUNTIME/name)
     for name in ('LICENSE', 'NOTICE', 'pcrecomp/LICENSE'):
@@ -118,7 +118,8 @@ def compile_all(work, jobs, files, dest, flags, options=lambda _: []):
     out = work/dest
     out.mkdir(parents=True, exist_ok=True)
     objects = [dest/file.with_suffix('.o').name for file in files]
-    require(len(set(objects)) == len(files) > 0, 'Duplicate or missing compiler inputs')
+    require(len({obj.name.casefold() for obj in objects}) == len(files) > 0,
+            'Duplicate or missing compiler inputs')
 
     def compile_one(pair):
         src, obj = pair
@@ -153,7 +154,7 @@ def build(work, cache, jobs, offline, version, strip=False):
     sdl, ttf, archives = prepare_output(work, cache, offline)
     print(title, flush=True)
     inputs = materialize(work)
-    generators = ['src/entry_points.py', 'src/pause_resource.py', 'port/download-deps.py',
+    generators = ['tools/entry_points.py', 'tools/pause_resource.py', 'port/download-deps.py',
                   'player/build.py', 'player/sources.py', 'player/startup.py']
     lists = ['player/'+name+'.txt' for name in
              ('entries','windows','includes','services','runtime')]
@@ -182,12 +183,12 @@ def build(work, cache, jobs, offline, version, strip=False):
     adapters = compile_all(work, jobs, calls, EDITION, flags, sources.options)
     rc_flags = ['-DFC_MINGW_NOTICE']
     resource = EDITION/'notices.o'
-    run(RC, *rc_flags, '-i', 'src/notices.rc', '-O', 'coff', '-o', resource)
+    run(RC, *rc_flags, '-i', 'src/platform/notices.rc', '-O', 'coff', '-o', resource)
 
-    host += ['-DFC_COMPILED_BOOT', '-I'+str(EDITION),
+    host += ['-DFC_COMPILED_BOOT', '-Isrc', '-Ithird_party', '-I'+str(EDITION),
              f'-DFC_PC_APP_BUILD_TITLE="{title}"', '-g1', '-mwindows', '-static']
     host.append('-DFC_INSTALLED_DATA')
-    files = [Path('src')/n for n in sources.windows()]
+    files = [Path(n) for n in sources.windows()]
     # This player links the complete native model producer. Alternate
     # producers keep the full camera snapshot unless they opt in.
     engine = compile_all(work, jobs, files, EDITION/'host', host,

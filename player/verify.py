@@ -50,7 +50,7 @@ def verify(work):
             b'installed startup data sha256=' in binary, 'Unexpected startup data')
     verify_imports(image)
     build.verify_decoder_notice(binary)
-    resources = (build.ROOT/'src/notices.rc').read_text(encoding='ascii')
+    resources = (build.ROOT/'src/platform/notices.rc').read_text(encoding='ascii')
     paths = set(re.findall(r'^\w+\s+RCDATA\s+"([^"]+)"', resources, re.M))
     require({'LICENSE', 'NOTICE', 'pcrecomp/LICENSE'} <= paths == info['notices'].keys(),
             'Incomplete license inventory')

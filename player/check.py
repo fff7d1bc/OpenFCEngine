@@ -12,20 +12,13 @@ import subprocess
 import sys
 import tempfile
 
-
-TOOLS = Path(__file__).resolve().parent
-SRC = TOOLS.parent/'src'
+import sources
+from sources import ROOT, TOOLS
 
 
 def cases():
-    seen = set()
-    for line in (TOOLS/'checks.txt').read_text(encoding='ascii').splitlines():
-        test, *support = line.split()
-        if (not test.endswith('_test.c') or test in seen
-                or any(not re.fullmatch(r'[a-z0-9_]+\.c', n) for n in (test, *support))):
-            raise ValueError(f'Bad test specification: {line}')
-        seen.add(test)
-        name = test.removesuffix('_test.c')
+    for test, support in sources.checks():
+        name = Path(test).name.removesuffix('_test.c')
         if name == 'rewrite_transfer_rules':
             for trace in (0, 1):
                 yield name+f'_{trace}', test, support, [f'-DTEST_TRACE={trace}']
@@ -54,8 +47,6 @@ def synthetic_input(folder):
     import startup
     (folder/'win32hle.h').write_text('/* Host doubles are in compiled_boot_test.c. */\n')
     (folder/'boot_data.h').write_bytes(startup.header())
-    for name in ('compiled_boot.c', 'rewrite_formatter.h'):
-        (folder/name).write_bytes((SRC/name).read_bytes())
 
     source = bytearray(hashlib.shake_256(b'boot fixture').digest(startup.IMAGE_SIZE))
     expected = bytearray(startup.pause_template())
@@ -107,7 +98,6 @@ def mission_index(records, actors, locations):
 
 def actor_index(output, mission=False):
     """Resolve initial callback IDs using this checkout's build inputs."""
-    import sources
     registry = sources.entries()
     actors = []
     loaders = {}
@@ -145,12 +135,12 @@ def actor_index(output, mission=False):
     trivia = re.compile(r"""/\*.*?\*/|//(?:\\\n|[^\n])*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
     definition = re.compile(r'^[ \t]*void\s+(fc_guest_\w+)\s*\(\s*(?:void\s*)?\)\s*\{', re.M)
     for file in sources.windows():
-        source = (SRC/file).read_text(encoding='utf-8')
+        source = (ROOT/file).read_text(encoding='utf-8')
         text = trivia.sub(lambda m: ' ' + '\n' * m[0].count('\n'), source)
         for match in definition.finditer(text):
             if match[1] in locations:
                 line = text.count('\n', 0, match.start(1)) + 1
-                locations[match[1]].append(f'src/{file}:{line}')
+                locations[match[1]].append(f'{file}:{line}')
     for name, found in locations.items():
         if len(found) != 1:
             raise ValueError(f'Expected one definition of {name}, found {found}')
@@ -160,7 +150,7 @@ def actor_index(output, mission=False):
     lines = [f"Class    Slot  Callback  {'Handler':<{width}}  Definition"]
     for number, slot, address, name in sorted(actors):
         lines.append(f'{number:>5}  {slot:>6}  {address}  {name:<{width}}  {locations[name][0]}')
-    lines.append('direct = factory request. For linked models see component_links in src/rewrite_compound.c.')
+    lines.append('direct = factory request. For linked models see component_links in src/gameplay/actors/rewrite_compound.c.')
     lines.append('setup = Cact data loader. These entries do not identify live actors.')
     return '\n'.join(lines)
 
@@ -168,22 +158,22 @@ def actor_index(output, mission=False):
 # These tests print decisions from the real rules on invented inputs.
 # Keep the walk in reading order even when the compilers run in parallel.
 EXAMPLES = {
-    'native_strategy_rules_test.c': 'Sky Captain on patrol',
-    'native_route_policy_rules_test.c': 'Tank at a four-way junction',
-    'rewrite_cadence_rules_test.c': 'Turret between bursts',
-    'native_dispatchsvc_rules_test.c': 'Can the turret fire in this direction?',
-    'native_lock_rules_test.c': 'Player target selection',
-    'native_health_rules_test.c': 'Player starting at 10 health',
-    'native_spawns_rules_test.c': 'Enabling a spawn point and servicing requests',
-    'rewrite_selector_test.c': 'Who receives a mission command?',
-    'native_commands_rules_test.c': 'Changing health on a squad',
-    'native_props_rules_test.c': 'A prop changes animation speed',
-    'native_schedsvc_rules_test.c': 'Two actors receive the same contact',
-    'native_routersvc_rules_test.c': 'Who receives a linked model’s hit?',
-    'native_viewsvc_rules_test.c': 'Which terrain corners need a visit?',
-    'native_drawpacket_rules_test.c': 'Does blend selector zero turn off blending?',
-    'native_streamsvc_rules_test.c': 'Can two identical game states show different pictures?',
-    'native_schedule_rules_test.c': 'A mission waiting for three objectives',
+    'native_strategy_rules': 'Sky Captain on patrol',
+    'native_route_policy_rules': 'Tank at a four-way junction',
+    'rewrite_cadence_rules': 'Turret between bursts',
+    'native_dispatchsvc_rules': 'Can the turret fire in this direction?',
+    'native_lock_rules': 'Player target selection',
+    'native_health_rules': 'Player starting at 10 health',
+    'native_spawns_rules': 'Enabling a spawn point and servicing requests',
+    'rewrite_selector': 'Who receives a mission command?',
+    'native_commands_rules': 'Changing health on a squad',
+    'native_props_rules': 'A prop changes animation speed',
+    'native_schedsvc_rules': 'Two actors receive the same contact',
+    'native_routersvc_rules': 'Who receives a linked model’s hit?',
+    'native_viewsvc_rules': 'Which terrain corners need a visit?',
+    'native_drawpacket_rules': 'Does blend selector zero turn off blending?',
+    'native_streamsvc_rules': 'Can two identical game states show different pictures?',
+    'native_schedule_rules': 'A mission waiting for three objectives',
 }
 
 
@@ -192,26 +182,25 @@ def run(case, work, cc, mission=None):
     folder = work/name
     folder.mkdir()
     program = folder/'check'
-    if test == 'compiled_boot_test.c':
+    if name == 'compiled_boot':
         synthetic_input(folder)
         flags = ['-DFC_INSTALLED_DATA', '-I', folder]
-    if test == 'rewrite_selector_test.c':
+    if name == 'rewrite_selector':
         # Exercise the actual command adapters with synthetic memory and
         # the same callback declarations as the Windows build.
-        import sources
         header = sources.entry_points.named_declarations(sources.entries())
         (folder/'recomp_funcs.h').write_text(header, encoding='ascii')
-        flags = ['-fno-strict-aliasing', '-I', folder, '-I', TOOLS.parent/'pcrecomp/runtime/recomp32']
+        flags = ['-fno-strict-aliasing', '-I', folder, '-I', ROOT/'pcrecomp/runtime/recomp32']
     command = [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-UNDEBUG',
-               *flags, '-I', SRC, SRC/test, *(SRC/c for c in support), '-lm', '-o', program]
-    catalog = test == 'rewrite_actor_callbacks_test.c'
+               *flags, '-I', ROOT/'src', ROOT/test, *(ROOT/c for c in support), '-lm', '-o', program]
+    catalog = name == 'rewrite_actor_callbacks'
     exercise = [program, '--list'] if catalog else [program]
     if mission:
         exercise.append(mission)
     for args, limit in ((command, 60), (exercise, 15)):
         try:
             samples = (raster_samples() if args[0] == program and
-                       test == 'native_rasterdispatch_rules_test.c' else b'')
+                       name == 'native_rasterdispatch_rules' else b'')
             # A late read error invalidates all provisional records on stdout.
             separate = mission and args[0] == program
             result = subprocess.run(args, cwd=folder, timeout=limit, input=samples,
@@ -227,7 +216,7 @@ def run(case, work, cc, mission=None):
             output = actor_index(output, mission is not None)
         except ValueError as exc:
             return f'{name}: {exc}', ''
-    if test in EXAMPLES and not output:
+    if name in EXAMPLES and not output:
         return f'{name}: missing gameplay example', ''
     return '', output
 
@@ -255,10 +244,10 @@ def main():
         except (OSError, RuntimeError) as exc:
             parser.error(str(exc))
     if args.examples:
-        by_file = {case[1]: case for case in cases()}
-        selected = [by_file[test] for test in EXAMPLES]
+        by_name = {case[0]: case for case in cases()}
+        selected = [by_name[name] for name in EXAMPLES]
     elif args.actors:
-        selected = [case for case in cases() if case[1] == 'rewrite_actor_callbacks_test.c']
+        selected = [case for case in cases() if case[0] == 'rewrite_actor_callbacks']
     else:
         selected = list(cases())
     if args.pattern:
@@ -267,7 +256,7 @@ def main():
         parser.error('No matching examples' if args.examples else 'No matching tests')
     if args.list:
         for name, test, support, _ in selected:
-            print(name, *(f'src/{file}' for file in (test, *support)), sep='  ')
+            print(name, test, *support, sep='  ')
         return 0
     passed = 0
     with tempfile.TemporaryDirectory(prefix='openfc-tests-') as tmp:
@@ -281,8 +270,8 @@ def main():
                 if args.actors:
                     print(output)
                 elif args.examples:
-                    test = case[1]
-                    print(f'{EXAMPLES[test]}  (src/{test})\n{output}\n')
+                    name, test = case[:2]
+                    print(f'{EXAMPLES[name]}  ({test})\n{output}\n')
     print(f'{passed}/{len(selected)} standalone checks passed')
     return int(passed != len(selected))
 

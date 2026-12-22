@@ -22,7 +22,7 @@ import startup
 
 class SourceInputs(unittest.TestCase):
     def test_complete_movie_notice(self):
-        source = (check.SRC/'movie.c').read_text(encoding='utf-8')
+        source = (sources.ROOT/'src/video/movie.c').read_text(encoding='utf-8')
         block = source.split('const char fc_pl_mpeg_notice[] =', 1)[1].split(';\n', 1)[0]
         notice = ast.literal_eval('(' + block + ')').encode('ascii')
         build.verify_decoder_notice(b'MZ\0' + notice + b'\0more')
@@ -39,7 +39,7 @@ class SourceInputs(unittest.TestCase):
             self.assertEqual(build.source_version(), ('local', 42))
             git.assert_not_called()
             (Path(tmp)/'.git').mkdir()
-            git.return_value = ' M src/desktop.c\n'
+            git.return_value = ' M src/platform/desktop.c\n'
             self.assertEqual(build.source_version(), ('local', 42))
             for commit in ('a'*40, 'b'*64):
                 git.side_effect = ['', commit+' 12345\n']
@@ -99,17 +99,18 @@ class SourceInputs(unittest.TestCase):
     def test_actor_index_links(self):
         # A shared callback can have many classes but only one implementation.
         rows = '1 0 00421090\n2 direct 00421090\n3 1 00421090\nchecked 2 1 0\n'
-        with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'SRC', Path(tmp)), \
-                patch.object(sources, 'windows', return_value=['example.c']):
-            file = Path(tmp)/'example.c'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'ROOT', Path(tmp)), \
+                patch.object(sources, 'windows', return_value=['src/ai/example.c']):
+            file = Path(tmp)/'src/ai/example.c'
+            file.parent.mkdir(parents=True)
             body = 'void fc_guest_sky_captain_method(void) {}\n'
             comments = ('void fc_guest_sky_captain_method(void);\n/*\n' + body + '*/\n//' + body
                         + 'char *s = "void fc_guest_sky_captain_method(void) {";\n')
             file.write_text(comments + 'void /* example */\nfc_guest_sky_captain_method(void)\n{\n}\n')
             index = check.actor_index(rows)
-            self.assertEqual(index.count('src/example.c:8'), 3)
+            self.assertEqual(index.count('src/ai/example.c:8'), 3)
             lines = index.splitlines()
-            self.assertEqual(lines[0].index('Definition'), lines[1].index('src/example.c:8'))
+            self.assertEqual(lines[0].index('Definition'), lines[1].index('src/ai/example.c:8'))
             for bad in ('', rows.split('\n', 1)[1], rows.replace('3 1', '1 1'),
                         rows.replace('00421090', '00000000', 1), rows.replace('direct', '1')):
                 with self.assertRaises(ValueError):
@@ -136,10 +137,11 @@ class SourceInputs(unittest.TestCase):
                    '98 setup 0044eb80 FC_ENTRY(fc_guest_load_actor_fire_config)\nchecked 1 1 1\n')
         records = ('mission\nCact 4 98 FC_ENTRY(fc_guest_load_actor_fire_config)\nCsac 4 98 catalog\n'
                    'Cact 6 100 catalog\nCact 7 18 catalog\nCact 6 37 catalog\nscanned 5')
-        with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'SRC', Path(tmp)), \
-                patch.object(sources, 'windows', return_value=['rules.c']):
-            (Path(tmp)/'rules.c').write_text('void fc_guest_load_actor_fire_config(void) {}\n'
-                                            'void fc_guest_sky_captain_method(void) {}\n')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'ROOT', Path(tmp)), \
+                patch.object(sources, 'windows', return_value=['src/rules.c']):
+            (Path(tmp)/'src').mkdir()
+            (Path(tmp)/'src/rules.c').write_text('void fc_guest_load_actor_fire_config(void) {}\n'
+                                                'void fc_guest_sky_captain_method(void) {}\n')
             lines = check.actor_index(catalog + records, mission=True).splitlines()
             self.assertEqual(lines[1].split(), ['Cact', '4', '98', 'setup', '0044eb80',
                                                  'fc_guest_load_actor_fire_config', 'src/rules.c:1'])
@@ -172,7 +174,7 @@ class SourceInputs(unittest.TestCase):
                 patch.object(sys, 'argv', ['check.py', '--examples', 'sched']), \
                 patch.object(sys, 'stdout', new_callable=StringIO) as output:
             self.assertEqual(check.main(), 0)
-        self.assertEqual(re.findall(r'\(src/(\w+\.c)\)', output.getvalue()),
+        self.assertEqual(re.findall(r'\((?:\w+/)+(\w+\.c)\)', output.getvalue()),
                          ['native_schedsvc_rules_test.c', 'native_schedule_rules_test.c'])
         # A valid standalone test need not be a gameplay example.
         command = [sys.executable, '-B', TOOLS/'check.py', '--examples', '--cc', 'unused-compiler']
@@ -182,9 +184,12 @@ class SourceInputs(unittest.TestCase):
 
     def test_list_checks(self):
         command = [sys.executable, '-B', TOOLS/'check.py', '--list', '--cc', 'unused-compiler']
+        listing = subprocess.check_output(command + ['custom_validate'], text=True)
+        self.assertEqual(listing.split(), ['custom_validate', 'tests/maps/custom_validate_test.c',
+                                           'src/maps/custom_validate.c'])
         listing = subprocess.check_output(command + ['native_lock'], text=True)
-        self.assertEqual(listing.split(), ['native_lock_rules', 'src/native_lock_rules_test.c',
-                                           'src/native_lock.c', 'src/native_vector.c'])
+        self.assertEqual(listing.split(), ['native_lock_rules', 'tests/gameplay/combat/native_lock_rules_test.c',
+                                           'src/gameplay/combat/native_lock.c', 'src/math/native_vector.c'])
         listing = subprocess.check_output(command + ['rewrite_transfer_rules'], text=True)
         self.assertEqual([line.split()[0] for line in listing.splitlines()],
                          ['rewrite_transfer_rules_0', 'rewrite_transfer_rules_1'])
@@ -194,8 +199,8 @@ class SourceInputs(unittest.TestCase):
 
     def test_formatter_requires_fixed_captions(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(build, 'ROOT', Path(tmp)):
-            header = Path(tmp)/'src/rewrite_formatter.h'
-            header.parent.mkdir()
+            header = Path(tmp)/'src/core/startup/rewrite_formatter.h'
+            header.parent.mkdir(parents=True)
             include = '#include "native_initial_labels.h"\n'
             for body in ('', '#ifdef FC_NATIVE_INITIAL_VALUES\n'+include+'#endif\n'):
                 header.write_text(body)
@@ -207,14 +212,14 @@ class SourceInputs(unittest.TestCase):
         cases = list(check.cases())
         self.assertTrue(cases)
         for test in check.EXAMPLES:
-            self.assertEqual(sum(name == test for _, name, *_ in cases), 1)
+            self.assertEqual(sum(name == test for name, *_ in cases), 1)
         self.assertEqual(len(cases), len({case[0] for case in cases}))
         for _name, test, support, _flags in cases:
             self.assertNotIn(test, modules)
             self.assertTrue(set(support) <= set(modules))
-            self.assertTrue((check.SRC/test).is_file(),test)
+            self.assertTrue((sources.ROOT/test).is_file(),test)
         for name in modules + headers:
-            self.assertTrue((check.SRC/name).is_file(),name)
+            self.assertTrue((sources.ROOT/name).is_file(),name)
         with tempfile.TemporaryDirectory() as tmp:
             files = build.materialize(Path(tmp))
             self.assertIn('pcrecomp/LICENSE', files)
@@ -223,10 +228,30 @@ class SourceInputs(unittest.TestCase):
 
     def test_lists_reject_traversal_and_duplicates(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(sources, 'TOOLS', Path(tmp)):
-            for bad in ('../other.c\n', 'okay.c\nokay.c\n', 'path/hack.c\n'):
+            for bad in ('../other.c', 'other.c', 'path/other.c', 'src/../other.c', 'src//other.c',
+                        'src/./other.c', 'src/a\\other.c', '/src/maps/file.c', 'src/maps/file_test.c',
+                        'src/maps/file.c\nsrc/maps/file.c', 'src/a/file.c\nsrc/b/file.c',
+                        'src/a/file.c\nsrc/b/FILE.c'):
                 (Path(tmp)/'windows.txt').write_text(bad)
                 with self.assertRaises(ValueError):
                     sources.windows()
+            (Path(tmp)/'windows.txt').write_text('src/maps/file.c\nsrc/math/point.c\n')
+            for bad in ('third_party/extra.h', 'src/other/pl_mpeg.h', 'src/header.h\nsrc/other/header.h', 'src/../a.h'):
+                (Path(tmp)/'includes.txt').write_text(bad)
+                with self.assertRaises(ValueError):
+                    sources.includes()
+            (Path(tmp)/'includes.txt').write_text('src/maps/file.h\nthird_party/pl_mpeg.h\n')
+            self.assertEqual(sources.includes(), ['src/maps/file.h', 'third_party/pl_mpeg.h'])
+            test = 'tests/maps/file_test.c'
+            support = ['src/math/point.c', 'src/maps/file.c']
+            (Path(tmp)/'checks.txt').write_text(' '.join([test, *support]))
+            self.assertEqual(list(sources.checks()), [(test, support)])
+            for bad in ('', 'tests/../file_test.c', 'tests/file.c', 'src/flat_test.c', test+' ../other.c',
+                        test+' src/other.c', test+' src/maps/file.c src/maps/file.c',
+                        test+'\ntests/other/file_test.c'):
+                (Path(tmp)/'checks.txt').write_text(bad)
+                with self.assertRaises(ValueError):
+                    list(sources.checks())
             for bad in ('00401000 00 sample\n00401000 00 again\n', '00401020 42 bad\n',
                         '00401000 00 bad-name\n'):
                 (Path(tmp)/'entries.txt').write_text(bad)
