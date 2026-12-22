@@ -25,7 +25,6 @@
 #include "local_lights.h"
 #include "occlusion.h"
 #include "wide.h"
-extern int (*fc_scene_present)(SDL_Window *,int,int);
 static struct {
     SDL_Window *window;
     SDL_GLContext context,previous;
@@ -171,7 +170,8 @@ static void map_label(int split){
     glBindTexture(GL_TEXTURE_2D,0);
     SDL_FreeSurface(s);
 }
-static int present(SDL_Window *window,int w,int h) {
+int fc_scene_present(int w,int h) {
+    SDL_Window *window=fc_game_window();
     if(window!=scene.window || w<1 || h<1 || hle_screen_overlay_hook)return 0;
     unsigned phase=MEM32(0x511fb8);
     /* Dialog 166 runs in phase 8 (407E46 to 407FA5). After dismissal
@@ -210,7 +210,6 @@ void fc_scene_open(const char *binary) {
     SDL_AddEventWatch(video_event,NULL);
     scene.window=fc_game_window();
     measure(scene.window);
-    fc_scene_present=present;
     if(!scene.h)return;
     if(!scene.window || !(SDL_GetWindowFlags(scene.window)&SDL_WINDOW_OPENGL)){
         fprintf(stderr,"scene fallback: window has no OpenGL surface\n");return;
@@ -309,7 +308,6 @@ void fc_scene_report(unsigned visit) {
 void fc_scene_close(void) {
     SDL_DelEventWatch(video_event,NULL);
     fc_texture_cache_end();
-    fc_scene_present=NULL;
     fc_menu_paint=menu_draw;
     if(scene.context){
         fprintf(stderr,"scene totals submitted=%u shown=%u skipped=%u images=%u\n",scene.submitted,scene.shown,scene.skipped,scene.images);

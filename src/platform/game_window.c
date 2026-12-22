@@ -27,3 +27,20 @@ int fc_game_event(const SDL_Event *event){
     }
     return game_id && id==game_id;
 }
+
+void fc_pump_game_events(void (*deliver)(SDL_Event),int (*consume)(const SDL_Event *)){
+    int closing=0;
+    SDL_Event event;
+    while(game && SDL_PollEvent(&event)){
+        if(!fc_game_event(&event))continue;
+        /* SDL only requests application quit on the last window. Closing
+           this window must also work if another window remains open. */
+        if(event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_CLOSE)
+            event.type=SDL_QUIT;
+        if(event.type==SDL_QUIT){
+            if(closing)continue;
+            closing=1;
+        }
+        if(!consume || !consume(&event))deliver(event);
+    }
+}

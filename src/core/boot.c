@@ -37,12 +37,33 @@ int fc_compiled_boot(void);
 #include "ui/dialog.h"
 static int cursor(void) { return !updates || MEM32(0x511fb8)!=4; }
 #ifdef FC_DESKTOP_PLAYER
-extern int (*fc_window_event)(const SDL_Event *);
+#include "fc_screen.h"
+
+static int present_game(int covered,int bpp,int w,int h,int output_w,int output_h){
+    if(covered || bpp!=16 || w!=640 || h!=480)return 0;
+    return fc_scene_present(output_w,output_h);
+}
+
+static void present_pixels(SDL_Renderer *renderer){
+    SDL_RenderPresent(renderer);
+}
+
+/* Both checks use time since the last presentation, including wraparound.
+   A flip is explicit. Idle pumps may repaint unchanged pixels much later. */
+static int defer_refresh(int flip,int unchanged,Uint32 elapsed){
+    unsigned limit=unchanged?250:15;
+    if(flip || elapsed>=limit)return 0;
+    if(run && pending && !pending_gate){
+        pending_gate=limit;
+        pending_age=elapsed;
+    }
+    return 1;
+}
 
 static void close_player(void){
     SDL_DelEventWatch(watch_focus,NULL);
     fc_input_filter=NULL;
-    fc_window_event=NULL;
+    SDL_zero(fc_screen_player);
     fc_display_close();
     fc_scene_close();
     fc_wide_close();
@@ -239,7 +260,8 @@ int main(int argc, char **argv){
     if (hle_screen_open(FC_PC_APP_BUILD_TITLE,0,probe && !window_probe)!=0) return 65;
 #ifdef FC_DESKTOP_PLAYER
     fc_bind_game_window(probe && !window_probe?NULL:hle_screen_sdl_window());
-    fc_window_event=fc_game_event;
+    fc_screen_player=(FcScreenPlayer){.events=fc_pump_game_events,.defer=defer_refresh,
+                                     .scene=present_game,.show=present_pixels};
     /* Automated captures must not inherit or publish a player's cache. */
     fc_scene_open(probe?NULL:tape_exe);
     fc_display_restore();

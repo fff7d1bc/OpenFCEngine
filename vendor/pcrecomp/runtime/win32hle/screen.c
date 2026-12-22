@@ -100,12 +100,12 @@ const char *hle_screen_settings(int *bars, int *fullscreen) {
     if (fullscreen) *fullscreen = g_fullscreen;
     return k_modes[g_mode];
 }
-int (*fc_scene_present)(SDL_Window *,int,int);
+#include "fc_screen.h"
+FcScreenPlayer fc_screen_player;
 int (*fc_menu_paint)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
 void (*fc_menu_mouse)(int *,int *,int);
 int (*fc_menu_wheel)(int);
 int (*fc_opening_input)(const SDL_Event *);
-int (*fc_window_event)(const SDL_Event *);
 int (*fc_input_filter)(const SDL_Event *, int);
 static uint32_t *g_conv;                                 /* 8-bit frames converted */
 static size_t g_conv_n;
@@ -308,8 +308,9 @@ static void present(int flip) {
     if (!hle_dd_frame(&px, &w, &h, &pitch, &bpp, &pal, &seq) && !hle_gdi_window_frame(&px, &w, &h, &pitch, &bpp, &seq)) return;
     uint32_t now = hle_ticks_ms();
     g_src_w = w, g_src_h = h;
-    if (!flip && seq == g_shown_seq && now - g_last_present < 250) return;
-    if (!flip && now - g_last_present < 15) return;
+    if (fc_screen_player.defer) {
+        if (fc_screen_player.defer(flip, seq == g_shown_seq, now - g_last_present)) return;
+    } else if (!flip && now - g_last_present < (seq == g_shown_seq ? 250u : 15u)) return;
     g_shown_seq = seq, g_last_present = now;
     if (hle_screen_frame_hook) hle_screen_frame_hook(px, w, h, pitch, bpp);
     if (!g_ren) return;
@@ -404,8 +405,8 @@ static void present(int flip) {
         }
     }
     SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
-    if (fc_scene_present && !g_menu_depth && !ov && !hd && bpp == 16 &&
-        w == 640 && h == 480 && fc_scene_present(g_win, ww, wh)) return;
+    if (fc_screen_player.scene &&
+        fc_screen_player.scene(g_menu_depth || ov || hd, bpp, w, h, ww, wh)) return;
     SDL_RenderClear(g_ren);
     if (g_bars && (g_dst.w < ww || g_dst.h < wh)) {     /* the bars: the picture, tiny then stretched, dark */
         if (!g_small) g_small = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_TARGET, 24, 15);
@@ -472,7 +473,8 @@ static void present(int flip) {
         fc_menu_paint(g_ren,g_tex,&g_dst,ww,wh);
     if (g_menu_depth) menu_draw();
     if (flip) pace();
-    SDL_RenderPresent(g_ren);
+    if (fc_screen_player.show) fc_screen_player.show(g_ren);
+    else SDL_RenderPresent(g_ren);
     if (flip) g_paced_back = SDL_GetPerformanceCounter();
     static int trace = -1;
     static uint32_t t0, prev, shown, flips, worst, late;
@@ -873,116 +875,103 @@ static void confine_update(void) {
 #include <emscripten/threading.h>
 #endif
 int g_input_trace;                                         /* a host's --inputtrace */
+static void pc_window_message(SDL_Event e) {
+    if (g_menu_depth && menu_event(&e)) return;
+    /* Preserve the adapter tag and focus order before the generic key hook. */
+    if (fc_input_filter && (e.type == SDL_WINDOWEVENT || e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) &&
+        fc_input_filter(&e, e.type == SDL_WINDOWEVENT ? 0 : vk_of(e.key.keysym.scancode))) return;
+    if (g_menu_eat_up && e.type == SDL_MOUSEBUTTONUP) { g_menu_eat_up = 0; return; }
+    switch (e.type) {
+    case SDL_QUIT: {
+        uint32_t h = hle_first_hwnd();
+        if (h) hle_post_message(h, WM_CLOSE, 0, 0); else hle_exit(0);
+        break;
+    }
+    case SDL_KEYDOWN: case SDL_KEYUP: {
+        SDL_Scancode sc = e.key.keysym.scancode;
+        /* a key the host keeps for itself (a mod switch): the game never sees it */
+        if (hle_screen_key_hook && hle_screen_key_hook((int)sc, e.type == SDL_KEYDOWN)) break;
+        /* Ctrl+Cmd (Ctrl+Win, Ctrl+Super), as a virtual machine's: let the mouse go */
+        if (e.type == SDL_KEYDOWN && (e.key.keysym.mod & KMOD_CTRL) && (e.key.keysym.mod & KMOD_GUI)
+            && (sc == SDL_SCANCODE_LCTRL || sc == SDL_SCANCODE_RCTRL || sc == SDL_SCANCODE_LGUI || sc == SDL_SCANCODE_RGUI)) {
+            if (!g_released) fprintf(stderr, "[screen] mouse let go (" RELEASE_KEYS "); click the window to hold it again\n");
+            g_released = 1;
+            break;
+        }
+        /* the presenter's keys, the Windows build's: they do not reach the game */
+        if ((sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT) && (!fc_input_filter || e.type == SDL_KEYDOWN)) || sc == SDL_SCANCODE_F11) {
+            if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+                if (fc_window_toggle) fc_window_toggle();
+                else set_fullscreen(!g_fullscreen);
+            }
+            break;
+        }
+        if (sc == SDL_SCANCODE_F12) {
+            if (e.type == SDL_KEYDOWN) {
+                g_mode = (g_mode + 1) % 5;
+                fprintf(stderr, "[screen] scaling: %s\n", k_modes[g_mode]);
+                settings_changed();
+            }
+            break;
+        }
+        int vk = vk_of(e.key.keysym.scancode);
+        if (vk) hle_input_key(e.type == SDL_KEYDOWN, (uint32_t)vk, scan_of(e.key.keysym.scancode));
+        break;
+    }
+    case SDL_MOUSEMOTION: {
+        if (g_rel) {                                 /* movement alone, in game pixels as the picture shows them */
+            SDL_Rect pd = to_points(g_dst);
+            int w = g_src_w, h = g_src_h, bpp;
+            if (w <= 0 || h <= 0) hle_dd_mode(&w, &h, &bpp);
+            if (pd.w <= 0 || pd.h <= 0) break;
+            g_rel_fx += (double)e.motion.xrel * w / pd.w, g_rel_fy += (double)e.motion.yrel * h / pd.h;
+            int dx = (int)g_rel_fx, dy = (int)g_rel_fy;
+            g_rel_fx -= dx, g_rel_fy -= dy;
+            if (dx || dy) hle_input_motion(dx, dy);
+            break;
+        }
+        int gx, gy;
+        to_game(e.motion.x, e.motion.y, &gx, &gy);
+        if (fc_menu_mouse) fc_menu_mouse(&gx,&gy,0);
+        hle_input_mouse(WM_MOUSEMOVE, gx, gy);
+        break;
+    }
+    case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
+        if (g_released && g_confine && e.type == SDL_MOUSEBUTTONDOWN) {   /* the click that takes the mouse back */
+            g_released = 0, g_regrab_up = 1;
+            break;
+        }
+        if (g_regrab_up && e.type == SDL_MOUSEBUTTONUP) { g_regrab_up = 0; break; }
+        int gx, gy, down = e.type == SDL_MOUSEBUTTONDOWN;
+        if (g_rel) hle_input_position(&gx, &gy);       /* where the movement has put the cursor */
+        else to_game(e.button.x, e.button.y, &gx, &gy);
+        uint32_t m = e.button.button == SDL_BUTTON_RIGHT ? (down ? WM_RBUTTONDOWN : WM_RBUTTONUP)
+                   : e.button.button == SDL_BUTTON_MIDDLE ? (down ? WM_MBUTTONDOWN : WM_MBUTTONUP)
+                   : (down ? WM_LBUTTONDOWN : WM_LBUTTONUP);
+        if (fc_menu_mouse) fc_menu_mouse(&gx,&gy,e.button.button==SDL_BUTTON_LEFT?(down?1:2):3);
+        hle_input_mouse(m, gx, gy);
+        break;
+    }
+    case SDL_MOUSEWHEEL: {                           /* a notch is 120, as Windows counts it */
+        int y = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
+        if (y && !(fc_menu_wheel && fc_menu_wheel(y))) hle_input_wheel(y * 120);
+        break;
+    }
+    case SDL_WINDOWEVENT:
+        if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) g_menu_depth = 0;   /* placed for the old size */
+        if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_EXPOSED) g_shown_seq = ~0u;
+        break;
+    default: break;
+    }
+}
+
 void hle_screen_pump(void) {
-#ifdef __EMSCRIPTEN__
-    /* the browser's main thread queues this thread's input callbacks */
-    emscripten_current_thread_process_queued_calls();
-    web_menu_poll();
-#endif
-    SDL_Event e;
-    if (g_win) update_cursor();
-    int close_sent = 0;
-    while (g_win && SDL_PollEvent(&e)) {
-#ifdef __EMSCRIPTEN__
-        if (getenv("RA2_INPUT_TRACE") || g_input_trace) {
-            if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) fprintf(stderr, "[input] key %s scancode %d repeat %d\n", e.type == SDL_KEYDOWN ? "down" : "up", e.key.keysym.scancode, e.key.repeat);
-            else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) fprintf(stderr, "[input] button %d %s at %d,%d\n", e.button.button, e.type == SDL_MOUSEBUTTONDOWN ? "down" : "up", e.button.x, e.button.y);
-        }
-#endif
-        if (fc_window_event && !fc_window_event(&e)) continue;
-        if (fc_window_event && e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)
-            e.type = SDL_QUIT;
-        if (e.type == SDL_QUIT) {
-            if (close_sent) continue;
-            close_sent = 1;
-        }
-        if (fc_opening_input && fc_opening_input(&e)) continue;
-        if (g_menu_depth && menu_event(&e)) continue;
-        /* Preserve the adapter tag and focus order before the generic key hook. */
-        if (fc_input_filter && (e.type == SDL_WINDOWEVENT || e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) &&
-            fc_input_filter(&e, e.type == SDL_WINDOWEVENT ? 0 : vk_of(e.key.keysym.scancode))) continue;
-        if (g_menu_eat_up && e.type == SDL_MOUSEBUTTONUP) { g_menu_eat_up = 0; continue; }
-        switch (e.type) {
-        case SDL_QUIT: {
-            uint32_t h = hle_first_hwnd();
-            if (h) hle_post_message(h, WM_CLOSE, 0, 0); else hle_exit(0);
-            break;
-        }
-        case SDL_KEYDOWN: case SDL_KEYUP: {
-            SDL_Scancode sc = e.key.keysym.scancode;
-            /* a key the host keeps for itself (a mod switch): the game never sees it */
-            if (hle_screen_key_hook && hle_screen_key_hook((int)sc, e.type == SDL_KEYDOWN)) break;
-            /* Ctrl+Cmd (Ctrl+Win, Ctrl+Super), as a virtual machine's: let the mouse go */
-            if (e.type == SDL_KEYDOWN && (e.key.keysym.mod & KMOD_CTRL) && (e.key.keysym.mod & KMOD_GUI)
-                && (sc == SDL_SCANCODE_LCTRL || sc == SDL_SCANCODE_RCTRL || sc == SDL_SCANCODE_LGUI || sc == SDL_SCANCODE_RGUI)) {
-                if (!g_released) fprintf(stderr, "[screen] mouse let go (" RELEASE_KEYS "); click the window to hold it again\n");
-                g_released = 1;
-                break;
-            }
-            /* the presenter's keys, the Windows build's: they do not reach the game */
-            if ((sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT) && (!fc_input_filter || e.type == SDL_KEYDOWN)) || sc == SDL_SCANCODE_F11) {
-                if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-                    if (fc_window_toggle) fc_window_toggle();
-                    else set_fullscreen(!g_fullscreen);
-                }
-                break;
-            }
-            if (sc == SDL_SCANCODE_F12) {
-                if (e.type == SDL_KEYDOWN) {
-                    g_mode = (g_mode + 1) % 5;
-                    fprintf(stderr, "[screen] scaling: %s\n", k_modes[g_mode]);
-                    settings_changed();
-                }
-                break;
-            }
-            int vk = vk_of(e.key.keysym.scancode);
-            if (vk) hle_input_key(e.type == SDL_KEYDOWN, (uint32_t)vk, scan_of(e.key.keysym.scancode));
-            break;
-        }
-        case SDL_MOUSEMOTION: {
-            if (g_rel) {                                 /* movement alone, in game pixels as the picture shows them */
-                SDL_Rect pd = to_points(g_dst);
-                int w = g_src_w, h = g_src_h, bpp;
-                if (w <= 0 || h <= 0) hle_dd_mode(&w, &h, &bpp);
-                if (pd.w <= 0 || pd.h <= 0) break;
-                g_rel_fx += (double)e.motion.xrel * w / pd.w, g_rel_fy += (double)e.motion.yrel * h / pd.h;
-                int dx = (int)g_rel_fx, dy = (int)g_rel_fy;
-                g_rel_fx -= dx, g_rel_fy -= dy;
-                if (dx || dy) hle_input_motion(dx, dy);
-                break;
-            }
-            int gx, gy;
-            to_game(e.motion.x, e.motion.y, &gx, &gy);
-            if (fc_menu_mouse) fc_menu_mouse(&gx,&gy,0);
-            hle_input_mouse(WM_MOUSEMOVE, gx, gy);
-            break;
-        }
-        case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
-            if (g_released && g_confine && e.type == SDL_MOUSEBUTTONDOWN) {   /* the click that takes the mouse back */
-                g_released = 0, g_regrab_up = 1;
-                break;
-            }
-            if (g_regrab_up && e.type == SDL_MOUSEBUTTONUP) { g_regrab_up = 0; break; }
-            int gx, gy, down = e.type == SDL_MOUSEBUTTONDOWN;
-            if (g_rel) hle_input_position(&gx, &gy);       /* where the movement has put the cursor */
-            else to_game(e.button.x, e.button.y, &gx, &gy);
-            uint32_t m = e.button.button == SDL_BUTTON_RIGHT ? (down ? WM_RBUTTONDOWN : WM_RBUTTONUP)
-                       : e.button.button == SDL_BUTTON_MIDDLE ? (down ? WM_MBUTTONDOWN : WM_MBUTTONUP)
-                       : (down ? WM_LBUTTONDOWN : WM_LBUTTONUP);
-            if (fc_menu_mouse) fc_menu_mouse(&gx,&gy,e.button.button==SDL_BUTTON_LEFT?(down?1:2):3);
-            hle_input_mouse(m, gx, gy);
-            break;
-        }
-        case SDL_MOUSEWHEEL: {                           /* a notch is 120, as Windows counts it */
-            int y = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
-            if (y && !(fc_menu_wheel && fc_menu_wheel(y))) hle_input_wheel(y * 120);
-            break;
-        }
-        case SDL_WINDOWEVENT:
-            if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) g_menu_depth = 0;   /* placed for the old size */
-            if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_EXPOSED) g_shown_seq = ~0u;
-            break;
-        default: break;
+    if (g_win) {
+        update_cursor();
+        if (fc_screen_player.events) fc_screen_player.events(pc_window_message, fc_opening_input);
+        else {
+            SDL_Event e;
+            while (SDL_PollEvent(&e)) pc_window_message(e);
         }
     }
     if (hle_screen_poll_hook) hle_screen_poll_hook();
@@ -1017,7 +1006,9 @@ static void primary_changed(void) {
     if (!g_ren || !pthread_equal(pthread_self(), g_video_thread) || held()) return;
     uint32_t now = hle_ticks_ms();
     int flip = hle_dd_flipping();
-    if (!flip && now - g_last_present < 15) return;
+    if (fc_screen_player.defer) {
+        if (fc_screen_player.defer(flip, 0, now - g_last_present)) return;
+    } else if (!flip && now - g_last_present < 15) return;
     if (now - last_events >= 100) SDL_PumpEvents(), last_events = now;
     present(flip);
 }

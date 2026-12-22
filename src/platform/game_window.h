@@ -9,5 +9,6 @@ void fc_bind_game_window(SDL_Window *window);
 SDL_Window *fc_game_window(void);
 Uint32 fc_game_window_id(void);
 int fc_game_event(const SDL_Event *event);
+void fc_pump_game_events(void (*deliver)(SDL_Event),int (*consume)(const SDL_Event *));
 
 #endif

@@ -23,6 +23,41 @@ static void check_events(Uint32 id,int expected){
     assert(fc_game_event(&(SDL_Event){.type=SDL_DISPLAYEVENT}));
 }
 
+static unsigned consumed,received;
+static int consume(SDL_Event const *event){
+    if(event->type!=SDL_KEYDOWN)return 0;
+    assert(event->key.windowID==fc_game_window_id());
+    consumed++;
+    return 1;
+}
+static void deliver(SDL_Event event){
+    /* Close the other window, type into this window, then close this one.
+       Only one close should arrive even with an application quit queued. */
+    if(event.type==SDL_QUIT)received++;
+    else assert(event.type!=SDL_WINDOWEVENT && event.type!=SDL_KEYDOWN);
+}
+static void check_pump(Uint32 other,Uint32 game){
+    SDL_Event events[]={
+        {.window={.type=SDL_WINDOWEVENT,.event=SDL_WINDOWEVENT_CLOSE,.windowID=other}},
+        {.key={.type=SDL_KEYDOWN,.windowID=other}},
+        {.key={.type=SDL_KEYDOWN,.windowID=game}},
+        {.window={.type=SDL_WINDOWEVENT,.event=SDL_WINDOWEVENT_CLOSE,.windowID=game}},
+        {.type=SDL_QUIT},
+    };
+    SDL_FlushEvents(SDL_FIRSTEVENT,SDL_LASTEVENT);
+    consumed=received=0;
+    for(size_t i=0;i<SDL_arraysize(events);i++)assert(SDL_PushEvent(&events[i])==1);
+    fc_pump_game_events(deliver,consume);
+    assert(consumed==1 && received==1);
+    /* With a second window open there is no SDL_QUIT. */
+    assert(SDL_PushEvent(&events[0])==1);
+    fc_pump_game_events(deliver,consume);
+    assert(received==1);
+    assert(SDL_PushEvent(&events[3])==1);
+    fc_pump_game_events(deliver,consume);
+    assert(received==2);
+}
+
 static SDL_Window *open_window(void){
     SDL_Window *w=SDL_CreateWindow("test",0,0,320,240,SDL_WINDOW_HIDDEN);
     assert(w && SDL_GetWindowID(w));
@@ -43,6 +78,7 @@ int main(void){
         assert(fc_game_window()==game);
         assert(fc_game_window_id()==id);
         check_events(id,1);
+        check_pump(other_id,id);
         check_events(other_id,0);
         check_events(old_id,0);
         printf("game=%u other=%u previous=%u\n",id,other_id,old_id);

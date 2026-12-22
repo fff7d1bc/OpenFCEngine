@@ -11,6 +11,7 @@ win32hle/dinput.c
 win32hle/dsound.c
 win32hle/fc_event_wait.h
 win32hle/fc_resample.h
+win32hle/fc_screen.h
 win32hle/gdi32.c
 win32hle/gdidc.c
 win32hle/guest_mem.c

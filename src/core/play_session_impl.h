@@ -3,7 +3,7 @@
    passes may call the same game functions to draw a model, but must never
    sample input, step the recording or produce another presentation. */
 static unsigned ticks, rendered, updates, samples, rng_calls;
-static unsigned pending_update, pending_start;
+static unsigned pending_update, pending_gate, pending_age;
 static unsigned long long nentry;
 #include "play_session.h"
 #include "diagnostics/missions.h"
@@ -168,12 +168,14 @@ void fc_session_draw(uint32_t head){
     if(fc_wide_running())return;
     rendered++;
     draw_us=micros();
-    if(run && pending && visit.active && visit.live)
-        fprintf(stderr,"frame_pending visit=%u tick=%u previous=%u elapsed_us=%u\n",
-                visit.id,updates,pending_update,draw_us-pending_start);
+    if(run){
+        if(pending && pending_update!=updates && visit.active && visit.live)
+            fprintf(stderr,"frame_pending visit=%u tick=%u previous=%u gate_ms=%u age_ms=%u\n",
+                    visit.id,updates,pending_update,pending_gate,pending_age);
+        pending_update=updates;
+        pending_gate=pending_age=0;
+    }
     pending=1;
-    pending_update=updates;
-    pending_start=draw_us;
     /* Bookmarks count published inputs even while the map suspends the world. */
     fc_scene_draw(head,reader.file && tape_running()?tape_tick:updates);
 }
