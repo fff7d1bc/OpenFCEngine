@@ -1,6 +1,7 @@
 /* The PC keeps microsecond anchors for the simulation and the unpaused
    clock. Requests use the guest QPC services, even when the returned
    BOOL is false. No host clock, time normalization or tick override. */
+#include "core/play_session.h"
 #include "rewrite_clocksvc_frame.h"
 
 /* Split counters have two 32-bit halves. Startup wraps the origin every
@@ -148,6 +149,9 @@ void fc_guest_playticks(void) {
     clk_ticks(0x4130c0,CLK_ORIGIN);
 }
 void fc_guest_realticks(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_clock();
+#endif
     clk_ticks(0x4130f0,CLK_REAL_ORIGIN);
 }
 

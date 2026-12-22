@@ -1,5 +1,6 @@
 /* Actor helpers with PC guest call frames. Keep independent writes in
  * their observed order, even when final values appear redundant. */
+#include "core/play_session.h"
 #include "rewrite_gameaux_frame.h"
 #include "resources/rewrite_resource_layout.h"
 #include "input/rewrite_input_layout.h"
@@ -191,6 +192,9 @@ void fc_guest_forwardactor(void) { aux_forward(0x4478bb,FC_ENTRY(fc_guest_common
 
 /* The input boundary samples both slots, always in player order. */
 void fc_guest_sampleplayers(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_sample_input();
+#endif
     uint32_t sp=g_esp;
     MEM32(sp-4)=g_esi;
     MEM32(sp-8)=g_edi;

@@ -1,6 +1,7 @@
 /* Replayable mission lifecycle. All arguments, linked records, clock values
    and stack slots belong to the game. Keep frame-relative saves accessible
    across resource callbacks and independently dispatched continuations. */
+#include "core/play_session.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "resources/rewrite_resource_layout.h"
 #include "gameplay/actors/rewrite_teleport_layout.h"
@@ -19,6 +20,9 @@ enum {
 };
 
 void fc_guest_runmission(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_start();
+#endif
     const uint32_t frame=g_esp-4;
     MEM32(frame)=g_esi;
     g_esi=MEM32(frame+8);
@@ -533,6 +537,9 @@ static void ms_outcome(uint32_t frame,enum FcFinishAction action) {
 }
 
 void fc_guest_missionoutcome(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_phase();
+#endif
     uint32_t frame=g_esp-4;
     uint32_t phase=ms_word(PC_PHASE);
     MEM32(frame)=g_edi;
@@ -563,6 +570,9 @@ void fc_wait_live_frame(void);
    also carry a playback adjustment. Later consumers always reload the
    elapsed time because the preceding controls can revise it. */
 void fc_guest_missiontick(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_tick();
+#endif
     const uint32_t frame=g_esp-8;
     MEM32(frame+4)=g_ebx;
     MEM32(frame)=g_esi;

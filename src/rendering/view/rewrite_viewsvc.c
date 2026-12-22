@@ -1,5 +1,6 @@
 /* PC camera and terrain bindings. Guest stack slots and child handoffs
    are visible to other actors, the renderer and the private diagnostics. */
+#include "core/play_session.h"
 #include "native_viewsvc.h"
 #include "native_projection.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
@@ -192,6 +193,9 @@ void fc_guest_resume_viewmasks_0(void) { view_section_mask(1); }
 void fc_guest_resume_viewmasks_1(void) { view_section_mask(2); }
 
 void fc_guest_viewscene(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_map(0);
+#endif
     uint32_t sp=g_esp,f=sp-16;
     fc_frame_save(sp);
     g_eax=MEM32(sp+8);

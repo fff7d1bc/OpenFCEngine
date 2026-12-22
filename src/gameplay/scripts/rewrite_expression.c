@@ -1,5 +1,6 @@
 /* Bridge the game-specific stack, four variable banks, command callbacks
  * and live continuation state to the portable mission language. */
+#include "core/play_session.h"
 #include "recomp_types.h"
 #include "recomp_funcs.h"
 #include "native_expression.h"
@@ -193,6 +194,9 @@ static void resume(unsigned op) {
 }
 
 void fc_guest_mission_expression(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_region_script(MEM32(g_esp+4),MEM32(g_esp+12));
+#endif
     MEM32(g_esp-4)=g_ebx;
     MEM32(g_esp-8)=g_ebp;
     MEM32(g_esp-12)=g_esi;

@@ -1,6 +1,7 @@
 /* The guest calls DefWindowProcA on selected paths, including some
    messages it processed. Preserve its return value and the callback's
    original stack even when focus changes while the display is idle. */
+#include "core/play_session.h"
 #include "rewrite_windowsvc_frame.h"
 #include "ui/rewrite_front_wait.h"
 
@@ -302,6 +303,9 @@ static void wv_mouse_message(uint32_t frame) {
 }
 
 void fc_guest_windowproc(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_window_message(MEM32(g_esp+4),MEM32(g_esp+8));
+#endif
     const uint32_t frame=g_esp-8;
     MEM32(frame+4)=g_esi;
     g_esi=MEM32(frame+16);
@@ -436,6 +440,9 @@ void fc_guest_splashwait(void) {
 }
 
 void fc_guest_requestexit(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_request_exit();
+#endif
     g_eax=MEM32(g_esp+4);
     wv_store_byte(WV_MENU,0);
     g_esp-=4;

@@ -1,6 +1,7 @@
 /* PC audio layer. The guest owns the sample catalogue, handles,
    policy and FIFO. The existing DirectSound bridge still owns the device,
    queue, volume, pan, cursor and playback services. */
+#include "core/play_session.h"
 #include "rewrite_audiodev_frame.h"
 #include "resources/rewrite_stream_layout.h"
 #include "native_soundsvc.h"
@@ -402,7 +403,12 @@ static void ad_master(uint32_t field) {
     }
     g_esp+=4;
 }
-void fc_guest_effectslevel(void) { ad_master(AD_EFFECTS); }
+void fc_guest_effectslevel(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_effects((int)MEM32(g_esp+4));
+#endif
+    ad_master(AD_EFFECTS);
+}
 void fc_guest_speechlevel(void) { ad_master(AD_SPEECH); }
 void fc_guest_speechget(void) { g_eax=ad_word(AD_SPEECH); g_esp+=4; }
 void fc_guest_musicget(void) { g_eax=ad_word(AD_MUSIC); g_esp+=4; }

@@ -1,4 +1,5 @@
 /* Active actor iteration, creation, retirement and contact processing. */
+#include "core/play_session.h"
 #include "native_schedsvc.h"
 #include "gameplay/physics/rewrite_contact_layout.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
@@ -840,6 +841,9 @@ void fc_guest_contactgrid(void) {
 }
 
 void fc_guest_preparecontacts(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_world_update();
+#endif
     uint32_t sp=g_esp;
     g_eax=schedsvc_word(0x511f80);
     schedsvc_store(PC_VIEW_COUNTS+4,0);

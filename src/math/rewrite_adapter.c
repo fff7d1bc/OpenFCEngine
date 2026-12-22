@@ -1,6 +1,7 @@
 /* Caller ABI. C arithmetic and stream state live in portable modules.
    Return values, live flags, saved stack words, hooks and caller cleanup are
    part of the compatibility boundary even when a caller ignores them. */
+#include "core/play_session.h"
 #include "recomp_types.h"
 #include "recomp_funcs.h"
 #include "rewrite_adapter.h"
@@ -69,6 +70,9 @@ void fc_guest_rng_seed_step(void) {
 }
 
 void fc_guest_rng_seed_streams(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_seed();
+#endif
     /* Keep all 40 observable scalar invocations, including tracing, in order.
        The recorder has already supplied the actual seed in RECOMP_ENTER. */
     const uint32_t bases[] = {0x4a2b08, 0x4a2ab8};

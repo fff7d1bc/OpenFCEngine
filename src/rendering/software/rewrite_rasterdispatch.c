@@ -1,6 +1,7 @@
 /* Software drawing control and fan setup. Relative targets are ordinary
    guest data. Re-read them at every patched call and tail, including on
    direct restarts. Only the selector consults the mode table. */
+#include "core/play_session.h"
 #include "rewrite_rasterdispatch_frame.h"
 #include "rewrite_raster_layout.h"
 
@@ -59,6 +60,9 @@ static void rd_detect_cpu(void) {
 }
 
 void fc_guest_rasterinit(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_check_pixel_format();
+#endif
     /* PUSHAD includes the incoming ESP. POPAD skips that slot. */
     const uint32_t saved[]={g_edi,g_esi,g_ebp,g_esp,g_ebx,g_edx,g_ecx,g_eax};
     g_esp-=32;

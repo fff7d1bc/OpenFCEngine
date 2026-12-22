@@ -1,5 +1,6 @@
 /* Preserve each PC boundary while using the shared inbox policy. Live
  * interior calls have already saved the original caller's EBX and ESI. */
+#include "core/play_session.h"
 #include "native_messages.h"
 #include "native_commands.h"
 #include "rewrite_message_guest.h"
@@ -166,6 +167,9 @@ static void retry_release(unsigned i,int delivered) {
     if (delivered) g_edx=bit;
 }
 void fc_guest_message_service(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_publish_input();
+#endif
     MEM32(g_esp-4)=g_ebx;
     uint32_t pending=msg_read(PC_RETRY_MASK,4);
     if (pending) {
@@ -256,6 +260,9 @@ static void message_special(FcMessageRoute route,uint32_t key,uint32_t payload) 
 }
 
 void fc_guest_message_number(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_signal(MEM32(g_esp+4),MEM32(g_esp+8),MEM32(g_esp+12));
+#endif
     MEM32(g_esp-4)=g_ebx;
     MEM32(g_esp-8)=g_ebp;
     MEM32(g_esp-12)=g_esi;

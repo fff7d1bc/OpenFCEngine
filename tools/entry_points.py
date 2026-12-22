@@ -88,8 +88,7 @@ def adapter(pc, target):
     if pc == 0x453360:
         # The terrain pass sees the caller frame before the observer runs.
         lines.append('    fc_shadow_begin(g_esp);')
-    # RECOMP_ENTER captures the lazy arithmetic flags and invokes the player hooks.
-    # This includes input, replay and scene hooks even in a release build.
+    # Preserve the arithmetic flags even when entry tracing is disabled.
     lines.extend(['    uint32_t _flag_a, _flag_b, _flag_k, _cf;',
                   f'    RECOMP_ENTER(0x{pc:08X}u);',
                   f'    fc_guest_{target}();',
@@ -110,9 +109,7 @@ def unit_source(unit, records):
     if unit == 37:
         includes.extend(('core/startup/rewrite_formatter.h','platform/runtime/rewrite_parser.h'))
     lines = ['/* Native Windows entry points. External calls retain the guest ABI. */',
-             '#ifndef RECOMP_TRACE',
-             '#error "Windows entry hooks are required for normal play"',
-             '#endif']
+             '/* RECOMP_ENTER transfers flags. Entry tracing is optional. */']
     lines.extend(f'#include "{name}"' for name in includes)
     # Prototype each implementation locally. Do not let per-family debug
     # headers, or their conditional declarations, select a second policy.

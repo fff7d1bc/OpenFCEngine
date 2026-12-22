@@ -1,4 +1,5 @@
 /* Mission setup, event routing and two-view visibility. */
+#include "core/play_session.h"
 #include "native_initsvc.h"
 #include "native_region.h"
 #include "rewrite_region_layout.h"
@@ -122,6 +123,9 @@ void fc_guest_actorpalette(void) {
 /* Four two-byte slots. Consuming a known command shifts the next one
    into place. Unknown commands remain queued and advance the cursor. */
 void fc_guest_actorcommands(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_pad_queue(MEM32(g_esp+4));
+#endif
     uint32_t sp=g_esp;
     fc_frame_save(sp);
     g_esi=MEM32(sp+4);
@@ -180,6 +184,9 @@ void fc_guest_actorcommands(void) {
 /* Contact can change the other actor's support and motion, retire it,
    trigger a script, or retire the source. Re-read flags after callbacks. */
 void fc_guest_commandcontact(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_pad_contact(MEM32(g_esp+4),MEM32(g_esp+8));
+#endif
     uint32_t sp=g_esp;
     g_eax=initsvc_word(0x511ee4);
     MEM32(sp-4)=g_esi;

@@ -1,6 +1,7 @@
 /* Front-end lifecycle and menu-driven mission transitions.
    These functions preserve guest frames because callbacks may consume
    saved values or publish a new page before the caller resumes. */
+#include "core/play_session.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "rewrite_menu_layout.h"
 #include "rewrite_menuops_frame.h"
@@ -46,6 +47,9 @@ static void mo_draw_progress(uint32_t sp) {
 }
 void fc_guest_drawprogress(void) { mo_draw_progress(g_esp); }
 void fc_guest_setprogress(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_loading_bar(MEM32(g_esp+4));
+#endif
     g_eax=MEM32(g_esp+4);
     mo_put(MO_PROGRESS,g_eax);
     mo_draw_progress(g_esp);
@@ -393,6 +397,9 @@ static void mo_assault_result(uint32_t frame) {
     mo_test_al();
 }
 void fc_guest_missionresult(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_mission_result();
+#endif
     uint32_t frame=g_esp-20;
     MEM32(frame+16)=g_ecx;
     MEM32(frame+12)=g_ebx;
@@ -494,7 +501,12 @@ static void mo_draw_page(uint32_t sp) {
     }
     g_esp=sp+4;
 }
-void fc_guest_redrawmenu(void) { mo_draw_page(g_esp); }
+void fc_guest_redrawmenu(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_return_to_menu();
+#endif
+    mo_draw_page(g_esp);
+}
 
 static int mo_inside(uint32_t button,uint32_t cursor,uint32_t size) {
     g_eax=mo_word(button);
@@ -1180,6 +1192,9 @@ static void mo_end_presentation(uint32_t frame) {
     MO_CALL(frame,0x40beb5,FC_ENTRY(fc_guest_speechlevel),g_eax);
 }
 void fc_guest_frontend(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_load_failure();
+#endif
     uint32_t frame=g_esp-12;
     MEM32(frame+8)=g_ebp;
     MEM32(frame+4)=g_esi;

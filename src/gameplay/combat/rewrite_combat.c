@@ -1,5 +1,6 @@
 /* Guest boundary for actor updates, resource selection and control
    records. Interior entries resume using the original in-flight packet. */
+#include "core/play_session.h"
 #include "native_combat.h"
 #include "native_health.h"
 #include "gameplay/actors/actor_class.h"
@@ -726,6 +727,9 @@ static int battle_region_overlap(void) {
 }
 
 void fc_guest_regioncontact(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_region(MEM32(g_esp+4),MEM32(g_esp+8));
+#endif
     uint32_t sp=g_esp,f=sp-12;
     MEM32(sp-4)=g_ebx;
     MEM32(sp-8)=g_esi;

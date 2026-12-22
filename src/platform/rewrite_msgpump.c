@@ -1,6 +1,7 @@
 /* Run the local Windows queue until PeekMessage reports no work or sends
    WM_QUIT. The three service addresses live across calls. A dispatch can
    re-enter the guest through the active window procedure. */
+#include "core/play_session.h"
 #include "gameplay/player/rewrite_player_frame.h"
 #include "rewrite_msgpump.h"
 #include <stdio.h>
@@ -52,6 +53,9 @@ static int pump_next(uint32_t site) {
 }
 
 void fc_guest_pumpmessages(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_pump();
+#endif
     player_sub(g_esp,28);
     g_esp-=28;
     pump_push(g_ebx);

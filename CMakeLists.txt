@@ -34,7 +34,10 @@ include(cmake/Dependencies.cmake)
 include(cmake/EngineSources.cmake)
 
 add_library(openfc_callbacks OBJECT ${adapters})
-target_compile_definitions(openfc_callbacks PRIVATE RECOMP_TRACE)
+option(OPENFC_TRACE_CALLS "Collect diagnostic game function entry counts" OFF)
+if(OPENFC_TRACE_CALLS)
+    target_compile_definitions(openfc_callbacks PRIVATE RECOMP_TRACE)
+endif()
 target_compile_options(openfc_callbacks PRIVATE -O0 -fwrapv -fno-strict-aliasing -include recomp_funcs.h)
 
 # The on-demand archive matters here. Audio captures include the mixer

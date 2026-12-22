@@ -1,5 +1,6 @@
 /* PC HUD and results bindings. Draw, text, lookup and stream
    services use the live guest stack, including borrowed text storage. */
+#include "core/play_session.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/player/rewrite_form_layout.h"
 #include "rendering/rewrite_draw_layout.h"
@@ -766,6 +767,9 @@ static unsigned rs_board_exit(void) {
 }
 
 void fc_guest_resultsboard(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_pa_result();
+#endif
     uint32_t sp=g_esp,top=sp-16;
     rs_save(sp);
     rs_begin_board(top);

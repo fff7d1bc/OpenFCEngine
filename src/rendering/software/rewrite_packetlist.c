@@ -1,6 +1,7 @@
 /* One linked list for depth roots, view controls and drawable objects.
    Bounding boxes are evaluated in the original coordinates and again
    after projection, before the packet's signed halfwords are changed. */
+#include "core/play_session.h"
 #include "rewrite_drawpacket_frame.h"
 
 /* Saved entries follow the original walk, including one entry per scale.
@@ -384,7 +385,12 @@ static void draw_packets(enum PacketStep step) {
     player_add(sp-16,16);
     g_esp=sp+4;
 }
-void fc_guest_drawpackets(void) { draw_packets(PK_BEGIN); }
+void fc_guest_drawpackets(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_draw(MEM32(g_esp+4));
+#endif
+    draw_packets(PK_BEGIN);
+}
 void fc_guest_resume_drawpackets_0(void) { draw_packets(PK_READ); }
 void fc_guest_resume_drawpackets_1(void) { draw_packets(PK_VERTEX_X); }
 void fc_guest_resume_drawpackets_2(void) { draw_packets(PK_VERTEX_Y); }

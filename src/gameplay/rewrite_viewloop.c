@@ -1,6 +1,7 @@
 /* The PC game loop. Both cameras share one simulation step.
    Use the guest's complete stack frames, including space for both prepared
    views, and preserve the original order of map inputs and submissions. */
+#include "core/play_session.h"
 #include "gameplay/actors/actor_class.h"
 #include "gameplay/actors/rewrite_teleport_layout.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
@@ -87,6 +88,9 @@ static void vl_accelerate(uint32_t speed,uint32_t positive,uint32_t negative) {
     if (positive?now>512:now<-512) vl_store_half(speed,positive?512u:0xfffffe00u);
 }
 void fc_guest_panmap(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_map(1);
+#endif
     const uint32_t sp=g_esp;
     const uint32_t actor=MEM32(sp+4);
     MEM32(sp-4)=g_ebx;

@@ -12,6 +12,8 @@ src/resources/file_crc.h
 src/ui/frontend.h
 src/rendering/opengl/glow_fade.h
 src/rendering/opengl/hd_render.h
+src/core/play_session.h
+src/core/play_session_impl.h
 src/core/diagnostics/inspect.h
 src/ui/key_guide.h
 src/ui/key_import.h

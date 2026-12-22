@@ -1,5 +1,6 @@
 /* Window and display-frame adapters. The software selector belongs
    only at the original preview entry points, never an interior jump. */
+#include "core/play_session.h"
 #include "rewrite_displayframe_frame.h"
 #include "rewrite_display_layout.h"
 #include "native_display_policy.h"
@@ -431,7 +432,12 @@ static void df_unlock(unsigned front) {
     }
     g_esp+=4;
 }
-void fc_guest_unlockback(void) { df_unlock(0); }
+void fc_guest_unlockback(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_unlock();
+#endif
+    df_unlock(0);
+}
 void fc_guest_unlockfront(void) { df_unlock(1); }
 
 void fc_guest_fillback(void) {
@@ -612,6 +618,9 @@ static void df_flip(void) {
     g_esp+=4;
 }
 void fc_guest_presentframe(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_present();
+#endif
     if (!df_flag(PC_DISPLAY_ACTIVE)) g_esp+=4;
     else if (df_flag(PC_DISPLAY_FULL) && !df_flag(PC_DISPLAY_SYSTEM)) df_flip();
     else df_copy_frame();

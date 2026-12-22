@@ -32,6 +32,7 @@ int fc_compiled_boot(void);
 #endif
 #include "input/drive.h"
 #include "replay/tape.h"
+#include "core/play_session_impl.h"
 #include "core/diagnostics/inspect.h"
 #include "ui/dialog.h"
 static int cursor(void) { return !updates || MEM32(0x511fb8)!=4; }

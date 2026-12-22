@@ -1,6 +1,7 @@
 /* Resource input and the two rings that pass music chunks between
    the parser and the audio service. Guest addresses and live call
    boundaries are isolated here for comparison with the PC behavior. */
+#include "core/play_session.h"
 #include "native_streamsvc.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "rewrite_streamsvc_frame.h"
@@ -190,6 +191,9 @@ void fc_guest_loadpercent(void) {
 /* The normal entry hook yields once. No additional read or wait is
    needed between the end of GlblData and the mission file. */
 void fc_guest_pollresource(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_wait_for_resource();
+#endif
     uint32_t sp=g_esp;
     uint32_t parse=MEM8(sp+4);
     g_eax=fc_frame_low8(g_eax,parse);

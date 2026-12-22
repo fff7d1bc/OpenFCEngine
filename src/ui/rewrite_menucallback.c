@@ -1,6 +1,7 @@
 /* PC menu callbacks. A nonzero event word suppresses the button
    action. The button address stays in the first argument; the second is
    also the parallel row pointer once an equipment choice is admitted. */
+#include "core/play_session.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "rewrite_menu_layout.h"
 #include "rewrite_menucallback_frame.h"
@@ -98,6 +99,9 @@ void fc_guest_menusettings(void) {
     g_esp=sp+4;
 }
 void fc_guest_menuhelp(void) {
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_help(MEM32(g_esp+8));
+#endif
     const uint32_t sp=g_esp;
     if (mc_pressed(sp)) {
         g_eax=mc_byte(PC_SAVE_MODE);
