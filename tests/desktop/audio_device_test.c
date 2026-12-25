@@ -6,9 +6,12 @@
 #include "video/movie.h"
 #include "replay/replay_session.h"
 
-static SDL_AtomicInt fills,period_bytes;
+static SDL_AtomicInt fills,period_bytes,continuations;
 static void mix(int first_frame,uint8_t *pcm,int bytes){
-    assert(first_frame==0);
+    if(first_frame){
+        assert(first_frame==8192 && bytes==8192*4);
+        SDL_AddAtomicInt(&continuations,1);
+    }
     assert(bytes>0 && bytes%4==0);
     SDL_SetAtomicInt(&period_bytes,bytes);
     SDL_memset(pcm,1,bytes);
@@ -21,6 +24,7 @@ static void wait_for_mix(void){
 }
 int main(void){
     SDL_SetMainReady();
+    assert(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,"1024",SDL_HINT_OVERRIDE));
     assert(!fc_watch_hold_audio(1));
     fc_audio_device_close();
     assert(!fc_audio_begin_movie(22050));
@@ -52,7 +56,14 @@ int main(void){
     wait_for_mix();
     assert(SDL_GetAtomicInt(&period_bytes)==2048*4);
     fc_audio_device_close();
-    SDL_ResetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES);
+    assert(!SDL_GetAtomicInt(&continuations));
+    /* One negotiated request, two scratch blocks, one playback clock. */
+    assert(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,"16384",SDL_HINT_OVERRIDE));
+    assert(fc_audio_device_open(44100,mix,1));
+    wait_for_mix();
+    fc_audio_device_close();
+    assert(SDL_GetAtomicInt(&continuations)>=1);
+    assert(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,"1024",SDL_HINT_OVERRIDE));
     /* Keep an unrelated user's subsystem reference on a second start. */
     assert(SDL_InitSubSystem(SDL_INIT_AUDIO));
     assert(fc_audio_device_open(44100,mix,0));
