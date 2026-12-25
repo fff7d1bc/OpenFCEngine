@@ -155,6 +155,31 @@ static void check_copy(void){
     fclose(source);
     fclose(copy);
 }
+static void check_note_lengths(void){
+    FILE *source=tmpfile(),*copy=tmpfile();
+    assert(source && copy);
+    fixture(source,0,1);
+    /* A note from the old player and a full new note must survive both
+       the scan for playback and the browser's selection at the same tick. */
+    fc_replay_mark edits[2]={{.tick=2},{.tick=2}};
+    memset(edits[0].text,'A',100);
+    memset(edits[1].text,'B',256);
+    edits[1].text[255]='!';
+    assert(annotated_copy(source,copy,edits,2));
+    assert(fc_replay_validate(copy));
+    fc_replay_details d={0};
+    assert(inspect(copy,&d) && d.count==4 && d.total==4);
+    check_pause(&d,2,3,edits[0].text,0);
+    check_pause(&d,2,4,edits[1].text,0);
+    fclose(copy);
+    fclose(source);
+
+    char fields[640]="tick=2 kind=bookmark text=";
+    for(unsigned i=0;i<257;i++)strcat(fields,"41");
+    char decoded[FC_REPLAY_NOTE_MAX+1];
+    assert(fc_replay_decode_bookmark(fields,2,decoded)==-1);
+    assert(fc_replay_decode_bookmark(fields,2,NULL)==-1);
+}
 static void check_limits(void){
     FILE *source=tmpfile();
     assert(source);
@@ -216,6 +241,7 @@ int main(void){
     check_next_bookmark();
     check_rewind();
     check_copy();
+    check_note_lengths();
     check_limits();
     check_late_error();
     puts("replay library OK");

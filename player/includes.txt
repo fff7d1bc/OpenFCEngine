@@ -7,6 +7,7 @@ src/ui/developer.h
 src/ui/dialog.h
 src/platform/display_mode.h
 src/ui/settings_view.h
+src/ui/replay_view.h
 src/input/drive.h
 src/input/escape.h
 src/resources/file_crc.h

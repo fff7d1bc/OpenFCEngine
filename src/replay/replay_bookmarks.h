@@ -113,13 +113,4 @@ static inline fc_pause_bookmarks fc_watch_bookmarks_at(const fc_replay_details *
     return pause;
 }
 
-/* The menu face has 55 cells per line. Notes use at most two lines. */
-static inline void wrap_note(char text[104],const char *note){
-    size_t n=strlen(note),split=50;
-    if(n<=50){snprintf(text,104,"%s\n",note);return;}
-    while(split>n-51 && split>25 && note[split]!=' ')--split;
-    if(note[split]!=' ')split=50;
-    snprintf(text,104,"%.*s\n%s",(int)split,note,note+split+(note[split]==' '));
-}
-
 #endif

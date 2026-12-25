@@ -36,8 +36,39 @@ typedef struct {
 typedef struct {
     int step[3],dragging,position;
 } fc_audio_view;
+/* The browser formats labels and owns every recording. A panel borrows
+ * just the visible rows and the selected moment for one visit. */
+enum { FC_REPLAYS_PER_PAGE=6 };
+typedef struct {
+    const char *description,*date,*tag;
+    int saved,unavailable;
+} fc_replay_caption;
+enum fc_review_choice {
+    REVIEW_RESUME, REVIEW_MARK, REVIEW_NOTE, REVIEW_FRAME, REVIEW_SPEED,
+    REVIEW_BACK, REVIEW_NEXT, REVIEW_STOP, REVIEW_CHOICES
+};
+typedef struct {
+    enum {
+        FC_LIBRARY, FC_EMPTY_LIBRARY, FC_RECORDING, FC_DAMAGED_RECORDING,
+        FC_DELETE_RECORDING, FC_STORAGE, FC_BOOKMARKS, FC_BOOKMARK,
+        FC_EDIT_NOTE, FC_REVIEW
+    } screen;
+    const char *status;
+    union {
+        struct {int count,previous; fc_replay_caption item[FC_REPLAYS_PER_PAGE];} list;
+        struct {const char *name,*description,*file,*folder;} info;
+        struct {
+            const char *note,*warning,*clock;
+            int progress,caret;
+            const int *marks;
+            unsigned count;
+        } moment;
+        int selected;
+    };
+} fc_replay_view;
 enum fc_settings_page {
-    FC_SETTINGS_ROWS, FC_SETTINGS_PICKER, FC_SETTINGS_HOME, FC_SETTINGS_DISPLAY, FC_SETTINGS_AUDIO
+    FC_SETTINGS_ROWS, FC_SETTINGS_PICKER, FC_SETTINGS_HOME, FC_SETTINGS_DISPLAY, FC_SETTINGS_AUDIO,
+    FC_SETTINGS_REPLAY
 };
 /* Ordinary settings reserve enough cells for the longest choice. A NULL
  * value leaves the row as a centred button. Display groups the same rows
@@ -55,6 +86,7 @@ typedef struct {
         const char *status;
         const fc_display_view *display;
         fc_audio_view *audio;
+        const fc_replay_view *replay;
     };
 } fc_panel_values;
 /* The controls pages share the ordinary panel loop, including Pause.

@@ -39,7 +39,8 @@
 int fc_file_identity(const char *,char [65]);
 extern int (*fc_opening_input)(const SDL_Event *);
 
-enum { SIGNATURE=0x46565732 };
+/* Shared memory only. FVW3 widens the note arrays in both directions. */
+enum { SIGNATURE=0x46565733 };
 _Static_assert(FC_WATCH_HISTORY>FC_REPLAY_RECENT_UNITS+FC_WATCH_BACK_UNITS,
                "Keep time for a full rewind from the oldest retained picture");
 typedef struct {
@@ -468,41 +469,66 @@ void fc_watch_drift(unsigned tick){
     viewer->edits.drift=tick;
     fprintf(stderr,"viewer state differs tick=%u\n",tick);
 }
-enum review_choice {
-    REVIEW_RESUME, REVIEW_MARK, REVIEW_NOTE, REVIEW_FRAME, REVIEW_SPEED,
-    REVIEW_BACK, REVIEW_NEXT, REVIEW_STOP, REVIEW_CHOICES
-};
+static unsigned choose_rate(int action){
+    unsigned n=SDL_arraysize(rates);
+    if(action>=FC_REVERSE)return (rate+(action/FC_REVERSE==1?n-1:1))%n;
+    fc_panel menu={"PLAYBACK SPEED","SOUND PLAYS AT NORMAL SPEED ONLY.",
+                   SDL_arraysize(rates)+1,(int)rate,{0},0};
+    for(unsigned i=0;i<SDL_arraysize(rates);i++)menu.labels[i]=rates[i].label;
+    menu.labels[menu.rows-1]="CANCEL";
+    fc_panel_values values={.page=FC_SETTINGS_PICKER,.selected=(int)rate};
+    int choice=fc_panel_settings(&menu,&values,owner_check,NULL);
+    return (unsigned)choice<n?(unsigned)choice:rate;
+}
 
 /* The simulation stays at head while the cursor is on a recent picture.
    Use the cursor's clock for the menu, stepping and every new bookmark. */
 static int review_menu(fc_watch_point point,unsigned head,int focus,const char *status,
                        fc_pause_bookmarks marks,unsigned back){
     const fc_replay_details *d=&viewer->details;
-    char body[480],warning[64],note[104]="\n",hint[80];
-    if(marks.note)wrap_note(note,marks.note);
+    char body[80],warning[64],resume[80],clock[40],next[48]="";
     snprintf(warning,sizeof warning,"PLAYBACK DIFFERS FROM TICK %u.",viewer->edits.drift);
     int browsing=point.tick!=head,full=d->total>=FC_REPLAY_MARK_LIMIT;
     int picture=browsing || point.tick==history.latest;
     unsigned sec=(unsigned)(point.elapsed/300),total=(unsigned)(d->elapsed/300);
-    if(browsing)snprintf(hint,sizeof hint,"REVIEW PLAYS SILENTLY TO %02u:%02u.%02u.",
+    snprintf(clock,sizeof clock,"%02u:%02u.%02u / %02u:%02u",
+        sec/60,sec%60,(unsigned)(point.elapsed%300/3),total/60,total%60);
+    if(marks.note)snprintf(body,sizeof body,"%s     TICK %u",clock,point.tick);
+    else snprintf(body,sizeof body,"TICK %u     %u BOOKMARK%s",point.tick,d->total,d->total==1?"":"S");
+    if(marks.next_row){
+        unsigned t=(unsigned)(d->marks[marks.next_row-1].elapsed/300);
+        snprintf(next,sizeof next,"NEXT BOOKMARK AT %02u:%02u",t/60,t%60);
+    }
+    int positions[FC_REPLAY_MARK_LIMIT];
+    for(unsigned i=0;i<d->count;i++)
+        positions[i]=d->elapsed?(int)(d->marks[i].elapsed*1000/d->elapsed):0;
+    snprintf(resume,sizeof resume,"REVIEW PLAYS SILENTLY TO %02u:%02u.%02u.",
         (unsigned)(elapsed/18000),(unsigned)(elapsed/300%60),(unsigned)(elapsed%300/3));
-    else if(back && !fc_replay_frames_find(recent,back))
-        strcpy(hint,"REWIND PLAYS FROM THE START AND CAN TAKE TIME.");
-    else strcpy(hint,"BACK 5 SECONDS STOPS ON AN EARLIER FRAME.");
-    snprintf(body,sizeof body,
-        "%02u:%02u.%02u / %02u:%02u     TICK %u\n%s\n%s\n%s\n%s\n%s",
-        sec/60,sec%60,(unsigned)(point.elapsed%300/3),total/60,total%60,point.tick,
-        full?"BOOKMARK LIMIT REACHED.":status,note,
-        viewer->edits.drift?warning:rate!=NORMAL_RATE?"SOUND OFF UNTIL SPEED RETURNS TO NORMAL.":
-            viewer->edits.count || viewer->prior?"NEW MARKS SAVE TO ONE COPY ON RETURN.":
-                                                  "YOUR ORIGINAL RECORDING STAYS INTACT.",hint,
-        picture?"VIEW FRAME  LEFT -5S  SHIFT+LEFT -1  RIGHT +1  N NOTE":
-                "NO NEW PICTURE AT THIS BOOKMARK.");
+    int edited=viewer->edits.count || viewer->prior;
+    const char *hints[REVIEW_CHOICES]={
+        [REVIEW_RESUME]=browsing?resume:!picture?"NO NEW PICTURE AT THIS BOOKMARK.":
+                        full?"":"F8 DURING PLAY   PAUSE AND ADD A BOOKMARK.",
+        [REVIEW_MARK]="MARK THIS MOMENT WITHOUT A NOTE.",
+        [REVIEW_NOTE]="TYPE A NOTE FOR THIS MOMENT.",
+        [REVIEW_FRAME]="LEFT -5S    SHIFT+LEFT -1 FRAME    RIGHT +1    N NOTE",
+        [REVIEW_SPEED]="CHOOSE A SPEED OR STEP WITH LEFT / RIGHT.",
+        [REVIEW_BACK]=back && !fc_replay_frames_find(recent,back)?
+            "REWIND PLAYS FROM THE START AND CAN TAKE TIME.":"PAUSE ON AN EARLIER FRAME.",
+        [REVIEW_NEXT]="PAUSE AT THE NEXT BOOKMARK.",
+        [REVIEW_STOP]=edited?"RETURN TO REPLAYS AND SAVE A COPY.":"RETURN TO REPLAYS."
+    };
+    fc_replay_view view={.screen=FC_REVIEW,
+        .status=full?"BOOKMARK LIMIT REACHED.":*status || marks.note?status:next,
+        .moment={.note=marks.note,.clock=clock,.marks=positions,.count=d->count,
+            .warning=viewer->edits.drift?warning:rate!=NORMAL_RATE?"SOUND OFF UNTIL NORMAL SPEED.":
+                     edited?"NEW MARKS SAVE TO ONE COPY ON RETURN.":NULL,
+            .progress=d->elapsed?(int)(point.elapsed*1000/d->elapsed):0}};
     fc_panel menu={"REPLAY PAUSED",body,REVIEW_CHOICES,focus,
         {"RESUME","ADD BOOKMARK","ADD NOTE","VIEW FRAME","SPEED","BACK 5 SECONDS","NEXT BOOKMARK","STOP REPLAY"},
         (full?(1u<<REVIEW_MARK)|(1u<<REVIEW_NOTE):0)|(picture?0:1u<<REVIEW_FRAME)|
         (back?0:1u<<REVIEW_BACK)|(marks.next_row?0:1u<<REVIEW_NEXT)};
-    fc_panel_values values={.cells=6,.row={[REVIEW_SPEED]=rates[rate].label}};
+    fc_panel_values values={.page=FC_SETTINGS_REPLAY,.replay=&view,.hints=hints,
+                            .row={[REVIEW_SPEED]=rates[rate].label}};
     return fc_panel_settings(&menu,&values,owner_check,NULL);
 }
 
@@ -535,10 +561,11 @@ static void pause_viewer(unsigned head,int reached){
             if(fc_window_close_requested() || owner_closed())break;
             choice=action<0?REVIEW_RESUME:action%FC_REVERSE;
             if(choice==REVIEW_SPEED){
-                unsigned n=SDL_arraysize(rates);
-                rate=(rate+(action/FC_REVERSE==1?n-1:1))%n;
-                fprintf(stderr,"viewer speed=%s tick=%u\n",rates[rate].label,at.tick);
                 focus=REVIEW_SPEED;
+                unsigned picked=choose_rate(action);
+                if(picked==rate)continue;
+                rate=picked;
+                fprintf(stderr,"viewer speed=%s tick=%u\n",rates[rate].label,at.tick);
                 continue;
             }
             if(action>=FC_REVERSE){focus=choice;continue;}

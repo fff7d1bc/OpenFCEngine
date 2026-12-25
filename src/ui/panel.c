@@ -163,6 +163,10 @@ static setting_columns setting_layout(const fc_panel *p,const fc_panel_values *v
 static const char *setting_value(int row){
     return columns.values?columns.values->row[row]:NULL;
 }
+static void choice_check(int x,int y){
+    for(int i=0;i<4;i++)rect(x+3*i,y-2+3*i,4,4,0xffffbf37);
+    for(int i=1;i<=6;i++)rect(x+9+3*i,y+7-3*i,4,4,0xffffbf37);
+}
 static void button(int y,int row){
     int selected=row==active->focus,disabled=(active->inactive>>row)&1;
     const char *s=active->labels[row],*value=setting_value(row);
@@ -180,10 +184,8 @@ static void button(int y,int row){
         label(y,s,3,strlen(s)>32?18:20,36,ink);
         /* The focus follows the pointer. The check stays on the saved
            choice in this draft until the player accepts another one. */
-        if(columns.values && columns.values->page==FC_SETTINGS_PICKER && row==columns.values->selected){
-            for(int i=0;i<4;i++)rect(326+3*i,2*y-2+3*i,4,4,0xffffbf37);
-            for(int i=1;i<=6;i++)rect(335+3*i,2*y+7-3*i,4,4,0xffffbf37);
-        }
+        if(columns.values && columns.values->page==FC_SETTINGS_PICKER && row==columns.values->selected)
+            choice_check(326,2*y);
         return;
     }
     text_at(columns.name,2*y,s,3,columns.step,columns.names,ink);
@@ -193,6 +195,7 @@ static void button(int y,int row){
 }
 #include "controls_view.h"
 #include "settings_view.h"
+#include "replay_view.h"
 #include "pc_guide.h"
 static void decorate(int design){
     if(design==BORDER_PAD || design==BORDER_GUIDE){
@@ -252,6 +255,7 @@ static void paint(void){
     if(columns.values)switch(columns.values->page){
     case FC_SETTINGS_HOME:paint_preferences(active,columns.values);return;
     case FC_SETTINGS_DISPLAY:paint_display(active,columns.values->display);return;
+    case FC_SETTINGS_REPLAY:paint_replay(active,columns.values->replay);return;
     case FC_SETTINGS_AUDIO:paint_audio(active,columns.values->audio);return;
     default:break;
     }
@@ -346,6 +350,7 @@ static int hit(float x,float y,SDL_Window *win,double *panel_x){
     if(control_page || active==&pc_guide || custom){
         for(int i=0;i<active->rows;i++){
             SDL_Rect b=control_page?control_box(control_page->page,i):
+                       custom && columns.values->page==FC_SETTINGS_REPLAY?replay_box(active,columns.values->replay,i):
                        custom?settings_box(active,columns.values,i):pc_guide_box(i);
             if(!(active->inactive&(1u<<i)) && cx>=b.x && cx<b.x+b.w && cy>=b.y && cy<b.y+b.h)
                 return i;
@@ -369,6 +374,8 @@ static int reverse_at(int row,double x){
 }
 static int press_direction(int row,double x){
     if(columns.values && columns.values->page==FC_SETTINGS_AUDIO && row<3)return audio_button(x);
+    if(columns.values && columns.values->page==FC_SETTINGS_REPLAY && setting_value(row))
+        return replay_arrow(replay_box(active,columns.values->replay,row),x);
     return reverse_at(row,x)?-1:1;
 }
 static void move(int delta){
@@ -528,40 +535,33 @@ int fc_panel_inspect_frame(int (*abort_check)(void *),Uint64 until){
 /* SDL supplies composed characters separately from navigation keys. Keep a
    private draft and use the same alphabet as the bookmark stored on disk. */
 typedef struct {
-    char text[FC_REPLAY_NOTE_MAX+1],body[4*56];
+    char text[FC_REPLAY_NOTE_MAX+1],body[48];
+    fc_replay_view view;
     int length,caret,limit;
 } note_editor;
 static void note_update(note_editor *note,fc_panel *p,const char *warning){
-    /* Pad both lines to the same width so the text stays left-aligned. */
-    char field[102];
-    _Static_assert(FC_REPLAY_NOTE_MAX+1<=sizeof field,"note and caret must fit");
-    memset(field,' ',sizeof field);
-    memcpy(field,note->text,note->caret);
-    field[note->caret]='|';
-    memcpy(field+note->caret+1,note->text+note->caret,note->length-note->caret);
-    snprintf(note->body,sizeof note->body,
-        FC_PANEL_HEADING "TYPE ON THE KEYBOARD    %d / %d\n%.51s\n%.51s\n%s",
-        note->length,note->limit,field,field+51,
-        warning?warning:"LEFT / RIGHT   MOVE CURSOR     BACKSPACE   ERASE");
+    snprintf(note->body,sizeof note->body,"TYPE ON THE KEYBOARD    %d / %d",note->length,note->limit);
+    note->view=(fc_replay_view){.screen=FC_EDIT_NOTE,
+        .moment={.note=note->text,.warning=warning,.caret=note->caret}};
     int blank=!note->text[strspn(note->text," ")];
     if(blank)p->focus=1;
-    else if(p->inactive)p->focus=0;
     p->inactive=blank;
     painted=0;
 }
 static int note_event(note_editor *note,fc_panel *p,const SDL_Event *e){
     const char *warning=NULL;
+    int before=note->length;
     char *text=note->text;
     if(e->type==SDL_EVENT_TEXT_INPUT){
         for(const unsigned char *s=(const unsigned char *)e->text.text;*s;s++){
             int c=*s;
             if(c>='a' && c<='z')c+='A'-'a';
             if(!fc_replay_note_char(c)){
-                warning=FC_PANEL_HEADING "UNSUPPORTED CHARACTER SKIPPED.";
+                warning="UNSUPPORTED CHARACTER SKIPPED.";
                 continue;
             }
             if(note->length==note->limit){
-                warning=FC_PANEL_HEADING "NOTE FULL. ERASE A CHARACTER TO ADD MORE.";
+                warning="NOTE FULL. ERASE A CHARACTER TO ADD MORE.";
                 break;
             }
             memmove(text+note->caret+1,text+note->caret,note->length-note->caret+1);
@@ -588,6 +588,9 @@ static int note_event(note_editor *note,fc_panel *p,const SDL_Event *e){
         default:return 0;
         }
     }else return 0;
+    /* Editing takes focus back from a hovered Cancel. Leave an explicit
+       choice intact on caret movement or a rejected character. */
+    if(note->length!=before)p->focus=0;
     note_update(note,p,warning);
     return 1;
 }
@@ -599,6 +602,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     if(fc_window_close_requested())return FC_BACK;
     int guide=p==&pc_guide;
     fc_audio_view *audio=values && values->page==FC_SETTINGS_AUDIO?values->audio:NULL;
+    const fc_replay_view *replay=values && values->page==FC_SETTINGS_REPLAY?values->replay:NULL;
     int testing=view && view->page==FC_CONTROLS_TEST;
     int remap=view && view->page==FC_CONTROLS_REMAP;
     SDL_JoystickID tester=testing?view->info->instance:FC_PAD_AUTO;
@@ -744,7 +748,8 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
                 if(audio && audio->dragging>=0)audio->position=audio_position(x);
                 else if(press_direction(pressed,x)!=pressed_direction){pressed=-1;continue;}
                 p->focus=pressed;
-                answer=pressed+(pressed_direction<0?FC_REVERSE:0);
+                answer=pressed+(pressed_direction<0?FC_REVERSE:
+                    replay && setting_value(pressed) && pressed_direction>0?2*FC_REVERSE:0);
                 break;
             }
             if(audio){audio->dragging=-1;painted=0;}
@@ -783,6 +788,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             }
             if(values && (key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_RIGHT)){
                 int right=key==SDL_SCANCODE_RIGHT;
+                if(replay && replay_across(p,replay,right)){painted=0;continue;}
                 if(values->page==FC_SETTINGS_DISPLAY){
                     display_across(p,values->display,right);
                     painted=0;
@@ -836,7 +842,8 @@ int fc_panel_note(char *text,size_t capacity,int (*abort_check)(void *)){
     if(!win)return 0;
     bool typing=SDL_TextInputActive(win);
     if(!typing && !SDL_StartTextInput(win))return 0;
-    int result=show(&panel,abort_check,NULL,NULL,NULL,NULL,&note);
+    fc_panel_values values={.page=FC_SETTINGS_REPLAY,.replay=&note.view};
+    int result=show(&panel,abort_check,NULL,NULL,NULL,&values,&note);
     if(!typing)SDL_StopTextInput(win);
     if(result!=0 || panel.inactive || fc_window_close_requested() ||
        (abort_check && abort_check(NULL)<0))return 0;
