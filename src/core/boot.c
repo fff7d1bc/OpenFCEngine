@@ -152,7 +152,7 @@ static void frame(const uint8_t *px,int w,int h,int pitch,int bpp){
         const char *recording=fc_record_status()==1 && tape_tick?writer.path:NULL;
         fc_report_sample s={.tick=recording?tape_tick:0,.update=updates,.clock=MEM32(0x511ee4),
             .delta=MEM32(0x511f58),.gap_us=previous?visit.last-previous:0,
-            .update_draw_us=draw_us-update_us,.draw_submit_us=visit.last-draw_us,
+            .update_draw_us=visit.frame_update_draw_us,.draw_submit_us=visit.last-draw_us,
             .media_id=MEM32(PC_RADIO_STREAM),.media_origin=MEM32(STREAM_FRAME_START),.media_flags=MEM8(STREAM_STATE)};
         fc_report_submit(s,px,pitch,probe?run:NULL,tape_exe,recording);
     }
@@ -162,6 +162,7 @@ static void frame(const uint8_t *px,int w,int h,int pitch,int bpp){
     if (++frames<5 || frames%500==0) fprintf(stderr,"frame %u %dx%d pitch=%d bpp=%d elapsed=%u\n",frames,w,h,pitch,bpp,(Uint32)SDL_GetTicks()-start);
 }
 int main(int argc, char **argv){
+    setbuf(stderr,NULL);
     probe=argc==2 && !strcmp(argv[1],"--probe");
     int watch=0;
 #ifdef FC_DESKTOP_PLAYER
@@ -200,7 +201,6 @@ int main(int argc, char **argv){
 #else
     if(!probe) return 64;
 #endif
-    setbuf(stderr,NULL);
     fprintf(stderr,"OpenFCEngine. probe=%d, software RGB565.\n",probe);
     SDL_SetMainReady();
 #ifdef _WIN32

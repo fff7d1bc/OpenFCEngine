@@ -45,6 +45,37 @@ def copy_data(install, tmp):
             shutil.copyfile(src, dest / name)
 
 
+def check_session_logs(exe, tmp, env):
+    """Missing game files let us exercise real startup before opening a window."""
+    empty = tmp / "missing data"
+    empty.mkdir()
+    logs = empty / "OpenFCEngine-logs"
+
+    def launch(*args):
+        run = subprocess.run([exe, *args], cwd=tmp, env=dict(env, FC_GAME_DIR=str(empty)),
+                             capture_output=True, timeout=10)
+        if run.returncode != 66:
+            raise SystemExit(f"Unexpected result from missing-data launch: {run.returncode}")
+        return run
+
+    probe = launch("--probe")
+    if b"startup failed " not in probe.stderr or logs.exists():
+        raise SystemExit("A probe must keep diagnostics on stderr")
+    normal = launch()
+    files = list(logs.glob("pc-*/session.log"))
+    if len(files) != 1 or os.fsencode(files[0]) not in normal.stdout:
+        raise SystemExit("The terminal did not identify the new session log")
+    text = files[0].read_bytes()
+    if not text.startswith(b"engine sha256=") or b"startup failed " not in text:
+        raise SystemExit("Missing startup diagnostics in the saved session")
+    # A linked log root must not redirect a write or hide the failure.
+    saved = logs.rename(empty / "saved")
+    logs.symlink_to(saved, target_is_directory=True)
+    blocked = launch()
+    if b"startup failed " not in blocked.stderr or list(saved.iterdir()) != [saved / files[0].parent.name]:
+        raise SystemExit("A blocked log directory must leave stderr usable")
+
+
 def display_evidence(log, driver, classic, renderer):
     backend = re.search(r"^\[screen\] (\w+), renderer ([^,]+), scaling ", log, re.MULTILINE)
     if not backend or backend[1] != driver:
@@ -125,11 +156,14 @@ def main():
         if not apple:
             env.update(XDG_RUNTIME_DIR=str(tmp), XDG_CACHE_HOME=str(cache))
         try:
+            check_session_logs(exe, tmp, env)
             result = subprocess.run([exe, "--probe"], cwd=tmp, env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, timeout=30)
         except subprocess.TimeoutExpired as error:
             print((error.stdout or b"").decode("utf-8", errors="replace"), file=sys.stderr)
             raise SystemExit("Timed out after 30 seconds. Check the game manually on a disposable copy.")
+        if (tmp / "OpenFCEngine-logs").exists():
+            raise SystemExit("The scripted visit created a player log")
     log = result.stdout.decode("utf-8", errors="replace")
     try:
         check_visit(args, log, result.returncode, env["SDL_VIDEO_DRIVER"])
@@ -142,7 +176,7 @@ def main():
 
 def check_visit(args, log, returncode, driver):
     for line in log.splitlines():
-        if "Couldn't create renderer" in line or line.startswith(("preview sha256=", "[screen] ", "video display=", "window placement ",
+        if "Couldn't create renderer" in line or line.startswith(("engine sha256=", "preview sha256=", "[screen] ", "video display=", "window placement ",
                             "scene ", "texture ready", "appearance freeze",
                             "appearance preview", "appearance comparison", "visit-render ",
                             "visit-end ", "HD details ", "wide totals", "exit=", "startup failed")):

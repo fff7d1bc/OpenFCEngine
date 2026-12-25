@@ -147,7 +147,7 @@ static void reap(int wait){
     job.thread=NULL;
     live.status=!ok?"REPORT FAILED. CHECK DISK SPACE AND PERMISSIONS.":
                 live.skipped?"ONE SAVED. BUSY DURING NEXT REQUEST. TRY AGAIN.":
-                "REPORT SAVED IN FUTURECOP-LOGS.";
+                "REPORT SAVED IN OPENFCENGINE-LOGS.";
     fprintf(stderr,"live-report id=%u serial=%u tick=%u saved=%d folder=%s\n",
             job.visit,job.serial,job.samples[job.count-1].tick,ok,job.dir);
 }
@@ -182,7 +182,7 @@ int fc_report_key(int down,int playing){
 
 const char *fc_report_status(int stick_shortcut,int report_f9){
     reap(0);
-    if(job.thread)return "SAVING REPORT IN FUTURECOP-LOGS...";
+    if(job.thread)return "SAVING REPORT IN OPENFCENGINE-LOGS...";
     if(live.status)return live.status;
     if(report_f9)return stick_shortcut?"IN PLAY   F9 OR BOTH STICKS   SAVE FRAME REPORT":
                                       "IN PLAY   F9   SAVE FRAME REPORT";

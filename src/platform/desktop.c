@@ -12,8 +12,12 @@
 #include <locale.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 #include <SDL3/SDL.h>
 #define MAX_PATH PATH_MAX
 #include "posix_digest.h"
@@ -25,12 +29,16 @@
 #include "stock.h"
 #include "gameplay/missions/mission_slots.h"
 
+#define LOG_ROOT "OpenFCEngine-logs"
+#define SESSION_FILE "session.log"
+#define SESSION_ID "pc-%04d%02d%02d-%02d%02d%02d-%03d-%lu"
+
+static char session_logs[MAX_PATH];
+const char *fc_session_logs(void){return session_logs[0]?session_logs:NULL;}
 /* The guest already resolves names component by component. Check the
    physical spelling separately before boot so a case-sensitive directory
    cannot give our hash check and guest two different files. Inputs here
    are fixed relative ASCII names from the supported edition. */
-static char session_logs[MAX_PATH];
-const char *fc_session_logs(void){return session_logs[0]?session_logs:NULL;}
 #ifdef _WIN32
 static int data_path(const char *file,char path[MAX_PATH]){
     path[0]=0;
@@ -273,24 +281,30 @@ static void open_session_log(void){
     SYSTEMTIME st;
     GetSystemTime(&st);
     char name[128];
-    snprintf(name,sizeof name,"FutureCop-logs/pc-%04d%02d%02d-%02d%02d%02d-%03d-%lu",st.wYear,st.wMonth,
+    snprintf(name,sizeof name,LOG_ROOT "/" SESSION_ID,st.wYear,st.wMonth,
              st.wDay,st.wHour,st.wMinute,st.wSecond,st.wMilliseconds,GetCurrentProcessId());
     wchar_t file[FC_OUTPUT_CAP];
-    if(!fc_output_path("FutureCop-logs",file))return;
+    if(!fc_output_path(LOG_ROOT,file))return;
     if(!CreateDirectoryW(file,NULL) && GetLastError()!=ERROR_ALREADY_EXISTS)return;
     DWORD attrs=GetFileAttributesW(file);
     if(attrs==INVALID_FILE_ATTRIBUTES || !(attrs&FILE_ATTRIBUTE_DIRECTORY) ||
        (attrs&FILE_ATTRIBUTE_REPARSE_POINT))return;
     if(!fc_output_path(name,file) || !CreateDirectoryW(file,NULL))return;
     strcpy(session_logs,name); /* F8 remains available even when the log fails. */
-    strcat(name,"/preview.log");
+    strcat(name,"/" SESSION_FILE);
     if(!fc_output_path(name,file))return;
     /* A failed freopen closes the old stream. Open first so a read-only
        log cannot prevent startup or invalidate an inherited stderr. */
     FILE *log=_wfopen(file,L"wb");
     if(!log)return;
     int fd=_fileno(stderr);
-    if(fd<0 && _wfreopen(L"NUL",L"wb",stderr))fd=_fileno(stderr);
+    if(fd<0 && _wfreopen(L"NUL",L"wb",stderr)){
+        /* GUI launches without a console need a new stream. Reopening
+           resets the startup buffering choice, hiding pause and seek
+           diagnostics until a full block is written or the viewer exits. */
+        setbuf(stderr,NULL);
+        fd=_fileno(stderr);
+    }
     if(fd>=0 && !_dup2(_fileno(log),fd))_setmode(fd,_O_BINARY);
     fclose(log);
 }
@@ -303,16 +317,39 @@ void fc_process_snapshot(void) {
 #endif
     fprintf(stderr,"max_rss_kib=%ld\n",stats.ru_maxrss);
 }
+static int logging_to_file;
 static int startup_error(int probe,const char *detail,const char *advice){
     fprintf(stderr,"startup failed %s %s\n",detail,advice);
+    if(logging_to_file)fprintf(stdout,"%s %s\n",detail,advice);
     return 0;
 }
-static void open_session_log(void){
-    struct stat st;
-    if((mkdir("FutureCop-logs",0700) && errno!=EEXIST) ||
-       lstat("FutureCop-logs",&st) || !S_ISDIR(st.st_mode))return;
-    char name[]="FutureCop-logs/native-XXXXXX";
-    if(mkdtemp(name))strcpy(session_logs,name);
+/* Keep stderr intact until a fresh log is open. Use the same UTC names
+   as Windows so reports and recordings can be matched on any host. */
+static int open_session_log(void){
+    struct timespec now;
+    struct tm utc;
+    if(clock_gettime(CLOCK_REALTIME,&now) || !gmtime_r(&now.tv_sec,&utc))return 0;
+    char name[96];
+    snprintf(name,sizeof name,SESSION_ID,utc.tm_year+1900,utc.tm_mon+1,utc.tm_mday,
+             utc.tm_hour,utc.tm_min,utc.tm_sec,(int)(now.tv_nsec/1000000),(unsigned long)getpid());
+    if(mkdir(LOG_ROOT,0700) && errno!=EEXIST)return 0;
+    const int flags=O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC;
+    int root=open(LOG_ROOT,flags);
+    if(root<0)return 0;
+    int dir=mkdirat(root,name,0700) ? -1 : openat(root,name,flags);
+    close(root);
+    if(dir<0)return 0;
+    snprintf(session_logs,sizeof session_logs,LOG_ROOT "/%s",name);
+    int fd=openat(dir,SESSION_FILE,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    close(dir);
+    if(fd<0)return 0;
+    if(fd!=STDERR_FILENO){
+        int redirected=dup2(fd,STDERR_FILENO);
+        close(fd);
+        if(redirected<0)return 0;
+    }
+    clearerr(stderr);
+    return 1;
 }
 #endif
 
@@ -345,13 +382,23 @@ int desktop_init(int probe,char identity[65]) {
     const char *override=getenv("FC_GAME_DIR");
     if(chdir(override && *override?override:dir))
         return startup_error(probe,"Cannot open game directory.",strerror(errno));
-    if(getcwd(dir,sizeof dir)){
-        fprintf(stderr,"game directory=%s\n",dir);
-        if(override && *override)setenv("FC_GAME_DIR",dir,1);
+    const char *cwd=getcwd(dir,sizeof dir);
+    if(cwd && override && *override)setenv("FC_GAME_DIR",cwd,1);
+    if(!probe){
+        logging_to_file=open_session_log();
+        if(logging_to_file){
+            printf("OpenFCEngine log: %s%s%s/" SESSION_FILE "\n",cwd?cwd:"",cwd?"/":"",session_logs);
+            fflush(stdout);
+        }else{
+            fprintf(stderr,"Cannot open a session log under " LOG_ROOT ". Continuing on stderr.\n");
+        }
     }
 #endif
-    fprintf(stderr,"preview sha256=%s\n",identity);
+    fprintf(stderr,"engine sha256=%s\n",identity);
     fprintf(stderr,"window title=%s\n",FC_PC_APP_BUILD_TITLE);
+#ifndef _WIN32
+    if(probe && cwd)fprintf(stderr,"game directory=%s\n",cwd);
+#endif
     /* Checksum differences inside missions/ identify mods for comparison.
        Shared resources are required at boot. Individual maps and loading
        pictures can be absent. Read only the nine menu sounds from the EXE. */
@@ -362,9 +409,6 @@ int desktop_init(int probe,char identity[65]) {
 #endif
     const char *advice=read_installed_data("FCopLAPD.exe");
     if(advice)return startup_error(probe,"Cannot read original FCopLAPD.exe data.",advice);
-#ifndef _WIN32
-    if(!probe)open_session_log();
-#endif
     unsigned files=0,custom=0,missing=0;
     for(unsigned i=0;i<sizeof stock_files/sizeof *stock_files;i++) {
         const char *file=stock_files[i].path;

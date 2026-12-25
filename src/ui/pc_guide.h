@@ -151,7 +151,7 @@ static const struct pc_topic pc_topics[]={
             "ADD A BOOKMARK OR NOTE TO SAVE A NEW COPY.",
             "IN VIEW FRAME, RIGHT STEPS ONE FRAME."}},
         {"FRAME REPORTS",{
-            "F8 SAVES A LOCAL REPORT IN FUTURECOP-LOGS",
+            "F8 SAVES A LOCAL REPORT IN OPENFCENGINE-LOGS",
             "AND BOOKMARKS AN ACTIVE RECORDING. USE F9",
             "IF A PLAYER HAS F8 BOUND TO A GAME ACTION."}}
     }},
