@@ -45,8 +45,14 @@ typedef struct {
 } fc_replay_caption;
 enum fc_review_choice {
     REVIEW_RESUME, REVIEW_MARK, REVIEW_NOTE, REVIEW_FRAME, REVIEW_SPEED,
-    REVIEW_BACK, REVIEW_NEXT, REVIEW_STOP, REVIEW_CHOICES
+    REVIEW_BACK, REVIEW_NEXT, REVIEW_STOP, REVIEW_CHOICES,
+    REVIEW_SEEK=REVIEW_CHOICES /* The timeline is separate from row navigation. */
 };
+typedef struct {
+    uint64_t (*time_at)(unsigned position);
+    int position; /* -1 while idle, otherwise 0..1000 */
+    int keyboard;
+} fc_replay_track;
 typedef struct {
     enum {
         FC_LIBRARY, FC_EMPTY_LIBRARY, FC_RECORDING, FC_DAMAGED_RECORDING,
@@ -62,6 +68,7 @@ typedef struct {
             int progress,caret;
             const int *marks;
             unsigned count;
+            fc_replay_track *track;
         } moment;
         int selected;
     };

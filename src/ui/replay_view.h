@@ -171,23 +171,55 @@ static void replay_identity(const fc_panel *p,const fc_replay_view *v){
         }else control_text(640,570,1064,"THIS RECORDING CANNOT PLAY.",3,CV_GOLD);
     }
 }
+/* Positions are half units on the 640-wide panel. The painted rail and
+   the larger pointer target move together when a note is visible. */
+enum { TRACK_START=140, TRACK_WIDTH=1000 };
+static int replay_track_y(const fc_replay_view *v){return v->moment.note?173:252;}
+static int replay_track_hit(const fc_replay_view *v,double x,double y){
+    return v->screen==FC_REVIEW && v->moment.track && 2*x>=TRACK_START-12 &&
+           2*x<=TRACK_START+TRACK_WIDTH+12 && fabs(2*y-replay_track_y(v)-4)<=22;
+}
+static void replay_preview(fc_replay_track *t,int position,int keyboard){
+    if(t->position!=position || t->keyboard!=keyboard)painted=0;
+    t->position=position;
+    t->keyboard=keyboard;
+}
+static int replay_position(double x){
+    return SDL_clamp((int)(2*x)-TRACK_START,0,TRACK_WIDTH);
+}
 static void replay_review(const fc_panel *p,const fc_replay_view *v){
     int pos=SDL_clamp(v->moment.progress,0,1000);
-    int note=v->moment.note!=NULL,y=note?173:252;
+    int note=v->moment.note!=NULL,y=replay_track_y(v);
+    const fc_replay_track *t=v->moment.track;
+    int pending=t && t->position>=0;
     if(!note)control_text(640,204,1064,v->moment.clock,4,CV_ICE);
-    rect(140,y,1000,8,CV_LINE);
-    rect(140,y,pos,8,CV_WATER);
+    rect(TRACK_START,y,TRACK_WIDTH,8,CV_LINE);
+    rect(TRACK_START,y,pos,8,CV_WATER);
     for(unsigned i=0;i<v->moment.count;i++)
-        rect(138+SDL_clamp(v->moment.marks[i],0,1000),y-3,4,14,CV_ICE);
-    rect(136+pos,y-7,8,22,CV_GOLD);
-    if(v->status[0])control_text(640,note?205:316,1064,v->status,note?2:3,CV_GOLD);
+        rect(TRACK_START-2+SDL_clamp(v->moment.marks[i],0,TRACK_WIDTH),y-3,4,14,CV_ICE);
+    rect(TRACK_START-4+pos,y-7,8,22,pending?CV_ICE:CV_GOLD);
+    const char *hint=columns.values->hints[p->focus];
+    if(pending){
+        int x=TRACK_START+t->position;
+        rect(x-5,y-9,10,26,CV_GOLD);
+        for(int i=0;i<5;i++)rect(x-9+2*i,y-17+2*i,18-4*i,2,CV_GOLD);
+        uint64_t time=t->time_at((unsigned)t->position);
+        unsigned sec=(unsigned)(time/300);
+        char text[48];
+        snprintf(text,sizeof text,"JUMP TO %02u:%02u.%02u",sec/60,sec%60,(unsigned)(time%300/3));
+        control_text(640,note?205:316,1064,text,note?2:3,CV_GOLD);
+        hint=fc_pad_connected()?"START PAUSES DURING THE JUMP.":
+             t->keyboard?"SHIFT + LEFT / RIGHT   FINE     ESC   PAUSE DURING JUMP":
+                         "ESC PAUSES DURING THE JUMP.";
+    }else if(v->status[0])control_text(640,note?205:316,1064,v->status,note?2:3,CV_GOLD);
     if(note)replay_note(v,294,27);
-    control_text(640,690,1080,columns.values->hints[p->focus],3,CV_WATER);
+    control_text(640,690,1080,hint,3,CV_WATER);
     if(v->moment.warning)control_text(640,732,1080,v->moment.warning,3,CV_GOLD);
 }
 
 static void paint_replay(const fc_panel *p,const fc_replay_view *v){
     int list=v->screen==FC_LIBRARY || v->screen==FC_BOOKMARKS;
+    const fc_replay_track *track=v->screen==FC_REVIEW?v->moment.track:NULL;
     panel_frame(p,v->screen==FC_REVIEW && v->moment.note?3:2,0);
     switch(v->screen){
     case FC_LIBRARY:
@@ -233,7 +265,7 @@ static void paint_replay(const fc_panel *p,const fc_replay_view *v){
             replay_setting(p,row,b,v->screen==FC_REVIEW || row==v->list.count);
             continue;
         }
-        int focus=p->focus==row;
+        int focus=p->focus==row && !(track && track->keyboard);
         int danger=(v->screen==FC_DELETE_RECORDING && row==0) ||
                    ((v->screen==FC_RECORDING || v->screen==FC_DAMAGED_RECORDING) && row==p->rows-1);
         control_button(b,danger?"":p->labels[row],focus,(p->inactive>>row)&1);
@@ -243,7 +275,11 @@ static void paint_replay(const fc_panel *p,const fc_replay_view *v){
     int pad=fc_pad_connected();
     int paged=replay_paged(p,v);
     int filter=v->screen==FC_LIBRARY && p->focus==v->list.count;
-    const char *help=v->screen==FC_EDIT_NOTE?"UP / DOWN   MOVE     ENTER   SELECT     ESC   CANCEL":
+    const char *help=track && track->keyboard?
+                     (pad?"LEFT / RIGHT   TIME     A   JUMP     B   CANCEL":
+                          "LEFT / RIGHT   TIME     HOME / END     ENTER   JUMP     ESC   CANCEL"):
+                     track && track->position>=0?"CLICK OR DRAG TO A NEW TIME":
+                     v->screen==FC_EDIT_NOTE?"UP / DOWN   MOVE     ENTER   SELECT     ESC   CANCEL":
                      filter?(pad?"LEFT / RIGHT   FILTER     A   SHOW LIST     B   BACK":
                                 "LEFT / RIGHT   FILTER     ENTER   SHOW LIST     ESC   BACK"):
                      paged?(pad?"LEFT / RIGHT   PAGE     A   SELECT     B   BACK":

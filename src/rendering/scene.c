@@ -36,6 +36,8 @@ static struct {
     int gpu_request,allow_switch;
     Uint64 first_draw_start;
     unsigned display_texture,frame_tick,generation;
+    unsigned viewer_tick,omitted;
+    int omit;
     unsigned submitted,shown,skipped,images,displayed;
     unsigned prev_submitted,prev_shown,prev_skipped,expanded;
     int w,h,expand,ready,frame_wide,frame_msaa;
@@ -235,7 +237,7 @@ int fc_scene_present(int w,int h) {
        the game presents its empty dialog surface once before restoring
        play or leaving. Keep the last front buffer for that presentation.
        Active panels and the next gameplay or menu frame draw normally. */
-    if(phase==8 || (phase==4 && scene.pending))return 1;
+    if(phase==8 || (phase==4 && (scene.pending || scene.omit)))return 1;
     if(!scene.ready || phase!=4 || !enter())return 0;
     if(!SDL_GetWindowSizeInPixels(window,&w,&h) || w<1 || h<1){leave();return 0;}
     int changed=SDL_GetAtomicInt(&dirty) || w!=last.gw || h!=last.gh;
@@ -303,6 +305,7 @@ void fc_scene_prepare_textures(void) {
 static void discard_image(void){
     scene.generation++;
     map_pass=0;
+    scene.viewer_tick=scene.omit=0;
     scene.pending=scene.frame_maps=0;
     scene.ready=0;
     scene.display_texture=0;
@@ -323,6 +326,8 @@ void fc_scene_report(unsigned visit) {
             visit,scene.w,scene.h,fc_scene_active(),scene.expand,submitted,
             scene.shown-scene.prev_shown,scene.skipped-scene.prev_skipped,
             scene.expanded,submitted-scene.expanded);
+    if(scene.viewer_tick)fprintf(stderr,"viewer pictures submitted=%u omitted=%u\n",
+                                scene.submitted,scene.omitted);
     scene.prev_submitted=scene.submitted;
     scene.prev_shown=scene.shown;
     scene.prev_skipped=scene.skipped;
@@ -382,8 +387,18 @@ int fc_scene_change(int height,int aspect){
             scene.h?scene.w:640,scene.h?scene.h:480);
     return 1;
 }
+void fc_scene_viewer_step(unsigned tick,int omit){
+    scene.viewer_tick=tick;
+    scene.omit=omit;
+    if(omit){
+        /* Hold the window's front buffer. No past image or camera may
+           be offered for inspection at this input. */
+        scene.ready=scene.pending=0;
+        scene.display_texture=0;
+    }
+}
 int fc_scene_wide(void){
-    if(!fc_scene_active() || !scene.expand || MEM32(0x511fb8)!=4)return 0;
+    if(scene.omit || !fc_scene_active() || !scene.expand || MEM32(0x511fb8)!=4)return 0;
     int margin=scene.w*9==scene.h*16?427:256;
     if(!MEM8(0x511f54))return margin;
     return MEM32(0x511f50)==2?(margin+1)/2:0;
@@ -486,6 +501,14 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
             return;
         }
         head=draws;
+    }
+    if(scene.omit){
+        /* Finish per-camera capture before the arena is reused. Return
+           to the original software draw with its list intact. */
+        fc_shadow_prepare(0,tick);
+        if(split && !view)scene.pending=1;
+        else scene.omitted++;
+        return;
     }
     uint32_t gpu_head=fc_wide_head(head);
     /* If a map cannot safely supply the wider grid, keep a complete fitted
@@ -621,15 +644,20 @@ SDL_Surface *fc_scene_redraw(const hd_camera *main,const hd_camera *left){
 }
 
 SDL_Surface *fc_scene_pause_frame(void){
-    /* A final submission can arrive after the last swap. Both textures
-       still exist here, but Compare can reuse the older one. Take the
-       displayed picture now, without replaying draw commands. */
-    if(!fc_scene_active() || !scene.display_texture ||
-       scene.submitted-scene.displayed>1 || !enter())return NULL;
-    SDL_Surface *bmp=read_frame(scene.display_texture);
+    /* Live Pause keeps the displayed picture. A viewer needs the exact
+       finished submission, even if a hidden window missed its swap. */
+    if(!fc_scene_active())return NULL;
+    if(scene.viewer_tick){
+        if(!scene.ready || scene.frame_tick!=scene.viewer_tick)return NULL;
+    }else if(!scene.display_texture || scene.submitted-scene.displayed>1)return NULL;
+    if(!enter())return NULL;
+    SDL_Surface *bmp=read_frame(scene.viewer_tick?current_image():scene.display_texture);
     leave();
     if(bmp)fprintf(stderr,"pause backdrop displayed=%u submitted=%u size=%dx%d\n",
                    scene.displayed,scene.submitted,scene.w,scene.h);
+    if(bmp && scene.viewer_tick)
+        fprintf(stderr,"viewer image tick=%u submitted=%u displayed=%u omitted=%u\n",
+                scene.frame_tick,scene.submitted,scene.displayed,scene.omitted);
     return bmp;
 }
 

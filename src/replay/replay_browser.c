@@ -86,7 +86,7 @@ static int watch(const fc_replay_entry *e,const fc_replay_details *d,unsigned se
             "TRY A RECORDING FROM THE CURRENT PLAYER.");
     else if(status==FC_WATCH_NO_PICTURE)
         notice("END OF REPLAY","PLAYBACK ENDED BEFORE THE GAME DREW\n"
-               "THE REQUESTED FRAME. TRY AN EARLIER MARK.");
+               "THE REQUESTED FRAME. TRY AN EARLIER TIME.");
     else if(status!=FC_WATCH_STOPPED && status!=FC_WATCH_ENDED)
         notice("PLAYBACK STOPPED","THE REPLAY COULD NOT BE PLAYED TO THE END.\n"
             "CHECK THE FILE AND THE GAME VERSION.");

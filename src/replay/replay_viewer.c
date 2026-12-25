@@ -67,6 +67,7 @@ static int stopping,finished,inspecting,rewinding;
 static unsigned target,selected_mark,last_tick;
 static uint64_t elapsed,target_time;
 static fc_watch_history history;
+static fc_watch_timeline timeline;
 static fc_replay_frames *recent;
 static unsigned generation;
 static int cache_enabled,cache_hd;
@@ -80,6 +81,7 @@ static const struct { const char *label; unsigned ms; } rates[]={
 static unsigned rate=NORMAL_RATE;
 
 int fc_watching(void){return viewer!=NULL;}
+fc_watch_timeline *fc_watch_index(void){return &timeline;}
 uint32_t fc_watch_custom_bytes(void){return viewer? viewer->details.custom_bytes : 0;}
 int fc_watch_stopping(void){return stopping || (viewer && fc_window_close_requested());}
 
@@ -333,6 +335,7 @@ FILE *fc_watch_open(const char *token){
         return NULL;
     }
     viewer=s;
+    timeline=(fc_watch_timeline){.duration=s->details.elapsed,.ticks=s->details.ticks};
     const char *cache=SDL_getenv("OPENFC_REPLAY_CACHE");
     cache_enabled=!cache || strcmp(cache,"0");
     selected_mark=s->selected;
@@ -371,12 +374,27 @@ int fc_watch_validate(const char *archive,const char *sha,int tagged,const uint8
    keystroke or enter the game's own pause or controller mappings. */
 static int pause_requested,mark_requested,cancel_loading,started;
 static uint64_t deadline;
+/* Make one presentation decision for both cameras at each input.
+   The first preview always shows a complete picture. */
+enum { PREVIEW_MS=125 };
+static uint64_t next_preview;
+static int omitted;
+static int outside_cache(unsigned tick){
+    return target>tick && target_time>elapsed && target_time-elapsed>FC_REPLAY_RECENT_UNITS;
+}
+/* Classic can keep its completed RGB565 picture for stepping even if we
+   skip a window swap. HD needs both cameras drawn to retain a picture. */
+static int preview_only(unsigned tick){
+    return target>tick && (!fc_scene_active() || outside_cache(tick));
+}
 static int viewer_input(const SDL_Event *event){
     switch(event->type){
     case SDL_EVENT_KEY_DOWN:
         if(!event->key.repeat && !(event->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI|SDL_KMOD_ALT))){
             SDL_Scancode key=event->key.scancode;
-            if(!last_tick && key==SDL_SCANCODE_ESCAPE)cancel_loading=1;
+            /* A jump before the picture cache starts a fresh viewer.
+               Escape still means pause while that jump is loading. */
+            if(!last_tick && !rewinding && key==SDL_SCANCODE_ESCAPE)cancel_loading=1;
             if(key==SDL_SCANCODE_ESCAPE || key==SDL_SCANCODE_SPACE || key==SDL_SCANCODE_PAUSE)
                 pause_requested=1;
             if(key==SDL_SCANCODE_F8)mark_requested=pause_requested=1;
@@ -385,7 +403,7 @@ static int viewer_input(const SDL_Event *event){
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         if(fc_pad_enabled() && SDL_GetKeyboardFocus()==fc_game_window() &&
            event->gbutton.button==SDL_GAMEPAD_BUTTON_START){
-            if(!last_tick)cancel_loading=1;
+            if(!last_tick && !rewinding)cancel_loading=1;
             pause_requested=1;
         }
         return 1;
@@ -415,8 +433,7 @@ static void remember_picture(unsigned tick,const uint8_t *pixels){
     else p.classic=pixels;
     /* A gap would silently skip pictures during review. Keep only a
        contiguous run from one set of texture revisions. */
-    if((!p.main && !p.classic) ||
-       (target>tick && target_time>elapsed && target_time-elapsed>FC_REPLAY_RECENT_UNITS)){
+    if(!p.main && !p.classic){
         discard_recent();
         return;
     }
@@ -481,10 +498,18 @@ static unsigned choose_rate(int action){
     return (unsigned)choice<n?(unsigned)choice:rate;
 }
 
+static uint64_t review_time(unsigned position){
+    return timeline.point[position].elapsed;
+}
+static int review_position(const fc_replay_details *d,uint64_t time,unsigned tick){
+    return d->elapsed?(int)(time*FC_WATCH_TRACK/d->elapsed):
+           d->ticks?(int)((uint64_t)tick*FC_WATCH_TRACK/d->ticks):0;
+}
+
 /* The simulation stays at head while the cursor is on a recent picture.
    Use the cursor's clock for the menu, stepping and every new bookmark. */
 static int review_menu(fc_watch_point point,unsigned head,int focus,const char *status,
-                       fc_pause_bookmarks marks,unsigned back){
+                       fc_pause_bookmarks marks,unsigned back,unsigned *position){
     const fc_replay_details *d=&viewer->details;
     char body[80],warning[64],resume[80],clock[40],next[48]="";
     snprintf(warning,sizeof warning,"PLAYBACK DIFFERS FROM TICK %u.",viewer->edits.drift);
@@ -501,14 +526,16 @@ static int review_menu(fc_watch_point point,unsigned head,int focus,const char *
     }
     int positions[FC_REPLAY_MARK_LIMIT];
     for(unsigned i=0;i<d->count;i++)
-        positions[i]=d->elapsed?(int)(d->marks[i].elapsed*1000/d->elapsed):0;
+        positions[i]=review_position(d,d->marks[i].elapsed,d->marks[i].tick);
     snprintf(resume,sizeof resume,"REVIEW PLAYS SILENTLY TO %02u:%02u.%02u.",
         (unsigned)(elapsed/18000),(unsigned)(elapsed/300%60),(unsigned)(elapsed%300/3));
     int edited=viewer->edits.count || viewer->prior;
+    fc_replay_track track={.time_at=review_time,.position=-1};
     const char *hints[REVIEW_CHOICES]={
-        [REVIEW_RESUME]=browsing?resume:!picture?"NO NEW PICTURE AT THIS BOOKMARK.":
-                        full?"":"F8 DURING PLAY   PAUSE AND ADD A BOOKMARK.",
-        [REVIEW_MARK]="MARK THIS MOMENT WITHOUT A NOTE.",
+        [REVIEW_RESUME]=browsing?resume:!picture?"NO NEW PICTURE AT THIS INPUT.":
+                        fc_pad_connected()?"LEFT / RIGHT   CHOOSE A TIME TO JUMP TO.":
+                        "CLICK THE TIMELINE OR USE LEFT / RIGHT TO JUMP.",
+        [REVIEW_MARK]="MARK THIS MOMENT. F8 DURING PLAY ALSO MARKS IT.",
         [REVIEW_NOTE]="TYPE A NOTE FOR THIS MOMENT.",
         [REVIEW_FRAME]="LEFT -5S    SHIFT+LEFT -1 FRAME    RIGHT +1    N NOTE",
         [REVIEW_SPEED]="CHOOSE A SPEED OR STEP WITH LEFT / RIGHT.",
@@ -519,21 +546,34 @@ static int review_menu(fc_watch_point point,unsigned head,int focus,const char *
     };
     fc_replay_view view={.screen=FC_REVIEW,
         .status=full?"BOOKMARK LIMIT REACHED.":*status || marks.note?status:next,
-        .moment={.note=marks.note,.clock=clock,.marks=positions,.count=d->count,
+        .moment={.note=marks.note,.clock=clock,.marks=positions,.count=d->count,.track=&track,
             .warning=viewer->edits.drift?warning:rate!=NORMAL_RATE?"SOUND OFF UNTIL NORMAL SPEED.":
                      edited?"NEW MARKS SAVE TO ONE COPY ON RETURN.":NULL,
-            .progress=d->elapsed?(int)(point.elapsed*1000/d->elapsed):0}};
+            .progress=review_position(d,point.elapsed,point.tick)}};
     fc_panel menu={"REPLAY PAUSED",body,REVIEW_CHOICES,focus,
         {"RESUME","ADD BOOKMARK","ADD NOTE","VIEW FRAME","SPEED","BACK 5 SECONDS","NEXT BOOKMARK","STOP REPLAY"},
         (full?(1u<<REVIEW_MARK)|(1u<<REVIEW_NOTE):0)|(picture?0:1u<<REVIEW_FRAME)|
         (back?0:1u<<REVIEW_BACK)|(marks.next_row?0:1u<<REVIEW_NEXT)};
     fc_panel_values values={.page=FC_SETTINGS_REPLAY,.replay=&view,.hints=hints,
                             .row={[REVIEW_SPEED]=rates[rate].label}};
-    return fc_panel_settings(&menu,&values,owner_check,NULL);
+    int action=fc_panel_settings(&menu,&values,owner_check,NULL);
+    if(action==REVIEW_SEEK)*position=(unsigned)track.position;
+    return action;
 }
 
+static void request_rewind(unsigned head,fc_watch_point destination,unsigned mark,int frame){
+    viewer->rate=rate;
+    viewer->inspect=frame;
+    viewer->from=head;
+    viewer->back=destination.tick;
+    viewer->back_time=destination.elapsed;
+    viewer->selected=mark;
+    fprintf(stderr,"viewer rewind from=%u target=%u inspect=%u speed=%s\n",
+            head,destination.tick,viewer->inspect,rates[rate].label);
+}
 static void pause_viewer(unsigned head,int reached){
     fprintf(stderr,"viewer paused tick=%u target=%d\n",head,reached);
+    next_preview=0;
     fc_watch_point at={.tick=head,.elapsed=elapsed};
     const fc_replay_details *d=&viewer->details;
     int mixer=fc_watch_hold_audio(1),quit=0;
@@ -543,7 +583,8 @@ static void pause_viewer(unsigned head,int reached){
     fc_panel_pause_begin();
     int frame=inspecting && reached;
     unsigned selected=reached?selected_mark:0;
-    const char *status=rewinding && reached?(head==target?"REWOUND.":"NEAREST AVAILABLE FRAME."):
+    const char *status=reached && head>target && !selected?"NEXT AVAILABLE FRAME.":
+                       rewinding && reached?"REWOUND.":
                        selected?"BOOKMARK REACHED.":"";
     if(mark_requested && add_mark(at,0))status="BOOKMARK ADDED.";
     mark_requested=pause_requested=rewinding=inspecting=0;
@@ -554,10 +595,12 @@ static void pause_viewer(unsigned head,int reached){
     while(!fc_window_close_requested() && !owner_closed()){
         fc_watch_point back=fc_watch_back(&history,at.tick,at.elapsed);
         unsigned want=0,mark=0;
+        uint64_t when=at.elapsed;
         int choice=REVIEW_FRAME;
         if(!frame && !playing){
             fc_pause_bookmarks marks=fc_watch_bookmarks_at(d,at.tick,selected);
-            int action=review_menu(at,head,focus,status,marks,back.tick);
+            unsigned position=0;
+            int action=review_menu(at,head,focus,status,marks,back.tick,&position);
             if(fc_window_close_requested() || owner_closed())break;
             choice=action<0?REVIEW_RESUME:action%FC_REVERSE;
             if(choice==REVIEW_SPEED){
@@ -579,7 +622,18 @@ static void pause_viewer(unsigned head,int reached){
             }
             if(choice==REVIEW_NEXT){
                 mark=marks.next_row;
+                if(!mark)continue;
                 want=fc_watch_mark_tick(d,mark);
+                when=d->marks[mark-1].elapsed;
+            }
+            if(choice==REVIEW_SEEK){
+                if(position>FC_WATCH_TRACK)continue;
+                fc_watch_point destination=timeline.point[position];
+                want=destination.tick;
+                when=destination.elapsed;
+                fprintf(stderr,"viewer seek from=%u target=%u position=%u speed=%s\n",
+                        at.tick,want,position,rates[rate].label);
+                if(want==at.tick){status="ALREADY HERE.";continue;}
             }
         }
         if(choice==REVIEW_FRAME){
@@ -627,11 +681,11 @@ static void pause_viewer(unsigned head,int reached){
             }else status="";
             continue;
         }
-        if(choice==REVIEW_BACK)want=back.tick;
+        if(choice==REVIEW_BACK){want=back.tick;when=back.elapsed;}
         if(want>head){
             selected_mark=mark;
             target=want;
-            target_time=mark?d->marks[mark-1].elapsed:0;
+            target_time=when;
             break;
         }
         const fc_replay_picture *picture=fc_replay_frames_find(recent,want);
@@ -649,15 +703,7 @@ static void pause_viewer(unsigned head,int reached){
         /* For an older picture or a missing renderer, ask the owner
            for one clean seek. The owner retains all edits meanwhile. */
         if(want && want<head){
-            viewer->rate=rate;
-            viewer->inspect=frame;
-            viewer->from=head;
-            viewer->back=want;
-            viewer->back_time=mark?d->marks[mark-1].elapsed:
-                              choice==REVIEW_BACK?back.elapsed:at.elapsed;
-            viewer->selected=mark;
-            fprintf(stderr,"viewer rewind from=%u target=%u inspect=%u speed=%s\n",
-                    head,want,viewer->inspect,rates[rate].label);
+            request_rewind(head,(fc_watch_point){.tick=want,.elapsed=when},mark,frame);
             quit=1;
             break;
         }
@@ -682,7 +728,7 @@ void fc_watch_poll(unsigned tick){
     if(cancel_loading || owner_closed() || fc_window_close_requested())leave_viewer(FC_WATCH_STOPPED);
     /* Input polling precedes the throttled swap. Flush the complete
        picture, or let its unlock below satisfy the pause request. */
-    if(tick && pause_requested && tick==history.latest){
+    if(tick && pause_requested && tick==history.latest && !omitted){
         hle_screen_present();
         pause_viewer(tick,0);
     }
@@ -693,7 +739,15 @@ void fc_watch_poll(unsigned tick){
 void fc_watch_picture(unsigned tick,const uint8_t *pixels){
     if(!viewer || stopping || !tick)return;
     fc_watch_remember(&history,tick,elapsed);
-    remember_picture(tick,pixels);
+    if(outside_cache(tick))discard_recent();
+    else remember_picture(tick,pixels);
+    if(omitted)return;
+    if(!pause_requested && preview_only(tick)){
+        /* The HD image is ready now. Classic presents its primary
+           surface at the ordinary flip after this unlock. */
+        if(fc_scene_active())hle_screen_present();
+        next_preview=SDL_GetTicks()+PREVIEW_MS;
+    }
     if(!pause_requested && !fc_watch_picture_due(tick,target,selected_mark))return;
     if(fc_scene_active())hle_screen_present();
     else fc_panel_game_frame(pixels,640,480,1280,16);
@@ -701,14 +755,17 @@ void fc_watch_picture(unsigned tick,const uint8_t *pixels){
 }
 void fc_watch_step(unsigned tick,unsigned delta){
     if(!viewer || stopping)return;
-    /* Keep an existing bookmark on its original non-drawing input.
-       Never mistake the previous picture for the result of a step. */
-    if(selected_mark && target && tick>target && !pause_requested){
+    /* A pause during a skipped presentation forces the next input to draw.
+       If that input has no picture, pause before consuming another one.
+       Bookmarks still stop on their exact input, including a map step. */
+    if(target && tick>1 && ((pause_requested && !omitted) || (selected_mark && tick>target))){
         hle_screen_present();
-        pause_viewer(tick-1,1);
+        pause_viewer(tick-1,!pause_requested);
     }
     elapsed+=delta;
     last_tick=tick;
+    omitted=!pause_requested && preview_only(tick) && SDL_GetTicks()<next_preview;
+    fc_scene_viewer_step(tick,omitted);
     if(target)return;
     /* 300 clock units per second. Accumulate sub-millisecond fractions
        and abandon accumulated lag, never catch up by dropping inputs. */
@@ -724,5 +781,15 @@ void fc_watch_finish(int completed){
         /* This can run inside ExitProcess. Never open a modal window here. */
         finished=1;
         viewer->result=target?FC_WATCH_NO_PICTURE:FC_WATCH_ENDED;
+        /* End normally reaches the last input. If the recording ended
+           without drawing it, let the owner return to the last complete
+           picture once. Never redirect a bookmark or retry a restart. */
+        if(target && !selected_mark && !rewinding && !inspecting && history.count &&
+           history.latest<target && target<=last_tick && !fc_window_close_requested()){
+            unsigned tail=(history.first+history.count-1)%FC_WATCH_HISTORY;
+            fc_watch_point last={.tick=history.latest,.elapsed=history.pictures[tail].elapsed};
+            request_rewind(last_tick,last,0,0);
+            viewer->result=FC_WATCH_STOPPED;
+        }
     }else if(fc_window_close_requested())viewer->result=FC_WATCH_STOPPED;
 }

@@ -33,6 +33,8 @@ void fc_scene_close(void);
 void fc_scene_report(unsigned visit);
 void fc_scene_map(int enabled);
 void fc_scene_clear(void);
+/* Only the replay viewer can skip a window swap and the associated HD work. */
+void fc_scene_viewer_step(unsigned tick,int omit);
 void fc_scene_draw(uint32_t head,unsigned tick);
 int fc_scene_active(void);
 int fc_scene_setup(int active);

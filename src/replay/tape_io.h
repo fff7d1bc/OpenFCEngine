@@ -7,6 +7,7 @@
 #include "gameplay/missions/mission_slots.h"
 #include "ui/profile.h"
 #include "replay_library.h"
+#include "replay_bookmarks.h"
 #include "ui/developer.h"
 #include "gameplay/missions/progress_layout.h"
 enum { TAPE_LINE=1024, TAPE_QUEUE=2048, TAPE_LIMIT=256*1024*1024 };
@@ -309,7 +310,7 @@ static int tape_scan_bookmark(const char *fields,unsigned tick,fc_replay_details
     return 1;
 }
 
-static int tape_scan(tape_reader *r,FILE *file,fc_replay_details *details){
+static int tape_scan(tape_reader *r,FILE *file,fc_replay_details *details,fc_watch_timeline *timeline){
     if(!tape_scan_header(r,file))return 0;
     int c,last=0,leaving=0;
     unsigned expected=1,seeds=0,last_map_clock=0,dialog=0;
@@ -330,6 +331,7 @@ static int tape_scan(tape_reader *r,FILE *file,fc_replay_details *details){
                 &tick,&clock,&delta,&a,&b,&other)!=6 || tick!=expected || delta>60)return 0;
             ++expected;
             if(details)details->elapsed+=delta;
+            if(timeline)fc_watch_index_tick(timeline,tick,delta);
         }
         if(c=='S') {
             if(sscanf(fields,"seed=%u",&seed)!=1)return 0;
@@ -361,7 +363,7 @@ static int tape_scan(tape_reader *r,FILE *file,fc_replay_details *details){
     if(c || ferror(r->file) || !feof(r->file) || last!='Z' || expected==1)return 0;
     r->samples=expected-1;
     if(details)details->ticks=r->samples;
-    return 1;
+    return !timeline || fc_watch_index_end(timeline);
 }
 
 /* Library scans cannot borrow the playback cursor or change its state.
@@ -388,7 +390,7 @@ static int tape_validate(FILE *file,fc_replay_details *details){
     fpos_t position;
     if(!file || fgetpos(file,&position))return 0;
     tape_reader scratch={0};
-    int valid=tape_scan(&scratch,file,details);
+    int valid=tape_scan(&scratch,file,details,NULL);
     return !fsetpos(file,&position) && valid;
 }
 int fc_replay_validate(FILE *file){
@@ -426,9 +428,9 @@ static void tape_compare_state(unsigned tick,const char *saved){
        strncmp(rng,tape_live.rng,strlen(tape_live.rng)))fc_watch_drift(tick);
 }
 /* Takes ownership of the stream, including when a malformed file is rejected. */
-static int tape_read_stream(FILE *file){
+static int tape_read_stream(FILE *file,fc_watch_timeline *timeline){
     if(!file)return 0;
-    if(tape_scan(&reader,file,NULL) && !fseek(file,0,SEEK_SET)){
+    if(tape_scan(&reader,file,NULL,timeline) && !fseek(file,0,SEEK_SET)){
         reader.rows=0;
         if(tape_read_row(&reader)=='H'){
             fprintf(stderr,"replay source=%s archive=%s samples=%u\n",reader.exe,reader.archive,reader.samples);
@@ -440,7 +442,7 @@ static int tape_read_stream(FILE *file){
     return 0;
 }
 static int tape_read_header(const char *file){
-    return tape_read_stream(fopen(file,"rb"));
+    return tape_read_stream(fopen(file,"rb"),NULL);
 }
 static const char *tape_next(char wanted){
     int c;

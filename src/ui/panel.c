@@ -348,6 +348,8 @@ static int hit(float x,float y,SDL_Window *win,double *panel_x){
     if(panel_x)*panel_x=cx;
     int custom=columns.values && columns.values->page>=FC_SETTINGS_HOME;
     if(control_page || active==&pc_guide || custom){
+        if(custom && columns.values->page==FC_SETTINGS_REPLAY &&
+           replay_track_hit(columns.values->replay,cx,cy))return REVIEW_SEEK;
         for(int i=0;i<active->rows;i++){
             SDL_Rect b=control_page?control_box(control_page->page,i):
                        custom && columns.values->page==FC_SETTINGS_REPLAY?replay_box(active,columns.values->replay,i):
@@ -603,6 +605,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     int guide=p==&pc_guide;
     fc_audio_view *audio=values && values->page==FC_SETTINGS_AUDIO?values->audio:NULL;
     const fc_replay_view *replay=values && values->page==FC_SETTINGS_REPLAY?values->replay:NULL;
+    fc_replay_track *track=replay && replay->screen==FC_REVIEW?replay->moment.track:NULL;
     int testing=view && view->page==FC_CONTROLS_TEST;
     int remap=view && view->page==FC_CONTROLS_REMAP;
     SDL_JoystickID tester=testing?view->info->instance:FC_PAD_AUTO;
@@ -705,14 +708,20 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST){
                 pressed=-1;
                 if(audio){audio->dragging=-1;painted=0;}
+                if(track)replay_preview(track,-1,0);
             }
         }else if(e.type==SDL_EVENT_MOUSE_WHEEL){
             if(!e.wheel.integer_y)continue;
+            if(track){pressed=-1;replay_preview(track,-1,0);}
             int direction=e.wheel.integer_y>0?-1:1;
             move(e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-direction:direction);
         }else if(e.type==SDL_EVENT_MOUSE_MOTION){
             double x;
             int i=hit(e.motion.x,e.motion.y,win,&x);
+            if(track){
+                replay_preview(track,i==REVIEW_SEEK?replay_position(x):-1,0);
+                if(i==REVIEW_SEEK || pressed==REVIEW_SEEK)continue;
+            }
             if(audio && audio->dragging>=0){
                 if(i==pressed){
                     int level=audio_position(x);
@@ -722,10 +731,19 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             }
             if(i>=0 && i!=p->focus){p->focus=i;painted=0;}
         }else if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN){
-            if(e.button.button==SDL_BUTTON_RIGHT){back_pressed=1;break;}
+            if(e.button.button==SDL_BUTTON_RIGHT){
+                if(track && (track->keyboard || pressed==REVIEW_SEEK)){
+                    pressed=-1;replay_preview(track,-1,0);continue;
+                }
+                back_pressed=1;break;
+            }
             if(e.button.button==SDL_BUTTON_LEFT) {
                 double x;
                 pressed=hit(e.button.x,e.button.y,win,&x);
+                if(track){
+                    replay_preview(track,pressed==REVIEW_SEEK?replay_position(x):-1,0);
+                    if(pressed==REVIEW_SEEK)continue;
+                }
                 if(pressed>=0){
                     p->focus=pressed;
                     pressed_direction=press_direction(pressed,x);
@@ -740,6 +758,14 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             }
         }else if(e.type==SDL_EVENT_MOUSE_BUTTON_UP && e.button.button==SDL_BUTTON_LEFT){
             double x;
+            if(track && pressed==REVIEW_SEEK){
+                if(hit(e.button.x,e.button.y,win,&x)==REVIEW_SEEK){
+                    track->position=replay_position(x);
+                    answer=REVIEW_SEEK;
+                    break;
+                }
+                pressed=-1;replay_preview(track,-1,0);continue;
+            }
             if(pressed>=0 && pressed==hit(e.button.x,e.button.y,win,&x)){
                 /* The topic already follows focus. Only Back dismisses it. */
                 if(guide && pressed!=PC_TOPICS){fc_panel_click();pressed=-1;continue;}
@@ -757,6 +783,26 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
         }else if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat){
             SDL_Scancode key=e.key.scancode;
             if(panel_alt_shortcut(&e.key))continue;
+            if(track){
+                if(key==SDL_SCANCODE_LSHIFT || key==SDL_SCANCODE_RSHIFT)continue;
+                int choosing=track->keyboard || pressed==REVIEW_SEEK;
+                pressed=-1;
+                if(key==SDL_SCANCODE_HOME || key==SDL_SCANCODE_END ||
+                   ((key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_RIGHT) &&
+                    (track->keyboard || p->focus==REVIEW_RESUME))){
+                    int pos=track->keyboard?track->position:replay->moment.progress;
+                    int step=e.key.mod&SDL_KMOD_SHIFT?1:50;
+                    pos=key==SDL_SCANCODE_HOME?0:key==SDL_SCANCODE_END?TRACK_WIDTH:
+                        pos+(key==SDL_SCANCODE_LEFT?-step:step);
+                    p->focus=REVIEW_RESUME;
+                    replay_preview(track,SDL_clamp(pos,0,TRACK_WIDTH),1);
+                    continue;
+                }
+                if(track->keyboard && (key==SDL_SCANCODE_RETURN || key==SDL_SCANCODE_KP_ENTER ||
+                                       key==SDL_SCANCODE_SPACE)){answer=REVIEW_SEEK;break;}
+                replay_preview(track,-1,0);
+                if(choosing && key==SDL_SCANCODE_ESCAPE)continue;
+            }
             if(audio && audio->dragging>=0){
                 pressed=-1;
                 audio->dragging=-1;

@@ -184,7 +184,7 @@ int main(int argc, char **argv){
     }
     /* A viewer is a normal visible player with a read-only input stream.
        Lax2 alone cannot recreate the transition from Lax1. */
-    if(watch && (!tape_read_stream(fc_watch_open(argv[2])) ||
+    if(watch && (!tape_read_stream(fc_watch_open(argv[2]),fc_watch_index()) ||
                  fc_archive_requires_previous(reader.archive) ||
                  !fc_watch_validate(reader.archive,reader.sha,reader.custom,reader.progress))){
         fprintf(stderr,"replay viewing unavailable\n");

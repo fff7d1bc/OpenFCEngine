@@ -52,6 +52,56 @@ static void check_next_bookmark(void){
     d.marks[1].tick=3;
     check_pause(&d,1,0,NULL,1);
 }
+static void check_leave(int dialog){
+    FILE *source=tmpfile();
+    assert(source);
+    fixture(source,0,0);
+    rewind(source);
+    replay_output out={.file=source};
+    char row[REPLAY_LINE];
+    while(fgets(row,sizeof row,source))++out.rows;
+    assert(!fseek(source,0,SEEK_END));
+    assert(put_record(&out,'T',"tick=3 clock=41 delta=24 a=65536 b=65536 other=9"));
+    if(dialog)assert(put_record(&out,'D',"tick=3 action=leave"));
+    assert(put_record(&out,'Z',"tick=3 reason=leave"));
+    fc_replay_details d;
+    assert(inspect(source,&d) && d.elapsed==41 && d.ticks==3);
+    fc_watch_timeline t={.duration=d.elapsed,.ticks=d.ticks};
+    tape_reader reader={0};
+    assert(tape_scan(&reader,source,NULL,&t));
+    for(unsigned i=0;i<=FC_WATCH_TRACK;i++){
+        unsigned tick=i*41<=8000?1:i*41<=17000?2:3;
+        assert(t.point[i].tick==tick);
+        assert(t.point[i].elapsed==(tick==1?8:tick==2?17:41));
+    }
+    t=(fc_watch_timeline){.duration=d.elapsed+1,.ticks=d.ticks};
+    reader=(tape_reader){0};
+    assert(!tape_scan(&reader,source,NULL,&t));
+    fclose(source);
+}
+static void check_timeline(void){
+    /* Irregular deltas and two inputs at one clock. Take the first
+       input at or after the requested instant, including the endpoints. */
+    const unsigned delta[]={0,10,0,50,40};
+    fc_watch_timeline t={.duration=100,.ticks=5};
+    for(unsigned i=0;i<5;i++)fc_watch_index_tick(&t,i+1,delta[i]);
+    assert(fc_watch_index_end(&t));
+    assert(t.point[0].tick==1 && t.point[1].tick==2 && t.point[100].tick==2);
+    assert(t.point[101].tick==4 && t.point[500].tick==4 && t.point[500].elapsed==60);
+    assert(t.point[600].tick==4 && t.point[601].tick==5 && t.point[1000].tick==5);
+    t=(fc_watch_timeline){.ticks=4};
+    for(unsigned i=1;i<=4;i++)fc_watch_index_tick(&t,i,0);
+    assert(fc_watch_index_end(&t) && t.point[0].tick==1 && t.point[501].tick==3);
+    assert(t.point[1000].tick==4 && !t.point[1000].elapsed);
+    t=(fc_watch_timeline){.duration=8431*8,.ticks=8431};
+    for(unsigned i=1;i<=8431;i++)fc_watch_index_tick(&t,i,8);
+    assert(fc_watch_index_end(&t) && t.point[992].tick==8364 && t.point[1000].tick==8431);
+    /* A real scan ignores marks, seeds and dialog rows. Leave ends the
+       session, even when the last input spans much of the recording. */
+    check_leave(0);
+    check_leave(1);
+    puts("PASS timeline deltas, repeated clocks, endpoint on Leave and mismatched length");
+}
 static void check_rewind(void){
     fc_watch_history h={0};
     assert(!fc_watch_back(&h,1,0).tick);
@@ -239,6 +289,7 @@ static void check_late_error(void){
 int main(void){
     check_bookmarks();
     check_next_bookmark();
+    check_timeline();
     check_rewind();
     check_copy();
     check_note_lengths();

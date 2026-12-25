@@ -13,6 +13,35 @@ typedef struct {
     uint64_t elapsed;
     unsigned tick;
 } fc_watch_point;
+
+/* The viewer knows the duration from the browser's inspection. During its
+   own validation pass, map each half-unit of the timeline to the first
+   input at or after that time. A long recording costs the same as a short
+   one. Neither seeking nor a hover needs to touch the playback stream. */
+enum { FC_WATCH_TRACK=1000 };
+typedef struct {
+    fc_watch_point point[FC_WATCH_TRACK+1],last;
+    uint64_t duration;
+    unsigned ticks,next;
+} fc_watch_timeline;
+fc_watch_timeline *fc_watch_index(void);
+
+static inline void fc_watch_index_tick(fc_watch_timeline *t,unsigned tick,unsigned delta){
+    t->last=(fc_watch_point){t->last.elapsed+delta,tick};
+    /* With a stopped clock, spread the inputs across the track instead. */
+    uint64_t span=t->duration?t->duration:t->ticks;
+    uint64_t now=t->duration?t->last.elapsed:tick;
+    while(t->next<=FC_WATCH_TRACK && t->next*span<=now*FC_WATCH_TRACK)
+        t->point[t->next++]=t->last;
+}
+static inline int fc_watch_index_end(fc_watch_timeline *t){
+    if(t->next!=FC_WATCH_TRACK+1 || t->last.elapsed!=t->duration || t->last.tick!=t->ticks)return 0;
+    /* A final Leave may follow a complete picture at the same tick.
+       Even inputs with zero delta are reachable at the right edge. */
+    t->point[FC_WATCH_TRACK]=t->last;
+    return 1;
+}
+
 typedef struct {
     fc_watch_point pictures[FC_WATCH_HISTORY];
     unsigned first,count,latest,previous;
