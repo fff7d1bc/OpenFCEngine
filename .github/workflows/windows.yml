@@ -80,12 +80,20 @@ jobs:
           digest=$(sha256sum "$RUNNER_TEMP/player/OpenFCEngine.exe")
           echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
 
+      - name: List commits since the previous version
+        if: steps.tag.outputs.object != ''
+        run: |
+          python3 .github/release_notes.py "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            > "$RUNNER_TEMP/player/commits.md"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         id: upload
         if: steps.tag.outputs.object != ''
         with:
           name: windows-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/player/OpenFCEngine.exe
+          path: |
+            ${{ runner.temp }}/player/OpenFCEngine.exe
+            ${{ runner.temp }}/player/commits.md
           if-no-files-found: error
           retention-days: 1
 
@@ -108,6 +116,7 @@ jobs:
           TAG_OBJECT: ${{ needs.check.outputs.tag }}
           SHA256: ${{ needs.check.outputs.sha256 }}
         run: |
+          test -s commits.md
           digest=$(sha256sum OpenFCEngine.exe)
           test "${digest%% *}" = "$SHA256"
           current=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
@@ -117,8 +126,4 @@ jobs:
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" OpenFCEngine.exe --verify-tag \
-            --title "OpenFCEngine $GITHUB_REF_NAME" --notes-file - <<EOF
-          Requires the original English 1998 PC game Future Cop: L.A.P.D., including FCopLAPD.exe.
-
-          OpenFCEngine.exe SHA-256 \`$SHA256\`
-          EOF
+            --title "OpenFCEngine $GITHUB_REF_NAME" --notes-file commits.md
