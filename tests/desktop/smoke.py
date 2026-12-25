@@ -52,8 +52,12 @@ def display_evidence(log, driver, classic, renderer):
     if classic and driver == "cocoa" and backend[2] != "metal":
         print(f"Metal unverified. SDL selected {backend[2]} for classic mode.")
     if not classic:
-        if backend[2] == "gpu" and "scene GPU ready driver=vulkan " in log:
-            actual = "vulkan"
+        if backend[2] == "gpu":
+            ready = re.search(r"^scene GPU ready driver=(vulkan|metal) device=.+ "
+                              r"pipelines=[1-9]\d* ms=[\d.]+ format=(MSL|SPIR-V)$", log, re.MULTILINE)
+            if not ready or (ready[1],ready[2]) not in (("metal","MSL"),("vulkan","SPIR-V")):
+                raise SystemExit("UNVERIFIED missing or mismatched GPU driver and shader format")
+            actual = ready[1]
         elif backend[2] == "opengl" and re.search(r"scene OpenGL=.*target=1920x1080", log):
             actual = "opengl"
         else:
@@ -86,7 +90,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--classic", action="store_true",
                       help="exercise 480p with SDL's default renderer (normally Metal on macOS)")
-    mode.add_argument("--renderer", choices=("vulkan", "opengl"),
+    mode.add_argument("--renderer", choices=("vulkan", "metal", "opengl"),
                       help="require this HD renderer, fail if the game falls back")
     parser.add_argument("--require-retina", action="store_true",
                         help="require a high-density Cocoa backing surface")
@@ -123,11 +127,22 @@ def main():
         try:
             result = subprocess.run([exe, "--probe"], cwd=tmp, env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, timeout=30)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as error:
+            print((error.stdout or b"").decode("utf-8", errors="replace"), file=sys.stderr)
             raise SystemExit("Timed out after 30 seconds. Check the game manually on a disposable copy.")
     log = result.stdout.decode("utf-8", errors="replace")
+    try:
+        check_visit(args, log, result.returncode, env["SDL_VIDEO_DRIVER"])
+    except SystemExit:
+        # SDL can log the actual shader compiler error long before the
+        # game falls back to another renderer and exits successfully.
+        print(log, file=sys.stderr)
+        raise
+
+
+def check_visit(args, log, returncode, driver):
     for line in log.splitlines():
-        if line.startswith(("preview sha256=", "[screen] ", "video display=", "window placement ",
+        if "Couldn't create renderer" in line or line.startswith(("preview sha256=", "[screen] ", "video display=", "window placement ",
                             "scene ", "texture ready", "appearance freeze",
                             "appearance preview", "appearance comparison", "visit-render ",
                             "visit-end ", "HD details ", "wide totals", "exit=", "startup failed")):
@@ -147,16 +162,14 @@ def main():
             r"appearance preview .*size=1920x1080",
         ]
     failed = [p for p in expected if not re.search(p, log)]
-    if result.returncode or failed or "scene fallback:" in log:
-        print("Last 20 lines of player output")
-        print("\n".join(log.splitlines()[-20:]))
-        raise SystemExit(f"Probe failed or timed inputs missed. Exit {result.returncode}, missing {failed}")
-    retina = display_evidence(log, env["SDL_VIDEO_DRIVER"], args.classic, args.renderer)
+    if returncode or failed or "scene fallback:" in log:
+        raise SystemExit(f"Probe failed or timed inputs missed. Exit {returncode}, missing {failed}")
+    retina = display_evidence(log, driver, args.classic, args.renderer)
     if retina:
         print("Observed high-density Cocoa backing pixels.")
     elif args.require_retina:
         raise SystemExit("UNVERIFIED no high-density Cocoa sample")
-    elif apple:
+    elif driver == "cocoa":
         print("Retina unverified. No high-density Cocoa sample.")
     if args.classic:
         print("PASS M2c at 640x480, classic gameplay, appearance notice and clean exit")

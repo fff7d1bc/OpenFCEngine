@@ -1,6 +1,7 @@
 /* Draw the same decoded camera snapshots as OpenGL. SDL's renderer owns
    the window and GPU device. This file owns the scene resources. */
 #include "scene_gpu.h"
+#include "gpu_program.h"
 #include "rendering/opengl/appearance.h"
 #include "rendering/opengl/local_lights.h"
 #include "rendering/opengl/texture_cache.h"
@@ -101,27 +102,45 @@ static SDL_GPUGraphicsPipeline *make_pipeline(SDL_GPUDevice *d,SDL_GPUShader *vs
     return SDL_CreateGPUGraphicsPipeline(d,&info);
 }
 
-static bool pipelines(fc_gpu_scene *r){
+FcGpuProgram fc_gpu_embedded_program(void){
+    return fc_gpu_program(FC_GPU_EMBEDDED_MSL);
+}
+
+/* A backend may log its compiler error without setting SDL_GetError().
+   Keep the failing stage and preserve the diagnostic across teardown. */
+static void failure(char *message,size_t size,const char *step){
+    const char *why=SDL_GetError();
+    snprintf(message,size,"%s %s failed: %s",fc_gpu_embedded_program().language,
+             step,*why?why:"see SDL driver log");
+}
+
+static bool pipelines(fc_gpu_scene *r,char *error,size_t size){
     SDL_GPUDevice *d=r->device;
-    SDL_GPUShaderCreateInfo vert={.code=fc_gpu_vertex_spv,.code_size=sizeof fc_gpu_vertex_spv,
-        .entrypoint="main",.format=SDL_GPU_SHADERFORMAT_SPIRV,.stage=SDL_GPU_SHADERSTAGE_VERTEX,
-        .num_uniform_buffers=1};
-    SDL_GPUShaderCreateInfo frag={.code=fc_gpu_fragment_spv,.code_size=sizeof fc_gpu_fragment_spv,
-        .entrypoint="main",.format=SDL_GPU_SHADERFORMAT_SPIRV,.stage=SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .num_storage_textures=3,.num_uniform_buffers=2};
+    FcGpuProgram p=fc_gpu_embedded_program();
+    SDL_GPUShaderCreateInfo vert=fc_gpu_shader(p,SDL_GPU_SHADERSTAGE_VERTEX,
+        fc_gpu_vertex_code,sizeof fc_gpu_vertex_code);
+    SDL_GPUShaderCreateInfo frag=fc_gpu_shader(p,SDL_GPU_SHADERSTAGE_FRAGMENT,
+        fc_gpu_fragment_code,sizeof fc_gpu_fragment_code);
+    SDL_ClearError();
     SDL_GPUShader *vs=SDL_CreateGPUShader(d,&vert);
-    if(!vs)return false;
+    if(!vs){failure(error,size,"vertex shader");return false;}
+    SDL_ClearError();
     SDL_GPUShader *fs=SDL_CreateGPUShader(d,&frag);
     bool ok=fs!=NULL;
+    if(!fs)failure(error,size,"fragment shader");
     /* Create the complete state set before any gameplay. Never make a
        pipeline in response to a new particle or blend in a live frame. */
     for(int aa=0;ok && aa<2;aa++){
         if(aa && !SDL_GPUTextureSupportsSampleCount(d,COLOR,SDL_GPU_SAMPLECOUNT_4))break;
         for(int i=0;i<BLENDS;i++){
+            SDL_ClearError();
             r->pipeline[aa][i]=make_pipeline(d,vs,fs,i,aa);
             if(!r->pipeline[aa][i]){
+                char label[64];
+                snprintf(label,sizeof label,"%sblend pipeline %d",aa?"4x MSAA ":"",i);
+                failure(error,size,label);
                 if(!aa)ok=false;
-                else fprintf(stderr,"scene GPU MSAA unavailable: %s\n",SDL_GetError());
+                else fprintf(stderr,"scene GPU MSAA unavailable: %s\n",error);
                 break;
             }
         }
@@ -693,33 +712,34 @@ static const char *fc_gpu_name(fc_gpu_scene *r){
 fc_gpu_scene *fc_gpu_open(SDL_Renderer *renderer){
     SDL_GPUDevice *d=SDL_GetGPURendererDevice(renderer);
     if(!d)return NULL;
-    if(!(SDL_GetGPUShaderFormats(d)&SDL_GPU_SHADERFORMAT_SPIRV)){
-        SDL_SetError("SDL GPU requires SPIR-V shaders");
-        return NULL;
-    }
+    FcGpuProgram p=fc_gpu_embedded_program();
     /* A device may accept the shaders but lack one of the formats used
        for the index sheets and 16-bit palettes. Check before a visit. */
-    if(!SDL_GPUTextureSupportsFormat(d,SDL_GPU_TEXTUREFORMAT_R8_UINT,
-            SDL_GPU_TEXTURETYPE_2D,SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ) ||
-       !SDL_GPUTextureSupportsFormat(d,SDL_GPU_TEXTUREFORMAT_R16_UINT,
-            SDL_GPU_TEXTURETYPE_2D,SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ)){
-        SDL_SetError("SDL GPU requires readable R8_UINT and R16_UINT textures");
+    bool indices=SDL_GPUTextureSupportsFormat(d,SDL_GPU_TEXTUREFORMAT_R8_UINT,
+            SDL_GPU_TEXTURETYPE_2D,SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ);
+    bool palette=SDL_GPUTextureSupportsFormat(d,SDL_GPU_TEXTUREFORMAT_R16_UINT,
+            SDL_GPU_TEXTURETYPE_2D,SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ);
+    if(!fc_gpu_compatible(p,SDL_GetGPUDeviceDriver(d),SDL_GetGPUShaderFormats(d),indices,palette))
         return NULL;
-    }
     fc_gpu_scene *r=calloc(1,sizeof *r);
     if(!r){SDL_OutOfMemory();return NULL;}
     r->device=d;
     r->renderer=renderer;
     r->scene=hd_scene_create(8192);
+    if(!r->scene){free(r);SDL_OutOfMemory();return NULL;}
+    SDL_ClearError();
     r->dummy=make_texture(r,SDL_GPU_TEXTUREFORMAT_R8_UINT,1,1,false);
+    char error[512];
+    if(!r->dummy)failure(error,sizeof error,"index texture");
     Uint64 start=SDL_GetTicksNS();
-    if(!r->scene || !r->dummy || !pipelines(r)){
+    if(!r->dummy || !pipelines(r,error,sizeof error)){
         fc_gpu_close(r);
+        SDL_SetError("%s",error);
         return NULL;
     }
-    fprintf(stderr,"scene GPU ready driver=%s device=%s pipelines=%d ms=%.2f\n",
+    fprintf(stderr,"scene GPU ready driver=%s device=%s pipelines=%d ms=%.2f format=%s\n",
             SDL_GetGPUDeviceDriver(d),fc_gpu_name(r),r->pipeline[1][BLENDS-1]?2*BLENDS:BLENDS,
-            (SDL_GetTicksNS()-start)/1000000.);
+            (SDL_GetTicksNS()-start)/1000000.,p.language);
     SDL_Window *window=SDL_GetRenderWindow(renderer);
     bool immediate=SDL_WindowSupportsGPUPresentMode(d,window,SDL_GPU_PRESENTMODE_IMMEDIATE);
     bool mailbox=SDL_WindowSupportsGPUPresentMode(d,window,SDL_GPU_PRESENTMODE_MAILBOX);
@@ -751,7 +771,7 @@ static fc_present_result present(void *state,const SDL_Rect *area){
 
 fc_scene_backend fc_gpu_backend(fc_gpu_scene *r){
     return (fc_scene_backend){
-        .state=r,.name="VULKAN",.device=fc_gpu_name(r),
+        .state=r,.name=fc_gpu_embedded_program().label,.device=fc_gpu_name(r),
         .setup=setup,
         .close=fc_gpu_close,.reset=fc_gpu_reset,.drop_targets=fc_gpu_drop_targets,
         .prepare=fc_gpu_prepare,.frame=fc_gpu_frame,.image=fc_gpu_image,.preview=fc_gpu_preview,

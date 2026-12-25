@@ -14,6 +14,7 @@ src/rendering/opengl/glow_fade.h
 src/rendering/opengl/hd_render.h
 src/rendering/scene.h
 src/rendering/gpu/scene_gpu.h
+src/rendering/gpu/gpu_program.h
 src/rendering/scene_backend.h
 src/rendering/scene_data.h
 src/core/play_session.h

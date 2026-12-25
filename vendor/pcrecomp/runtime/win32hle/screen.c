@@ -1083,7 +1083,19 @@ int hle_screen_open(const char *title, int fullscreen, int headless) {
     g_ren = SDL_CreateRenderer(g_win, "software");
 #else
     g_ren = SDL_CreateRenderer(g_win, NULL);
-    if (!g_ren) g_ren = SDL_CreateRenderer(g_win, "software");
+    if (!g_ren) {
+        /* A comma-separated SDL driver list loses the original device
+           error when the second driver works. Keep it in the player log. */
+        const char *driver = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
+        if (fc_screen_player.accept_renderer && driver && !SDL_strcasecmp(driver, "gpu")) {
+            fprintf(stderr, "[screen] GPU device unavailable: %s. Trying OpenGL.\n", SDL_GetError());
+            g_ren = SDL_CreateRenderer(g_win, "opengl");
+        }
+        if (!g_ren) {
+            fprintf(stderr, "[screen] renderer unavailable: %s. Trying software.\n", SDL_GetError());
+            g_ren = SDL_CreateRenderer(g_win, "software");
+        }
+    }
 #endif
     for (;;) {
         if (!g_ren) { fprintf(stderr, "[screen] renderer: %s\n", SDL_GetError()); return -1; }

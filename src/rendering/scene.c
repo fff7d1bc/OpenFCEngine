@@ -26,6 +26,7 @@
 #include "opengl/wide.h"
 #ifdef FC_HAS_SDL_GPU
 #include "gpu/scene_gpu.h"
+#include "gpu/gpu_program.h"
 #endif
 
 static fc_scene_backend output;
@@ -33,6 +34,7 @@ static struct {
     SDL_Window *window;
     SDL_ThreadID thread;
     int gpu_request,allow_switch;
+    Uint64 first_draw_start;
     unsigned display_texture;
     unsigned submitted,shown,skipped,images,displayed;
     unsigned prev_submitted,prev_shown,prev_skipped,expanded;
@@ -61,17 +63,25 @@ void fc_scene_set_texture(int mode){
     fprintf(stderr,"texture session mode=%d\n",mode);
 }
 
-#ifdef FC_HAS_SDL_GPU
-static int prefer_gpu(void){
+static const char *scene_driver(void){
     const char *choice=SDL_GetHint("OPENFC_RENDERER");
-    if(!choice || !*choice || !SDL_strcasecmp(choice,"auto"))
-        return SDL_GetHintBoolean("FC_SDL_GPU",true);
-    if(!SDL_strcasecmp(choice,"opengl"))return 0;
-    if(SDL_strcasecmp(choice,"vulkan"))
-        fprintf(stderr,"scene ignoring unknown OPENFC_RENDERER=%s\n",choice);
-    return 1;
-}
+#ifdef FC_HAS_SDL_GPU
+    FcGpuProgram p=fc_gpu_embedded_program();
+    FcRendererChoice request=fc_gpu_select(p,choice,SDL_GetHintBoolean("FC_SDL_GPU",p.automatic));
+    scene.gpu_request=request==FC_RENDER_GPU;
+    if(scene.gpu_request){
+        fprintf(stderr,"scene GPU request driver=%s format=%s\n",p.driver,p.language);
+        SDL_SetHint(SDL_HINT_GPU_DRIVER,p.driver);
+        return "gpu";
+    }
+    if(request==FC_RENDER_UNAVAILABLE)
+        fprintf(stderr,"scene renderer %s unavailable in %s build, trying OpenGL\n",choice,p.language);
+#else
+    if(choice && *choice && SDL_strcasecmp(choice,"auto") && SDL_strcasecmp(choice,"opengl"))
+        fprintf(stderr,"scene renderer %s unavailable in OpenGL-only build\n",choice);
 #endif
+    return "opengl";
+}
 
 void fc_scene_request(int height,int aspect,int probe,const char *logs) {
     if(probe && getenv("FC_HD_TEST")){
@@ -95,15 +105,7 @@ void fc_scene_request(int height,int aspect,int probe,const char *logs) {
        saved display change can take effect in the same session. */
     scene.allow_switch=SDL_GetHintBoolean("FC_LIVE_DISPLAY",true);
     if(!target.h && !scene.allow_switch)return;
-    const char *driver="opengl";
-#ifdef FC_HAS_SDL_GPU
-    scene.gpu_request=prefer_gpu();
-    if(scene.gpu_request){
-        SDL_SetHint(SDL_HINT_GPU_DRIVER,"vulkan");
-        driver="gpu,opengl";
-    }
-#endif
-    SDL_SetHint(SDL_HINT_RENDER_DRIVER,driver);
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER,scene_driver());
     scene.h=target.h;
     scene.w=target.w;
     scene.expand=target.h && aspect!=FC_RATIO_4_3;
@@ -249,6 +251,9 @@ int fc_scene_present(int w,int h) {
     }else if(result==FC_PRESENT_HIDDEN){
         scene.skipped++;
     }else if(result==FC_PRESENT_SHOWN){
+        if(!scene.shown && scene.first_draw_start)
+            fprintf(stderr,"scene first presentation renderer=%s ms=%.2f\n",output.name,
+                    (SDL_GetTicksNS()-scene.first_draw_start)/1000000.);
         if(changed || !scene.shown)fprintf(stderr,"scene display=%dx%d viewport=%d,%d %dx%d fullscreen=%d\n",
             w,h,x,y,dw,dh,(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN)!=0);
         scene.shown++;scene.displayed=scene.submitted;
@@ -509,6 +514,9 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
         if(!scene.skipped++)fprintf(stderr,"scene skipped: wrong thread or context\n");
         return;
     }
+    /* Time first use separately from shader and pipeline creation. Include
+       the first camera in split mode and wait for an actual presentation. */
+    if(!scene.first_draw_start)scene.first_draw_start=SDL_GetTicksNS();
     int rc=output.frame(output.state,&frame,&s);
     if(rc==HD_BUFFERED){
         /* 4076D0 reuses the packet arena between cameras. The host

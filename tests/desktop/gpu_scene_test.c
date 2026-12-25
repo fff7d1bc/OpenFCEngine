@@ -6,6 +6,7 @@
 #include <string.h>
 #include <SDL3/SDL_main.h>
 #include "rendering/gpu/scene_gpu.h"
+#include "rendering/gpu/gpu_program.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "rendering/opengl/appearance.h"
 #include "rendering/opengl/texture_cache.h"
@@ -106,17 +107,23 @@ static void indexed_page(const fc_scene_backend *output,hd_frame f){
 
 int main(void){
     SDL_SetMainReady();
-    SDL_SetHint(SDL_HINT_GPU_DRIVER,"vulkan");
+    FcGpuProgram program=fc_gpu_embedded_program();
+#ifdef __APPLE__
+    assert(program.format==SDL_GPU_SHADERFORMAT_MSL);
+#else
+    assert(program.format==SDL_GPU_SHADERFORMAT_SPIRV);
+#endif
+    SDL_SetHint(SDL_HINT_GPU_DRIVER,program.driver);
     SDL_SetHint(SDL_HINT_RENDER_GPU_DEBUG,"1");
     if(!SDL_Init(SDL_INIT_VIDEO)){
-        fprintf(stderr,"Offscreen video unavailable: %s\n",SDL_GetError());
+        fprintf(stderr,"SDL video unavailable: %s\n",SDL_GetError());
         return 77;
     }
     SDL_Window *window=SDL_CreateWindow("Scene check",WIDTH,HEIGHT,SDL_WINDOW_HIDDEN);
     assert(window);
     SDL_Renderer *renderer=SDL_CreateRenderer(window,"gpu");
     if(!renderer){
-        fprintf(stderr,"Vulkan unavailable: %s\n",SDL_GetError());
+        fprintf(stderr,"%s unavailable: %s\n",program.driver,SDL_GetError());
         SDL_DestroyWindow(window);
         SDL_Quit();
         return 77;
@@ -128,10 +135,11 @@ int main(void){
     bool mailbox=automatic && SDL_WindowSupportsGPUPresentMode(
         SDL_GetGPURendererDevice(renderer),window,SDL_GPU_PRESENTMODE_MAILBOX);
     fc_gpu_scene *r=fc_gpu_open(renderer);
+    if(!r)fprintf(stderr,"Cannot open %s scene: %s\n",program.driver,SDL_GetError());
     assert(r);
     fc_scene_backend active=fc_gpu_backend(r);
     const fc_scene_backend *output=&active;
-    assert(output->state==r && !strcmp(output->name,"VULKAN") && output->device);
+    assert(output->state==r && !strcmp(output->name,program.label) && output->device);
     assert(output->setup && output->setup(r,true)==mailbox);
     assert(output->setup(r,true)==mailbox);
     assert(!output->setup(r,false));
