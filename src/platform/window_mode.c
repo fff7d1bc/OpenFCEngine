@@ -21,7 +21,10 @@ const char *fc_window_name(int mode){
 int fc_window_mode(void){return current;}
 
 static void remember_normal(void){
-    if(!window || current!=FC_WINDOWED ||
+    if(!window || current!=FC_WINDOWED)return;
+    /* Two shortcuts can be queued together. Save the restored rectangle
+       only after the desktop has applied it, never the old borderless size. */
+    if(!SDL_SyncWindow(window) ||
        (SDL_GetWindowFlags(window)&(SDL_WINDOW_MINIMIZED|SDL_WINDOW_MAXIMIZED)))return;
     int x,y,w,h;
     if(SDL_GetWindowPosition(window,&x,&y) && SDL_GetWindowSize(window,&w,&h) && w>0 && h>0){
@@ -66,12 +69,23 @@ static void place(SDL_DisplayID monitor,int restore,int fullscreen){
     if(restore && normal.requested_w==rw && normal.requested_h==rh){
         w=normal.w;h=normal.h;
     }else{
-        int cw,ch,pw=0,ph=0;
-        SDL_GetWindowSize(window,&cw,&ch);
-        SDL_Renderer *renderer=SDL_GetRenderer(window);
-        if(renderer)SDL_GetCurrentRenderOutputSize(renderer,&pw,&ph);
-        if(pw>0 && ph>0 && cw>0 && ch>0){
-            w=(rw*cw+pw/2)/pw;h=(rh*ch+ph/2)/ph;
+        /* Until the move is applied the renderer measures the old display.
+           Backing pixel density is independent of desktop UI scaling. */
+        const SDL_DisplayMode *target=NULL;
+        if(monitor!=SDL_GetDisplayForWindow(window) &&
+           (SDL_GetWindowFlags(window)&SDL_WINDOW_HIGH_PIXEL_DENSITY))
+            target=SDL_GetDesktopDisplayMode(monitor);
+        if(target && target->pixel_density>0){
+            w=(int)(rw/target->pixel_density+0.5f);
+            h=(int)(rh/target->pixel_density+0.5f);
+        }else{
+            int cw,ch,pw=0,ph=0;
+            SDL_GetWindowSize(window,&cw,&ch);
+            SDL_Renderer *renderer=SDL_GetRenderer(window);
+            if(renderer)SDL_GetCurrentRenderOutputSize(renderer,&pw,&ph);
+            if(pw>0 && ph>0 && cw>0 && ch>0){
+                w=(rw*cw+pw/2)/pw;h=(rh*ch+ph/2)/ph;
+            }
         }
     }
     if(w>available_w || h>available_h){
