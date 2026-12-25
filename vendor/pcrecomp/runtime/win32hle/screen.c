@@ -955,6 +955,7 @@ static void pc_window_message(SDL_Event e) {
             break;
         }
         if (g_regrab_up && e.type == SDL_EVENT_MOUSE_BUTTON_UP) { g_regrab_up = 0; break; }
+        if (e.button.button == SDL_BUTTON_LEFT && fc_input_filter && fc_input_filter(&e, 0)) break;
         int gx, gy, down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         if (g_rel) hle_input_position(&gx, &gy);       /* where the movement has put the cursor */
         else to_game(e.button.x, e.button.y, &gx, &gy);

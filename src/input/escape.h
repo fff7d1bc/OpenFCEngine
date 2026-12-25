@@ -109,6 +109,8 @@ static inline int host_input(const SDL_Event *event,int vk){
         }
         return 0;
     }
+    if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN || event->type==SDL_EVENT_MOUSE_BUTTON_UP)
+        return fc_pad_shared_click(&event->button,hle_input_vk(1)&0x80);
     if(event->type!=SDL_EVENT_KEY_DOWN && event->type!=SDL_EVENT_KEY_UP)return 0;
     int scancode=event->key.scancode,down=event->type==SDL_EVENT_KEY_DOWN;
     if(fc_watching())return 1;

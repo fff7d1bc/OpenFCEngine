@@ -47,6 +47,7 @@ static struct {
     enum FcPadGate gate;
     int other_input,other_reset;
     int mouse_x,mouse_y,mouse_moved;
+    Uint8 click_sources;
     int horizontal, vertical, right_horizontal, right_vertical;
     int lt, rt, tilt, navigate;
     enum FcPadConfirm confirm;
@@ -74,6 +75,20 @@ int fc_pad_sent_key(const SDL_KeyboardEvent *key){
 int fc_pad_sent_press(const SDL_Event *e) {
     return (e->type==SDL_EVENT_KEY_DOWN && fc_pad_sent_key(&e->key)) ||
            (e->type==SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.which==PAD_TAG);
+}
+int fc_pad_shared_click(const SDL_MouseButtonEvent *button,int held){
+    /* Both pointer sources operate the same setup cursor. Change its
+       pressed state only on the first press and the last release. Query
+       the dispatched button since a panel or blur can clear it directly. */
+    if(pad.mode!=FC_PAD_SETUP)return 0;
+    Uint8 source=button->which==PAD_TAG?2:1;
+    if(!held)pad.click_sources=0;
+    if(button->down){
+        pad.click_sources|=source;
+        return held;
+    }
+    pad.click_sources&=~source;
+    return pad.click_sources!=0;
 }
 int fc_pad_shared_release(const SDL_KeyboardEvent *key,int held){
     /* pad.key describes events already sent, including ones still queued.
