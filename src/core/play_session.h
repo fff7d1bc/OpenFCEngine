@@ -17,6 +17,8 @@ void fc_session_clock(void);
 void fc_session_sample_input(void);
 void fc_session_publish_input(void);
 void fc_session_world_update(void);
+void fc_session_animated_tick(uint32_t actor);
+void fc_session_marker_tick(uint32_t actor);
 void fc_session_draw(uint32_t head);
 void fc_session_unlock(void);
 void fc_session_present(void);

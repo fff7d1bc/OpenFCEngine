@@ -13,10 +13,6 @@ static void inspect_radial(void) {
 
 #endif
 
-static void inspect_marker(void) {
-    if(run && A32(0)==6) marker(A32(1));
-}
-
 void recomp_trace_enter(uint32_t va) {
 #ifdef FC_DESKTOP_PLAYER
     if(fc_wide_running()){
@@ -32,9 +28,5 @@ void recomp_trace_enter(uint32_t va) {
         fprintf(stderr,"translation-review address=%08x visit=%u tick=%u\n",va,visit.id,updates);
         break;
     case 0x0043fe30: rng_calls++; break;
-    case 0x00424e60:
-        if(run && A32(0)==6 && updates%4==1 && MEM8(A32(1)+PC_ACTOR_CLASS)==5) actor("unit",A32(1));
-        break;
-    case 0x00430e70: inspect_marker(); break;
     }
 }

@@ -1,4 +1,7 @@
 /* Observations only. The diagnostic probes never decide a mission result. */
+#include "gameplay/actors/actor_class.h"
+#include "gameplay/actors/rewrite_actor_layout.h"
+
 static unsigned origin, last_marker, marker_valid;
 static uint32_t candidate, region, contact_actor;
 static int32_t coord(uint32_t p, int ofs) { return (int32_t)MEM32(p+ofs); }
@@ -27,7 +30,21 @@ static void observe_update(int loaded) {
                coord(u,44),coord(u,64),coord(u,100),(int32_t)MEM32(0x511fc0));
     }
 }
-static void marker(uint32_t p) {
+/* Sample before the tick consumes its commands, even when full entry
+   tracing is disabled. Skip the auxiliary widescreen pass. */
+static int observing_actor_ticks(void) {
+#ifdef FC_DESKTOP_PLAYER
+    return run && !fc_wide_running();
+#else
+    return run!=NULL;
+#endif
+}
+void fc_session_animated_tick(uint32_t p) {
+    if (observing_actor_ticks() && updates%4==1 && p && MEM8(p+PC_ACTOR_CLASS)==FC_CLASS_ANIMATED)
+        actor("unit",p);
+}
+void fc_session_marker_tick(uint32_t p) {
+    if (!observing_actor_ticks() || !p) return;
     unsigned flags=MEM32(p+0xa4);
     if (!marker_valid || last_marker!=flags || MEM8(p+0xc)) {
         fprintf(stderr,"marker %u id=%u flags=%u queue=%02x,%02x,%02x,%02x\n",

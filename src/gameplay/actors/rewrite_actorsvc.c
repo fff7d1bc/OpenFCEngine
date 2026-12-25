@@ -10,6 +10,7 @@
 #include "gameplay/scripts/native_commands.h"
 #include "rewrite_actor_layout.h"
 #include "rewrite_actorsvc_frame.h"
+#include "core/play_session.h"
 
 #ifndef FC_CLASSIFIER
 #define FC_CLASSIFIER(address) ((void)0)
@@ -997,6 +998,9 @@ void fc_guest_animated_actor_method(void) {
     g_ebp=MEM32(sp+4);
     g_esi=MEM32(sp+8);
     g_edi=MEM32(sp+12);
+#ifdef FC_DESKTOP_PLAYER
+    if (g_ebp==FC_ACTOR_TICK_METHOD) fc_session_animated_tick(g_esi);
+#endif
     g_eax=g_ebp-1;
     player_sub(g_eax,15);
     if (g_eax<=15) FC_SWITCH(0x4251d0+4*g_eax);

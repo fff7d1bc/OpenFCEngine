@@ -15,6 +15,7 @@
 #include "gameplay/ai/native_flight.h"
 #include "native_hinge.h"
 #include "gameplay/combat/native_health.h"
+#include "core/play_session.h"
 
 static inline void router_command_end(uint32_t frame) {
     g_edi=MEM32(frame);
@@ -1591,6 +1592,9 @@ static void marker_command(enum marker_action action) {
 
 void fc_guest_map_marker_method(void) {
     g_ecx=MEM32(g_esp+4);
+#ifdef FC_DESKTOP_PLAYER
+    if (g_ecx==FC_ACTOR_TICK_METHOD) fc_session_marker_tick(MEM32(g_esp+8));
+#endif
     MEM32(g_esp-4)=g_esi;
     g_esp-=4;
     g_eax=g_ecx-1;
