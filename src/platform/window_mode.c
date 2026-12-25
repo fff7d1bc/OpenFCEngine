@@ -139,6 +139,11 @@ void fc_window_init(fc_profile_store *store,int mode,int height,int aspect){
     normal=(fc_window_rect){0};
     window=fc_game_window();
     if(!window){current=mode;return;}
+#ifdef _WIN32
+    /* Borderless fills the monitor. Keep the Windows popup style used
+       before SDL3 so the taskbar can stay behind it. Respect overrides. */
+    SDL_SetHintWithPriority("SDL_BORDERLESS_WINDOWED_STYLE","0",SDL_HINT_DEFAULT);
+#endif
     resolution=height;ratio=fc_display_aspect(height,aspect);
     int restore=0;
     SDL_DisplayID monitor=0;
