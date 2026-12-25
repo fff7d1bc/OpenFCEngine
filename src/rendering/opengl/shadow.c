@@ -7,7 +7,7 @@
 #include <string.h>
 #include "win32hle.h"
 #include "wide.h"
-#include "scene.h"
+#include "rendering/scene.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/effects/rewrite_sprite_layout.h"

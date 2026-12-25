@@ -37,6 +37,9 @@ void hd_render_reset(hd_render *renderer); /* resource epochs/context still aliv
 /* Between visits only, after resetting the retained camera pair. */
 void hd_render_drop_targets(hd_render *renderer);
 void hd_render_shutdown(hd_render *renderer);
+/* If the context was lost, let its owner destroy the GPU objects.
+   Release only CPU memory here. Never use GL calls on a different context. */
+void hd_render_abandon(hd_render *renderer);
 #ifdef __cplusplus
 }
 #endif

@@ -11,7 +11,8 @@ src/platform/window_mode.c
 src/ui/mainmenu.c
 src/ui/profile.c
 src/ui/developer.c
-src/rendering/opengl/scene.c
+src/rendering/scene.c
+src/rendering/opengl/scene_gl.c
 src/rendering/opengl/shadow.c
 src/rendering/opengl/hd_render.c
 src/rendering/scene_data.c

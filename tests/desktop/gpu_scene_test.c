@@ -1,0 +1,190 @@
+/* A tiny real renderer test. No game files, profile or cache. Paint a
+   synthetic camera, read the held picture, then check SDL's backbuffer
+   before presenting it. Those two images have opposite row order. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <SDL3/SDL_main.h>
+#include "rendering/gpu/scene_gpu.h"
+#include "rendering/rewrite_draw_layout.h"
+#include "rendering/opengl/appearance.h"
+#include "rendering/opengl/texture_cache.h"
+
+enum { WIDTH=320,HEIGHT=240,BASE=0x10000,STEP=FC_DRAW_PACKET_BYTES,
+       INDICES=STEP*6,PALETTE=INDICES+FC_PAGE_PIXELS };
+static Uint8 commands[PALETTE+512];
+static int reads;
+
+/* This fixture has no original sheets. A draw must never start upscaling. */
+int fc_texture_cache_enlarge(uint16_t *dst,const uint16_t *src,const uint8_t *indices,
+                             const uint8_t *neutral,int mode){
+    (void)dst;(void)src;(void)indices;(void)neutral;(void)mode;
+    assert(!"unexpected texture reconstruction");
+    return 0;
+}
+static const Uint8 *read_span(void *opaque,uint32_t address,size_t n){
+    (void)opaque;
+    reads++;
+    unsigned offset=address-BASE;
+    return offset<=sizeof commands && n<=sizeof commands-offset?commands+offset:NULL;
+}
+static void put16(Uint8 *p,unsigned n){p[0]=(Uint8)n;p[1]=(Uint8)(n>>8);}
+static void put32(Uint8 *p,unsigned n){put16(p,n);put16(p+2,n>>16);}
+static void quad(unsigned i,int x,int y,int w,int h,Uint8 red,Uint8 green,Uint8 blue,int blend){
+    Uint8 *p=commands+i*STEP;
+    if(i)put32(p-STEP,BASE+i*STEP);
+    memset(p,0,STEP);
+    p[FC_DRAW_COMMAND]=4|(blend?8:0);
+    p[FC_DRAW_BLEND]=(Uint8)blend;
+    p[FC_DRAW_COLOUR+1]=red;
+    p[FC_DRAW_COLOUR+2]=green;
+    p[FC_DRAW_COLOUR+3]=blue;
+    for(unsigned j=0;j<4;j++){
+        put16(p+fc_draw_x(0,j),8*(x+(j==1 || j==2?w:0)));
+        put16(p+fc_draw_y(0,j),8*(y+(j>=2?h:0)));
+    }
+}
+static void pixel(SDL_Surface *s,int x,int y,int r,int g,int b){
+    Uint8 red,green,blue,a;
+    assert(s && SDL_ReadSurfacePixel(s,x,y,&red,&green,&blue,&a));
+    if(SDL_abs(red-r)>1 || SDL_abs(green-g)>1 || SDL_abs(blue-b)>1){
+        fprintf(stderr,"at %d,%d expected %d,%d,%d got %d,%d,%d\n",x,y,r,g,b,red,green,blue);
+        assert(false);
+    }
+}
+static void inspect(SDL_Renderer *renderer,const fc_scene_backend *output){
+    void *r=output->state;
+    SDL_Surface *held=output->read(r,output->image(r));
+    assert(held && held->w==WIDTH && held->h==HEIGHT);
+    pixel(held,40,HEIGHT-1-20,255,0,0);
+    pixel(held,40,HEIGHT-1-200,0,0,255);
+    pixel(held,1,1,255,255,0);
+    SDL_DestroySurface(held);
+    assert(fc_gpu_blit(r,&(SDL_FRect){0,0,WIDTH,HEIGHT}));
+    SDL_Surface *front=SDL_RenderReadPixels(renderer,NULL);
+    assert(front && front->w==WIDTH && front->h==HEIGHT);
+    pixel(front,40,20,255,0,0);
+    pixel(front,40,200,0,0,255);
+    pixel(front,1,HEIGHT-2,255,255,0);
+    pixel(front,100,20,127,128,0);
+    pixel(front,130,20,255,64,0);
+    pixel(front,160,20,191,0,0);
+    pixel(front,200,20,4,8,12);
+    SDL_DestroySurface(front);
+    assert(SDL_RenderPresent(renderer));
+}
+
+static void indexed_page(const fc_scene_backend *output,hd_frame f){
+    void *r=output->state;
+    /* Two quads share a page. Index zero must leave the background visible
+       even with a white palette entry. The right quad reads the last texel. */
+    for(unsigned i=0;i<2;i++){
+        quad(i,i*160,0,160,240,128,128,128,HD_OPAQUE);
+        Uint8 *p=commands+i*STEP;
+        p[FC_DRAW_COMMAND]=0x84;
+        p[FC_DRAW_FORMAT]=HD_INDEXED_8BIT;
+        memset(p+FC_DRAW_UV,i?255:0,8);
+        put32(p+FC_DRAW_PIXELS,BASE+INDICES);
+        put32(p+FC_DRAW_PALETTE,BASE+PALETTE);
+    }
+    commands[INDICES+FC_PAGE_PIXELS-1]=255;
+    put16(commands+PALETTE,0xffff);
+    put16(commands+PALETTE+510,0x001f);
+    f.antialias=0;
+    for(int frame=0;frame<3;frame++){
+        if(frame==2)commands[PALETTE+511]=0xf8; /* Only the palette changes, blue to magenta. */
+        hd_stats s;
+        assert(output->frame(r,&f,&s)==1 && s.packets==2 && s.triangles==4);
+        assert(s.textures==1 && s.uploads==(frame!=1) && s.cache_hits==2-s.uploads);
+        SDL_Surface *held=output->read(r,output->image(r));
+        pixel(held,160,240,4,8,12);
+        pixel(held,480,240,frame==2?255:0,0,255);
+        SDL_DestroySurface(held);
+    }
+    puts("GPU index zero, shared page and palette replacement passed");
+}
+
+int main(void){
+    SDL_SetMainReady();
+    SDL_SetHint(SDL_HINT_GPU_DRIVER,"vulkan");
+    SDL_SetHint(SDL_HINT_RENDER_GPU_DEBUG,"1");
+    if(!SDL_Init(SDL_INIT_VIDEO)){
+        fprintf(stderr,"Offscreen video unavailable: %s\n",SDL_GetError());
+        return 77;
+    }
+    SDL_Window *window=SDL_CreateWindow("Scene check",WIDTH,HEIGHT,SDL_WINDOW_HIDDEN);
+    assert(window);
+    SDL_Renderer *renderer=SDL_CreateRenderer(window,"gpu");
+    if(!renderer){
+        fprintf(stderr,"Vulkan unavailable: %s\n",SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 77;
+    }
+    fc_gpu_scene *r=fc_gpu_open(renderer);
+    assert(r);
+    fc_scene_backend active=fc_gpu_backend(r);
+    const fc_scene_backend *output=&active;
+    assert(output->state==r && !strcmp(output->name,"VULKAN") && output->device);
+    hd_stats s;
+    hd_frame f={.read=read_span,.head=BASE,.width=WIDTH,.height=HEIGHT,
+                .source_width=640,.source_height=480,.clear_rgba={4,8,12,255}};
+    quad(0,20,10,160,40,128,0,0,HD_OPAQUE);
+    quad(1,20,170,50,45,0,0,128,HD_OPAQUE);
+    quad(2,90,10,24,40,0,128,0,HD_OVER);
+    quad(3,120,10,24,40,0,32,0,HD_ADD);
+    quad(4,150,10,24,40,32,0,0,HD_SUBTRACT);
+    for(int aa=0;aa<=1;aa++){
+        f.antialias=aa;
+        assert(output->frame(r,&f,&s)==1);
+        assert(s.triangles==10);
+        SDL_Surface *label=SDL_CreateSurface(8,4,SDL_PIXELFORMAT_RGBA32);
+        assert(label && SDL_FillSurfaceRect(label,NULL,SDL_MapSurfaceRGB(label,255,255,0)));
+        assert(output->ribbon(r,label,0,0));
+        SDL_DestroySurface(label);
+        inspect(renderer,output);
+        unsigned shown=output->image(r);
+        int before=reads;
+        unsigned preview=output->preview(r,aa?0:FC_LOOK_AA,0,&s);
+        assert(preview && preview!=shown && shown==output->image(r) && reads==before);
+        SDL_Surface *other=output->read(r,preview);
+        pixel(other,1,1,4,8,12);
+        SDL_DestroySurface(other);
+        inspect(renderer,output);
+        f.head=BASE-1;
+        assert(output->frame(r,&f,&s)==0);
+        assert(!output->preview(r,0,0,&s) && shown==output->image(r));
+        inspect(renderer,output);
+        f.head=BASE;
+    }
+    /* Reject a mismatched right camera, then accept the next complete pair. */
+    f.view=HD_VIEW_LEFT;
+    assert(output->frame(r,&f,&s)==HD_BUFFERED);
+    assert(!output->preview(r,0,0,&s));
+    f.view=HD_VIEW_RIGHT;
+    f.serial++;
+    assert(output->frame(r,&f,&s)==0);
+    f.view=HD_VIEW_LEFT;
+    assert(output->frame(r,&f,&s)==HD_BUFFERED);
+    f.view=HD_VIEW_RIGHT;
+    assert(output->frame(r,&f,&s)==1);
+    output->reset(r);
+    assert(!output->preview(r,0,0,&s));
+    output->drop_targets(r);
+    assert(!output->read(r,1) && !output->read(r,2));
+    f.view=HD_VIEW_SINGLE;
+    f.width=640;
+    f.height=480;
+    assert(output->frame(r,&f,&s)==1);
+    SDL_Surface *resized=output->read(r,output->image(r));
+    assert(resized && resized->w==640 && resized->h==480);
+    pixel(resized,80,480-1-40,255,0,0);
+    SDL_DestroySurface(resized);
+    indexed_page(output,f);
+    output->close(r);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    puts("GPU presentation, held images, blending and camera lifetime passed");
+    return 0;
+}

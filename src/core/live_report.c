@@ -4,7 +4,7 @@
 #include "live_report.h"
 #include "ui/frontend.h"
 #include "rendering/opengl/appearance.h"
-#include "rendering/opengl/scene.h"
+#include "rendering/scene.h"
 #include <stdio.h>
 #include <string.h>
 #ifdef _WIN32

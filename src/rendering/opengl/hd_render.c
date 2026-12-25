@@ -841,6 +841,11 @@ void hd_render_drop_targets(hd_render *r){
  }
 }
 
+void hd_render_abandon(hd_render *r){
+ if(!r)return;
+ hd_scene_destroy(r->scene);
+ free(r);
+}
 void hd_render_shutdown(hd_render *r){
  if(!r)return;
  hd_render_reset(r);
@@ -849,6 +854,5 @@ void hd_render_shutdown(hd_render *r){
  if(r->vbo)g->DeleteBuffers(1,&r->vbo);
  if(r->vao)g->DeleteVertexArrays(1,&r->vao);
  for(int i=0;i<PROGRAM_COUNT;i++)if(r->programs[i].id)g->DeleteProgram(r->programs[i].id);
- hd_scene_destroy(r->scene);
- free(r);
+ hd_render_abandon(r);
 }

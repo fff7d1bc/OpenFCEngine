@@ -32,7 +32,7 @@
 #include "maps/custom.h"
 #include "ui/frontend.h"
 #include "platform/window_mode.h"
-#include "rendering/opengl/scene.h"
+#include "rendering/scene.h"
 #include "input/pad.h"
 
 int fc_file_identity(const char *,char [65]);

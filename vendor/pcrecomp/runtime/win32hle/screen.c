@@ -1070,9 +1070,23 @@ int hle_screen_open(const char *title, int fullscreen, int headless) {
     g_ren = SDL_CreateRenderer(g_win, NULL);
     if (!g_ren) g_ren = SDL_CreateRenderer(g_win, "software");
 #endif
-    if (!g_ren) { fprintf(stderr, "[screen] renderer: %s\n", SDL_GetError()); return -1; }
-    SDL_SetDefaultTextureScaleMode(g_ren, SDL_SCALEMODE_NEAREST);
-    if (SDL_GetHintBoolean(SDL_HINT_RENDER_VSYNC, true)) SDL_SetRenderVSync(g_ren, 1);
+    for (;;) {
+        if (!g_ren) { fprintf(stderr, "[screen] renderer: %s\n", SDL_GetError()); return -1; }
+        SDL_SetDefaultTextureScaleMode(g_ren, SDL_SCALEMODE_NEAREST);
+        if (SDL_GetHintBoolean(SDL_HINT_RENDER_VSYNC, true)) SDL_SetRenderVSync(g_ren, 1);
+        if (!fc_screen_player.accept_renderer || fc_screen_player.accept_renderer(g_ren)) break;
+        /* SDL found a device, but the game could not use it. Changing to
+           GL may recreate the native surface behind this SDL window. */
+        const char *name = SDL_GetRendererName(g_ren);
+        int try_gl = !strcmp(name, "gpu");
+        int last = !strcmp(name, "software");
+        fprintf(stderr, "[screen] rejecting %s: %s\n", name, SDL_GetError());
+        SDL_DestroyRenderer(g_ren);
+        g_ren = NULL;
+        if (last) return -1;
+        if (try_gl) g_ren = SDL_CreateRenderer(g_win, "opengl");
+        if (!g_ren) g_ren = SDL_CreateRenderer(g_win, "software");
+    }
     SDL_HideCursor();                         /* the game draws its own */
     hle_cursor_hook = warp;
     g_video_thread = pthread_self();

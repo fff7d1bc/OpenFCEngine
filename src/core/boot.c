@@ -22,7 +22,7 @@ static int closing, probe, window_probe;
 #include "live_report.h"
 #include "rendering/hud/rewrite_radio_layout.h"
 #include "rendering/opengl/appearance.h"
-#include "rendering/opengl/scene.h"
+#include "rendering/scene.h"
 #include "rendering/opengl/wide.h"
 #include "input/pad.h"
 #include "maps/custom.h"
@@ -259,6 +259,9 @@ int main(int argc, char **argv){
     hle_reg_set_dword(root,key," Movies",0);
     hle_reg_set_dword(root,"SOFTWARE\\Electronic Arts\\Future Cop\\1.0","Language",1);
     win32hle_trace=probe && getenv("TRACE")!=NULL;
+#if defined(FC_DESKTOP_PLAYER) && defined(FC_HAS_SDL_GPU)
+    fc_screen_player.accept_renderer=fc_scene_accept_renderer;
+#endif
     if (hle_screen_open(FC_PC_APP_BUILD_TITLE,0,probe && !window_probe)!=0) return 65;
 #ifdef FC_DESKTOP_PLAYER
     fc_bind_game_window(probe && !window_probe?NULL:hle_screen_sdl_window());

@@ -8,7 +8,7 @@
 #include "win32hle.h"
 #include "panel.h"
 #include "input/pad.h"
-#include "rendering/opengl/scene.h"
+#include "rendering/scene.h"
 #include "platform/display_mode.h"
 #include "platform/window_mode.h"
 #include "rendering/opengl/texture_mode.h"

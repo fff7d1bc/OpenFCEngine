@@ -18,7 +18,7 @@
 #include "profile.h"
 #include "platform/display_mode.h"
 #include "developer.h"
-#include "rendering/opengl/scene.h"
+#include "rendering/scene.h"
 #include "platform/window_mode.h"
 #include "rendering/opengl/appearance.h"
 #include "rendering/opengl/texture_mode.h"
@@ -427,7 +427,7 @@ static void compare_appearance(void){
     }else{
         reason="fallback";
         body=FC_PANEL_HEADING "HD UNAVAILABLE. RUNNING AT 480P WITH CLASSIC SHADOWS.\n"
-             "CHECK OPENGL 3.3 SUPPORT AND RESTART THE GAME.\n"
+             "CHECK GRAPHICS DRIVER SUPPORT AND RESTART.\n"
              "YOUR HD SETTINGS ARE STILL SAVED.";
     }
     fprintf(stderr,"appearance comparison unavailable reason=%s saved=%d aspect=%d look=%d\n",

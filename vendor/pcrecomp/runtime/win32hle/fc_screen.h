@@ -7,6 +7,9 @@
    At a pump it offers the player the event translator. At a refresh it
    offers either the current game scene or the fitted software surface. */
 typedef struct {
+    /* Called before binding the window or creating menu textures. The
+       player can reject a device which cannot draw its HD scene. */
+    int (*accept_renderer)(SDL_Renderer *);
     void (*events)(void (*deliver)(SDL_Event),int (*consume)(const SDL_Event *));
     int (*defer)(int flip,int unchanged,Uint32 elapsed);
     int (*scene)(int covered,int bpp,int w,int h,int output_w,int output_h);

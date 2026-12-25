@@ -16,6 +16,10 @@ struct SDL_Surface *fc_scene_texture_preview(int look,int mode,int *unavailable,
 void fc_scene_sizes(char *text,size_t size);
 /* Use the saved IDs from display_mode.h. */
 void fc_scene_request(int height,int aspect,int probe,const char *logs);
+#ifdef FC_HAS_SDL_GPU
+struct SDL_Renderer;
+int fc_scene_accept_renderer(struct SDL_Renderer *renderer);
+#endif
 /* Only commit a new target after a successful Preferences save. */
 int fc_scene_can_switch(void);
 int fc_scene_change(int height,int aspect);

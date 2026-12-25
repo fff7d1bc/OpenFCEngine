@@ -12,6 +12,9 @@ src/resources/file_crc.h
 src/ui/frontend.h
 src/rendering/opengl/glow_fade.h
 src/rendering/opengl/hd_render.h
+src/rendering/scene.h
+src/rendering/gpu/scene_gpu.h
+src/rendering/scene_backend.h
 src/rendering/scene_data.h
 src/core/play_session.h
 src/core/play_session_impl.h
@@ -453,7 +456,6 @@ src/gameplay/weapons/rewrite_weapon_layout.h
 src/platform/rewrite_windowsvc.h
 src/platform/rewrite_windowsvc_frame.h
 src/gameplay/actors/rewrite_world.h
-src/rendering/opengl/scene.h
 src/input/sdl_input.h
 src/rendering/opengl/shadow.h
 src/platform/posix_digest.h

@@ -1,0 +1,153 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(location = 0) in vec2 uv;
+layout(location = 1) in vec3 rgb;
+layout(location = 2) in float row;
+layout(location = 3) in vec4 pos;
+layout(location = 4) flat in ivec4 shadow_ids;
+layout(location = 5) flat in ivec4 region;
+layout(location = 6) flat in int light_mask;
+layout(location = 0) out vec4 out_color;
+
+layout(set = 2, binding = 0) uniform utexture2D indices;
+layout(set = 2, binding = 1) uniform utexture2D palette;
+layout(set = 2, binding = 2) uniform utexture2D art;
+
+layout(std140, set = 3, binding = 0) uniform Draw {
+    int shade;
+    float alpha;
+    int detail;  // 0 uses the indexed page, otherwise 1, 2 or 4 texels per axis
+    int filter_world;
+    int cast_shadows;
+    int local_lights;
+    int soft_glow;
+    int pad;
+} draw;
+
+layout(std140, set = 3, binding = 1) uniform Lighting {
+    vec4 casters[192];  // center and strength, then the two inverse basis vectors
+    vec4 lamps[24];     // center and inverse reach squared, then color and reach
+};
+
+// Match enum hd_shade in scene_data.h. HD_INDEXED (1) takes the plain RGB565 path.
+const int HD_SOLID = 0;
+const int HD_TINTED = 2;
+const int HD_FLAT_ADD_SUB = 3;
+const int HD_MARKED = 4;
+const int HD_MARKED_TINT = 5;
+
+vec3 color(uint v) {
+    // The two PC tint tables drop the low green bit. One clamps the tint
+    // before the five-bit product, the other clamps the result instead.
+    if (draw.shade == HD_FLAT_ADD_SUB || draw.shade == HD_MARKED_TINT) {
+        uvec3 q = uvec3((v >> 11u) & 31u, (v >> 6u) & 31u, v & 31u);
+        uvec3 m = uvec3(round(rgb * 128.0));
+        if (draw.shade == HD_FLAT_ADD_SUB)
+            q = (q * (min(m, uvec3(127u)) >> 2u)) >> 5u;
+        else
+            q = min((q * m) >> 7u, uvec3(31u));
+        return vec3(float(q.r) / 31.0, float(q.g * 2u) / 63.0, float(q.b) / 31.0);
+    }
+    if (draw.shade == HD_MARKED) v &= ~32u;
+    return vec3(float((v >> 11u) & 31u) / 31.0,
+                float((v >> 5u) & 63u) / 63.0, float(v & 31u) / 31.0);
+}
+
+int pageShift() {
+    return draw.detail == 4 ? 2 : draw.detail == 2 ? 1 : 0;
+}
+
+vec3 resolve(ivec2 p, ivec2 tc, int y, uint v) {
+    // A covered MSAA sample can have its pixel center outside the UV bounds.
+    if (draw.detail == 0 || any(lessThan(tc, region.xy)) || any(greaterThan(tc, region.zw)))
+        return color(v);
+
+    // At an enlarged face's edge, read the original texel from the appended
+    // 256x256 source block. Its rows are packed across the enlarged width.
+    if (draw.detail > 1 && (any(lessThanEqual(tc, region.xy)) || any(greaterThanEqual(tc, region.zw))))
+        p = ivec2(tc.x + (tc.y & (draw.detail - 1)) * 256, draw.detail * 256 + (tc.y >> pageShift()));
+
+    uint px = texelFetch(art, p, 0).r;
+    uvec3 q = uvec3((px >> 10u) & 31u, (px >> 5u) & 31u, px & 31u);
+    q = min((q * uint(y) + 16u) >> 5u, uvec3(31u));
+    return color((q.r << 11u) | (q.g << 6u) | q.b | (v & 32u));
+}
+
+// Keep filtering on the same face and on the same side of a coverage change.
+vec3 tap(ivec2 p, int y, uint v, vec3 center, int n) {
+    p = clamp(p, region.xy * n, (region.zw + 1) * n - 1);
+    ivec2 tc = p >> pageShift();
+    uint i = texelFetch(indices, tc, 0).r;
+    if (i == 0u) return center;
+    uint w = texelFetch(palette, ivec2(int(i), y), 0).r;
+    if (draw.shade >= HD_MARKED && ((v ^ w) & 32u) != 0u) return center;
+    return resolve(p, tc, y, w);
+}
+
+void main() {
+    vec3 c = rgb;
+    float a = draw.alpha;
+    if (draw.shade != HD_SOLID) {
+        ivec2 tc = ivec2(floor(uv)) & ivec2(255);
+        uint ix = texelFetch(indices, tc, 0).r;
+        if (ix == 0u) discard;
+        int py = clamp(int(floor(row)), 0, textureSize(palette, 0).y - 1);
+        uint v = texelFetch(palette, ivec2(int(ix), py), 0).r;
+        if (draw.shade >= HD_MARKED && (v & 32u) != 0u) a = 0.5;
+
+        int n = max(1, draw.detail);
+        vec2 st = uv * float(n);
+        c = resolve(tc * n + ivec2(fract(uv) * float(n)), tc, py, v);
+        if (draw.filter_world != 0 && region.z > region.x && region.w > region.y) {
+            ivec2 p = ivec2(floor(st - 0.5));
+            vec2 d = fract(st - 0.5);
+            vec3 u = mix(tap(p, py, v, c, n), tap(p + ivec2(1, 0), py, v, c, n), d.x);
+            vec3 l = mix(tap(p + ivec2(0, 1), py, v, c, n), tap(p + ivec2(1, 1), py, v, c, n), d.x);
+            c = mix(c, mix(u, l, d.y), 0.65);
+        }
+        if (draw.shade == HD_TINTED) c *= rgb;
+    }
+
+    // Recover the terrain hit from the interpolated position divided by depth.
+    // Each channel can brighten only in proportion to its available headroom.
+    if (draw.local_lights != 0 && light_mask != 0 && pos.w > 0.0) {
+        vec3 world = pos.xyz / pos.w;
+        vec3 light = vec3(0);
+        int mask = light_mask;
+        for (int k = 0; mask != 0 && k < 24; k += 2, mask >>= 1) {
+            if ((mask & 1) == 0) continue;
+            vec4 src = lamps[k];
+            vec3 d = world - src.xyz;
+            float v = max(0.0, 1.0 - dot(d, d) * src.w);
+            light += lamps[k + 1].rgb * (v * v);
+        }
+        vec3 gain = light * c;
+        c += max(vec3(0.0), 1.0 - c) * (gain / (1.0 + gain));
+    }
+
+    // Caster IDs are one-based. Each successive footprint darkens the receiver
+    // with an octagonal profile that softens as the caster climbs.
+    if (draw.cast_shadows != 0 && shadow_ids.x > 0) {
+        vec3 world = pos.xyz / pos.w;
+        for (int i = 0; i < 4; i++) {
+            int k = 2 * (shadow_ids[i] - 1);
+            if (k < 0) break;
+            vec4 ctr = casters[k];
+            vec4 mat = casters[k + 1];
+            vec2 delta = world.xz - ctr.xz;
+            vec2 v = abs(vec2(dot(mat.xy, delta), dot(mat.zw, delta)));
+            float r = max(v.x, v.y) + min(v.x, v.y) / 3.0;
+            float coverage = (1.0 - smoothstep(256.0, 512.0, world.y - ctr.y))
+                           * clamp(1.0 + (world.y - ctr.y) / 65536.0, 0.0, 1.0);
+            float contact = 1.0 - smoothstep(4096.0, 16384.0, ctr.y - world.y);
+            float profile = max(0.0, 1.0 - r * mix(r, r * r, contact));
+            c *= 1.0 - min(0.80, ctr.w * mix(1.20, 1.52, contact)) * profile * coverage;
+        }
+    }
+
+    // Negative W marks a verified terrain crossing on a glow wedge.
+    if (draw.soft_glow != 0 && draw.shade == HD_SOLID && pos.w < 0.0)
+        c *= smoothstep(0.0, 1.0, max(pos.x, -4.0 * pos.x));
+    out_color = vec4(clamp(c, 0, 1), a);
+}

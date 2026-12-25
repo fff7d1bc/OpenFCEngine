@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build pkg-config libssl-dev libgl-dev libasound2-dev \
+            cmake ninja-build glslc pkg-config libssl-dev libgl-dev libasound2-dev \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev libxfixes-dev libxss-dev libxtst-dev
 
       - name: Build the native player and run engine checks
@@ -73,8 +73,8 @@ jobs:
         id: build
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build g++-mingw-w64-x86-64-posix
-          cmake --preset windows-x64 -B "$RUNNER_TEMP/player"
+          sudo apt-get install -y --no-install-recommends cmake ninja-build glslc g++-mingw-w64-x86-64-posix
+          cmake --preset windows-x64 -B "$RUNNER_TEMP/player" -DOPENFC_SDL_GPU=ON
           cmake --build "$RUNNER_TEMP/player" --parallel 4
           python3 -B player/verify.py "$RUNNER_TEMP/player"
           digest=$(sha256sum "$RUNNER_TEMP/player/OpenFCEngine.exe")

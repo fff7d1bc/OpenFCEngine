@@ -30,7 +30,7 @@
 #endif
 #include "win32hle.h"
 #include "wide.h"
-#include "scene.h"
+#include "rendering/scene.h"
 #include "occlusion.h"
 
 enum { DATA=0x486000, DATA_N=0x8e000, POINT_N=PC_TERRAIN_POINT_BYTES,

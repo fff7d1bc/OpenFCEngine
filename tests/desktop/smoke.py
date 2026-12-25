@@ -45,24 +45,34 @@ def copy_data(install, tmp):
             shutil.copyfile(src, dest / name)
 
 
-def display_evidence(log, driver, classic):
+def display_evidence(log, driver, classic, renderer):
     backend = re.search(r"^\[screen\] (\w+), renderer ([^,]+), scaling ", log, re.MULTILINE)
     if not backend or backend[1] != driver:
         raise SystemExit(f"UNVERIFIED expected an SDL renderer on {driver}")
     if classic and driver == "cocoa" and backend[2] != "metal":
         print(f"Metal unverified. SDL selected {backend[2]} for classic mode.")
+    if not classic:
+        if backend[2] == "gpu" and "scene GPU ready driver=vulkan " in log:
+            actual = "vulkan"
+        elif backend[2] == "opengl" and re.search(r"scene OpenGL=.*target=1920x1080", log):
+            actual = "opengl"
+        else:
+            raise SystemExit("UNVERIFIED missing HD renderer")
+        if renderer and renderer != actual:
+            raise SystemExit(f"UNVERIFIED requested {renderer}, got {actual}")
+        print(f"HD renderer {actual}")
 
     # SDL sends input in window coordinates. Compare them to the renderer's
     # pixels, independently of the game's 640x480 or 1920x1080 scene target.
-    # The first measurement precedes creation of the HD OpenGL context.
+    # The first measurement can precede creation of the HD context.
     samples = re.findall(r"^video display=.* window=(\d+)x(\d+) output=(\d+)x(\d+) "
                          r"drawable=(\d+)x(\d+)", log, re.MULTILINE)
     for sample in reversed(samples):
-        w, h, out_w, out_h, gl_w, gl_h = map(int, sample)
+        w, h, out_w, out_h, draw_w, draw_h = map(int, sample)
         if min(w, h, out_w, out_h) < 1:
             continue
-        if not classic and ((gl_w, gl_h) != (out_w, out_h) or
-                            f"scene display={gl_w}x{gl_h} " not in log):
+        if not classic and ((draw_w, draw_h) != (out_w, out_h) or
+                            f"scene display={draw_w}x{draw_h} " not in log):
             continue
         print(f"Input {w}x{h}, output {out_w}x{out_h} pixels, scale {out_w/w:.2f} x {out_h/h:.2f}")
         return driver == "cocoa" and out_w > w and out_h > h and out_w*h == out_h*w
@@ -73,8 +83,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path, help="trusted native OpenFCEngine build")
     parser.add_argument("install", type=Path, help="English PC installation to read")
-    parser.add_argument("--classic", action="store_true",
-                        help="exercise 480p with SDL's default renderer (normally Metal on macOS)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--classic", action="store_true",
+                      help="exercise 480p with SDL's default renderer (normally Metal on macOS)")
+    mode.add_argument("--renderer", choices=("vulkan", "opengl"),
+                      help="require this HD renderer, fail if the game falls back")
     parser.add_argument("--require-retina", action="store_true",
                         help="require a high-density Cocoa backing surface")
     args = parser.parse_args()
@@ -103,6 +116,8 @@ def main():
             env.update(FC_HD_TEST="0", FC_LIVE_DISPLAY="0")
         else:
             env.update(FC_HD_TEST="21", FC_TEXTURE_TEST="3")
+            if args.renderer:
+                env["OPENFC_RENDERER"] = args.renderer
         if not apple:
             env.update(XDG_RUNTIME_DIR=str(tmp), XDG_CACHE_HOME=str(cache))
         try:
@@ -128,7 +143,6 @@ def main():
         ]
     else:
         expected += [
-            r"scene OpenGL=.*target=1920x1080",
             r"visit-render .*target=1920x1080 active=1 wide=1 submitted=[1-9]\d* shown=[1-9]\d* skipped=0 expanded=[1-9]\d*",
             r"appearance preview .*size=1920x1080",
         ]
@@ -137,7 +151,7 @@ def main():
         print("Last 20 lines of player output")
         print("\n".join(log.splitlines()[-20:]))
         raise SystemExit(f"Probe failed or timed inputs missed. Exit {result.returncode}, missing {failed}")
-    retina = display_evidence(log, env["SDL_VIDEO_DRIVER"], args.classic)
+    retina = display_evidence(log, env["SDL_VIDEO_DRIVER"], args.classic, args.renderer)
     if retina:
         print("Observed high-density Cocoa backing pixels.")
     elif args.require_retina:
