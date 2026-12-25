@@ -138,11 +138,26 @@ int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
     plm_set_video_decode_callback(decoder,video,&m);
     int rate=plm_get_num_audio_streams(decoder)?plm_get_samplerate(decoder):0;
     int sound=rate>0 && fc_movie_audio_open(rate);
+    Uint32 first_buffer_ms=0;
     if(sound){
         m.gain=SDL_clamp(volume,0,127)/127.0f;
         plm_set_audio_decode_callback(decoder,audio,&m);
-        plm_set_audio_lead_time(decoder,2.0*PLM_AUDIO_SAMPLES_PER_FRAME/rate);
-    }else plm_set_audio_enabled(decoder,0);
+        /* Keep the usual two MPEG frames of lead. For longer device
+           periods, queue a whole period plus one frame. Limit read-ahead
+           even if a driver reports an implausible buffer size. */
+        double frame=(double)PLM_AUDIO_SAMPLES_PER_FRAME/rate;
+        double period=fc_movie_audio_period_seconds();
+        if(period>0.5)period=0.5;
+        plm_set_audio_lead_time(decoder,frame+SDL_max(frame,period));
+        plm_decode(decoder,0); /* Prime audio without advancing video time. */
+        if(fc_movie_audio_start()){
+            first_buffer_ms=(Uint32)((period+frame)*1000);
+        }else{
+            fc_movie_audio_close();
+            sound=0;
+        }
+    }
+    if(!sound)plm_set_audio_enabled(decoder,0);
     fprintf(stderr,"movie open=%s source=%dx%d box=%d,%d,%d,%d rate=%d sound=%d volume=%d\n",
             file,width,height,x,y,w,h,rate,sound,volume);
     for(unsigned key=1;key<256;key++)if(hle_input_vk(key)&128)hle_input_key_state(key,0);
@@ -153,14 +168,17 @@ int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
     while(!m.error){
         Uint32 now=SDL_GetTicks();
         unsigned frames=m.frames;
-        plm_decode(decoder,SDL_min(now-last,250u)/1000.0);
+        if(!plm_has_ended(decoder))plm_decode(decoder,SDL_min(now-last,250u)/1000.0);
         last=now;
         if(m.error)break;
         if(m.frames!=frames){
             if(!render(&m))break;
             progress=now;
         }
-        if(plm_has_ended(decoder)){
+        /* A clip shorter than one device period may finish before the
+           first callback. Allow that callback while still accepting skip. */
+        if(plm_has_ended(decoder) &&
+           (now-start>=first_buffer_ms || !fc_movie_audio_pending())){
             if(m.shown)reason="end";
             break;
         }

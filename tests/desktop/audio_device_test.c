@@ -28,6 +28,8 @@ int main(void){
     assert(!fc_watch_hold_audio(1));
     fc_audio_device_close();
     assert(!fc_audio_begin_movie(22050));
+    assert(!fc_movie_audio_start() && !fc_movie_audio_pending());
+    assert(fc_movie_audio_period_seconds()==0);
     assert(!fc_audio_device_open(44100,NULL,1));
     assert(fc_audio_device_open(44100,mix,1));
     assert(SDL_strcmp(SDL_GetCurrentAudioDriver(),"dummy")==0);
@@ -38,6 +40,8 @@ int main(void){
     assert(fc_audio_begin_movie(22050) && !fc_audio_begin_movie(22050));
     static float stereo[8192];
     assert(fc_movie_audio_put(stereo,4096));
+    assert(fc_movie_audio_period_seconds()==1024.0/44100);
+    assert(fc_movie_audio_start());
     fc_watch_silence(1);
     assert(fc_watch_hold_audio(0));
     wait_for_mix();
@@ -60,7 +64,15 @@ int main(void){
     /* One negotiated request, two scratch blocks, one playback clock. */
     assert(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,"16384",SDL_HINT_OVERRIDE));
     assert(fc_audio_device_open(44100,mix,1));
+    assert(fc_audio_begin_movie(44100));
+    assert(fc_movie_audio_period_seconds()==16384.0/44100);
+    for(int i=0;i<4;i++)assert(fc_movie_audio_put(stereo,4096));
     wait_for_mix();
+    assert(fc_movie_audio_pending()); /* No partial reads during prefill. */
+    assert(fc_movie_audio_start());
+    wait_for_mix();
+    assert(!fc_movie_audio_pending());
+    assert(fc_movie_audio_close()==16384);
     fc_audio_device_close();
     assert(SDL_GetAtomicInt(&continuations)>=1);
     assert(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,"1024",SDL_HINT_OVERRIDE));

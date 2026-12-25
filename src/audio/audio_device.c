@@ -13,6 +13,7 @@ static FcAudioMixer mix_samples;
 static int instrument,output_rate;
 static SDL_AudioStream *movie;
 static unsigned movie_frames;
+static int movie_ready;
 static SDL_AtomicInt muted,frames,longest_ms,late_calls;
 static Uint64 previous_callback;
 
@@ -50,7 +51,7 @@ static void SDLCALL fill(void *user,SDL_AudioStream *output,int needed,int total
         mix_samples(first_frame,(Uint8 *)pcm,bytes);
         first_frame+=bytes/FRAME_BYTES;
         if(instrument)SDL_AddAtomicInt(&frames,bytes/FRAME_BYTES);
-        if(movie){
+        if(movie && movie_ready){
             int n=SDL_GetAudioStreamData(movie,pcm,bytes);
             if(n<0)n=0;
             movie_frames+=n/FRAME_BYTES;
@@ -125,9 +126,19 @@ int fc_audio_begin_movie(int rate){
         return 0;
     }
     movie_frames=0;
+    movie_ready=0;
     movie=s;
     SDL_UnlockAudioStream(device);
     return 1;
+}
+
+double fc_movie_audio_period_seconds(void){
+    SDL_AudioSpec format;
+    int period;
+    if(!movie || !SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(device),&format,&period)
+       || period<=0 || format.freq<=0)return 0;
+    /* The hardware may use a different clock from the software mixer. */
+    return (double)period/format.freq;
 }
 
 int fc_movie_audio_put(const float *stereo,int count){
@@ -135,6 +146,17 @@ int fc_movie_audio_put(const float *stereo,int count){
     /* Only the game thread starts, feeds and closes movies. The stream
        serializes writes against reads by the playback callback. */
     return SDL_PutAudioStreamData(movie,stereo,count*2*sizeof(float));
+}
+
+int fc_movie_audio_start(void){
+    if(!movie || !SDL_LockAudioStream(device))return 0;
+    movie_ready=1;
+    SDL_UnlockAudioStream(device);
+    return 1;
+}
+
+int fc_movie_audio_pending(void){
+    return movie && SDL_GetAudioStreamQueued(movie)>0;
 }
 
 unsigned fc_movie_audio_close(void){
