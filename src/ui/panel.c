@@ -1,4 +1,5 @@
 #include <math.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -176,6 +177,12 @@ static void button(int y,int row){
     uint32_t ink=disabled?0xff65789e:selected?0xffffefb8:0xffd2e3ff;
     if(!value){
         label(y,s,3,strlen(s)>32?18:20,36,ink);
+        /* The focus follows the pointer. The check stays on the saved
+           choice in this draft until the player accepts another one. */
+        if(columns.values && columns.values->page==FC_SETTINGS_PICKER && row==columns.values->selected){
+            for(int i=0;i<4;i++)rect(326+3*i,2*y-2+3*i,4,4,0xffffbf37);
+            for(int i=1;i<=6;i++)rect(335+3*i,2*y+7-3*i,4,4,0xffffbf37);
+        }
         return;
     }
     text_at(columns.name,2*y,s,3,columns.step,columns.names,ink);
@@ -184,6 +191,7 @@ static void button(int y,int row){
     text_at(columns.right,2*y,">",3,columns.step,1,ink);
 }
 #include "controls_view.h"
+#include "settings_view.h"
 #include "pc_guide.h"
 static void decorate(int design){
     if(design==BORDER_PAD || design==BORDER_GUIDE){
@@ -240,6 +248,12 @@ static void border(int design){
 static void paint(void){
     if(active==&pc_guide){paint_pc_guide(fc_pad_connected());return;}
     if(control_page){paint_controls(active,control_page);return;}
+    if(columns.values)switch(columns.values->page){
+    case FC_SETTINGS_HOME:paint_preferences(active,columns.values);return;
+    case FC_SETTINGS_DISPLAY:paint_display(active,columns.values->display);return;
+    case FC_SETTINGS_AUDIO:paint_audio(active,columns.values->audio);return;
+    default:break;
+    }
     const int bottom=PANEL_H-top*2;
     border(top);
     label(top+21,active->title,3,22,21,0xff8adfff);
@@ -327,9 +341,11 @@ static int hit(float x,float y,SDL_Window *win,double *panel_x){
     double cx=fc_menu_cell(x,w,pw,dst.x,dst.w,PANEL_W)*0.5;
     double cy=fc_menu_cell(y,h,ph,dst.y,dst.h,PANEL_H)*0.5;
     if(panel_x)*panel_x=cx;
-    if(control_page || active==&pc_guide){
+    int custom=columns.values && columns.values->page>=FC_SETTINGS_HOME;
+    if(control_page || active==&pc_guide || custom){
         for(int i=0;i<active->rows;i++){
-            SDL_Rect b=control_page?control_box(control_page->page,i):pc_guide_box(i);
+            SDL_Rect b=control_page?control_box(control_page->page,i):
+                       custom?settings_box(active,columns.values,i):pc_guide_box(i);
             if(!(active->inactive&(1u<<i)) && cx>=b.x && cx<b.x+b.w && cy>=b.y && cy<b.y+b.h)
                 return i;
         }
@@ -341,11 +357,18 @@ static int hit(float x,float y,SDL_Window *win,double *panel_x){
     return -1;
 }
 static int reverse_at(int row,double x){
-    /* Use the same coordinates as the drawn arrows, even in a fitted
-       widescreen panel. Stick controls and page buttons span the row. */
-    if(setting_value(row))return 2*x<columns.center;
-    if(control_page)return control_page->page==FC_CONTROLS_STICKS && row<2 && x<320;
-    return active->labels[row][0]=='<' && x<320;
+    /* A click on a name or value always steps forward. Only the visible
+       previous arrow and its padding step back. Pickers have no arrows. */
+    if(columns.values && columns.values->page!=FC_SETTINGS_ROWS)return 0;
+    if(setting_value(row))return fabs(2*x-columns.left)<24;
+    if(control_page && control_page->page==FC_CONTROLS_STICKS && row<2)
+        return fabs(x-control_box(control_page->page,row).x-23)<16;
+    const char *label=active->labels[row];
+    return label && label[0]=='<' && fabs(x-(320-5*((int)strlen(label)-1)))<16;
+}
+static int press_direction(int row,double x){
+    if(columns.values && columns.values->page==FC_SETTINGS_AUDIO && row<3)return audio_button(x);
+    return reverse_at(row,x)?-1:1;
 }
 static void move(int delta){
     if(control_page && control_page->page==FC_CONTROLS_REMAP){
@@ -545,6 +568,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
        guest message pump instead of opening the parent panel again. */
     if(fc_window_close_requested())return FC_BACK;
     int guide=p==&pc_guide;
+    fc_audio_view *audio=values && values->page==FC_SETTINGS_AUDIO?values->audio:NULL;
     int testing=view && view->page==FC_CONTROLS_TEST;
     int remap=view && view->page==FC_CONTROLS_REMAP;
     SDL_JoystickID tester=testing?view->info->instance:FC_PAD_AUTO;
@@ -554,14 +578,15 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     if(remap && !view->listening)mode=FC_PAD_REMAP;
     SDL_Window *win=fc_game_window();
     if(!win || active || backdrop.inspecting || p->rows<1 || p->rows>FC_MAX_ROWS) return FC_BACK;
-    int answer=FC_BACK,pressed=-1,seen=0,back_pressed=0;
+    int answer=FC_BACK,pressed=-1,pressed_direction=0,seen=0,back_pressed=0;
     body_rows=1;
     for(const char *s=p->body;*s;s++) if(*s=='\n') body_rows++;
     int extra=20*(body_rows-1+(values && values->hints));
     /* Fit longer settings pages by tightening button padding. Keep the
        font, pointer targets and keyboard order aligned at every scale. */
     row_step=values?SDL_min(32,(460-94-extra)/p->rows):32;
-    if(!view && (row_step<23 || 94+row_step*p->rows+extra>460))return FC_BACK;
+    if(!view && (!values || values->page<FC_SETTINGS_HOME) &&
+       (row_step<23 || 94+row_step*p->rows+extra>460))return FC_BACK;
     button_radius=SDL_min(12,(row_step-3)/2);
     top=240-(94+row_step*p->rows+extra)/2;
     row_y=top+78+extra;
@@ -643,32 +668,65 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
                 painted=0;
             }
             if(e.type==SDL_EVENT_WINDOW_EXPOSED || e.type==SDL_EVENT_WINDOW_RESTORED)painted=0;
-            if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST) pressed=-1;
+            if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST){
+                pressed=-1;
+                if(audio){audio->dragging=-1;painted=0;}
+            }
         }else if(e.type==SDL_EVENT_MOUSE_WHEEL){
             if(!e.wheel.integer_y)continue;
             int direction=e.wheel.integer_y>0?-1:1;
             move(e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-direction:direction);
         }else if(e.type==SDL_EVENT_MOUSE_MOTION){
-            int i=hit(e.motion.x,e.motion.y,win,NULL);
+            double x;
+            int i=hit(e.motion.x,e.motion.y,win,&x);
+            if(audio && audio->dragging>=0){
+                if(i==pressed){
+                    int level=audio_position(x);
+                    if(level!=audio->position){audio->position=level;painted=0;}
+                }
+                continue;
+            }
             if(i>=0 && i!=p->focus){p->focus=i;painted=0;}
         }else if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN){
             if(e.button.button==SDL_BUTTON_RIGHT){back_pressed=1;break;}
             if(e.button.button==SDL_BUTTON_LEFT) {
-                pressed=hit(e.button.x,e.button.y,win,NULL);
-                if(pressed>=0){p->focus=pressed;painted=0;}
+                double x;
+                pressed=hit(e.button.x,e.button.y,win,&x);
+                if(pressed>=0){
+                    p->focus=pressed;
+                    pressed_direction=press_direction(pressed,x);
+                    painted=0;
+                }
+                if(audio && pressed>=0 && pressed<3){
+                    if(x>=AUDIO_START-4 && x<=AUDIO_END+4){
+                        audio->dragging=pressed;
+                        audio->position=audio_position(x);
+                    }else if(!pressed_direction)pressed=-1;
+                }
             }
         }else if(e.type==SDL_EVENT_MOUSE_BUTTON_UP && e.button.button==SDL_BUTTON_LEFT){
             double x;
             if(pressed>=0 && pressed==hit(e.button.x,e.button.y,win,&x)){
                 /* The topic already follows focus. Only Back dismisses it. */
                 if(guide && pressed!=PC_TOPICS){fc_panel_click();pressed=-1;continue;}
-                answer=pressed+(reverse_at(pressed,x)?FC_REVERSE:0);
+                /* Never reverse an adjustment when a pointer drifts off
+                   the pressed button. A drag belongs to the whole track. */
+                if(audio && audio->dragging>=0)audio->position=audio_position(x);
+                else if(press_direction(pressed,x)!=pressed_direction){pressed=-1;continue;}
+                p->focus=pressed;
+                answer=pressed+(pressed_direction<0?FC_REVERSE:0);
                 break;
             }
+            if(audio){audio->dragging=-1;painted=0;}
             pressed=-1;
         }else if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat){
             SDL_Scancode key=e.key.scancode;
             if(panel_alt_shortcut(&e.key))continue;
+            if(audio && audio->dragging>=0){
+                pressed=-1;
+                audio->dragging=-1;
+                painted=0;
+            }
             if(key==SDL_SCANCODE_ESCAPE){back_pressed=1;break;}
             if(guide){
                 if(key==SDL_SCANCODE_LEFT){move(-1);continue;}
@@ -692,6 +750,22 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             if(view && control_direction(view->page,&p->focus,key)){
                 painted=0;
                 continue;
+            }
+            if(values && (key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_RIGHT)){
+                int right=key==SDL_SCANCODE_RIGHT;
+                if(values->page==FC_SETTINGS_DISPLAY){
+                    display_across(p,values->display,right);
+                    painted=0;
+                    continue;
+                }
+                if(values->page==FC_SETTINGS_PICKER){move(right?1:-1);continue;}
+                if(values->page==FC_SETTINGS_HOME && p->focus!=3){
+                    if(p->focus>=p->rows-2){
+                        p->focus=p->rows-2+right;
+                        painted=0;
+                    }
+                    continue;
+                }
             }
             if(capture && (key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_RIGHT))continue;
             if(key==SDL_SCANCODE_DOWN) move(1);
@@ -886,7 +960,8 @@ static int compare_tools(SDL_Renderer *ren,SDL_Rect area,SDL_Rect boxes[TOOLS],
         char text[18]="                 ";
         text[cells]=0;
         memcpy(text+(cells-len)/2,names[i],len);
-        if(i==MODE || (selected && len<=cells-2)){text[0]='<';text[cells-1]='>';}
+        if(i==MODE)text[cells-1]='>';
+        else if(selected && len<=cells-2){text[0]='<';text[cells-1]='>';}
         int x=area.x+area.w/2-2*cell+col*4*cell/columns+gap;
         int y=area.y+area.h/40+row*(h+gap)+(row==2?gap:0);
         boxes[i]=(SDL_Rect){x,y,4*cell/columns-gap*2,h};
@@ -894,6 +969,32 @@ static int compare_tools(SDL_Renderer *ren,SDL_Rect area,SDL_Rect boxes[TOOLS],
         if(!draw_compare_label(ren,text,selected,warn,boxes[i]))return 0;
     }
     return 1;
+}
+/* The picker stays in the scene. The four choices use the same columns
+ * as the ribbon above them and never trigger a new preview on hover. */
+static int compare_choices(SDL_Renderer *ren,const SDL_Rect boxes[TOOLS],
+                           SDL_Rect choices[FC_TEXTURE_CHOICES],int selected,int focus){
+    _Static_assert(FC_TEXTURE_CHOICES==4,"one additional four-button row");
+    for(int i=0;i<FC_TEXTURE_CHOICES;i++){
+        choices[i]=boxes[TEXTURE_LABEL+i];
+        choices[i].y+=choices[i].h+SDL_max(1,choices[i].h/10);
+        char text[15]="              ";
+        const char *name=fc_panel_texture_name(fc_texture_choices[i]);
+        size_t len=strlen(name);
+        if(len>12)return 0;
+        memcpy(text+(14-len)/2,name,len);
+        if(fc_texture_choices[i]==selected)text[0]='>';
+        if(!draw_compare_label(ren,text,i==focus,0,choices[i]))return 0;
+    }
+    return 1;
+}
+static int compare_hit(SDL_Window *win,const SDL_Rect *boxes,int n,float x,float y,int rw,int rh){
+    int lw,lh;
+    SDL_GetWindowSize(win,&lw,&lh);
+    if(lw<=0 || lh<=0)return -1;
+    SDL_Point p={(int)(x*rw/lw),(int)(y*rh/lh)};
+    for(int i=0;i<n;i++)if(SDL_PointInRect(&p,boxes+i))return i;
+    return -1;
 }
 int fc_panel_compare(int *appearance,int *texture){
     SDL_Window *win=fc_game_window();
@@ -904,7 +1005,8 @@ int fc_panel_compare(int *appearance,int *texture){
     comparison views[2]={0};
     int look=*appearance,mode=*texture,trial=mode?mode:FC_TEXTURE_4X;
     int changed=1,hidden=0,zoom=0,cursor=0,result=0,pad=fc_pad_connected();
-    SDL_Rect boxes[TOOLS]={0};
+    int picker=-1;
+    SDL_Rect boxes[TOOLS]={0},choices[FC_TEXTURE_CHOICES]={0};
     int old=SDL_CursorVisible(),rw=0,rh=0;
     Uint8 red,green,blue,alpha;
     SDL_GetRenderDrawColor(ren,&red,&green,&blue,&alpha);
@@ -922,7 +1024,8 @@ int fc_panel_compare(int *appearance,int *texture){
             SDL_SetTextureScaleMode(views[0].image,zoom?SDL_SCALEMODE_NEAREST:SDL_SCALEMODE_LINEAR);
             SDL_SetRenderDrawColor(ren,0,0,0,255);SDL_RenderClear(ren);
             if(!SDL_RenderTextureRotated(ren,views[0].image,zoom?&crop:NULL,&box,0,NULL,SDL_FLIP_VERTICAL) ||
-               (!hidden && !compare_tools(ren,dst,boxes,views,cursor,zoom,alternate))){result=-1;break;}
+               (!hidden && !compare_tools(ren,dst,boxes,views,cursor,zoom,alternate)) ||
+               (picker>=0 && !compare_choices(ren,boxes,choices,mode,picker))){result=-1;break;}
             SDL_RenderPresent(ren);
             fprintf(stderr,"appearance inspect=%d hidden=%d zoom=%d focus=%d texture=%d\n",
                     look,hidden,zoom,cursor,mode);
@@ -942,18 +1045,50 @@ int fc_panel_compare(int *appearance,int *texture){
             hle_post_message(hle_first_hwnd(),0x10,0,0);break;
         }
         if(e.type==SDL_EVENT_WINDOW_RESIZED || e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
-            e.type==SDL_EVENT_WINDOW_EXPOSED)changed=1;
+            e.type==SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || e.type==SDL_EVENT_WINDOW_EXPOSED)changed=1;
+        if(picker>=0){
+            int choice=-1;
+            if(e.type==SDL_EVENT_MOUSE_MOTION){
+                int i=compare_hit(win,choices,FC_TEXTURE_CHOICES,e.motion.x,e.motion.y,rw,rh);
+                if(i>=0 && i!=picker){picker=i;changed=1;}
+                continue;
+            }
+            if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_LEFT){
+                choice=compare_hit(win,choices,FC_TEXTURE_CHOICES,e.button.x,e.button.y,rw,rh);
+            }else if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat){
+                SDL_Scancode key=e.key.scancode;
+                if(panel_alt_shortcut(&e.key))continue;
+                if(key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_UP ||
+                   key==SDL_SCANCODE_RIGHT || key==SDL_SCANCODE_DOWN){
+                    int next=key==SDL_SCANCODE_RIGHT || key==SDL_SCANCODE_DOWN;
+                    picker=(picker+(next?1:FC_TEXTURE_CHOICES-1))%FC_TEXTURE_CHOICES;
+                    changed=1;
+                    continue;
+                }
+                if(key==SDL_SCANCODE_RETURN || key==SDL_SCANCODE_KP_ENTER)choice=picker;
+                else if(key!=SDL_SCANCODE_ESCAPE)continue;
+            }else if(e.type!=SDL_EVENT_MOUSE_BUTTON_DOWN || e.button.button!=SDL_BUTTON_RIGHT)continue;
+            if(choice>=0){
+                mode=fc_texture_choices[choice];
+                if(mode!=FC_TEXTURE_ORIGINAL)trial=mode;
+            }
+            picker=-1;
+            changed=1;
+            fc_panel_click();
+            continue;
+        }
         int action=-1,direction=1;
         if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_RIGHT)action=KEEP;
         if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_LEFT){
-            int lw,lh;
-            SDL_GetWindowSize(win,&lw,&lh);
-            if(lw<=0 || lh<=0)continue;
-            SDL_Point p={e.button.x*rw/lw,e.button.y*rh/lh};
-            action=HIDE;
-            if(!hidden)for(int i=0;i<TOOLS;i++)if(SDL_PointInRect(&p,boxes+i))action=i;
-            if(action==MODE && p.x<boxes[MODE].x+boxes[MODE].w/2)direction=-1;
-            if(action==TEXTURE_LABEL)action=MODE;
+            action=hidden?-1:compare_hit(win,boxes,TOOLS,e.button.x,e.button.y,rw,rh);
+            if(action<0)action=HIDE;
+            if(action==TEXTURE_LABEL || action==MODE){
+                picker=SDL_max(0,fc_texture_choice_index(mode));
+                cursor=MODE;
+                changed=1;
+                fc_panel_click();
+                continue;
+            }
         }
         if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat){
             SDL_Scancode k=e.key.scancode;

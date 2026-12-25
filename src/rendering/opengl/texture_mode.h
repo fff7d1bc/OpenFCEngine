@@ -24,9 +24,18 @@ enum fc_texture_mode {
     FC_TEXTURE_COUNT
 };
 
+/* Display and the paused scene use this same list. Choice indices are
+ * deliberately separate from the IDs stored on disk. */
+static const int fc_texture_choices[]={
+    FC_TEXTURE_ORIGINAL,FC_TEXTURE_2X,FC_TEXTURE_4X,FC_TEXTURE_4X_SHARP
+};
+enum { FC_TEXTURE_CHOICES=sizeof fc_texture_choices/sizeof *fc_texture_choices };
+static inline int fc_texture_choice_index(int mode){
+    for(int i=0;i<FC_TEXTURE_CHOICES;i++)if(fc_texture_choices[i]==mode)return i;
+    return -1;
+}
 static inline int fc_texture_user_mode(int mode) {
-    return mode==FC_TEXTURE_ORIGINAL || mode==FC_TEXTURE_2X ||
-           mode==FC_TEXTURE_4X || mode==FC_TEXTURE_4X_SHARP;
+    return fc_texture_choice_index(mode)>=0;
 }
 
 static inline int fc_texture_step(int mode,int direction) {

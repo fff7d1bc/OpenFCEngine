@@ -217,6 +217,7 @@ void fc_session_return_to_menu(void){
         visit_close(visit.leaving?"leave":visit.outcome?visit.outcome:"frontend");
         visit_snapshot("menu");
     }
+    fc_preferences_return_to_menu();
 }
 
 void fc_session_wait_for_resource(void){

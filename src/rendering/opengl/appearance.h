@@ -21,11 +21,19 @@ static inline int fc_look_details(int look){
 static inline int fc_look_default_texture(int look){
     return (look&FC_LOOK_ALL)==FC_LOOK_ENHANCED_BASE?FC_TEXTURE_4X:FC_TEXTURE_ORIGINAL;
 }
-static inline const char *fc_look_preset(int look,int texture){
+enum { FC_PRESET_CUSTOM=-1, FC_PRESET_CLASSIC, FC_PRESET_ENHANCED };
+static inline int fc_look_preset_index(int look,int texture){
     look&=FC_LOOK_GAME;
-    if(look==FC_LOOK_CLASSIC && texture==FC_TEXTURE_ORIGINAL)return "CLASSIC";
-    if(look==(FC_LOOK_ENHANCED&FC_LOOK_GAME) && texture==FC_TEXTURE_4X)return "ENHANCED";
-    return "CUSTOM";
+    if(look==FC_LOOK_CLASSIC && texture==FC_TEXTURE_ORIGINAL)return FC_PRESET_CLASSIC;
+    if(look==(FC_LOOK_ENHANCED&FC_LOOK_GAME) && texture==FC_TEXTURE_4X)return FC_PRESET_ENHANCED;
+    return FC_PRESET_CUSTOM;
+}
+static inline const char *fc_look_preset(int look,int texture){
+    switch(fc_look_preset_index(look,texture)){
+    case FC_PRESET_CLASSIC:return "CLASSIC";
+    case FC_PRESET_ENHANCED:return "ENHANCED";
+    default:return "CUSTOM";
+    }
 }
 static inline void fc_look_switch(int *look,int *texture){
     *look=((*look&FC_LOOK_GAME) || *texture)?FC_LOOK_CLASSIC:FC_LOOK_ENHANCED;

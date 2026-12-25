@@ -24,9 +24,24 @@ typedef struct {
     const char *labels[FC_MAX_ROWS];
     unsigned inactive;
 } fc_panel;
-/* Settings share two columns. Reserve enough cells for the longest
- * choice on the page, even when it isn't selected. A NULL value leaves
- * the row as an ordinary centred button. */
+/* Display keeps the running output in the panel subtitle. The diagram
+ * describes the draft game view, independent of the window size. */
+typedef struct {
+    int width,height,first_hd,locked;
+    const char *aspect,*status;
+    unsigned pickers;
+} fc_display_view;
+/* 20 intervals for each slider. A pending position belongs to the panel
+ * until the pointer is released over the same track. */
+typedef struct {
+    int step[3],dragging,position;
+} fc_audio_view;
+enum fc_settings_page {
+    FC_SETTINGS_ROWS, FC_SETTINGS_PICKER, FC_SETTINGS_HOME, FC_SETTINGS_DISPLAY, FC_SETTINGS_AUDIO
+};
+/* Ordinary settings reserve enough cells for the longest choice. A NULL
+ * value leaves the row as a centred button. Display groups the same rows
+ * by column. A choice list keeps its selection separate from focus. */
 typedef struct {
     int cells;
     const char *row[FC_MAX_ROWS];
@@ -34,6 +49,13 @@ typedef struct {
     const char *const *hints;
     /* Update the existing text on size changes, using the settings context. */
     void (*resized)(void *context);
+    enum fc_settings_page page;
+    union {
+        int selected;
+        const char *status;
+        const fc_display_view *display;
+        fc_audio_view *audio;
+    };
 } fc_panel_values;
 /* The controls pages share the ordinary panel loop, including Pause.
  * The guide shows the pending binding table, or the live table in play. */

@@ -68,7 +68,8 @@ static void control_button(SDL_Rect b,const char *name,int selected,int disabled
         uint32_t fill=disabled?0xff08112a:selected?0xff271200:0xff010822;
         uint32_t glow=disabled?0:selected?0x050300:0x000106;
         rect(x+d,y+i,w-d*2,1,line);
-        if(edge>=2)rect(x+d+2,y+i,w-d*2-4,1,fill+glow*((27-i)*(27-i)/32));
+        int t=27-i*56/h;
+        if(edge>=2)rect(x+d+2,y+i,w-d*2-4,1,fill+glow*(t*t/32));
     }
     control_text(x+w/2,y+h/2,w-36,name,3,disabled?0xff65789e:selected?CV_CREAM:CV_ICE);
 }
