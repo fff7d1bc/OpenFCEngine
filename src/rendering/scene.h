@@ -2,11 +2,12 @@
 #define FC_PC_SCENE_H
 #include <stdint.h>
 #include <stddef.h>
+#include "platform/display_mode.h"
 struct SDL_Surface;
 struct hd_camera;
 /* A finished pause image is top-down RGB565 or bottom-up RGBA32. */
 struct SDL_Surface *fc_scene_pause_frame(void);
-/* Keep a Classic frame and the matching HD cameras when a pause is
+/* Keep an Original frame and the matching HD cameras when a pause is
    possible. Never present that extra camera during software play. */
 void fc_scene_compare_arm(int on);
 int fc_scene_capturing(void);
@@ -30,7 +31,14 @@ typedef struct fc_picture {
 int fc_scene_compare_start(int *height,int *aspect);
 struct SDL_Surface *fc_scene_compare_frame(fc_picture picture,int *unavailable,
                                             enum fc_texture_status *coverage);
-void fc_scene_sizes(char *text,size_t size);
+/* The driver draws the world in HD. In Original it only presents the
+   finished software frame. Report the live view, never a pending edit. */
+typedef struct {
+    const char *driver;
+    int hd;
+    FcDisplayPixels game,view;
+} fc_scene_display;
+fc_scene_display fc_scene_sizes(void);
 /* Use the saved IDs from display_mode.h. */
 void fc_scene_request(int height,int aspect,int probe,const char *logs);
 #ifdef FC_HAS_SDL_GPU

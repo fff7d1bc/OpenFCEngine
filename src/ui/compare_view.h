@@ -69,11 +69,11 @@ static compare_image *compare_get(SDL_Renderer *ren,compare_image frames[3],fc_p
     frames[slot]=next;
     return frames+slot;
 }
-static fc_picture compare_classic(const compare_state *c){
+static fc_picture compare_original(const compare_state *c){
     return (fc_picture){.look=c->hd.look&FC_LOOK_COMFORT};
 }
 static const char *compare_file_label(fc_picture pic){
-    if(!pic.height)return "classic";
+    if(!pic.height)return "original";
     switch(fc_look_preset_index(pic.look,pic.texture)){
     case FC_PRESET_CLASSIC:return "hd-classic";
     case FC_PRESET_ENHANCED:return "enhanced";
@@ -82,7 +82,7 @@ static const char *compare_file_label(fc_picture pic){
 }
 static const char *compare_save(SDL_Renderer *ren,compare_image frames[3],const compare_state *c,int pair){
     compare_image *a=NULL,*b=NULL;
-    if(pair || c->original)a=compare_get(ren,frames,compare_classic(c));
+    if(pair || c->original)a=compare_get(ren,frames,compare_original(c));
     if(pair || !c->original)b=compare_get(ren,frames,c->hd);
     if(pair && (!a || !b))return "PAIR UNAVAILABLE. TRY A LOWER SIZE.";
     if(!a){a=b;b=NULL;}
@@ -429,7 +429,7 @@ static int compare_loop(int *look,int *texture,int replay,int (*abort_check)(voi
     while(!fc_window_close_requested() && (!abort_check || abort_check(NULL)>=0)){
         if(redraw){
             int first=!view;
-            fc_picture pic=c.original?compare_classic(&c):c.hd;
+            fc_picture pic=c.original?compare_original(&c):c.hd;
             compare_image *next=compare_get(ren,frames,pic);
             if(!next){
                 if(!view){result=-1;break;}

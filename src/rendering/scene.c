@@ -203,13 +203,24 @@ static void fit_scene(int *w,int *h){
     if((int64_t)*w*scene.h>(int64_t)*h*scene.w)*w=*h*scene.w/scene.h;
     else *h=*w*scene.h/scene.w;
 }
-void fc_scene_sizes(char *text,size_t size){
-    measure(fc_game_window());
-    int hd=fc_scene_active() && last.gw>0 && last.gh>0;
-    int w=hd?last.gw:last.rw,h=hd?last.gh:last.rh;
-    if(hd)fit_scene(&w,&h);
-    snprintf(text,size,"%s  %dX%d    %s  %dX%d",hd?output.name:"SOFTWARE",hd?scene.w:640,hd?scene.h:480,
-             hd?"VIEW":"OUTPUT",w,h);
+fc_scene_display fc_scene_sizes(void){
+    SDL_Window *window=fc_game_window();
+    measure(window);
+    if(fc_scene_active()){
+        int w=last.gw,h=last.gh;
+        fit_scene(&w,&h);
+        return (fc_scene_display){output.name,1,{scene.w,scene.h},{w,h}};
+    }
+    /* Original draws its own 640x480 image. Identify the SDL presenter
+       separately, even if an HD backend is ready for a later switch. */
+    SDL_Renderer *renderer=window?SDL_GetRenderer(window):NULL;
+    const char *driver=renderer?SDL_GetRendererName(renderer):NULL;
+    if(driver && !strcmp(driver,"gpu")){
+        SDL_GPUDevice *device=SDL_GetGPURendererDevice(renderer);
+        driver=device?SDL_GetGPUDeviceDriver(device):NULL;
+    }
+    if(driver && !strcmp(driver,"software"))driver=NULL;
+    return (fc_scene_display){driver,0,{640,480},{last.rw,last.rh}};
 }
 extern int (*fc_menu_paint)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
 static int (*menu_draw)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);

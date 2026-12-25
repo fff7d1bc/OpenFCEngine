@@ -6,8 +6,8 @@
 #include "rendering/opengl/appearance.h"
 
 static const char *const resolution[]={
-    [FC_RES_ORIGINAL]="480P ORIGINAL",[FC_RES_720]="720P",
-    [FC_RES_1080]="1080P",[FC_RES_2160]="2160P"
+    [FC_RES_ORIGINAL]="480P ORIGINAL",[FC_RES_720]="720P HD",
+    [FC_RES_1080]="1080P HD",[FC_RES_2160]="2160P HD"
 };
 static const char *const ratios[]={
     [FC_RATIO_4_3]="4:3",[FC_RATIO_16_9]="16:9",[FC_RATIO_16_10]="16:10"

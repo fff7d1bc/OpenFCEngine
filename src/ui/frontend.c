@@ -1160,9 +1160,15 @@ static const enum fc_look_action display_actions[VIDEO_ROWS]={
 typedef struct { char text[128]; fc_display_view view; } display_info;
 static void display_size(void *context){
     display_info *info=context;
-    char actual[64];
-    fc_scene_sizes(actual,sizeof actual);
-    snprintf(info->text,sizeof info->text,"NOW   %s    %s",fc_window_name(fc_window_mode()),actual);
+    fc_scene_display now=fc_scene_sizes();
+    const char *mode=fc_window_name(fc_window_mode());
+    if(now.hd)
+        snprintf(info->text,sizeof info->text,"NOW   %s    HD %s  %dX%d    VIEW  %dX%d",
+                 mode,now.driver,now.game.w,now.game.h,now.view.w,now.view.h);
+    else
+        snprintf(info->text,sizeof info->text,"NOW   %s    SOFTWARE  %dX%d    %s%sOUTPUT  %dX%d",
+                 mode,now.game.w,now.game.h,now.driver?now.driver:"",now.driver?" ":"",now.view.w,now.view.h);
+    SDL_strupr(info->text);
 }
 static const unsigned display_pickers=(1u<<VIDEO_WINDOW)|(1u<<VIDEO_SIZE)|(1u<<VIDEO_RATIO)|
     (1u<<VIDEO_SCALING)|(1u<<VIDEO_PRESET)|(1u<<VIDEO_UPSCALE);
@@ -1170,11 +1176,11 @@ static void display_settings(const options *o,int focus,int paused,display_info 
                              fc_panel *menu,fc_panel_values *values){
     static const char *const tips[VIDEO_ROWS]={
         [VIDEO_WINDOW]="BORDERLESS FILLS THE MONITOR. F11 SWITCHES IN PLAY.",
-        [VIDEO_SIZE]="720P AND UP ENABLE HD. 480P USES CLASSIC SCALING.",
+        [VIDEO_SIZE]="480P ORIGINAL USES THE CPU. HD USES THE GPU.",
         [VIDEO_RATIO]="CHOOSE THE SHAPE OF THE GAME VIEW.",
         [VIDEO_SCALING]="F12 CYCLES THE FIVE FILTERS DURING 480P PLAY.",
         [VIDEO_BARS]="BLACK OR BLURRED BORDERS AROUND MENUS AND 480P PLAY.",
-        [VIDEO_PRESET]="PRESETS CHANGE HD EFFECTS AND HUD ONLY.",
+        [VIDEO_PRESET]="CLASSIC AND ENHANCED BOTH USE HD GPU RENDERING.",
         [VIDEO_HUD]="MOVE THE HUD TO THE SIDES OF THE WIDESCREEN VIEW.",
         [VIDEO_SHADOWS]="SURFACE SHADOWS FOLLOW THE GROUND BELOW EACH UNIT.",
         [VIDEO_FILTER]="SOFT FILTERING BLENDS NEARBY PIXELS DURING PLAY.",
@@ -1196,7 +1202,7 @@ static void display_settings(const options *o,int focus,int paused,display_info 
         "SAVE CHANGES IN PREFERENCES TO APPLY.";
     display_size(info);
     *menu=(fc_panel){"DISPLAY",info->text,VIDEO_ROWS,focus,{
-        "WINDOW MODE","RESOLUTION","ASPECT RATIO","CLASSIC SCALING","SIDE BARS",
+        "WINDOW MODE","RESOLUTION","ASPECT RATIO","480P SCALING","SIDE BARS",
         "HD PRESET","HUD","SHADOWS","TEXTURE FILTERING","TEXTURE UPSCALING",
         "EDGES","PICTURE OPTIONS"},0};
     *values=(fc_panel_values){.page=FC_SETTINGS_DISPLAY,.row={
@@ -1315,7 +1321,7 @@ static void display_choice(options *o,int row,const char *title,const char *curr
                      pixels.w,pixels.h);
             names[i]=lines[i];
         }
-        choice=pick_option(title,current,size?"CHOOSE ASPECT RATIO SEPARATELY FOR 720P AND UP.":
+        choice=pick_option(title,current,size?"480P ORIGINAL USES SOFTWARE. HD USES THE GPU.":
                            "THE GAME FITS THIS VIEW INSIDE YOUR WINDOW.",
                            names,n,size?o->height:o->aspect);
         if(choice>=0){
@@ -1332,7 +1338,7 @@ static void display_choice(options *o,int row,const char *title,const char *curr
     case VIDEO_PRESET:{
         const char *presets[]={"CLASSIC","ENHANCED"};
         int preset=fc_look_preset_index(o->look,o->texture);
-        choice=pick_option(title,current,"RESETS HD EFFECTS. KEEPS RESOLUTION AND ASPECT RATIO.",
+        choice=pick_option(title,current,"BOTH USE THE HD RENDERER. CHOOSE 480P FOR ORIGINAL.",
                            presets,SDL_arraysize(presets),preset);
         if(choice>=0 && choice!=preset)fc_look_apply_preset(choice,&o->look,&o->texture);
         break;
