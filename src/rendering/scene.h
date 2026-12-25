@@ -30,6 +30,7 @@ void fc_scene_map(int enabled);
 void fc_scene_clear(void);
 void fc_scene_draw(uint32_t head,unsigned tick);
 int fc_scene_active(void);
+int fc_scene_setup(int active);
 int fc_scene_present(int w,int h);
 int fc_scene_wide(void);
 #endif

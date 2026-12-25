@@ -121,11 +121,20 @@ int main(void){
         SDL_Quit();
         return 77;
     }
+    /* Match the player's synchronized window. A mailbox can replace
+       old hover frames. A forced interval always takes precedence. */
+    bool automatic=!SDL_GetHint(SDL_HINT_RENDER_VSYNC);
+    if(automatic)assert(SDL_SetRenderVSync(renderer,1));
+    bool mailbox=automatic && SDL_WindowSupportsGPUPresentMode(
+        SDL_GetGPURendererDevice(renderer),window,SDL_GPU_PRESENTMODE_MAILBOX);
     fc_gpu_scene *r=fc_gpu_open(renderer);
     assert(r);
     fc_scene_backend active=fc_gpu_backend(r);
     const fc_scene_backend *output=&active;
     assert(output->state==r && !strcmp(output->name,"VULKAN") && output->device);
+    assert(output->setup && output->setup(r,true)==mailbox);
+    assert(output->setup(r,true)==mailbox);
+    assert(!output->setup(r,false));
     hd_stats s;
     hd_frame f={.read=read_span,.head=BASE,.width=WIDTH,.height=HEIGHT,
                 .source_width=640,.source_height=480,.clear_rgba={4,8,12,255}};
@@ -137,6 +146,7 @@ int main(void){
     for(int aa=0;aa<=1;aa++){
         f.antialias=aa;
         assert(output->frame(r,&f,&s)==1);
+        assert(!output->setup(r,true)); /* the HD camera owns presentation */
         assert(s.triangles==10);
         SDL_Surface *label=SDL_CreateSurface(8,4,SDL_PIXELFORMAT_RGBA32);
         assert(label && SDL_FillSurfaceRect(label,NULL,SDL_MapSurfaceRGB(label,255,255,0)));
@@ -181,6 +191,8 @@ int main(void){
     pixel(resized,80,480-1-40,255,0,0);
     SDL_DestroySurface(resized);
     indexed_page(output,f);
+    output->reset(r);
+    assert(output->setup(r,true)==mailbox);
     output->close(r);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

@@ -10,6 +10,7 @@
 #include <SDL3/SDL.h>
 #include "win32hle.h"
 #include "mainmenu.h"
+#include "panel.h"
 #include "frontend.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "rewrite_menu_layout.h"
@@ -37,13 +38,19 @@ typedef struct {
     uint32_t panel,markers[FC_CAMPAIGN_SLOTS];
     target buttons[ACTIONS];
 } layout;
-static int focus=-1, key_focus, keyheld, press_x,press_y;
+static int focus=-1, displayed_focus=-1, key_focus, keyheld, press_x,press_y;
 static SDL_Point last_pointer={-1,-1};
+static struct {
+    Uint64 until, interval, next;
+    Uint64 start, last, longest;
+    unsigned frames;
+} motion;
 static int first,pressed=-1,local_confirm;
 static int replay_key,replay_pending,labels_unavailable;
 static const char *captures;
 
 void fc_frontend_blur(void){
+    SDL_zero(motion);
     pressed=-1;
     key_focus=local_confirm=keyheld=0;
     replay_key=replay_pending=0;
@@ -82,6 +89,66 @@ static void activate(int id,int key){
 enum { MAIN_MENU_BITMAP=0x499a7c, MAIN_MENU_ACTIVE=0x499a9c, MAIN_MENU_MISSION_PATH=0x4cdb00,
        MAIN_MENU_ATLAS=0x499aa4, MAIN_MENU_565=0x511ee0 };
 
+int fc_mainmenu_active(void){
+    return MEM8(MAIN_MENU_ACTIVE) && !MEM32(PC_PHASE) && !MEM32(MAIN_MENU_BITMAP);
+}
+
+/* Compositors can carry the system cursor on the application's frames.
+   The rotating ammo icons normally supply only about 32 frames/s. While
+   the pointer moves, let the window refresh independently of those icons,
+   including over empty space. Never draw from inside the event handler. */
+static void pointer_moved(Uint64 now){
+    if(now>=motion.until)SDL_zero(motion);
+    motion.until=now+SDL_MS_TO_NS(50);
+}
+
+int fc_mainmenu_refresh_due(SDL_Window *window,unsigned elapsed_ms){
+    int highlight=focus!=displayed_focus && elapsed_ms>=8;
+    if(!highlight && !motion.until)return 0;
+    if(hle_screen_overlay_hook || replay_pending || !fc_mainmenu_active())return 0;
+    SDL_WindowFlags flags=SDL_GetWindowFlags(window);
+    if(!(flags&SDL_WINDOW_INPUT_FOCUS) || flags&(SDL_WINDOW_HIDDEN|SDL_WINDOW_MINIMIZED)){
+        SDL_zero(motion);
+        return 0;
+    }
+    if(highlight)return 1;
+    Uint64 now=SDL_GetTicksNS();
+    if(now>=motion.until){
+        SDL_zero(motion);
+        return 0;
+    }
+    if(!motion.interval){
+        const SDL_DisplayMode *mode=SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+        float hz=mode && mode->refresh_rate>0?mode->refresh_rate:60;
+        motion.interval=(Uint64)(SDL_NS_PER_SECOND/(double)SDL_clamp(hz,30,240));
+        Uint64 age=SDL_MS_TO_NS(elapsed_ms);
+        motion.next=now+(age<motion.interval?motion.interval-age:0);
+    }
+    return now>=motion.next;
+}
+
+/* A primary blit can ask twice before painting. Only the paint consumes
+   a deadline. Count normal frames too and never queue catch-up frames. */
+static void setup_paint_started(Uint64 now){
+    if(now>=motion.until){SDL_zero(motion);return;}
+    if(now<motion.next || now-motion.next>motion.interval/2)motion.next=now;
+    motion.next+=motion.interval;
+
+    /* Once per run, report the first sustained sweep. These are paint
+       starts. A compositor may still limit the actual display rate. */
+    static int reported;
+    if(reported)return;
+    if(!motion.frames)motion.start=now;
+    else if(now-motion.last>motion.longest)motion.longest=now-motion.last;
+    motion.last=now;
+    motion.frames++;
+    if(now-motion.start>=SDL_MS_TO_NS(750)){
+        fprintf(stderr,"setup pointer target=%.2f Hz paints=%.2f/s longest=%.2f ms\n",
+                1e9/motion.interval,(motion.frames-1)*1e9/(now-motion.start),motion.longest/1e6);
+        reported=1;
+    }
+}
+
 /* The front-end atlas is one-based. Borrow the already decoded pictures
    without calling a guest routine or modifying its selection. */
 static uint32_t picture(uint32_t id){
@@ -98,14 +165,19 @@ static target button(uint32_t base,int index,int x,int y,int w,int h){
     int flags=MEM8(base+index*PC_MENU_BUTTON_BYTES+PC_MENU_BUTTON_FLAGS);
     return (target){x,y,{x-w/2,y-h/2,w,h},!(flags&12),!(flags&8)};
 }
-static int menu_layout(layout *l,int replay_quit){
-    if(!MEM8(MAIN_MENU_ACTIVE) || hle_screen_overlay_hook)return 0;
+enum layout_use { MENU_INPUT, MENU_REPLAY_QUIT, MENU_BACKDROP };
+static int menu_layout(layout *l,enum layout_use use){
+    if(!MEM8(MAIN_MENU_ACTIVE))return 0;
+    /* A modal can show the idle setup page but owns all input and focus. */
+    if(use==MENU_BACKDROP){
+        if(!hle_screen_overlay_hook || MEM32(PC_PHASE))return 0;
+    }else if(hle_screen_overlay_hook)return 0;
     /* A PA replay with no next recording cancels the queued map. The
        result handler can still load its bitmap. Only the replay driver
        may look up Quit behind that card once the menu is idle. Leave
        the bitmap owned by the normal menu teardown. */
     uint32_t bitmap=MEM32(MAIN_MENU_BITMAP);
-    if(bitmap && (!replay_quit || MEM32(PC_PHASE) || MEM8(MAIN_MENU_MISSION_PATH)))return 0;
+    if(bitmap && (use!=MENU_REPLAY_QUIT || MEM32(PC_PHASE) || MEM8(MAIN_MENU_MISSION_PATH)))return 0;
     uint32_t type=MEM32(PC_PAGE_LAYOUT);
     switch(type){
     case PC_MENU_CW_SOLO: *l=(layout){.campaign=1};        break;
@@ -175,11 +247,11 @@ static int menu_layout(layout *l,int replay_quit){
         t[LEVEL_DOWN]=button(PC_MENU_LEVEL_BUTTONS,1,335,464,29,25);
         t[LEVEL_UP]=button(PC_MENU_LEVEL_BUTTONS,0,423,464,29,25);
     }
-    if(focus>=0 && !t[focus].enabled)focus=-1;
+    if(use!=MENU_BACKDROP && focus>=0 && !t[focus].enabled)focus=-1;
     return 1;
 }
 static int read_layout(layout *l){
-    return menu_layout(l,0);
+    return menu_layout(l,MENU_INPUT);
 }
 int fc_frontend_setup(void){
     layout l;
@@ -195,7 +267,7 @@ int fc_mainmenu_take_replays(void){
 }
 int fc_frontend_replay_target(int loaded,int finished,int *x,int *y){
     layout l;
-    if(!menu_layout(&l,loaded && finished))return 0;
+    if(!menu_layout(&l,loaded && finished?MENU_REPLAY_QUIT:MENU_INPUT))return 0;
     target *t=l.buttons+(finished?QUIT_GAME:loaded?START:LOAD);
     if(!t->enabled)return 0;
     *x=t->x;
@@ -275,6 +347,7 @@ static void pointer(int *x,int *y,int event){
         *x=press_x;*y=press_y;
         return;
     }
+    if(!event)pointer_moved(SDL_GetTicksNS());
     SDL_Point mouse={*x,*y};
     /* Compare game coordinates after scaling. An unchanged pointer must
        retain both the highlighted target and the pad's Return action. */
@@ -825,6 +898,20 @@ static void extend(SDL_Texture *tex,int width){
         }
     }
 }
+static void shade_grips(int width){
+    /* A dialog already tints the complete background. Apply that same
+       shade to just the grips in the unobstructed menu. */
+    SDL_Renderer *r=video.renderer;
+    int w=xpixel(59)-video.fit.x, h=ypixel(324)-video.fit.y;
+    SDL_FRect grips[]={{0,video.fit.y,w,h},{width-w,video.fit.y,w,h}};
+    SDL_BlendMode blend;
+    if(!SDL_GetRenderDrawBlendMode(r,&blend))return;
+    unsigned c=FC_PANEL_SHADE;
+    SDL_SetRenderDrawColor(r,(c>>16)&255,(c>>8)&255,c&255,c>>24);
+    if(SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND))
+        SDL_RenderFillRects(r,grips,2);
+    SDL_SetRenderDrawBlendMode(r,blend);
+}
 static void capture(SDL_Renderer *renderer,int w,int h,const layout *l){
     static unsigned serial;
     static int prior=-2;
@@ -842,6 +929,8 @@ static void capture(SDL_Renderer *renderer,int w,int h,const layout *l){
     serial++;
 }
 static int paint(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int h){
+    int backdrop=hle_screen_overlay_hook!=NULL;
+    if(!backdrop && motion.interval)setup_paint_started(SDL_GetTicksNS());
     /* Start publishes the loading bitmap at 0040997F before the menu
        flag clears at 0040BE68. The guest already drew the entire screen.
        Keep the menu labels, focus ring and widescreen trim off this frame. */
@@ -849,7 +938,7 @@ static int paint(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int 
         /* Before the first menu the shared bitmap slot holds Legal_E.
            Keep the original text at its fitted size. Mirroring the
            bright type into the margins creates a distracting glow. */
-        if(!video.fit.w && r && (fit->w<w || fit->h<h)){
+        if(!backdrop && !video.fit.w && r && (fit->w<w || fit->h<h)){
             Uint8 red,green,blue,alpha;
             SDL_GetRenderDrawColor(r,&red,&green,&blue,&alpha);
             SDL_SetRenderDrawColor(r,0,0,0,255);
@@ -861,16 +950,18 @@ static int paint(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int 
         return 0;
     }
     layout l;
-    if(!read_layout(&l) || fit->w<160 || fit->h<120 || !r || !tex)return 0;
+    if(!menu_layout(&l,backdrop?MENU_BACKDROP:MENU_INPUT) ||
+       !fc_mainmenu_fits(fit->w,fit->h) || !r || !tex)return 0;
     video.fit=*fit;
     Uint8 red,green,blue,alpha;
     SDL_GetRenderDrawColor(r,&red,&green,&blue,&alpha);
     int updated=letters(r,fit);
     /* A failed font upload leaves the PC's original Host Game label. */
-    labels_unavailable=!updated;
+    if(!backdrop)labels_unavailable=!updated;
     video.renderer=r;
     if(updated){
         extend(tex,w);
+        if(!backdrop)shade_grips(w);
         static const char *names[]={"START","MAP","MODE","NEW GAME","LOAD GAME","SAVE GAME",
             "PREFERENCES","HELP","QUIT",NULL,NULL,"BRIEFING","REPLAYS","NETWORK"};
         for(unsigned i=0;i<sizeof names/sizeof *names;i++)
@@ -888,8 +979,11 @@ static int paint(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int 
         frame(&selected);
     }
     SDL_SetRenderDrawColor(r,red,green,blue,alpha);
-    capture(r,w,h,&l);
-    return 1;
+    if(!backdrop){
+        displayed_focus=focus;
+        capture(r,w,h,&l);
+    }
+    return !backdrop || updated;
 }
 void fc_mainmenu_init(const char *logs){
     const char *shots=SDL_getenv("OPENFC_MENU_SHOTS");

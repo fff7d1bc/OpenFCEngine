@@ -222,6 +222,9 @@ static void release_renderer(void){
     scene.display_texture=0;
     fc_texture_enable(0);
 }
+int fc_scene_setup(int active){
+    return output.setup && output.setup(output.state,active);
+}
 int fc_scene_present(int w,int h) {
     SDL_Window *window=fc_game_window();
     if(window!=scene.window || w<1 || h<1 || hle_screen_overlay_hook)return 0;

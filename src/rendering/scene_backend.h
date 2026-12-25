@@ -25,6 +25,8 @@ typedef struct {
     void (*close)(void *);
     void (*reset)(void *);
     void (*drop_targets)(void *);
+    /* True when an extra setup redraw won't queue behind older frames. */
+    bool (*setup)(void *,bool active);
 
     int (*warm)(void *,int mode,int look); /* Optional before texture preparation. */
     void (*prepare)(void *,int mode,const fc_texture_page *,hd_stats *);

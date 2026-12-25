@@ -39,10 +39,14 @@ int fc_compiled_boot(void);
 static int cursor(void) { return !updates || MEM32(0x511fb8)!=4; }
 #ifdef FC_DESKTOP_PLAYER
 #include "fc_screen.h"
+#include "ui/mainmenu.h"
 #include "audio/audio_device.h"
 
+static int quick_setup;
 static int present_game(int covered,int bpp,int w,int h,int output_w,int output_h){
+    quick_setup=0;
     if(covered || bpp!=16 || w!=640 || h!=480)return 0;
+    quick_setup=fc_scene_setup(fc_mainmenu_active()) && fc_mainmenu_fits(output_w,output_h);
     return fc_scene_present(output_w,output_h);
 }
 
@@ -55,6 +59,7 @@ static void present_pixels(SDL_Renderer *renderer){
 static int defer_refresh(int flip,int unchanged,Uint32 elapsed){
     unsigned limit=unchanged?250:15;
     if(flip || elapsed>=limit)return 0;
+    if(quick_setup && fc_mainmenu_refresh_due(fc_game_window(),elapsed))return 0;
     if(run && pending && !pending_gate){
         pending_gate=limit;
         pending_age=elapsed;
@@ -266,6 +271,7 @@ int main(int argc, char **argv){
 #ifdef FC_DESKTOP_PLAYER
     fc_bind_game_window(probe && !window_probe?NULL:hle_screen_sdl_window());
     fc_screen_player=(FcScreenPlayer){.events=fc_pump_game_events,.defer=defer_refresh,
+                                     .menu_backdrop=fc_menu_paint,
                                      .scene=present_game,.show=present_pixels};
     /* Automated captures must not inherit or publish a player's cache. */
     fc_scene_open(probe?NULL:tape_exe);

@@ -39,8 +39,8 @@ struct fc_gpu_scene {
     SDL_Renderer *renderer;
     SDL_GPUDevice *device;
     SDL_GPUFence *last_scene;
-    int menu_interval;
-    bool playing;
+    SDL_GPUPresentMode mode,play_mode,menu_mode;
+    bool manage_mode,playing;
     hd_scene *scene;
     SDL_GPUGraphicsPipeline *pipeline[2][BLENDS];
     SDL_GPUTexture *dummy,*samples;
@@ -506,20 +506,29 @@ static bool draw_scene(fc_gpu_scene *r,hd_stats *s,bool preview){
     return true;
 }
 
-/* OpenGL uses swap interval zero for the HD camera and SDL's ordinary
-   interval outside play. SDL GPU shares the menu swapchain. Change its
-   interval at visit boundaries only, never on a map or Pause redraw. */
-static void set_playing(fc_gpu_scene *r,bool active){
-    if(r->playing==active || !r->menu_interval)return;
-    int interval=active?0:r->menu_interval;
-    if(!SDL_SetRenderVSync(r->renderer,interval)){
-        fprintf(stderr,"scene GPU interval unavailable: %s\n",SDL_GetError());
-        r->menu_interval=0; /* Avoid retrying every frame. */
+/* SDL's renderer interval zero prefers immediate over mailbox. Select
+   the mode through the device for the entire lifetime of this backend.
+   Do not mix in SDL_SetRenderVSync, which caches its own last choice.
+   Return the shared window in the original synchronized SDR mode. */
+static void present_mode(fc_gpu_scene *r,SDL_GPUPresentMode mode){
+    if(!r->manage_mode || mode==r->mode)return;
+    SDL_Window *window=SDL_GetRenderWindow(r->renderer);
+    if(!SDL_SetGPUSwapchainParameters(r->device,window,SDL_GPU_SWAPCHAINCOMPOSITION_SDR,mode)){
+        fprintf(stderr,"scene GPU presentation change failed: %s\n",SDL_GetError());
+        r->manage_mode=false; /* Avoid retrying every frame. */
         return;
     }
-    /* A request for zero may still use VSync on this display. */
-    fprintf(stderr,"scene GPU requested interval=%d playing=%d\n",interval,active);
-    r->playing=active;
+    r->mode=mode;
+    fprintf(stderr,"scene GPU present=%s playing=%d\n",
+            mode==SDL_GPU_PRESENTMODE_MAILBOX?"mailbox":
+            mode==SDL_GPU_PRESENTMODE_IMMEDIATE?"immediate":"vsync",r->playing);
+}
+static bool setup(void *state,bool active){
+    fc_gpu_scene *r=state;
+    if(r->playing || !r->manage_mode)return false;
+    present_mode(r,active?r->menu_mode:SDL_GPU_PRESENTMODE_VSYNC);
+    /* Extra hover redraws can fill a FIFO queue and stall input. */
+    return active && r->manage_mode && r->mode==SDL_GPU_PRESENTMODE_MAILBOX;
 }
 
 static int fc_gpu_frame(void *state,const hd_frame *f,hd_stats *s){
@@ -527,7 +536,8 @@ static int fc_gpu_frame(void *state,const hd_frame *f,hd_stats *s){
     r->main.camera=r->left.camera=NULL;
     int rc=hd_scene_decode(r->scene,f,s);
     if(rc!=1)return rc;
-    set_playing(r,true);
+    r->playing=true;
+    present_mode(r,r->play_mode);
     r->main.camera=hd_scene_camera(r->scene,f->view);
     r->left.camera=hd_scene_camera(r->scene,HD_VIEW_LEFT);
     r->main.format=r->main.camera->presentation;
@@ -644,7 +654,10 @@ static void reset_view(fc_gpu_scene *r,view_state *view,art_page *art){
 static void fc_gpu_reset(void *state){
     fc_gpu_scene *r=state;
     finish_scene(r);
-    set_playing(r,false);
+    if(r->playing){
+        r->playing=false;
+        present_mode(r,SDL_GPU_PRESENTMODE_VSYNC);
+    }
     reset_view(r,&r->main,r->art);
     reset_view(r,&r->left,r->split_art);
     if(r->scene)hd_scene_reset(r->scene);
@@ -662,6 +675,7 @@ static void fc_gpu_close(void *state){
             r->frames,r->aa_frames,r->previews,r->reads,(unsigned long long)r->draws,
             (unsigned long long)r->packets,(unsigned long long)r->interleaved);
     fc_gpu_reset(r);
+    present_mode(r,SDL_GPU_PRESENTMODE_VSYNC);
     fc_gpu_drop_targets(r);
     for(int i=0;i<2;i++){
         for(int j=0;j<BLENDS;j++)
@@ -696,8 +710,6 @@ fc_gpu_scene *fc_gpu_open(SDL_Renderer *renderer){
     if(!r){SDL_OutOfMemory();return NULL;}
     r->device=d;
     r->renderer=renderer;
-    /* An explicit SDL override still wins, including forced sync. */
-    if(!SDL_GetHint(SDL_HINT_RENDER_VSYNC))SDL_GetRenderVSync(renderer,&r->menu_interval);
     r->scene=hd_scene_create(8192);
     r->dummy=make_texture(r,SDL_GPU_TEXTUREFORMAT_R8_UINT,1,1,false);
     Uint64 start=SDL_GetTicksNS();
@@ -709,9 +721,18 @@ fc_gpu_scene *fc_gpu_open(SDL_Renderer *renderer){
             SDL_GetGPUDeviceDriver(d),fc_gpu_name(r),r->pipeline[1][BLENDS-1]?2*BLENDS:BLENDS,
             (SDL_GetTicksNS()-start)/1000000.);
     SDL_Window *window=SDL_GetRenderWindow(renderer);
-    fprintf(stderr,"scene GPU supported immediate=%d mailbox=%d\n",
-            SDL_WindowSupportsGPUPresentMode(d,window,SDL_GPU_PRESENTMODE_IMMEDIATE),
-            SDL_WindowSupportsGPUPresentMode(d,window,SDL_GPU_PRESENTMODE_MAILBOX));
+    bool immediate=SDL_WindowSupportsGPUPresentMode(d,window,SDL_GPU_PRESENTMODE_IMMEDIATE);
+    bool mailbox=SDL_WindowSupportsGPUPresentMode(d,window,SDL_GPU_PRESENTMODE_MAILBOX);
+    fprintf(stderr,"scene GPU supported immediate=%d mailbox=%d\n",immediate,mailbox);
+    int interval=0;
+    SDL_PropertiesID props=SDL_GetRendererProperties(renderer);
+    r->manage_mode=!SDL_GetHint(SDL_HINT_RENDER_VSYNC) &&
+        SDL_GetRenderVSync(renderer,&interval) && interval==1 &&
+        SDL_GetNumberProperty(props,SDL_PROP_RENDERER_OUTPUT_COLORSPACE_NUMBER,0)==SDL_COLORSPACE_SRGB;
+    r->mode=SDL_GPU_PRESENTMODE_VSYNC;
+    r->menu_mode=mailbox?SDL_GPU_PRESENTMODE_MAILBOX:SDL_GPU_PRESENTMODE_VSYNC;
+    /* Preserve SDL's interval-zero preference order for HD gameplay. */
+    r->play_mode=immediate?SDL_GPU_PRESENTMODE_IMMEDIATE:r->menu_mode;
     return r;
 }
 
@@ -731,6 +752,7 @@ static fc_present_result present(void *state,const SDL_Rect *area){
 fc_scene_backend fc_gpu_backend(fc_gpu_scene *r){
     return (fc_scene_backend){
         .state=r,.name="VULKAN",.device=fc_gpu_name(r),
+        .setup=setup,
         .close=fc_gpu_close,.reset=fc_gpu_reset,.drop_targets=fc_gpu_drop_targets,
         .prepare=fc_gpu_prepare,.frame=fc_gpu_frame,.image=fc_gpu_image,.preview=fc_gpu_preview,
         .ribbon=fc_gpu_ribbon,.present=present,.read=fc_gpu_read

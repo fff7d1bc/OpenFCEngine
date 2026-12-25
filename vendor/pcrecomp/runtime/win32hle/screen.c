@@ -134,6 +134,18 @@ static size_t g_ov_n;
 static SDL_Texture *g_ov_tex;
 static int g_ov_tw, g_ov_th;
 
+/* The panel covers the fitted 4:3 image. Continue its plain corner tint
+   over the menu's extended metal, leaving integer-scale bars alone. */
+static void tint_menu_sides(int width) {
+    if (g_dst.x <= 0) return;
+    int right = g_dst.x + g_dst.w;
+    SDL_FRect corner = { 0, 0, 1, 1 };
+    SDL_FRect left_side = { 0, g_dst.y, g_dst.x, g_dst.h };
+    SDL_FRect right_side = { right, g_dst.y, width - right, g_dst.h };
+    SDL_RenderTexture(g_ren, g_ov_tex, &corner, &left_side);
+    SDL_RenderTexture(g_ren, g_ov_tex, &corner, &right_side);
+}
+
 static int vk_of(SDL_Scancode s) {
     if (s >= SDL_SCANCODE_A && s <= SDL_SCANCODE_Z) return 'A' + (s - SDL_SCANCODE_A);
     if (s >= SDL_SCANCODE_1 && s <= SDL_SCANCODE_9) return '1' + (s - SDL_SCANCODE_1);
@@ -451,6 +463,7 @@ static void present(int flip) {
         SDL_SetTextureScaleMode(g_tex, g_mode == 1 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
         copy_to_screen(g_tex, &g_dst);
     }
+    int menu = !g_menu_depth && !hd && bpp == 16 && w == 640 && h == 480;
     if (ov) {                                            /* the Nx HD overlay (ov = N), over the scaled 1x picture */
         int ow = ov * w, oh = ov * h;
         if (!g_ov_tex || g_ov_tw != ow || g_ov_th != oh) {
@@ -467,6 +480,9 @@ static void present(int flip) {
         if (g_ov_tex) {
             SDL_SetTextureScaleMode(g_ov_tex, g_dst.w < w || g_dst.h < h
                                     ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+            if (menu && ov == 2 && fc_screen_player.menu_backdrop &&
+                fc_screen_player.menu_backdrop(g_ren, g_tex, &g_dst, ww, wh))
+                tint_menu_sides(ww);
             copy_to_screen(g_ov_tex, &g_dst);
         }
     }
@@ -480,7 +496,7 @@ static void present(int flip) {
         }
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_NONE);
     }
-    if (fc_menu_paint && !g_menu_depth && !ov && !hd && bpp==16 && w==640 && h==480)
+    if (menu && !ov && fc_menu_paint)
         fc_menu_paint(g_ren,g_tex,&g_dst,ww,wh);
     if (g_menu_depth) menu_draw();
     if (flip) pace();

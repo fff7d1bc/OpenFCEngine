@@ -3,6 +3,8 @@
 
 #include <SDL3/SDL.h>
 
+extern int (*fc_menu_paint)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
+
 /* The PC surface owns the palette, blits, cursor and Windows messages.
    At a pump it offers the player the event translator. At a refresh it
    offers either the current game scene or the fitted software surface. */
@@ -13,6 +15,8 @@ typedef struct {
     void (*events)(void (*deliver)(SDL_Event),int (*consume)(const SDL_Event *));
     int (*defer)(int flip,int unchanged,Uint32 elapsed);
     int (*scene)(int covered,int bpp,int w,int h,int output_w,int output_h);
+    /* The setup painter before the scene and movie wrappers are installed. */
+    int (*menu_backdrop)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
     void (*show)(SDL_Renderer *);
 } FcScreenPlayer;
 
