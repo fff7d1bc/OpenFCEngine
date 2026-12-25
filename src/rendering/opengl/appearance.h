@@ -2,9 +2,9 @@
 #define FC_APPEARANCE_H
 #include <stdint.h>
 #include "texture_mode.h"
-/* Keep the original menu bit in presentation.fcp and the two existing
-   lighting options in details.fcp. Only explicit choices in visuals.fcp
-   enable the newer effects. Combine these records in memory. */
+/* Combine presentation.fcp, details.fcp and visuals.fcp in memory.
+   A missing record leaves its effects off. Only selecting a preset
+   replaces the saved combination. */
 enum {
     FC_LOOK_CLASSIC=0,
     FC_LOOK_MENU=1, FC_LOOK_HUD=2, FC_LOOK_SHADOW=4, FC_LOOK_SMOOTH=8, FC_LOOK_AA=16,
@@ -19,7 +19,7 @@ enum {
     FC_LOOK_COMFORT=FC_LOOK_DIM_FLASH|FC_LOOK_BRIGHTNESS,
     FC_LOOK_EXTRAS=FC_LOOK_EFFECTS|FC_LOOK_COMFORT,
     FC_LOOK_MATERIALS=FC_LOOK_DETAIL_MASK|FC_LOOK_EFFECTS|FC_LOOK_BRIGHTNESS,
-    FC_LOOK_ENHANCED=FC_LOOK_ENHANCED_BASE|FC_LOOK_GLOW|FC_LOOK_DYNAMIC,
+    FC_LOOK_ENHANCED=FC_LOOK_ENHANCED_BASE|FC_LOOK_DETAIL_MASK|FC_LOOK_EFFECTS,
     FC_LOOK_GAME=(FC_LOOK_ALL&~FC_LOOK_MENU)|FC_LOOK_DETAIL_MASK|FC_LOOK_EFFECTS
 };
 /* Zero preserves the original midtones. The next four codes lift
@@ -89,9 +89,13 @@ static inline const char *fc_look_preset(int look,int texture){
     default:return "CUSTOM";
     }
 }
-static inline void fc_look_switch(int *look,int *texture){
-    *look=(*look&FC_LOOK_COMFORT)|(((*look&FC_LOOK_GAME) || *texture)?FC_LOOK_CLASSIC:FC_LOOK_ENHANCED);
+static inline void fc_look_apply_preset(int preset,int *look,int *texture){
+    *look=(*look&FC_LOOK_COMFORT)|(preset==FC_PRESET_ENHANCED?FC_LOOK_ENHANCED:FC_LOOK_CLASSIC);
     *texture=fc_look_default_texture(*look);
+}
+static inline void fc_look_switch(int *look,int *texture){
+    int preset=((*look&FC_LOOK_GAME) || *texture)?FC_PRESET_CLASSIC:FC_PRESET_ENHANCED;
+    fc_look_apply_preset(preset,look,texture);
 }
 /* The menus have different layouts. Actions change only the draft pair,
    independent of row numbers, shortcuts and the stored profile format. */

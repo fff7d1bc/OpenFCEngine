@@ -37,7 +37,7 @@ static void check_levels(void){
 int main(void){
     check_levels();
     assert(!(FC_LOOK_CLASSIC&FC_LOOK_EXTRAS));
-    assert(!(FC_LOOK_ENHANCED&FC_LOOK_EXTRAS));
+    assert((FC_LOOK_ENHANCED&FC_LOOK_EXTRAS)==FC_LOOK_EFFECTS);
     assert(fc_screen_flash(FC_LOOK_ENHANCED,0xff800300u)==0xff800300u);
     assert(fc_screen_flash(FC_LOOK_DIM_FLASH,0xff800300u)==0x3f200000u);
     assert(fc_screen_flash(FC_LOOK_DIM_FLASH,0x04fffc00u)==0x013f3f00u);
@@ -47,8 +47,15 @@ int main(void){
     fc_look_switch(&look,&texture);
     assert(look==(FC_LOOK_ENHANCED|saved) && texture==FC_TEXTURE_4X);
     assert(fc_look_preset_index(look,texture)==FC_PRESET_ENHANCED);
-    look|=FC_LOOK_EFFECTS;
-    assert(fc_look_preset_index(look,texture)==FC_PRESET_CUSTOM);
+    assert(fc_light_options(look,1)==7 && fc_surface_options(look)==3);
+    const int actions[]={FC_EDIT_ACTORS,FC_EDIT_BARRIERS,FC_EDIT_FIRE};
+    for(unsigned i=0;i<sizeof actions/sizeof actions[0];i++){
+        fc_look_adjust(actions[i],1,0,&look,&texture);
+        assert(fc_look_preset_index(look,texture)==FC_PRESET_CUSTOM);
+        assert((look&FC_LOOK_COMFORT)==saved);
+        fc_look_adjust(actions[i],1,0,&look,&texture);
+        assert(fc_look_preset_index(look,texture)==FC_PRESET_ENHANCED);
+    }
     fc_look_switch(&look,&texture);
     assert(look==(FC_LOOK_CLASSIC|saved) && texture==FC_TEXTURE_ORIGINAL);
     puts("picture options passed");

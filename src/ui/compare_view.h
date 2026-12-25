@@ -141,10 +141,7 @@ static void compare_choose(compare_state *c,int action,int index){
     switch(action){
     case CMP_SIZE:p->height=index+1;break;
     case CMP_ASPECT:p->aspect=index;break;
-    case FC_EDIT_PRESET:
-        p->look=(p->look&FC_LOOK_COMFORT)|(index==FC_PRESET_ENHANCED?FC_LOOK_ENHANCED:FC_LOOK_CLASSIC);
-        p->texture=fc_look_default_texture(p->look);
-        break;
+    case FC_EDIT_PRESET:fc_look_apply_preset(index,&p->look,&p->texture);break;
     case FC_EDIT_UPSCALING:p->texture=fc_texture_choices[index];break;
     case CMP_BRIGHTNESS:p->look=fc_with_brightness(p->look,index-FC_BRIGHT_STEPS);break;
     }

@@ -465,7 +465,7 @@ static void hd_details(const fc_profile_store *store){
     int value=-1;
     assert(fc_profile_details(&s,&value,0)==FC_PROFILE_EMPTY && value==-1);
     assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_EMPTY && value==-1);
-    assert(!(FC_LOOK_CLASSIC&FC_LOOK_EXTRAS) && !(FC_LOOK_ENHANCED&FC_LOOK_EXTRAS));
+    assert(!(FC_LOOK_CLASSIC&FC_LOOK_EXTRAS) && (preset&FC_LOOK_EXTRAS)==FC_LOOK_EFFECTS);
     assert(!strcmp(fc_look_preset(initial.look,texture),"CUSTOM"));
     const int flags[]={FC_LOOK_GLOW,FC_LOOK_DYNAMIC,FC_LOOK_DETAIL_MASK,0};
     for(unsigned i=0;i<sizeof flags/sizeof flags[0];i++){
@@ -475,8 +475,9 @@ static void hd_details(const fc_profile_store *store){
         assert(record[12]==10 && record[16]==1 && record[36]==(flags[i]>>5));
         value=-1;
         assert(fc_profile_details(&s,&value,0)==FC_PROFILE_OK && value==flags[i]);
-        const char *name=value==(FC_LOOK_GLOW|FC_LOOK_DYNAMIC)?"ENHANCED":"CUSTOM";
-        assert(!strcmp(fc_look_preset(initial.look|value,texture),name));
+        /* Even the old Enhanced pair stays unchanged until explicitly reselected. */
+        assert(!strcmp(fc_look_preset(initial.look|value,texture),"CUSTOM"));
+        assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_EMPTY);
     }
     fc_look_switch(&preset,&texture);
     assert(preset==FC_LOOK_CLASSIC && texture==FC_TEXTURE_ORIGINAL);

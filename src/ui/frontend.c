@@ -1264,7 +1264,7 @@ static void picture_options(options *o){
         int level=fc_brightness(o->look);
         fc_display_view view={.first_hd=GLOWS,.descriptions=descriptions,
             .brightness=level,.pickers=1u<<BRIGHTNESS,
-            .status=o->height?"HD PRESETS RESET THESE EFFECTS AND KEEP YOUR VISIBILITY SETTINGS.":
+            .status=o->height?"ENHANCED TURNS ON ALL FIVE HD EFFECTS. VISIBILITY STAYS AS SET.":
                               "CHOOSE 720P OR HIGHER IN DISPLAY TO USE THE HD EFFECTS."};
         fc_panel menu={"PICTURE OPTIONS",subtitle,ROWS,focus,{
             "BRIGHTNESS","SCREEN FLASH","SOFT GLOWS","DYNAMIC LIGHTS","UNIT LIGHTING","WALLS BLOCK LIGHT",
@@ -1334,11 +1334,7 @@ static void display_choice(options *o,int row,const char *title,const char *curr
         int preset=fc_look_preset_index(o->look,o->texture);
         choice=pick_option(title,current,"RESETS HD EFFECTS. KEEPS RESOLUTION AND ASPECT RATIO.",
                            presets,SDL_arraysize(presets),preset);
-        if(choice>=0 && choice!=preset){
-            o->look=(o->look&FC_LOOK_COMFORT)|
-                    (choice==FC_PRESET_ENHANCED?FC_LOOK_ENHANCED:FC_LOOK_CLASSIC);
-            o->texture=fc_look_default_texture(o->look);
-        }
+        if(choice>=0 && choice!=preset)fc_look_apply_preset(choice,&o->look,&o->texture);
         break;
     }
     case VIDEO_UPSCALE:{
