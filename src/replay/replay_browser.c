@@ -387,7 +387,7 @@ static void browse(fc_replay_catalog *catalog){
                      e->saved?"+ ":"",entry_name(e));
             p->labels[p->rows++]=labels[i];
         }
-        fc_panel_values values={9,{0}};
+        fc_panel_values values={.cells=9};
         int show=p->rows,page=-1;
         values.row[show]=views[s.filter];
         p->labels[p->rows++]="SHOW";

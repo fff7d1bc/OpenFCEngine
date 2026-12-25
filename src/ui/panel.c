@@ -42,6 +42,7 @@ static fc_panel *active;
 static int (*drive_panel)(void);
 static const char *captures;
 static int scripted, painted, top, row_y, sequence, body_rows;
+static int row_step=32, button_radius=12;
 static uint32_t *pixels;
 /* Composite keyboards can have an idle gamepad interface. Only an
    actual press changes the hints. Ignore pointer drift and releases. */
@@ -125,12 +126,13 @@ static void button(int y,int row){
     int selected=row==active->focus,disabled=(active->inactive>>row)&1;
     const char *s=active->labels[row],*value=setting_value(row);
     uint32_t line=disabled?0xff263759:selected?0xfffebf13:0xff137aff;
-    for(int j=-24;j<=24;j++){
+    int half=2*button_radius;
+    for(int j=-half;j<=half;j++){
         int d=abs(j),cut=d>13?d-13:0;
         uint32_t fill=disabled?0xff08112a:selected?0xff291800:0xff010925;
         uint32_t glow=disabled?0:selected?0x040300:0x000106;
         rect(300+cut,2*y+j,680-2*cut,1,line);
-        if(d<=22) rect(302+cut,2*y+j,676-2*cut,1,fill+glow*(d*d/26));
+        if(d<=half-2) rect(302+cut,2*y+j,676-2*cut,1,fill+glow*(d*d/26));
     }
     uint32_t ink=disabled?0xff65789e:selected?0xffffefb8:0xffd2e3ff;
     if(!value){
@@ -184,7 +186,11 @@ static void paint(uint32_t *out,uint32_t background){
         line+=length;
         if(*line) line++;
     }
-    for(int i=0;i<active->rows;i++)button(row_y+32*i,i);
+    if(columns.values && columns.values->hints){
+        const char *hint=columns.values->hints[active->focus];
+        if(hint)label(top+48+20*body_rows,hint,2,15,55,0xff8adfff);
+    }
+    for(int i=0;i<active->rows;i++)button(row_y+row_step*i,i);
     const char *footer=active->rows==1?"ENTER OR ESC   BACK":"ARROWS   MOVE     ENTER   SELECT     ESC   BACK";
     if(fc_pad_connected())footer=active->rows==1?"ENTER / A   OK      ESC / B   BACK":
         "ARROWS / D-PAD    ENTER / A   SELECT    ESC / B   BACK";
@@ -198,7 +204,7 @@ static int draw(const uint8_t *base,int pitch,int w,int h,uint32_t *out,
     *dx=*dy=0;
     if(painted){ *dw=*dh=0; return 2; }
     *dw=1280; *dh=960;
-    paint(out,0x99000416);
+    paint(out,FC_PANEL_SHADE);
     return 2;
 }
 /* Match the host's 640x480 panel placement, independently of the
@@ -227,7 +233,7 @@ static int hit(int x,int y,SDL_Window *win,double *panel_x){
     }
     if(fabs(cx-320)>170) return -1;
     for(int i=0;i<active->rows;i++)
-        if(fabs(cy-row_y-32*i)<=12 && !(active->inactive&(1u<<i))) return i;
+        if(fabs(cy-row_y-row_step*i)<=button_radius && !(active->inactive&(1u<<i))) return i;
     return -1;
 }
 static int reverse_at(int row,double x){
@@ -460,9 +466,13 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     int answer=FC_BACK,pressed=-1,seen=0;
     body_rows=1;
     for(const char *s=p->body;*s;s++) if(*s=='\n') body_rows++;
-    int extra=20*(body_rows-1);
-    if(!view && 94+32*p->rows+extra>460)return FC_BACK;
-    top=240-(94+32*p->rows+extra)/2;
+    int extra=20*(body_rows-1+(values && values->hints));
+    /* Fit longer settings pages by tightening button padding. Keep the
+       font, pointer targets and keyboard order aligned at every scale. */
+    row_step=values?SDL_min(32,(460-94-extra)/p->rows):32;
+    if(!view && (row_step<23 || 94+row_step*p->rows+extra>460))return FC_BACK;
+    button_radius=SDL_min(12,(row_step-3)/2);
+    top=240-(94+row_step*p->rows+extra)/2;
     row_y=top+78+extra;
     /* The panel consumes SDL_EVENT_KEY_UP events, including the release of the
        key that opened Pause. Clear the host device state on the change of
@@ -536,8 +546,11 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             else if(!start_held)break;
         }
         if(fc_is_window_event(e.type)){
-            if(e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type==SDL_EVENT_WINDOW_RESIZED ||
-               e.type==SDL_EVENT_WINDOW_EXPOSED) painted=0;
+            if(e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type==SDL_EVENT_WINDOW_RESIZED){
+                if(values && values->resized)values->resized(context);
+                painted=0;
+            }
+            if(e.type==SDL_EVENT_WINDOW_EXPOSED)painted=0;
             if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST) pressed=-1;
         }else if(e.type==SDL_EVENT_MOUSE_WHEEL){
             if(!e.wheel.integer_y)continue;

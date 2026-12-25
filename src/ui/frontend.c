@@ -781,7 +781,7 @@ static int save_options(const options *o,int reset){
     return 1;
 }
 
-enum { PREF_ROOT=-1, PREF_DISPLAY, PREF_LOOK, PREF_CONTROLS, PREF_AUDIO };
+enum { PREF_ROOT=-1, PREF_DISPLAY, PREF_CONTROLS, PREF_AUDIO, PREF_RECORD, PREF_DEFAULTS };
 typedef struct {
     SDL_JoystickID id;
     int available,enabled,direct,testing,start_held,deadzone;
@@ -1037,7 +1037,7 @@ static void gamepad_options(options *o){
             {"DEVICE","STICK DEAD ZONE","LEGACY KEYS",
              "RESET LAYOUT","BACK TO CONTROLS"},o->direct?0:1u<<1};
         /* Reserve room for PAD and a positive device number during hotplug. */
-        fc_panel_values values={sizeof "PAD 2147483647"-1,{d.device,deadzone,o->direct?"OFF":"ON"}};
+        fc_panel_values values={.cells=sizeof "PAD 2147483647"-1,.row={d.device,deadzone,o->direct?"OFF":"ON"}};
         int next=fc_panel_settings(&menu,&values,refresh_controls,&d);
         if(next==FC_BACK || next==4)return;
         int dir;
@@ -1109,16 +1109,73 @@ static const char *look_value(const options *o,enum fc_look_action action){
     }
     return NULL;
 }
-static void edit_preferences(void){
-    static const struct {
-        const char *label;
-        enum fc_look_action action;
-    } look_rows[]={
-        {"PRESET",FC_EDIT_PRESET},{"HUD",FC_EDIT_HUD},{"SHADOWS",FC_EDIT_SHADOWS},
-        {"TEXTURE FILTERING",FC_EDIT_FILTER},{"TEXTURE UPSCALING",FC_EDIT_UPSCALING},
-        {"EDGES",FC_EDIT_MSAA},{"SOFT GLOWS",FC_EDIT_GLOWS},{"DYNAMIC LIGHTS",FC_EDIT_LIGHTS}
+/* The whole display draft fits on one page. Evaluate availability from
+   its resolution and aspect, never from the renderer still on screen.
+   A disabled row retains the user's HD choice, including the edge HUD. */
+enum display_row {
+    VIDEO_WINDOW, VIDEO_SIZE, VIDEO_RATIO, VIDEO_SCALING, VIDEO_BARS,
+    VIDEO_PRESET, VIDEO_HUD, VIDEO_SHADOWS, VIDEO_FILTER, VIDEO_UPSCALE,
+    VIDEO_EDGES, VIDEO_GLOWS, VIDEO_LIGHTS, VIDEO_BACK, VIDEO_ROWS
+};
+_Static_assert((int)VIDEO_ROWS<=FC_MAX_ROWS,"display settings and Back");
+
+static const enum fc_look_action display_actions[VIDEO_ROWS]={
+    [VIDEO_PRESET]=FC_EDIT_PRESET, [VIDEO_HUD]=FC_EDIT_HUD, [VIDEO_SHADOWS]=FC_EDIT_SHADOWS,
+    [VIDEO_FILTER]=FC_EDIT_FILTER, [VIDEO_UPSCALE]=FC_EDIT_UPSCALING, [VIDEO_EDGES]=FC_EDIT_MSAA,
+    [VIDEO_GLOWS]=FC_EDIT_GLOWS, [VIDEO_LIGHTS]=FC_EDIT_LIGHTS
+};
+
+/* Resizing changes the current output, while the draft and its status
+   stay fixed until the player edits a setting. */
+typedef struct { char text[160]; const char *status; } display_info;
+static void display_size(void *context){
+    display_info *info=context;
+    char actual[64];
+    fc_scene_sizes(actual,sizeof actual);
+    snprintf(info->text,sizeof info->text,"NOW   %s\n%s",actual,info->status);
+}
+static void display_settings(const options *o,int focus,display_info *info,
+                             fc_panel *menu,fc_panel_values *values){
+    static const char *const tips[VIDEO_ROWS]={
+        [VIDEO_WINDOW]="BORDERLESS FILLS THE MONITOR. F11 SWITCHES IN PLAY.",
+        [VIDEO_SIZE]="720P AND ABOVE ENABLE HD. 480P USES THE ORIGINAL 4:3.",
+        [VIDEO_RATIO]="CHOOSE THE SHAPE OF THE GAME VIEW.",
+        [VIDEO_SCALING]="CLASSIC SCALING APPLIES TO MENUS AND 480P GAMEPLAY.",
+        [VIDEO_BARS]="BLACK OR BLURRED BORDERS AROUND MENUS AND 480P PLAY.",
+        [VIDEO_PRESET]="PRESETS SET HD EFFECTS AND THE WIDESCREEN HUD.",
+        [VIDEO_HUD]="MOVE THE HUD TO THE SIDES OF THE WIDESCREEN VIEW.",
+        [VIDEO_SHADOWS]="SURFACE SHADOWS FOLLOW THE GROUND BELOW EACH UNIT.",
+        [VIDEO_FILTER]="SOFT FILTERING BLENDS NEARBY PIXELS DURING PLAY.",
+        [VIDEO_UPSCALE]="ENLARGE WORLD TEXTURES WHEN THE MISSION LOADS.",
+        [VIDEO_EDGES]="4X MSAA SMOOTHS EDGES AND USES MORE VIDEO MEMORY.",
+        [VIDEO_GLOWS]="ADD A SOFT HALO AROUND BRIGHT EFFECTS.",
+        [VIDEO_LIGHTS]="LIGHT UP NEARBY SURFACES WITH FLASHES AND FIRE.",
+        [VIDEO_BACK]="CHOOSE SAVE CHANGES IN PREFERENCES TO APPLY."
     };
-    _Static_assert(SDL_arraysize(look_rows)+1<=FC_MAX_ROWS,"appearance settings and Back");
+    info->status=restart(o)?"RESTART REQUIRED AFTER SAVING IN PREFERENCES.":
+        o->height && !fc_scene_active() && !fc_scene_can_switch()?
+            FC_PANEL_HEADING "HD UNAVAILABLE. RUNNING AT 480P.":
+        !o->height?FC_PANEL_HEADING "480P USES 4:3. HD SETTINGS ARE KEPT FOR 720P AND UP.":
+        !o->aspect?"HD EFFECTS WORK IN 4:3. EDGE HUD NEEDS WIDESCREEN.":
+        !strcmp(scales[o->scale],"integer")?"INTEGER MAY ADD BORDERS TO MENUS AND 480P GAMEPLAY.":
+        "IN HD, USE PAUSE > COMPARE APPEARANCE TO PREVIEW.";
+    display_size(info);
+    *menu=(fc_panel){"DISPLAY",info->text,VIDEO_ROWS,focus,{
+        "WINDOW MODE","RESOLUTION","ASPECT RATIO","CLASSIC SCALING","SIDE BARS",
+        "HD PRESET","HUD","SHADOWS","TEXTURE FILTERING","TEXTURE UPSCALING",
+        "EDGES","SOFT GLOWS","DYNAMIC LIGHTS"},0};
+    *values=(fc_panel_values){.cells=sizeof "480P ORIGINAL"-1,.row={
+        fc_window_name(o->mode),resolution[o->height],aspect_name(o->height,o->aspect),
+        scales[o->scale],o->bars?"BLUR":"BLACK"},.hints=tips,.resized=display_size};
+    if(!o->height)menu->inactive|=1u<<VIDEO_RATIO;
+    for(int row=VIDEO_PRESET;row<VIDEO_BACK;row++){
+        values->row[row]=look_value(o,display_actions[row]);
+        if(!o->height || (row==VIDEO_HUD && !o->aspect))
+            menu->inactive|=1u<<row;
+    }
+}
+
+static void edit_preferences(void){
     int bars;
     int scale=scale_index(hle_screen_settings(&bars,NULL));
     options o={fc_window_mode(),scale,bars,scene_height,scene_aspect,
@@ -1129,49 +1186,15 @@ static void edit_preferences(void){
     fprintf(stderr,"audio current effects=%d music=%d\n",o.effects,o.music);
     int page=PREF_ROOT,focus=0,reset=0;
     for(;;){
-        char effect[16],music[16],actual[64],details[320];
+        char effect[16],music[16],details[320];
+        display_info display;
         fc_panel menu;
         fc_panel_values values;
         int dirty=reset || profile.unrecovered || changed(&initial,&o);
         switch(page){
         case PREF_DISPLAY:
-            fc_scene_sizes(actual,sizeof actual);
-            snprintf(details,sizeof details,"%s\n%s\n%s",actual,
-                restart(&o)?"RESTART REQUIRED AFTER SAVING IN PREFERENCES.":
-                o.height && !fc_scene_active() && !fc_scene_can_switch()?"HD UNAVAILABLE. USING ORIGINAL GRAPHICS.":
-                !o.height?"SURFACE SHADOWS AND WIDESCREEN NEED 720P OR HIGHER.":
-                o.mode==FC_BORDERLESS?"BORDERLESS FILLS THE CURRENT MONITOR.":
-                o.mode==FC_FULLSCREEN?"F11 SWITCHES BETWEEN FULLSCREEN AND WINDOWED.":
-                "THE WINDOW FITS THE AVAILABLE DESKTOP.",
-                !strcmp(scales[o.scale],"integer")?"INTEGER MAY ADD BORDERS TO MENUS AND 480P GAMEPLAY.":
-                "CLASSIC SCALING APPLIES TO MENUS AND 480P GAMEPLAY.");
-            menu=(fc_panel){"DISPLAY",details,6,focus,
-                {"WINDOW MODE","RESOLUTION","ASPECT RATIO","CLASSIC SCALING","SIDE BARS"},
-                o.height?0:1u<<2};
-            values=(fc_panel_values){sizeof "480P ORIGINAL"-1,{fc_window_name(o.mode),resolution[o.height],
-                aspect_name(o.height,o.aspect),scales[o.scale],o.bars?"BLUR":"BLACK"}};
+            display_settings(&o,focus,&display,&menu,&values);
             break;
-        case PREF_LOOK: {
-            const char *display=
-                restart(&o) && !fc_scene_active()?"RESTART REQUIRED FOR HD EFFECTS.\n480P USES CLASSIC SHADOWS AND ORIGINAL TEXTURES.":
-                restart(&o)?"RESTART REQUIRED FOR THE NEW DISPLAY SETTINGS.\nSAVE IN PREFERENCES THEN QUIT AND REOPEN.":
-                !o.height?FC_PANEL_HEADING "480P USES CLASSIC GAMEPLAY GRAPHICS.\nFOR THESE SETTINGS CHOOSE 720P OR HIGHER IN DISPLAY.":
-                !fc_scene_active() && !fc_scene_can_switch()?FC_PANEL_HEADING "HD UNAVAILABLE. RUNNING AT 480P.\nTHESE SETTINGS WILL APPLY WHEN HD IS ACTIVE.":
-                !o.aspect?"HD EFFECTS WORK IN 4:3. EDGE HUD NEEDS WIDESCREEN.":
-                "4X MSAA SMOOTHS THE EDGES OF OBJECTS.";
-            /* Reserve two lines for the active display warning. */
-            snprintf(details,sizeof details,"%s\n%s",display,
-                strchr(display,'\n')?"PAUSE > COMPARE APPEARANCE TO PREVIEW HD CHANGES.":
-                "SOFT FILTERING BLENDS NEARBY PIXELS DURING PLAY.\n"
-                "UPSCALING ENLARGES WORLD TEXTURES AT LOAD TIME.");
-            menu=(fc_panel){"APPEARANCE",details,SDL_arraysize(look_rows)+1,focus,{0},0};
-            values=(fc_panel_values){sizeof "4X SHARPENED"-1,{0}};
-            for(int i=0;i<menu.rows-1;i++){
-                menu.labels[i]=look_rows[i].label;
-                values.row[i]=look_value(&o,look_rows[i].action);
-            }
-            break;
-        }
         case PREF_CONTROLS:
             controller_settings(&o);
             focus=PREF_CONTROLS;
@@ -1181,7 +1204,7 @@ static void edit_preferences(void){
             snprintf(effect,sizeof effect,"%d%%",(o.effects*100+63)/127);
             snprintf(music,sizeof music,"%d%%",(o.music*100+63)/127);
             menu=(fc_panel){"AUDIO","LEFT AND RIGHT ADJUST VOLUME.",3,focus,{"SOUND FX","MUSIC"},0};
-            values=(fc_panel_values){sizeof "100%"-1,{effect,music}};
+            values=(fc_panel_values){.cells=sizeof "100%"-1,.row={effect,music}};
             break;
         default:
             snprintf(details,sizeof details,"%s    %s    %s\n%s",fc_window_name(o.mode),
@@ -1192,15 +1215,15 @@ static void edit_preferences(void){
                 dirty?"UNSAVED CHANGES. SAVE WHEN FINISHED.":
                 o.record==FC_RECORD_ASK?"ASK BEFORE LOADING EACH MATCH.":
                 "RECORD MATCHES SAVES EACH MISSION SEPARATELY.");
-            menu=(fc_panel){"PREFERENCES",details,8,focus,
-                 {"DISPLAY","APPEARANCE","CONTROLS","AUDIO","RECORD MATCHES",
+            menu=(fc_panel){"PREFERENCES",details,7,focus,
+                 {"DISPLAY","CONTROLS","AUDIO","RECORD MATCHES",
                   "RESTORE DEFAULTS","SAVE CHANGES","BACK"},0};
-            values=(fc_panel_values){sizeof "ALWAYS"-1,{[4]=record_label(o.record)}};
+            values=(fc_panel_values){.cells=sizeof "ALWAYS"-1,.row={[PREF_RECORD]=record_label(o.record)}};
             break;
         }
         int back=menu.rows-1, settings=back-(page==PREF_ROOT);
         if(page!=PREF_ROOT)menu.labels[back]="BACK TO PREFERENCES";
-        int choice=fc_panel_settings(&menu,&values,NULL,NULL);
+        int choice=fc_panel_settings(&menu,&values,NULL,page==PREF_DISPLAY?&display:NULL);
         if(fc_window_close_requested())return;
         focus=menu.focus;
         if(choice==FC_BACK || choice==back){
@@ -1223,8 +1246,8 @@ static void edit_preferences(void){
         if(row>=settings)continue;
         switch(page){
         case PREF_ROOT:
-            if(row==4)o.record=record_step(o.record,dir);
-            else if(row==5){
+            if(row==PREF_RECORD)o.record=record_step(o.record,dir);
+            else if(row==PREF_DEFAULTS){
                 if(choice<FC_REVERSE && choose((fc_panel){"RESTORE DEFAULTS?",
                     "RESET DISPLAY, APPEARANCE, CONTROLS, AUDIO\nAND RECORDING? SAVED GAMES AND REPLAYS STAY.\nCHOOSE SAVE CHANGES TO APPLY.",
                     2,1,{"RESTORE DEFAULTS","CANCEL"},0})==0){
@@ -1237,15 +1260,13 @@ static void edit_preferences(void){
             break;
         case PREF_DISPLAY:
             switch(row){
-            case 0:o.mode=(o.mode+dir+3)%3;break;
-            case 1:o.height=(o.height+dir+FC_RES_COUNT)%FC_RES_COUNT;break;
-            case 2:o.aspect=(o.aspect+dir+FC_RATIO_COUNT)%FC_RATIO_COUNT;break;
-            case 3:o.scale=(o.scale+dir+5)%5;break;
-            case 4:o.bars=!o.bars;break;
+            case VIDEO_WINDOW:o.mode=(o.mode+dir+3)%3;break;
+            case VIDEO_SIZE:o.height=(o.height+dir+FC_RES_COUNT)%FC_RES_COUNT;break;
+            case VIDEO_RATIO:o.aspect=(o.aspect+dir+FC_RATIO_COUNT)%FC_RATIO_COUNT;break;
+            case VIDEO_SCALING:o.scale=(o.scale+dir+5)%5;break;
+            case VIDEO_BARS:o.bars=!o.bars;break;
+            default:fc_look_adjust(display_actions[row],dir,0,&o.look,&o.texture);break;
             }
-            break;
-        case PREF_LOOK:
-            fc_look_adjust(look_rows[row].action,dir,0,&o.look,&o.texture);
             break;
         case PREF_CONTROLS:
             break;

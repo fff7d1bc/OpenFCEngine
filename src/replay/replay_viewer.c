@@ -417,7 +417,7 @@ static void pause_viewer(unsigned tick,int reached){
             fc_panel menu={"REPLAY PAUSED",body,CHOICES,focus,
                 {"RESUME","ADD BOOKMARK","ADD NOTE","VIEW FRAME","SPEED","NEXT BOOKMARK","STOP REPLAY"},
                 (full?(1u<<MARK)|(1u<<NOTE):0)|(marks.next_row?0:1u<<NEXT_MARK)};
-            fc_panel_values values={6,{[SPEED]=rates[rate].label}};
+            fc_panel_values values={.cells=6,.row={[SPEED]=rates[rate].label}};
             int action=fc_panel_settings(&menu,&values,owner_check,NULL);
             if(action<0 || fc_window_close_requested() || owner_closed())break;
             int choice=action%FC_REVERSE;

@@ -7,6 +7,9 @@
 SDL_Surface *fc_ribbon(const char *text,int scale,int flip);
 /* Prefix a body line with this marker for an amber section heading. */
 #define FC_PANEL_HEADING "\001"
+/* ARGB tint over the setup screen. The metal grips keep this finish
+   both before a dialog opens and while it is on top. */
+#define FC_PANEL_SHADE 0x99000416u
 /* Coordinates in the game's original 640x480 layout. The renderer doubles
    them to keep the smaller lettering readable on a scaled display. */
 /* The remapper keeps the ten action IDs and Back in their original
@@ -27,6 +30,10 @@ typedef struct {
 typedef struct {
     int cells;
     const char *row[FC_MAX_ROWS];
+    /* Optional single-line explanations in the same order as the rows. */
+    const char *const *hints;
+    /* Update the existing text on size changes, using the settings context. */
+    void (*resized)(void *context);
 } fc_panel_values;
 /* The controls pages share the ordinary panel loop, including Pause.
  * The guide shows the pending binding table, or the live table in play. */
