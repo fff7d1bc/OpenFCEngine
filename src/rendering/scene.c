@@ -103,7 +103,7 @@ static const char *scene_driver(void){
     const char *choice=SDL_GetHint("OPENFC_RENDERER");
 #ifdef FC_HAS_SDL_GPU
     FcGpuProgram p=fc_gpu_embedded_program();
-    FcRendererChoice request=fc_gpu_select(p,choice,SDL_GetHintBoolean("FC_SDL_GPU",p.automatic));
+    FcRendererChoice request=fc_gpu_select(p,choice);
     scene.gpu_request=request==FC_RENDER_GPU;
     if(scene.gpu_request){
         fprintf(stderr,"scene GPU request driver=%s format=%s\n",p.driver,p.language);

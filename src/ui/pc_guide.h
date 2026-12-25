@@ -62,10 +62,10 @@ static const struct pc_topic pc_topics[]={
     }},
     {"DISPLAY",{
         {"ORIGINAL AND HD",{
-            "IN 480P ORIGINAL THE CPU DRAWS THE GAME AT",
-            "640 X 480. VULKAN, METAL OR OPENGL CAN",
-            "DISPLAY THE FINISHED PICTURE. IN HD THE GPU",
-            "DRAWS THE GAME AT 720P OR HIGHER."}},
+            "IN 480P ORIGINAL THE CPU DRAWS THE GAME",
+            "AT 640 X 480. THE OUTPUT DRIVER SHOWS",
+            "THE FINISHED PICTURE. AT 720P AND ABOVE,",
+            "THE GPU DRAWS THE GAME IN HD."}},
         {"WIDESCREEN",{
             "HD OFFERS 4:3, 16:9 AND 16:10.",
             "FOR 4K CHOOSE 2160P AND 16:9. WIDESCREEN",

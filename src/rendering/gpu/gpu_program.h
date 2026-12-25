@@ -8,20 +8,21 @@
 typedef struct {
     const char *driver,*label,*language,*entry;
     SDL_GPUShaderFormat format;
-    bool automatic;
 } FcGpuProgram;
 
 static inline FcGpuProgram fc_gpu_program(bool metal){
-    if(metal)return (FcGpuProgram){"metal","METAL","MSL","main0",SDL_GPU_SHADERFORMAT_MSL,false};
-    return (FcGpuProgram){"vulkan","VULKAN","SPIR-V","main",SDL_GPU_SHADERFORMAT_SPIRV,true};
+    if(metal)return (FcGpuProgram){"metal","METAL","MSL","main0",SDL_GPU_SHADERFORMAT_MSL};
+    return (FcGpuProgram){"vulkan","VULKAN","SPIR-V","main",SDL_GPU_SHADERFORMAT_SPIRV};
 }
 
 FcGpuProgram fc_gpu_embedded_program(void);
 
 typedef enum { FC_RENDER_GL, FC_RENDER_GPU, FC_RENDER_UNAVAILABLE } FcRendererChoice;
-static inline FcRendererChoice fc_gpu_select(FcGpuProgram p,const char *choice,bool automatic){
+/* Start with the backend built for this platform. An explicit renderer
+   choice takes precedence over the older automatic-selection switch. */
+static inline FcRendererChoice fc_gpu_select(FcGpuProgram p,const char *choice){
     if(!choice || !*choice || !SDL_strcasecmp(choice,"auto"))
-        return automatic?FC_RENDER_GPU:FC_RENDER_GL;
+        return SDL_GetHintBoolean("FC_SDL_GPU",true)?FC_RENDER_GPU:FC_RENDER_GL;
     if(!SDL_strcasecmp(choice,"opengl"))return FC_RENDER_GL;
     return !SDL_strcasecmp(choice,p.driver)?FC_RENDER_GPU:FC_RENDER_UNAVAILABLE;
 }

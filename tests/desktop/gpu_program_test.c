@@ -3,6 +3,17 @@
 #include <string.h>
 #include "rendering/gpu/gpu_program.h"
 
+static void check_selection(FcGpuProgram p,FcGpuProgram other,FcRendererChoice automatic){
+    assert(fc_gpu_select(p,NULL)==automatic);
+    assert(fc_gpu_select(p,"")==automatic);
+    assert(fc_gpu_select(p,"AUTO")==automatic);
+    assert(fc_gpu_select(p,p.driver)==FC_RENDER_GPU);
+    assert(fc_gpu_select(p,p.label)==FC_RENDER_GPU);
+    assert(fc_gpu_select(p,"opengl")==FC_RENDER_GL);
+    assert(fc_gpu_select(p,other.driver)==FC_RENDER_UNAVAILABLE);
+    assert(fc_gpu_select(p,"unknown")==FC_RENDER_UNAVAILABLE);
+}
+
 static void check(bool metal){
     FcGpuProgram p=fc_gpu_program(metal);
     FcGpuProgram other=fc_gpu_program(!metal);
@@ -10,18 +21,13 @@ static void check(bool metal){
     assert(!strcmp(p.driver,metal?"metal":"vulkan"));
     assert(!strcmp(p.label,metal?"METAL":"VULKAN"));
     assert(!strcmp(p.language,metal?"MSL":"SPIR-V"));
-    assert(p.automatic==!metal);
-    for(int automatic=0;automatic<=1;automatic++){
-        FcRendererChoice want=automatic?FC_RENDER_GPU:FC_RENDER_GL;
-        assert(fc_gpu_select(p,NULL,automatic)==want);
-        assert(fc_gpu_select(p,"",automatic)==want);
-        assert(fc_gpu_select(p,"AUTO",automatic)==want);
-        assert(fc_gpu_select(p,p.driver,automatic)==FC_RENDER_GPU);
-        assert(fc_gpu_select(p,p.label,automatic)==FC_RENDER_GPU);
-        assert(fc_gpu_select(p,"opengl",automatic)==FC_RENDER_GL);
-        assert(fc_gpu_select(p,other.driver,automatic)==FC_RENDER_UNAVAILABLE);
-        assert(fc_gpu_select(p,"unknown",automatic)==FC_RENDER_UNAVAILABLE);
-    }
+    /* With no overrides both MSL and SPIR-V builds start on SDL GPU. */
+    check_selection(p,other,FC_RENDER_GPU);
+    assert(SDL_SetHint("FC_SDL_GPU","0"));
+    check_selection(p,other,FC_RENDER_GL);
+    assert(SDL_SetHint("FC_SDL_GPU","1"));
+    check_selection(p,other,FC_RENDER_GPU);
+    SDL_ResetHint("FC_SDL_GPU");
 
     assert(fc_gpu_compatible(p,p.driver,format,true,true));
     assert(fc_gpu_compatible(p,p.driver,format|other.format,true,true));
@@ -49,6 +55,7 @@ static void check(bool metal){
 }
 
 int main(void){
+    assert(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(),"FC_SDL_GPU"));
     check(false);
     check(true);
     return 0;

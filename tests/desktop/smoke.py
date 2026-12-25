@@ -123,6 +123,8 @@ def main():
                       help="exercise 480p with SDL's default renderer (normally Metal on macOS)")
     mode.add_argument("--renderer", choices=("vulkan", "metal", "opengl"),
                       help="require this HD renderer, fail if the game falls back")
+    mode.add_argument("--require-default-gpu", action="store_true",
+                      help="leave the renderer unset and require Metal on macOS or Vulkan on Linux")
     parser.add_argument("--require-retina", action="store_true",
                         help="require a high-density Cocoa backing surface")
     args = parser.parse_args()
@@ -198,7 +200,10 @@ def check_visit(args, log, returncode, driver):
     failed = [p for p in expected if not re.search(p, log)]
     if returncode or failed or "scene fallback:" in log:
         raise SystemExit(f"Probe failed or timed inputs missed. Exit {returncode}, missing {failed}")
-    retina = display_evidence(log, driver, args.classic, args.renderer)
+    expected_renderer = args.renderer
+    if args.require_default_gpu:
+        expected_renderer = "metal" if driver == "cocoa" else "vulkan"
+    retina = display_evidence(log, driver, args.classic, expected_renderer)
     if retina:
         print("Observed high-density Cocoa backing pixels.")
     elif args.require_retina:

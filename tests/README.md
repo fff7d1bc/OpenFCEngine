@@ -137,29 +137,30 @@ available it compiles the [SDL GPU shaders](../src/rendering/gpu/) into
 the executable. The player tries Vulkan first and falls back to OpenGL.
 Without `glslc` the default build uses OpenGL.
 
-On macOS, the default build includes the Metal shaders when the bundled
-SDL supports Metal. The player starts with OpenGL. Set
-`OPENFC_RENDERER=metal` to try the experimental Metal renderer. Normal
-builds use the checked-in shader text and work offline on all three systems.
+On macOS, the player tries native Metal first and falls back to OpenGL.
+CMake includes the Metal shaders when the bundled SDL supports Metal.
+Normal builds use the checked-in shader text and work offline on all three
+systems. Set `OPENFC_RENDERER=opengl` to choose OpenGL explicitly.
 
 Use `-DOPENFC_SDL_GPU=ON` when configuring CMake to require the platform's
 GPU backend in the build, or `-DOPENFC_SDL_GPU=OFF` for OpenGL alone.
 The `gpu_scene` test draws a synthetic scene using Vulkan on Linux or
 Metal on macOS. A skipped test means the device still needs checking.
 
-For a Linux comparison using your own installation, run each command
-once. The [smoke test](desktop/smoke.py) uses a temporary copy and
-checks that the requested renderer actually ran.
+On Linux or macOS, run each command once with your own installation.
+The [smoke test](desktop/smoke.py) uses a temporary copy. The first run
+leaves the renderer unset and requires Vulkan on Linux or Metal on macOS.
+The second requests OpenGL. Both check which API drew the HD scene.
 
 ```sh
-python3 tests/desktop/smoke.py build/native/OpenFCEngine "$GAME_DIR" --renderer vulkan
+python3 tests/desktop/smoke.py build/native/OpenFCEngine "$GAME_DIR" --require-default-gpu
 python3 tests/desktop/smoke.py build/native/OpenFCEngine "$GAME_DIR" --renderer opengl
 ```
 
-On macOS replace `--renderer vulkan` with `--renderer metal`. Add
-`--require-retina` to check for a high-density backing surface. Keep
-the first run's log to compare shader setup and first presentation.
-The Classic test uses SDL's ordinary 2D renderer and cannot verify HD Metal.
+On macOS add `--require-retina` to check for a high-density backing
+surface. Keep the first run's log to compare shader setup and first
+presentation. The separate `--classic` test exercises software gameplay
+at 640×480 with SDL's 2D renderer. It cannot verify the HD backend.
 
 ### Changing the shaders
 
