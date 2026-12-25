@@ -103,7 +103,7 @@ const char *hle_screen_settings(int *bars, int *fullscreen) {
 #include "platform/display_mode.h"
 FcScreenPlayer fc_screen_player;
 int (*fc_menu_paint)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
-void (*fc_menu_mouse)(int *,int *,int);
+int (*fc_menu_mouse)(int *,int *,int);
 int (*fc_menu_wheel)(int);
 int (*fc_opening_input)(const SDL_Event *);
 int (*fc_input_filter)(const SDL_Event *, int);
@@ -986,7 +986,7 @@ static void pc_window_message(SDL_Event e) {
         uint32_t m = e.button.button == SDL_BUTTON_RIGHT ? (down ? WM_RBUTTONDOWN : WM_RBUTTONUP)
                    : e.button.button == SDL_BUTTON_MIDDLE ? (down ? WM_MBUTTONDOWN : WM_MBUTTONUP)
                    : (down ? WM_LBUTTONDOWN : WM_LBUTTONUP);
-        if (fc_menu_mouse) fc_menu_mouse(&gx,&gy,e.button.button==SDL_BUTTON_LEFT?(down?1:2):3);
+        if (fc_menu_mouse && fc_menu_mouse(&gx,&gy,e.button.button==SDL_BUTTON_LEFT?(down?1:2):3)) break;
         hle_input_mouse(m, gx, gy);
         break;
     }

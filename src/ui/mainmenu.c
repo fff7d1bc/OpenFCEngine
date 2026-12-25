@@ -21,7 +21,7 @@
 #include "input/pad.h"
 
 extern int (*fc_menu_paint)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
-extern void (*fc_menu_mouse)(int *,int *,int);
+extern int (*fc_menu_mouse)(int *,int *,int);
 extern int (*fc_menu_wheel)(int);
 
 enum { START, MAP, MODE, NEW_GAME, LOAD, SAVE, PREFS, HELP, QUIT_GAME,
@@ -83,7 +83,8 @@ static void activate(int id,int key){
         select_map(first+id-ROW);
         if(key)focus=START;
     }
-    uint32_t sound=6;
+    /* Replays uses the ordinary setup click. Custom keeps the mode chime. */
+    uint32_t sound=id==REPLAYS?0:6;
     hle_call_guest(0x409cf0,1,&sound);
 }
 
@@ -334,19 +335,21 @@ static int district_at(const layout *l,SDL_Point mouse){
     }
     return found;
 }
-static void pointer(int *x,int *y,int event){
+/* Return true for a left button event handled entirely by the overlay. */
+static int pointer(int *x,int *y,int event){
     layout l;
     if(!read_layout(&l)){
         pressed=-1;
-        return;
+        return 0;
     }
+    int left=event==1 || event==2;
     if(replay_pending){
         *x=*y=0;
-        return;
+        return left;
     }
     if(keyheld && (hle_input_vk(1)&0x80) && !event){
         *x=press_x;*y=press_y;
-        return;
+        return 0;
     }
     if(!event)pointer_moved(SDL_GetTicksNS());
     SDL_Point mouse={*x,*y};
@@ -356,7 +359,7 @@ static void pointer(int *x,int *y,int event){
        mouse.x==last_pointer.x && mouse.y==last_pointer.y){
         if(focus==REPLAYS)*x=*y=0;
         else {*x=l.buttons[focus].x;*y=l.buttons[focus].y;}
-        return;
+        return 0;
     }
     last_pointer=mouse;
     key_focus=0;
@@ -364,8 +367,7 @@ static void pointer(int *x,int *y,int event){
     focus=-1;
     /* The fitted host clamps any left side margin to x=0. Avoid expanding
        the leftmost setup arrow into that entire non-interactive strip. */
-    if(!mouse.x){if(event)pressed=-1;return;}
-    for(int i=0;i<ACTIONS;i++){
+    for(int i=0;mouse.x && i<ACTIONS;i++){
         if(map_region(i))continue;
         target *t=&l.buttons[i];
         if(!t->enabled || !SDL_PointInRect(&mouse,&t->hit))continue;
@@ -376,7 +378,7 @@ static void pointer(int *x,int *y,int event){
         }
         break;
     }
-    if(focus<0 && !l.custom){
+    if(mouse.x && focus<0 && !l.custom){
         int id=district_at(&l,mouse);
         if(id>=MAP_FIRST && l.buttons[id].enabled){
             focus=id;
@@ -388,13 +390,25 @@ static void pointer(int *x,int *y,int event){
         }
     }
     if(event==1)pressed=focus;
-    /* Keep the whole drag outside the guest, even if the pointer leaves
-       the library button before release. */
-    if(focus==REPLAYS || pressed==REPLAYS)*x=*y=0;
+    int library=pressed==REPLAYS;
+    if(focus==REPLAYS || library)*x=*y=0;
+    if(!left)return 0;
     if(event==2){
-        if(focus==pressed && (focus==REPLAYS || (l.custom && focus>=REFRESH)))activate(focus,0);
+        if(focus==pressed && (library || (l.custom && focus>=REFRESH)))activate(focus,0);
         pressed=-1;
     }
+    if(library){
+        /* A guest press at (0,0) plays the rejected sound. Keep the
+           shared mouse/pad hold, but own both edges even on a drag away. */
+        hle_input_key_state(1,event==1);
+        return 1;
+    }
+    /* The PC button scan uses the last move, ignoring the coordinates
+       of a click. Keyboard focus can leave it on a different control. */
+    int gx,gy;
+    hle_input_position(&gx,&gy);
+    if(gx!=*x || gy!=*y)hle_input_mouse(0x200,*x,*y);
+    return 0;
 }
 static int wheel(int amount){
     layout l;
