@@ -7,6 +7,7 @@
 #include "opengl/glow_fade.h"
 #include "impact_overlay.h"
 #include "light_walls.h"
+#include "fire_edges.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -600,6 +601,8 @@ static int decode_draw_packet(struct camera_storage *r,const hd_frame *f,uint32_
  d->glow_packet=0;
  if(f->terrain && d->polygon){
   if(is_glow_wedge(p)){d->glow_packet=va;r->wedges++;}
+  else if(f->fire && kind==PACKET_QUAD && d->blend==HD_ADD &&
+          (d->shade==HD_FLAT_ADD_SUB || d->shade==HD_SOLID))d->glow_packet=va;
   else if(opaque_textured && (kind==PACKET_QUAD || (f->impacts && f->impacts->count)))d->glow_packet=va;
  }
  if(f->occlusion)record_occlusion(&surfaces[r->draw_count-1],f->occlusion,va,v,n,d->hud,opaque_textured);
@@ -695,6 +698,7 @@ static int decode_view(hd_scene *scene,struct camera_storage *r,const hd_frame *
     .walls=r->walls.count?&r->walls.data:NULL,
     .lit_faces=r->lit_faces,.soft_glows=glows
  };
+ if(f->fire && f->terrain)fade_fire(f,&r->result,r->vertices);
  return 1;
 }
 

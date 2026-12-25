@@ -464,6 +464,8 @@ static void hd_details(const fc_profile_store *store){
     raw_read(appearance,prior_look);raw_read(upscale,prior_mode);
     int value=-1;
     assert(fc_profile_details(&s,&value,0)==FC_PROFILE_EMPTY && value==-1);
+    assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_EMPTY && value==-1);
+    assert(!(FC_LOOK_CLASSIC&FC_LOOK_EXTRAS) && !(FC_LOOK_ENHANCED&FC_LOOK_EXTRAS));
     assert(!strcmp(fc_look_preset(initial.look,texture),"CUSTOM"));
     const int flags[]={FC_LOOK_GLOW,FC_LOOK_DYNAMIC,FC_LOOK_DETAIL_MASK,0};
     for(unsigned i=0;i<sizeof flags/sizeof flags[0];i++){
@@ -506,6 +508,27 @@ static void hd_details(const fc_profile_store *store){
     }
     record[32]^=1;raw_write(file,record,104);
     assert(fc_profile_details(&s,&value,0)==FC_PROFILE_CORRUPT && value==FC_LOOK_DYNAMIC);
+    char visuals[8192];
+    path(visuals,&s,"visuals.fcp");
+    value=FC_LOOK_ACTORS;
+    assert(fc_profile_details(&s,&value,1)==FC_PROFILE_INVALID);
+    value=FC_LOOK_GLOW;
+    assert(fc_profile_visuals(&s,&value,1)==FC_PROFILE_INVALID);
+    value=FC_LOOK_EXTRAS;
+    assert(fc_profile_visuals(&s,&value,1)==FC_PROFILE_OK);
+    raw_read(visuals,record);
+    assert(record[12]==12 && record[16]==4);
+    value=0;
+    assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_OK && value==FC_LOOK_EXTRAS);
+    unsigned unsupported_offsets[]={12,16,36,39,40};
+    for(unsigned i=0;i<sizeof unsupported_offsets/sizeof unsupported_offsets[0];i++){
+        memcpy(copy,record,sizeof copy);copy[unsupported_offsets[i]]^=128;
+        checksum(copy);raw_write(visuals,copy,sizeof copy);
+        value=0;
+        assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_UNSUPPORTED && value==0);
+    }
+    record[37]^=1;raw_write(visuals,record,sizeof record);
+    assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_CORRUPT && value==0);
     puts("PASS independent lighting, active and bypassed legacy glows, invalid flags");
 }
 static void preferences(const fc_profile_store *store){
@@ -513,7 +536,7 @@ static void preferences(const fc_profile_store *store){
     int n=snprintf(s.directory,sizeof s.directory,"%s/preferences-test",store->directory);
     assert(n>0 && (size_t)n<sizeof s.directory);
     const char *names[]={"scene.fcp","recording.fcp","audio.fcp","controller.fcp","presentation.fcp",
-                         "upscaling.fcp","details.fcp","mix.fcp","display.fcp"};
+                         "upscaling.fcp","details.fcp","mix.fcp","visuals.fcp","display.fcp"};
     const char *phases[]={"after-write","after-flush","before-replace","after-replace"};
     enum { count=sizeof names/sizeof names[0], display=count-1 };
     uint8_t prior[count][104],current[104];
@@ -524,6 +547,7 @@ static void preferences(const fc_profile_store *store){
         .save_presentation=1,.look=7,.pad=1,.save_upscaling=1,.texture=FC_TEXTURE_2X,
         .save_details=1,.details=FC_LOOK_GLOW,
         .save_mix=1,.speech=60,.limiter=1,
+        .save_visuals=1,.visuals=FC_LOOK_ACTORS,
         .save_display=1,.mode=1,.scale=1,.bars=1
     };
     fc_profile_preferences original=e;
@@ -549,13 +573,14 @@ static void preferences(const fc_profile_store *store){
             fc_profile_preferences revised=original;
             revised.save_scene=revised.save_recording=revised.save_audio=0;
             revised.save_controller=revised.save_presentation=revised.save_upscaling=0;
-            revised.save_details=revised.save_mix=0;
+            revised.save_details=revised.save_mix=revised.save_visuals=0;
             revised.mode=e.mode;
             fc_profile_retry_preferences(&s,&revised);
             unsigned still_pending=s.unrecovered;
             assert(revised.save_upscaling && (still_pending&(1u<<9)) && !(still_pending&(1u<<2)));
             assert(revised.save_details && (still_pending&(1u<<10)));
             assert(revised.save_mix && (still_pending&(1u<<11)));
+            assert(revised.save_visuals && (still_pending&(1u<<12)));
             fault_once=1;fault_phase="after-flush";
             assert(fc_profile_write_preferences(&s,revised)==FC_PROFILE_IO);
             assert(!fault_phase && s.unrecovered==still_pending);
@@ -573,6 +598,9 @@ static void preferences(const fc_profile_store *store){
                prior[3][36]==e.direct && prior[4][36]==e.look && prior[5][36]==e.texture &&
                prior[6][36]==(e.details>>5) && prior[7][36]==e.speech &&
                prior[7][37]==e.limiter && prior[display][36]==e.mode);
+        int saved=-1;
+        assert(fc_profile_visuals(&s,&saved,0)==FC_PROFILE_OK && saved==e.visuals);
+        e.visuals=0;
         e.height=2;e.record=0;e.effects=0;e.direct=0;e.look=0;e.texture=FC_TEXTURE_4X_SHARP;e.mode=0;
         e.details=FC_LOOK_DYNAMIC;
         e.speech=100;e.limiter=0;

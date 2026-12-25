@@ -1,8 +1,9 @@
 #ifndef FC_APPEARANCE_H
 #define FC_APPEARANCE_H
 #include "texture_mode.h"
-/* presentation.fcp keeps the menu bit for older readers. Lighting lives
-   in details.fcp. Only the in-memory look combines the two records. */
+/* Keep the original menu bit in presentation.fcp and the two existing
+   lighting options in details.fcp. Only explicit choices in visuals.fcp
+   enable the newer effects. Combine these records in memory. */
 enum {
     FC_LOOK_CLASSIC=0,
     FC_LOOK_MENU=1, FC_LOOK_HUD=2, FC_LOOK_SHADOW=4, FC_LOOK_SMOOTH=8, FC_LOOK_AA=16,
@@ -10,8 +11,8 @@ enum {
     FC_LOOK_ALL=31,
     FC_LOOK_GLOW=1024, FC_LOOK_DYNAMIC=4096,
     FC_LOOK_DETAIL_MASK=FC_LOOK_GLOW|FC_LOOK_DYNAMIC,
-    FC_LOOK_ACTORS=8192, FC_LOOK_BARRIERS=16384,
-    FC_LOOK_EXTRAS=FC_LOOK_ACTORS|FC_LOOK_BARRIERS,
+    FC_LOOK_ACTORS=8192, FC_LOOK_BARRIERS=16384, FC_LOOK_FIRE=32768,
+    FC_LOOK_EXTRAS=FC_LOOK_ACTORS|FC_LOOK_BARRIERS|FC_LOOK_FIRE,
     FC_LOOK_MATERIALS=FC_LOOK_DETAIL_MASK|FC_LOOK_EXTRAS,
     FC_LOOK_ENHANCED=FC_LOOK_ENHANCED_BASE|FC_LOOK_GLOW|FC_LOOK_DYNAMIC,
     FC_LOOK_GAME=(FC_LOOK_ALL&~FC_LOOK_MENU)|FC_LOOK_MATERIALS
@@ -23,11 +24,14 @@ static inline int fc_look_render(int look){
     return look&FC_LOOK_MATERIALS;
 }
 static inline int fc_light_receivers(int look){
-    return (!!(look&FC_LOOK_DYNAMIC)) | ((!!(look&FC_LOOK_ACTORS))<<1);
+    return (look&FC_LOOK_DYNAMIC?1:0) | (look&FC_LOOK_ACTORS?2:0);
 }
 static inline int fc_light_options(int look,int barriers){
     int receivers=fc_light_receivers(look);
     return receivers && barriers && (look&FC_LOOK_BARRIERS)?receivers|4:receivers;
+}
+static inline int fc_edge_options(int look){
+    return (look&FC_LOOK_GLOW?1:0) | (look&FC_LOOK_FIRE?2:0);
 }
 /* Preserve the texture implied by old profiles without upscaling.fcp.
    In particular, HUD and shadows alone used to imply original textures. */

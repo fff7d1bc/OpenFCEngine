@@ -24,7 +24,7 @@ typedef struct fc_terrain_corner point;
 typedef struct fc_terrain_polygon face;
 typedef struct {uint32_t start;unsigned count;int failed;face faces[MAX_FACES];} terrain;
 typedef struct {
-    uint32_t node,color;
+    uint32_t node,color,packet;
     struct fc_light_position center;
     int radius;
 } flame_sprite;
@@ -40,8 +40,10 @@ static struct {
     unsigned n;
     caster casters[FC_SHADOW_MAX];
     struct fc_light_pass lights;
+    struct fc_fire_pass fire;
     struct fc_light_queue weapons;
-    unsigned sprites;
+    unsigned sprites,tips;
+    struct {uint32_t node,packet;} tip[FC_FIRE_LIMIT];
     flame_sprite visible[PC_SPRITE_CAPACITY];
     terrain stock,expanded,*current;
     uint32_t z,x,table,points,heights;
@@ -57,7 +59,7 @@ void fc_shadow_begin(uint32_t stack){
            terrain call resets them, even though they reuse the same arena. */
         capture.active=fc_scene_active() && MEM32(0x511fb8)==4;
         capture.n=0;
-        capture.lights.count=0;
+        capture.lights.count=capture.fire.count=capture.tips=0;
         capture.weapons.shots.count=capture.weapons.count=0;
         capture.sprites=0;
         capture.stock.count=capture.expanded.count=0;
@@ -81,12 +83,21 @@ void fc_light_emit(enum fc_light_kind kind,struct fc_light_position position,
 }
 /* trail_packets has already admitted a live tip to the original PC
    draw list. Measure the wreck's plume only in world coordinates. */
-void fc_light_trail(uint32_t owner,struct fc_light_position tip,uint32_t color){
+void fc_light_trail(uint32_t owner,struct fc_light_position tip,uint32_t color,uint32_t first){
     if(!capture.active || (MEM16(owner+PC_FX_POLICY)&RIBBON_LOCAL_POLICY))return;
     int rise=0;
     uint32_t def=MEM32(owner+PC_FX_DEFINITION);
     if(def && !(MEM8(owner+PC_FX_MODE)&FC_FX_MODE_BANK) &&
        MEM8(def+PC_FX_DEF_ID)==FC_LIGHT_BURNING_DEBRIS){
+        /* Only the two accepted halves of a live debris tip can share
+           the first leaf's fade. A rejected second half rewinds the cursor. */
+        uint32_t leaf=MEM32(owner+PC_RIBBON_FIRST_LEAF);
+        unsigned flags=MEM16(owner+PC_RIBBON_FLAGS);
+        if(first && leaf && (flags&FC_RIBBON_SPRITES) && (flags&FC_RIBBON_SPLIT) &&
+           MEM32(FC_DRAW_CURSOR)-first==2*PACKET && capture.tips<FC_FIRE_LIMIT){
+            capture.tip[capture.tips].node=MEM32(leaf+PC_LEAF_SPRITE);
+            capture.tip[capture.tips++].packet=first;
+        }
         /* Stop at the same marker as trail_points. */
         for(uint32_t leaf=MEM32(owner+PC_RIBBON_FIRST_LEAF);leaf;leaf=MEM32(leaf+PC_LEAF_NEXT)){
             if(MEM8(leaf+PC_LEAF_FLAGS)&FC_LEAF_MARKED)break;
@@ -106,18 +117,27 @@ void fc_light_sprite(uint32_t node,uint32_t row,uint32_t column){
     if(!(color&0xf8f8f800u))return;
     flame_sprite *s=&capture.visible[capture.sprites++];
     s->node=node;
+    /* sprite_billboard reserved the draw immediately before this callback. */
+    uint32_t end=MEM32(FC_DRAW_CURSOR);
+    s->packet=end>PACKET?end-PACKET:0;
     s->color=color;
     s->center.x=(int32_t)((row<<FC_SPRITE_CELL_SHIFT)+(int16_t)MEM16(node+PC_SPRITE_X)*16);
     s->center.y=(int16_t)MEM16(node+PC_SPRITE_Y)*16;
     s->center.z=(int32_t)((column<<FC_SPRITE_CELL_SHIFT)+(int16_t)MEM16(node+PC_SPRITE_Z)*16);
     s->radius=(int16_t)MEM16(node+PC_SPRITE_WIDTH)*8;
 }
-static void flame_light(uint32_t node,enum fc_light_kind kind){
+static void visible_flame(uint32_t node,enum fc_light_kind kind,int emit){
     if(!node)return;
     for(unsigned i=0;i<capture.sprites;i++){
         const flame_sprite *s=capture.visible+i;
         if(s->node==node){
-            fc_light_record(&capture.lights,kind,s->center,s->radius,s->color);
+            if(emit)fc_light_record(&capture.lights,kind,s->center,s->radius,s->color);
+            if(s->packet && s->radius>0 && capture.fire.count<FC_FIRE_LIMIT){
+                uint32_t tip=0;
+                for(unsigned j=0;j<capture.tips;j++)if(capture.tip[j].node==node)tip=capture.tip[j].packet;
+                capture.fire.sprites[capture.fire.count++]=(struct fc_fire_sprite){
+                    s->packet,tip,s->center.x,s->center.y,s->center.z,s->radius};
+            }
             return;
         }
     }
@@ -132,7 +152,7 @@ static void fire_lights(void){
         if(!def || (MEM8(owner+PC_FX_MODE)&FC_FX_MODE_BANK))continue;
         unsigned id=MEM8(def+PC_FX_DEF_ID);
         if(id==BURN_FIRST || id==BURN_SECOND)
-            flame_light(MEM32(owner+PC_FX_AUXILIARY),FC_LIGHT_BURN);
+            visible_flame(MEM32(owner+PC_FX_AUXILIARY),FC_LIGHT_BURN,1);
     }
     for(uint32_t owner=MEM32(pc_fx_bucket(FC_BUCKET_RIBBON));owner;owner=MEM32(owner+PC_FX_NEXT)){
         if(MEM8(owner+PC_FX_FLAGS)&FC_FX_DEFER)continue;
@@ -141,9 +161,12 @@ static void fire_lights(void){
         if(!def || !(flags&FC_RIBBON_SPRITES) || (MEM16(owner+PC_FX_POLICY)&RIBBON_LOCAL_POLICY))continue;
         unsigned id=MEM8(def+PC_FX_DEF_ID);
         int second_bank=MEM8(owner+PC_FX_MODE)&FC_FX_MODE_BANK;
-        if(!fc_light_flame_leaves(id,second_bank,flags&FC_RIBBON_NO_EMISSION))continue;
+        int emit=fc_light_flame_leaves(id,second_bank,flags&FC_RIBBON_NO_EMISSION);
+        /* A wreck's visible leaves can cross a ramp while the tip still
+           owns the light. Keep that existing choice of source. */
+        if(!emit && (second_bank || id!=FC_LIGHT_BURNING_DEBRIS))continue;
         for(uint32_t leaf=MEM32(owner+PC_RIBBON_FIRST_LEAF);leaf;leaf=MEM32(leaf+PC_LEAF_NEXT))
-            flame_light(MEM32(leaf+PC_LEAF_SPRITE),FC_LIGHT_FLAME);
+            visible_flame(MEM32(leaf+PC_LEAF_SPRITE),FC_LIGHT_FLAME,emit);
     }
 }
 const struct fc_light_pass *fc_lights_prepare(void){
@@ -163,6 +186,19 @@ const struct fc_light_pass *fc_lights_prepare(void){
     for(unsigned i=0;i<3;i++)for(unsigned j=0;j<3;j++)
         capture.lights.basis[i][j]=(int32_t)MEM32(camera+PC_VIEW_MATRIX+i*12+j*4)/65536.f;
     return &capture.lights;
+}
+const struct fc_fire_pass *fc_fire_prepare(int expanded){
+    if(!capture.active || !capture.fire.count)return NULL;
+    if(!expanded)return &capture.fire;
+    static struct fc_fire_pass wide;
+    wide.count=capture.fire.count;
+    for(unsigned i=0;i<wide.count;i++){
+        struct fc_fire_sprite *s=wide.sprites+i;
+        *s=capture.fire.sprites[i];
+        s->packet=fc_wide_address(s->packet);
+        if(s->tip)s->tip=fc_wide_address(s->tip);
+    }
+    return &wide;
 }
 void fc_shadow_section(uint32_t stack){
     if(!capture.active)return;

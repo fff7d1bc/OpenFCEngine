@@ -234,7 +234,8 @@ static const char *fragment_shader=
  /* Only reduce light on a verified terrain crossing. A small recovery
     on the hidden side keeps gaps in a later occluder visible. */
  "\n#ifdef MATERIAL_DETAILS\n"
- "if(soft_glow&&shade==0&&pos.w<0.0)c*=smoothstep(0.0,1.0,max(pos.x,-4.0*pos.x));\n"
+ "if((soft_glow&1)!=0&&shade==0&&pos.w<0.0&&pos.w>-1.5)c*=smoothstep(0.0,1.0,max(pos.x,-4.0*pos.x));\n"
+ "if((soft_glow&2)!=0&&pos.w< -1.5)c*=1.0+(pos.w+2.0)*(1.0-smoothstep(0.0,1.0,max(max(pos.x,pos.y),pos.z)));\n"
  "#endif\n"
  "out_color=vec4(clamp(c,0,1),a);}";
 static GLuint shader(struct hd_gl *g,GLenum type,const char **source,int count,char *error,size_t n){
@@ -283,7 +284,7 @@ static struct hd_program *program_for(hd_render *r,unsigned flags,char *error,si
  const char *fragment[]={"#version 330 core\n",
   flags&PAGE_DETAIL?"uniform int detail;":"const int detail=0;",
   flags&SOFT_FILTER?"const bool filter_world=true;":"const bool filter_world=false;",
-  flags&MATERIAL_DETAILS?"\n#define MATERIAL_DETAILS\nuniform bool soft_glow;uniform int local_lights;"
+  flags&MATERIAL_DETAILS?"\n#define MATERIAL_DETAILS\nuniform int soft_glow,local_lights;"
                          "uniform vec4 lamps[24],panels[20],cover[3];flat in int light_mask;\n":"",
   fragment_shader};
  p->id=link_program(g,vertex_shader,fragment,sizeof fragment/sizeof *fragment,error,n);
@@ -658,7 +659,7 @@ static void draw_view(hd_render *r,const hd_camera *v,const hd_presentation *f,h
  g->Uniform1i(p->shadow_u,casting);
  if(p->glow_u>=0){
   int glow=(f->details&FC_LOOK_GLOW)!=0;
-  g->Uniform1i(p->glow_u,glow);
+  g->Uniform1i(p->glow_u,fc_edge_options(f->details));
   if(glow)s->soft_glows+=v->soft_glows;
  }
  if(p->lighting_u>=0){

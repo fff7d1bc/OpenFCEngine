@@ -400,7 +400,8 @@ static void draw_view(fc_gpu_scene *r,SDL_GPUCommandBuffer *cmd,SDL_GPURenderPas
     float margin=fmaxf(0,(3*f->width-4*h)/(f->view?12.0f:6.0f));
     draw_params params={
         .filter_world=!!f->smooth_textures,.shadows=f->surface_shadows && v->caster_count,
-        .lights=v->lamp_count?fc_light_options(f->details,v->walls!=NULL):0,.glow=!!(f->details&FC_LOOK_GLOW)
+        .lights=v->lamp_count?fc_light_options(f->details,v->walls!=NULL):0,
+        .glow=fc_edge_options(f->details)
     };
     /* Integer pages use samplerless loads. Binding a filtering sampler to an
        integer texture violates SDL's portable GPU contract. */

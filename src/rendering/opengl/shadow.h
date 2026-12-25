@@ -21,12 +21,21 @@ struct fc_terrain_pass {
 };
 const struct fc_terrain_pass *fc_terrain_prepare(int expanded);
 
+/* Admitted flame sprites and optional split debris tips. No light slot is needed. */
+enum { FC_FIRE_LIMIT=64 };
+struct fc_fire_sprite {uint32_t packet,tip;int x,y,z,radius;};
+struct fc_fire_pass {
+    unsigned count;
+    struct fc_fire_sprite sprites[FC_FIRE_LIMIT];
+};
+const struct fc_fire_pass *fc_fire_prepare(int expanded);
+
 /* Immutable for one synchronous renderer submission. The renderer copies
    all used attributes and caster values before returning to the game. */
 #define FC_SHADOW_MAX 96
 #define FC_SHADOW_FAN 255
 struct fc_shadow_vertex {
-    float surface[4];  /* Terrain XYZ / depth and 1 / depth. Negative W tags a glow fade. */
+    float surface[4];  /* Terrain XYZ / depth and 1 / depth. Negative W tags a glow or flame fade. */
     uint8_t ids[4];    /* up to 4 intersecting footprints, one based */
 };
 struct fc_shadow_pass {

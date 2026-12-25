@@ -95,6 +95,7 @@ fc_profile_status fc_profile_presentation(const fc_profile_store *s,int *look,in
 fc_profile_status fc_profile_upscaling(const fc_profile_store *s,int *texture,int save);
 /* HD detail flags only. The original look and controller remain independent. */
 fc_profile_status fc_profile_details(const fc_profile_store *s,int *details,int save);
+fc_profile_status fc_profile_visuals(const fc_profile_store *s,int *visuals,int save);
 
 /* Collect only changed preferences. Reuse the individual record encoders,
  * check all destinations before writing and undo reported write failures.
@@ -111,6 +112,7 @@ typedef struct {
     int save_upscaling,texture;
     int save_details,details;
     int save_mix,speech,limiter;
+    int save_visuals,visuals;
 } fc_profile_preferences;
 /* Include failed restores even if the player reverted a choice to its
  * current live value. Only a complete Preferences draft has all values. */

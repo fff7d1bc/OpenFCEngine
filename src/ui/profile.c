@@ -50,6 +50,7 @@
 #define KIND_UPSCALING 9u
 #define KIND_DETAILS 10u
 #define KIND_MIX 11u
+#define KIND_VISUALS 12u
 static const uint8_t magic[8]={'O','F','C','P','R','E','V',0};
 
 /* Compile-time-only fault seam used by the standalone synthetic tests. */
@@ -331,7 +332,7 @@ typedef struct {
 } preference_file;
 struct fc_pending_preferences {
     unsigned count;
-    preference_file files[9];
+    preference_file files[10];
 };
 static fc_profile_status write_preference(const fc_profile_store *s,const char *name,const uint8_t *data) {
     struct fc_pending_preferences *pending=s->pending;
@@ -379,6 +380,7 @@ void fc_profile_retry_preferences(const fc_profile_store *s,fc_profile_preferenc
     if(s->unrecovered&(1u<<KIND_UPSCALING))e->save_upscaling=1;
     if(s->unrecovered&(1u<<KIND_DETAILS))e->save_details=1;
     if(s->unrecovered&(1u<<KIND_MIX))e->save_mix=1;
+    if(s->unrecovered&(1u<<KIND_VISUALS))e->save_visuals=1;
     if(s->unrecovered&(1u<<KIND_DISPLAY))e->save_display=1;
 }
 
@@ -396,6 +398,7 @@ fc_profile_status fc_profile_write_preferences(fc_profile_store *s,fc_profile_pr
        (e.save_upscaling && (status=fc_profile_upscaling(&draft,&e.texture,1))!=FC_PROFILE_OK) ||
        (e.save_details && (status=fc_profile_details(&draft,&e.details,1))!=FC_PROFILE_OK) ||
        (e.save_mix && (status=fc_profile_mix(&draft,&e.speech,&e.limiter,1))!=FC_PROFILE_OK) ||
+       (e.save_visuals && (status=fc_profile_visuals(&draft,&e.visuals,1))!=FC_PROFILE_OK) ||
        (e.save_display && (status=fc_profile_write_display(&draft,e.mode,e.scale,e.bars))!=FC_PROFILE_OK))
         return status;
     unsigned changed=0;
@@ -666,5 +669,28 @@ fc_profile_status fc_profile_details(const fc_profile_store *s,int *details,int 
         flags=0;
     }
     *details=fc_look_details(flags);
+    return FC_PROFILE_OK;
+}
+
+/* Keep the one-byte lighting record readable by older players. A new
+   install and an existing profile without this record both opt out. */
+fc_profile_status fc_profile_visuals(const fc_profile_store *s,int *visuals,int save){
+    if(!valid_store(s) || !visuals)return FC_PROFILE_INVALID;
+    uint8_t data[RECORD_BYTES];
+    if(save){
+        if(*visuals & ~FC_LOOK_EXTRAS)return FC_PROFILE_INVALID;
+        uint8_t payload[4];
+        wr32(payload,(uint32_t)*visuals);
+        pack(data,KIND_VISUALS,0,payload,sizeof payload);
+        return write_preference(s,"visuals.fcp",data);
+    }
+    fc_profile_status status=read_record(s,"visuals.fcp",data);
+    if(status!=FC_PROFILE_OK)return status;
+    status=unpack(data,KIND_VISUALS,0,4);
+    if(status!=FC_PROFILE_OK)return status;
+    for(unsigned i=PAYLOAD_AT+4;i<RECORD_BYTES;i++)if(data[i])return FC_PROFILE_UNSUPPORTED;
+    uint32_t flags=rd32(data+PAYLOAD_AT);
+    if(flags&~(uint32_t)FC_LOOK_EXTRAS)return FC_PROFILE_UNSUPPORTED;
+    *visuals=(int)flags;
     return FC_PROFILE_OK;
 }

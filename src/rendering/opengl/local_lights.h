@@ -17,7 +17,7 @@ static inline struct fc_light_position fc_light_position_at(uint32_t address){
 #endif
 void fc_light_emit(enum fc_light_kind kind,struct fc_light_position position,
                    int radius,uint32_t color);
-void fc_light_trail(uint32_t owner,struct fc_light_position tip,uint32_t color);
+void fc_light_trail(uint32_t owner,struct fc_light_position tip,uint32_t color,uint32_t first);
 void fc_light_sprite(uint32_t node,uint32_t row,uint32_t column);
 
 /* Two vec4 uniforms per light and one bit per light on a receiver. The

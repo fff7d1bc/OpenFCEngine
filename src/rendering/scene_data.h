@@ -45,6 +45,7 @@ typedef struct hd_frame {
     const struct fc_terrain_pass *terrain; /* borrowed only while decoding the camera */
     const struct fc_light_pass *lights;
     const struct fc_impact_pass *impacts;
+    const struct fc_fire_pass *fire;
 } hd_frame;
 
 /* The decoder counts packets, primitives, skips and CPU cache hits for
@@ -98,7 +99,7 @@ typedef struct hd_draw {
     int shade,blend;                  /* hd_shade and hd_blend */
     int hud,polygon,world_texture;
     float alpha;
-    uint32_t glow_packet;             /* packet key for wedges and their receivers */
+    uint32_t glow_packet;             /* packet key for effects and their receivers */
 } hd_draw;
 
 typedef struct hd_presentation {

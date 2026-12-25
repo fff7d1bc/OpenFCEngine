@@ -384,17 +384,20 @@ static void edit_appearance(fc_profile_preferences *edits,int look,int pad){
     edits->pad=pad;
     edits->look=look&FC_LOOK_ALL;
     edits->details=fc_look_details(look);
+    edits->visuals=look&FC_LOOK_EXTRAS;
     edits->save_presentation=((appearance^look)&FC_LOOK_ALL)!=0 || pad!=pad_requested;
     edits->save_details=fc_look_details(appearance^look)!=0;
+    edits->save_visuals=((appearance^look)&FC_LOOK_EXTRAS)!=0;
 }
 static void save_comparison(int look,int texture){
     fc_profile_preferences edits={
         .save_upscaling=texture!=fc_scene_texture(),.texture=texture
     };
     edit_appearance(&edits,look,pad_requested);
-    if(!edits.save_presentation && !edits.save_details && !edits.save_upscaling)return;
+    int changed=edits.save_presentation || edits.save_details || edits.save_visuals;
+    if(!changed && !edits.save_upscaling)return;
     if(!save_preferences(edits))return;
-    if(edits.save_presentation || edits.save_details)apply_appearance(look,pad_requested);
+    if(changed)apply_appearance(look,pad_requested);
     if(edits.save_upscaling)fc_scene_set_texture(texture);
 }
 static void compare_appearance(void){
@@ -676,7 +679,11 @@ void fc_video_start(int probe,const char *logs){
     fc_profile_status saved=writable?fc_profile_details(&profile,&details,0):FC_PROFILE_EMPTY;
     if(saved!=FC_PROFILE_OK && saved!=FC_PROFILE_EMPTY)
         fprintf(stderr,"HD details unreadable status=%d\n",saved);
-    appearance=(appearance&FC_LOOK_ALL)|details;
+    int visuals=0;
+    saved=writable?fc_profile_visuals(&profile,&visuals,0):FC_PROFILE_EMPTY;
+    if(saved!=FC_PROFILE_OK && saved!=FC_PROFILE_EMPTY)
+        fprintf(stderr,"Visual options unreadable status=%d\n",saved);
+    appearance=(appearance&FC_LOOK_ALL)|details|visuals;
     if(probe && getenv("FC_LOOK_TEST")){
         int n=atoi(getenv("FC_LOOK_TEST"));
         if(!(n&~(FC_LOOK_ALL|FC_LOOK_MATERIALS)))appearance=n;
@@ -778,6 +785,7 @@ static int save_options(const options *o,const options *initial,int reset,int pa
            A failed or discarded draft leaves all live settings alone. */
         writes.save_scene=writes.save_recording=writes.save_audio=writes.save_mix=1;
         writes.save_presentation=writes.save_controller=writes.save_upscaling=writes.save_details=1;
+        writes.save_visuals=1;
     }
     fc_profile_retry_preferences(&profile,&writes);
     if(paused){
@@ -799,7 +807,7 @@ static int save_options(const options *o,const options *initial,int reset,int pa
     if(edits.save_recording)fc_record_configure(o->record);
     if(edits.save_audio)audio_apply(o->effects,o->music,paused);
     if(edits.save_mix)apply_mix(o->speech,o->limiter);
-    if(edits.save_presentation || edits.save_details)apply_appearance(o->look,o->pad);
+    if(edits.save_presentation || edits.save_details || edits.save_visuals)apply_appearance(o->look,o->pad);
     if(edits.save_upscaling)fc_scene_set_texture(o->texture);
     if(paused && (edits.save_upscaling || o->look!=initial->look))fc_scene_prepare_textures();
     /* With input disabled the last SDL reference can expire at panel exit. */

@@ -527,11 +527,14 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
     frame.details=tactical()?0:fc_look_render(fc_appearance());
     frame.occlusion=fc_occlusion_prepare(frame.aspect==HD_ASPECT_EXPAND);
     if(!tactical()){
-        /* Collect once per camera. Pause can toggle Soft Glows and
-           Dynamic Lights independently after the draw packets expire. */
+        /* Collect the camera effects together. Pause can toggle them
+           independently after the draw packets expire. */
         frame.terrain=fc_terrain_prepare(frame.aspect==HD_ASPECT_EXPAND);
         if(frame.terrain)frame.impacts=fc_wide_impacts(frame.aspect==HD_ASPECT_EXPAND);
-        if(frame.terrain)frame.lights=fc_lights_prepare();
+        if(frame.terrain){
+            frame.lights=fc_lights_prepare(); /* also identifies visible flames */
+            frame.fire=fc_fire_prepare(frame.aspect==HD_ASPECT_EXPAND);
+        }
     }
     frame.shadows=fc_shadow_prepare(frame.aspect==HD_ASPECT_EXPAND,tick);
     frame.surface_shadows=!!(fc_appearance()&FC_LOOK_SHADOW);

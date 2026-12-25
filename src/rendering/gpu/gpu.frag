@@ -188,8 +188,10 @@ void main() {
         }
     }
 
-    // Negative W marks a verified terrain crossing on a glow wedge.
-    if (draw.soft_glow != 0 && draw.shade == HD_SOLID && pos.w < 0.0)
+    // W = -1 marks a soft glow. W = -2 minus the fade strength marks a flame.
+    if ((draw.soft_glow & 1) != 0 && draw.shade == HD_SOLID && pos.w < 0.0 && pos.w > -1.5)
         c *= smoothstep(0.0, 1.0, max(pos.x, -4.0 * pos.x));
+    if ((draw.soft_glow & 2) != 0 && pos.w < -1.5)
+        c *= 1.0 + (pos.w + 2.0) * (1.0 - smoothstep(0.0, 1.0, max(max(pos.x, pos.y), pos.z)));
     out_color = vec4(clamp(c, 0, 1), a);
 }

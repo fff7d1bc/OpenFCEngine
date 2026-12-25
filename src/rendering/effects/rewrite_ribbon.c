@@ -1412,7 +1412,7 @@ static void trail_packets(uint32_t f) {
        its color in both materials. The observer checks world space. */
     if (g_edi==TRAIL_START && MEM32(FC_DRAW_CURSOR)>first)
         fc_light_trail(MEM32(f+TRAIL_OWNER_ARG),fc_light_position_at(f+TRAIL_TIP_POSITION),
-                       MEM32(fc_draw_colour(first,1))&0xffffff00u);
+                       MEM32(fc_draw_colour(first,1))&0xffffff00u,first);
 #endif
 }
 

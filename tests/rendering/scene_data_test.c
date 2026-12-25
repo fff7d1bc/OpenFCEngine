@@ -501,6 +501,84 @@ static void solid_cover(void){
     assert((unsigned)list.data.masks[0][0]==(1u<<HD_WALL_LIMIT)-2);
 }
 
+/* A flame in front of one half of a tile. Its optional two-part tip
+   can be on the other side of the tile in the original packet order. */
+static void check_flame(hd_scene *scene,const hd_frame *f,unsigned draws,int softened){
+    hd_stats stats;
+    assert(hd_scene_decode(scene,f,&stats)==1 && stats.packets==draws);
+    const hd_camera *c=hd_scene_camera(scene,HD_VIEW_SINGLE);
+    assert(c && !c->order && c->draw_count==draws && c->vertex_count==6*draws);
+    assert(!c->soft_glows && !c->lamp_count);
+    for(unsigned i=0;i<draws;i++){
+        const hd_draw *d=hd_camera_draw(c,i);
+        const hd_vertex *v=c->vertices+d->first;
+        if(!softened || d->blend!=HD_ADD){
+            for(unsigned k=0;k<6;k++)assert(!v[k].shadow.surface[3]);
+            continue;
+        }
+        assert(v->shadow.surface[0]>0 && v[1].shadow.surface[0]<0);
+        for(unsigned k=0;k<6;k++)assert(v[k].shadow.surface[3]==-3);
+    }
+}
+static void flame(hd_scene *scene){
+    struct input *in=calloc(1,sizeof *in);
+    assert(in);
+    hd_scene_reset(scene);
+    hd_frame f=frame(in,HD_VIEW_SINGLE,1);
+    f.occlusion=NULL;f.shadows=NULL;f.original=NULL;f.lights=NULL;
+    f.hud_side=NULL;f.head=DECK;
+    uint8_t *ram=in->bytes;
+    memset(ram+PIXELS,1,65536);
+    quad(ram,WALL,0,280,1);
+    quad(ram,DECK,WALL,80,1);
+    ram[DECK+FC_DRAW_COMMAND]=0xbc;
+    ram[DECK+FC_DRAW_BLEND]=2;
+    struct fc_fire_pass fire={.count=1,.sprites={{DECK,0,0,0,T/2,1200}}};
+    check_flame(scene,&f,2,0);
+    f.fire=&fire;
+    check_flame(scene,&f,2,1);
+    fire.sprites[0].packet=GLASS; /* a different sprite used the artwork */
+    check_flame(scene,&f,2,0);
+    fire.sprites[0].packet=DECK;
+    fire.sprites[0].x=T; /* a foreground wall far from the flame */
+    check_flame(scene,&f,2,0);
+    fire.sprites[0].x=0;
+    ram[PIXELS+38*256+30]=0;
+    check_flame(scene,&f,2,0);
+    ram[PIXELS+38*256+30]=1;
+    quad(ram,WALL,0,500,1); /* no projected overlap */
+    check_flame(scene,&f,2,0);
+    quad(ram,WALL,0,280,1);
+    ram[WALL+FC_DRAW_COMMAND]=0x8c;
+    ram[WALL+FC_DRAW_BLEND]=1;
+    check_flame(scene,&f,2,0);
+    f.head=WALL;
+    quad(ram,WALL,DECK,280,1);
+    put32(ram+DECK,0);
+    check_flame(scene,&f,2,0); /* no later surface */
+    f.head=GLASS;
+    quad(ram,GLASS,BANNER,80,1);
+    quad(ram,BANNER,WALL,80,1);
+    ram[GLASS+FC_DRAW_COMMAND]=ram[BANNER+FC_DRAW_COMMAND]=0x5c;
+    ram[GLASS+FC_DRAW_BLEND]=ram[BANNER+FC_DRAW_BLEND]=2;
+    for(unsigned i=0;i<4;i++){
+        put16(ram+fc_draw_y(GLASS,i),i<2?200:520);
+        put16(ram+fc_draw_y(BANNER,i),i<2?200:520);
+    }
+    check_flame(scene,&f,4,0); /* unrelated solid quads */
+    fire.sprites[0].tip=GLASS;
+    check_flame(scene,&f,4,1);
+    for(unsigned i=0;i<4;i++){ /* the tip misses this tile */
+        put16(ram+fc_draw_x(GLASS,i),720+40*i);
+        put16(ram+fc_draw_x(BANNER,i),720+40*i);
+    }
+    check_flame(scene,&f,4,0);
+    for(unsigned i=0;i<4;i++)put16(ram+fc_draw_x(GLASS,i),i==1 || i==2?480:80);
+    put32(ram+GLASS,WALL);
+    check_flame(scene,&f,3,0); /* incomplete tip */
+    free(in);
+}
+
 int main(void){
     hd_scene *scene=hd_scene_create(4096);
     assert(scene);
@@ -509,6 +587,7 @@ int main(void){
     split_impact(scene);
     unit_lighting(scene);
     solid_cover();
+    flame(scene);
     hd_scene_destroy(scene);
     return 0;
 }

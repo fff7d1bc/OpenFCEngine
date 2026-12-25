@@ -1,5 +1,5 @@
 // From gpu.frag via gpu_shaders.py --update-metal
-// SHA256 34ebc81fd7430e7f43d0b1f3ad31dbb6b9cfbbd8e523f944074e6ded2a1ba856
+// SHA256 45829de7e7722c619b3da2de5feb07e4cac29ce2e844d242a7251b12b1b74700
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
 
 #include <metal_stdlib>
@@ -445,28 +445,51 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
             c *= (1.0 - ((fast::min(0.800000011920928955078125, ctr.w * mix(1.2000000476837158203125, 1.519999980926513671875, contact)) * profile) * coverage));
         }
     }
-    bool _1046 = draw.soft_glow != 0;
-    bool _1052;
-    if (_1046)
+    bool _1047 = (draw.soft_glow & 1) != 0;
+    bool _1053;
+    if (_1047)
     {
-        _1052 = draw.shade == 0;
+        _1053 = draw.shade == 0;
     }
     else
     {
-        _1052 = _1046;
+        _1053 = _1047;
     }
-    bool _1058;
-    if (_1052)
+    bool _1059;
+    if (_1053)
     {
-        _1058 = in.pos.w < 0.0;
+        _1059 = in.pos.w < 0.0;
     }
     else
     {
-        _1058 = _1052;
+        _1059 = _1053;
     }
-    if (_1058)
+    bool _1066;
+    if (_1059)
+    {
+        _1066 = in.pos.w > (-1.5);
+    }
+    else
+    {
+        _1066 = _1059;
+    }
+    if (_1066)
     {
         c *= smoothstep(0.0, 1.0, fast::max(in.pos.x, (-4.0) * in.pos.x));
+    }
+    bool _1082 = (draw.soft_glow & 2) != 0;
+    bool _1088;
+    if (_1082)
+    {
+        _1088 = in.pos.w < (-1.5);
+    }
+    else
+    {
+        _1088 = _1082;
+    }
+    if (_1088)
+    {
+        c *= (1.0 + ((in.pos.w + 2.0) * (1.0 - smoothstep(0.0, 1.0, fast::max(fast::max(in.pos.x, in.pos.y), in.pos.z)))));
     }
     out.out_color = float4(fast::clamp(c, float3(0.0), float3(1.0)), a);
     return out;
