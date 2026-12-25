@@ -628,9 +628,10 @@ void fc_guest_proxybeam(void) {
 #endif
         playerbody_call(0x4480b8,FC_ENTRY(fc_guest_beamstrip),f-16,3);
 #ifdef FC_DESKTOP_PLAYER
-        /* Far end of the accepted flash quad, after the beam's color gain. */
+        /* The flash strip extends half a tile and its tip can pass through
+           a wall. Light the scene from the firing barrel's socket. */
         if (MEM32(FC_DRAW_CURSOR)==first+FC_DRAW_PACKET_BYTES)
-            fc_light_emit(FC_LIGHT_FLASH,fc_light_position_at(end),0,
+            fc_light_emit(FC_LIGHT_FLASH,fc_light_position_at(start),0,
                           MEM32(fc_draw_colour(first,3))&0xffffff00u);
 #endif
         g_esi=MEM32(f);
