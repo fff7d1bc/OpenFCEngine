@@ -14,8 +14,7 @@ static unsigned long long nentry;
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/missions/rewrite_region_layout.h"
 #ifdef FC_DESKTOP_PLAYER
-static int close_dispatched;
-static const char *window_exit_reason;
+#include "window_close.h"
 /* The mission pump runs between published inputs. A tactical map can
    suspend world updates, so compare update counts independently of T.
    The pause dialog owns the final marks and assists of a paused close. */
@@ -61,31 +60,6 @@ static void summary(void) {
 void fc_session_pump(void){
     if(fc_wide_running())return;
     replay_window_close(0);
-}
-
-void fc_session_window_message(uint32_t window,uint32_t message){
-    if(fc_wide_running())return;
-    /* The main window receives WM_CLOSE, then posts WM_QUIT. */
-    if(message==WM_CLOSE && window==hle_first_hwnd() &&
-       (reader.close_posted || (!probe && fc_window_close_requested())))close_dispatched=1;
-}
-
-/* RequestExit(-1) follows WM_QUIT. Only a dispatched window close
-   changes the exit status and validates the recording boundary. */
-void fc_session_request_exit(void){
-    if(fc_wide_running())return;
-    if(close_dispatched && !closing && A32(0)==UINT32_MAX){
-        MEM32(g_esp+4)=0;
-        window_exit_reason=reader.close_posted?reader.close_reason:"window-close";
-        if(!reader.close_posted)fprintf(stderr,"window close requested\n");
-        if(tape_running()){
-            unsigned phase=MEM32(PC_PHASE);
-            tape_closed_paused=phase==FC_PHASE_PAUSE && tape_dialog_tick!=tape_tick;
-            if(writer.thread && (!visit.active || !visit.live || visit.leaving || !tape_tick || tape_input ||
-               (phase!=FC_PHASE_PLAY && phase!=FC_PHASE_BOARD && phase!=FC_PHASE_PAUSE)))
-                SDL_SetAtomicInt(&writer.failed,1);
-        }
-    }
 }
 
 void fc_session_start(void){

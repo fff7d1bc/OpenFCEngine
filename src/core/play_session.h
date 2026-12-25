@@ -8,7 +8,8 @@
    devices, playback, recording, and the connection to the display. */
 void fc_session_pump(void);
 void fc_session_window_message(uint32_t window,uint32_t message);
-void fc_session_request_exit(void);
+/* Return the code the window service should pass to the exit handler. */
+uint32_t fc_session_request_exit(uint32_t requested);
 void fc_session_start(void);
 void fc_session_map(int active);
 void fc_session_seed(void);

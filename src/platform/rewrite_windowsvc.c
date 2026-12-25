@@ -440,10 +440,14 @@ void fc_guest_splashwait(void) {
 }
 
 void fc_guest_requestexit(void) {
+    const uint32_t requested=MEM32(g_esp+4);
 #ifdef FC_DESKTOP_PLAYER
-    fc_session_request_exit();
+    const uint32_t code=fc_session_request_exit(requested);
+    if (code!=requested) MEM32(g_esp+4)=code;
+#else
+    const uint32_t code=requested;
 #endif
-    g_eax=MEM32(g_esp+4);
+    g_eax=code;
     wv_store_byte(WV_MENU,0);
     g_esp-=4;
     MEM32(g_esp)=g_eax;

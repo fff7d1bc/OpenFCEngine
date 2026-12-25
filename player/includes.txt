@@ -18,6 +18,7 @@ src/rendering/scene_backend.h
 src/rendering/scene_data.h
 src/core/play_session.h
 src/core/play_session_impl.h
+src/core/window_close.h
 src/core/diagnostics/inspect.h
 src/ui/key_guide.h
 src/ui/key_import.h
