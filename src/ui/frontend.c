@@ -600,7 +600,7 @@ static void toggle_display(void){
     const char *scale=hle_screen_settings(&bars,NULL);
     remember(scale,bars,0);
 }
-void fc_display_close(void){fc_window_close();}
+void fc_display_close(void){fc_panel_close();fc_window_close();}
 static int speech_level=100,peak_limiter;
 static void apply_mix(int speech,int limiter){
     speech_level=speech;
@@ -1158,9 +1158,9 @@ static void display_settings(const options *o,int focus,display_info *info,
                              fc_panel *menu,fc_panel_values *values){
     static const char *const tips[VIDEO_ROWS]={
         [VIDEO_WINDOW]="BORDERLESS FILLS THE MONITOR. F11 SWITCHES IN PLAY.",
-        [VIDEO_SIZE]="720P AND ABOVE ENABLE HD. 480P USES THE ORIGINAL 4:3.",
+        [VIDEO_SIZE]="720P AND UP ENABLE HD. 480P USES CLASSIC SCALING.",
         [VIDEO_RATIO]="CHOOSE THE SHAPE OF THE GAME VIEW.",
-        [VIDEO_SCALING]="CLASSIC SCALING APPLIES TO MENUS AND 480P GAMEPLAY.",
+        [VIDEO_SCALING]="F12 CYCLES THE FIVE FILTERS DURING 480P PLAY.",
         [VIDEO_BARS]="BLACK OR BLURRED BORDERS AROUND MENUS AND 480P PLAY.",
         [VIDEO_PRESET]="PRESETS SET HD EFFECTS AND THE WIDESCREEN HUD.",
         [VIDEO_HUD]="MOVE THE HUD TO THE SIDES OF THE WIDESCREEN VIEW.",
@@ -1175,9 +1175,10 @@ static void display_settings(const options *o,int focus,display_info *info,
     info->status=restart(o)?"RESTART REQUIRED AFTER SAVING IN PREFERENCES.":
         o->height && !fc_scene_active() && !fc_scene_can_switch()?
             FC_PANEL_HEADING "HD UNAVAILABLE. RUNNING AT 480P.":
+        !o->height && !strcmp(scales[o->scale],"integer")?
+            "INTEGER USES WHOLE 640X480 STEPS. BORDERS MAY APPEAR.":
         !o->height?FC_PANEL_HEADING "480P USES 4:3. HD SETTINGS ARE KEPT FOR 720P AND UP.":
         !o->aspect?"HD EFFECTS WORK IN 4:3. EDGE HUD NEEDS WIDESCREEN.":
-        !strcmp(scales[o->scale],"integer")?"INTEGER MAY ADD BORDERS TO MENUS AND 480P GAMEPLAY.":
         "IN HD, USE PAUSE > COMPARE APPEARANCE TO PREVIEW.";
     display_size(info);
     *menu=(fc_panel){"DISPLAY",info->text,VIDEO_ROWS,focus,{
@@ -1188,6 +1189,7 @@ static void display_settings(const options *o,int focus,display_info *info,
         fc_window_name(o->mode),resolution[o->height],aspect_name(o->height,o->aspect),
         scales[o->scale],o->bars?"BLUR":"BLACK"},.hints=tips,.resized=display_size};
     if(!o->height)menu->inactive|=1u<<VIDEO_RATIO;
+    else menu->inactive|=1u<<VIDEO_SCALING;
     for(int row=VIDEO_PRESET;row<VIDEO_BACK;row++){
         values->row[row]=look_value(o,display_actions[row]);
         if(!o->height || (row==VIDEO_HUD && !o->aspect))

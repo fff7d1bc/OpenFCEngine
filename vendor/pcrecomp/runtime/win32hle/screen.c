@@ -100,6 +100,7 @@ const char *hle_screen_settings(int *bars, int *fullscreen) {
     return k_modes[g_mode];
 }
 #include "fc_screen.h"
+#include "platform/display_mode.h"
 FcScreenPlayer fc_screen_player;
 int (*fc_menu_paint)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
 void (*fc_menu_mouse)(int *,int *,int);
@@ -134,16 +135,9 @@ static size_t g_ov_n;
 static SDL_Texture *g_ov_tex;
 static int g_ov_tw, g_ov_th;
 
-/* The panel covers the fitted 4:3 image. Continue its plain corner tint
-   over the menu's extended metal, leaving integer-scale bars alone. */
-static void tint_menu_sides(int width) {
-    if (g_dst.x <= 0) return;
-    int right = g_dst.x + g_dst.w;
-    SDL_FRect corner = { 0, 0, 1, 1 };
-    SDL_FRect left_side = { 0, g_dst.y, g_dst.x, g_dst.h };
-    SDL_FRect right_side = { right, g_dst.y, width - right, g_dst.h };
-    SDL_RenderTexture(g_ren, g_ov_tex, &corner, &left_side);
-    SDL_RenderTexture(g_ren, g_ov_tex, &corner, &right_side);
+/* Keep the standalone DirectDraw presenter usable without a player. */
+static int classic_picture(void) {
+    return !fc_screen_player.original_play || fc_screen_player.original_play();
 }
 
 static int vk_of(SDL_Scancode s) {
@@ -222,13 +216,22 @@ static uint32_t scan_of(SDL_Scancode s) {
  * picture is a whole number of pixels a point, that point's pixel maps a
  * pixel or two short of the right and bottom edges, so a game that scrolls
  * at its screen's last pixel (Red Alert 2) never scrolled right or down. */
-static void to_game(int x, int y, int *gx, int *gy) {
+static void to_game(float point_x, float point_y, int *gx, int *gy) {
+    int x = (int)point_x, y = (int)point_y;
     int w = g_src_w, h = g_src_h, bpp, pw = 0, ph = 0, ww = 0, wh = 0;
     int px = x, py = y;                                 /* in points, as events count */
     if (w <= 0 || h <= 0) hle_dd_mode(&w, &h, &bpp);
     if (g_ren && g_win) {                                /* HiDPI: the renderer counts pixels, events points */
         SDL_GetCurrentRenderOutputSize(g_ren, &pw, &ph);
         SDL_GetWindowSize(g_win, &ww, &wh);
+        /* A resize event can arrive before the first paint at that size.
+           Use the current output for both Setup and dialogs. */
+        if (w == 640 && h == 480 && !classic_picture() && pw > 1 && ph > 1 && ww > 0 && wh > 0) {
+            FcMenuView v = fc_menu_view(pw, ph);
+            *gx = SDL_clamp(fc_menu_cell(point_x, ww, pw, v.x, v.w, 640), 0, 639);
+            *gy = SDL_clamp(fc_menu_cell(point_y, wh, ph, v.y, v.h, 480), 0, 479);
+            return;
+        }
         if (ww > 0 && wh > 0) x = x * pw / ww, y = y * ph / wh;
     }
     else if (hle_screen_gl && g_win) {                  /* GL mode: the drawable counts pixels */
@@ -389,9 +392,13 @@ static void present(int flip) {
     }
     int ww, wh;
     SDL_GetCurrentRenderOutputSize(g_ren, &ww, &wh);
-    if ((long long)ww * h > (long long)wh * w) g_dst.h = wh, g_dst.w = (int)((long long)wh * w / h);
+    int mode = classic_picture() ? g_mode : 0;
+    if (w == 640 && h == 480) {
+        FcDisplayPixels fit = fc_classic_fit(ww, wh, mode == 4);
+        g_dst.w = fit.w, g_dst.h = fit.h;
+    } else if ((long long)ww * h > (long long)wh * w) g_dst.h = wh, g_dst.w = (int)((long long)wh * w / h);
     else g_dst.w = ww, g_dst.h = (int)((long long)ww * h / w);
-    if (g_mode == 4) {                                   /* integer: whole multiples of the game's size */
+    if (mode == 4 && (w != 640 || h != 480)) {
         int k = ww / w < wh / h ? ww / w : wh / h;
         if (k > 0) { g_dst.w = w * k; g_dst.h = h * k; }
     }
@@ -443,7 +450,7 @@ static void present(int flip) {
             SDL_RenderTexture(g_ren, g_small, NULL, NULL);
         }
     }
-    int sharp = g_mode == 0 || g_mode == 2;
+    int sharp = mode == 0 || mode == 2;
     int k = g_dst.w / tw < g_dst.h / th ? g_dst.w / tw : g_dst.h / th;
     if (sharp && k >= 1 && (tw * k != g_dst.w || th * k != g_dst.h)) {
         if (!g_pre || g_pre_w != tw * k || g_pre_h != th * k) {
@@ -460,7 +467,7 @@ static void present(int flip) {
         SDL_SetTextureScaleMode(g_pre, SDL_SCALEMODE_LINEAR);
         copy_to_screen(g_pre, &g_dst);
     } else {
-        SDL_SetTextureScaleMode(g_tex, g_mode == 1 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureScaleMode(g_tex, mode == 1 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
         copy_to_screen(g_tex, &g_dst);
     }
     int menu = !g_menu_depth && !hd && bpp == 16 && w == 640 && h == 480;
@@ -480,13 +487,10 @@ static void present(int flip) {
         if (g_ov_tex) {
             SDL_SetTextureScaleMode(g_ov_tex, g_dst.w < w || g_dst.h < h
                                     ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
-            if (menu && ov == 2 && fc_screen_player.menu_backdrop &&
-                fc_screen_player.menu_backdrop(g_ren, g_tex, &g_dst, ww, wh))
-                tint_menu_sides(ww);
             copy_to_screen(g_ov_tex, &g_dst);
         }
     }
-    if (g_mode == 2 && g_dst.h >= 2 * h) {                /* crt: the lower third of every game row darker */
+    if (mode == 2 && g_dst.h >= 2 * h) {                  /* crt: the lower third of every game row darker */
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
         SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 96);
         for (int y = 0; y < h; y++) {
@@ -496,8 +500,10 @@ static void present(int flip) {
         }
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_NONE);
     }
-    if (menu && !ov && fc_menu_paint)
-        fc_menu_paint(g_ren,g_tex,&g_dst,ww,wh);
+    if (menu && !ov) {
+        int modal = fc_screen_player.modal && fc_screen_player.modal(g_ren, g_tex, &g_dst, ww, wh);
+        if (!modal && fc_menu_paint) fc_menu_paint(g_ren, g_tex, &g_dst, ww, wh);
+    }
     if (g_menu_depth) menu_draw();
     if (flip) pace();
     if (fc_screen_player.show) fc_screen_player.show(g_ren);
@@ -938,7 +944,7 @@ static void pc_window_message(SDL_Event e) {
             break;
         }
         if (sc == SDL_SCANCODE_F12) {
-            if (e.type == SDL_EVENT_KEY_DOWN) {
+            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && classic_picture()) {
                 g_mode = (g_mode + 1) % 5;
                 fprintf(stderr, "[screen] scaling: %s\n", k_modes[g_mode]);
                 settings_changed();

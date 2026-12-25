@@ -15,8 +15,10 @@ typedef struct {
     void (*events)(void (*deliver)(SDL_Event),int (*consume)(const SDL_Event *));
     int (*defer)(int flip,int unchanged,Uint32 elapsed);
     int (*scene)(int covered,int bpp,int w,int h,int output_w,int output_h);
-    /* The setup painter before the scene and movie wrappers are installed. */
-    int (*menu_backdrop)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
+    /* Only the Original gameplay picture uses the saved scaling filter. */
+    int (*original_play)(void);
+    /* Return true when a modal has drawn its backdrop and controls. */
+    int (*modal)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
     void (*show)(SDL_Renderer *);
 } FcScreenPlayer;
 

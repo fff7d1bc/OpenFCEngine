@@ -43,7 +43,8 @@ static int (*drive_panel)(void);
 static const char *captures;
 static int scripted, painted, top, row_y, sequence, body_rows;
 static int row_step=32, button_radius=12;
-static uint32_t *pixels;
+static int capture_requested;
+int fc_panel_active(void){return active!=NULL;}
 /* Composite keyboards can have an idle gamepad interface. Only an
    actual press changes the hints. Ignore pointer drift and releases. */
 static int panel_pad_hints;
@@ -75,25 +76,63 @@ void fc_panel_init(int interactive_probe,int (*pump)(void),const char *logs){
     drive_panel=pump;
     captures=logs;
 }
-/* All drawing primitives have fixed bounds except text, limited by label(). */
+/* Use the panel's original half-unit design grid for placement only.
+   Draw straight into the fitted output. Keep one glyph sheet and the last
+   frame decoration, including the controller shell where appropriate. */
+enum { PANEL_W=1280, PANEL_H=960, BORDER_GUIDE=-1, BORDER_PAD=-2 };
+static struct {
+    SDL_Renderer *renderer;
+    SDL_Rect fit;
+    SDL_Texture *font,*art;
+    int design,failed;
+} ui;
+void fc_panel_close(void){
+    if(ui.art)SDL_DestroyTexture(ui.art);
+    if(ui.font)SDL_DestroyTexture(ui.font);
+    SDL_zero(ui);
+}
+static SDL_FRect area(int x,int y,int w,int h){
+    const SDL_Rect *fit=&ui.fit;
+    int left=fc_menu_edge(x,PANEL_W,fit->w),right=fc_menu_edge(x+w,PANEL_W,fit->w);
+    int top_edge=fc_menu_edge(y,PANEL_H,fit->h),bottom=fc_menu_edge(y+h,PANEL_H,fit->h);
+    return (SDL_FRect){fit->x+left,fit->y+top_edge,right-left,bottom-top_edge};
+}
 static void rect(int x,int y,int w,int h,uint32_t color) {
-    for(int j=0;j<h;j++) {
-        uint32_t *p=pixels+(j+y)*1280+x;
-        for(int i=0;i<w;i++) p[i]=color;
+    SDL_FRect box=area(x,y,w,h);
+    if(box.w>0 && box.h>0 &&
+       (!SDL_SetRenderDrawColor(ui.renderer,color>>16,color>>8,color,color>>24) ||
+        !SDL_RenderFillRect(ui.renderer,&box)))ui.failed=1;
+}
+static SDL_Texture *letter_sheet(SDL_Renderer *r){
+    SDL_Surface *sheet=SDL_CreateSurface(5*SDL_arraysize(glyphs),7,SDL_PIXELFORMAT_ARGB8888);
+    if(!sheet)return NULL;
+    for(int y=0;y<7;y++){
+        Uint32 *row=(Uint32 *)((Uint8 *)sheet->pixels+y*sheet->pitch);
+        for(unsigned i=0;i<SDL_arraysize(glyphs);i++)for(int x=0;x<5;x++)
+            row[i*5+x]=(glyphs[i][y]&(16>>x))?0xffffffff:0;
     }
+    SDL_Texture *letters=SDL_CreateTextureFromSurface(r,sheet);
+    SDL_DestroySurface(sheet);
+    if(letters && (!SDL_SetTextureBlendMode(letters,SDL_BLENDMODE_BLEND) ||
+                   !SDL_SetTextureScaleMode(letters,SDL_SCALEMODE_NEAREST))){
+        SDL_DestroyTexture(letters);
+        return NULL;
+    }
+    return letters;
 }
 static void text_at(int cx,int cy,const char *s,int scale,int step,int max,uint32_t color){
     int n=(int)strlen(s);
     if(n>max) n=max;
     int x=cx-(n*step-scale)/2,y=cy-7*scale/2;
+    if(!SDL_SetTextureColorMod(ui.font,color>>16,color>>8,color))ui.failed=1;
     for(int i=0;i<n;i++,x+=step) {
         const char *g=strchr(alphabet,toupper((unsigned char)s[i]));
-        if(!g) continue;
-        for(int r=0;r<7;r++) for(int c=0;c<5;c++)
-            if(glyphs[g-alphabet][r] & (16>>c))
-                rect(x+c*scale,y+r*scale,scale,scale,color);
+        if(!g || *g==' ')continue;
+        SDL_FRect src={5*(g-alphabet),0,5,7},dst=area(x,y,5*scale,7*scale);
+        if(!SDL_RenderTexture(ui.renderer,ui.font,&src,&dst))ui.failed=1;
     }
 }
+static void border(int design);
 static void label(int cy,const char *s,int scale,int step,int max,uint32_t color){
     text_at(640,2*cy,s,scale,step,max,color);
 }
@@ -146,18 +185,10 @@ static void button(int y,int row){
 }
 #include "controls_view.h"
 #include "pc_guide.h"
-/* Draw only while a modal owns input. Never touch the guest framebuffer. */
-static void paint(uint32_t *out,uint32_t background){
-    pixels=out;
-    rect(0,0,1280,960,background);
-    if(active==&pc_guide){
-        paint_pc_guide(fc_pad_connected());
-        painted=1;
-        return;
-    }
-    if(control_page){
-        paint_controls(active,control_page);
-        painted=1;
+static void decorate(int design){
+    if(design==BORDER_PAD || design==BORDER_GUIDE){
+        control_border();
+        if(design==BORDER_PAD)controller_shell();
         return;
     }
     const int bottom=960-top*2;
@@ -172,6 +203,45 @@ static void paint(uint32_t *out,uint32_t background){
     for(int i=0;i<5;i++) rect(232+13*i,top*2+32,8,20,0xff207de9+i*0x010b01);
     rect(306,top*2+41,94,2,0xff207de9);
     rect(880,top*2+41,168,2,0xff207de9);
+}
+/* Keep the static metal and pad body at 1:1 output resolution. Changes
+   of focus, meter readings and text leave this texture alone. If a render
+   target is unavailable, the same primitives can draw to the window. */
+static void border(int design){
+    SDL_Renderer *r=ui.renderer;
+    SDL_Rect fit=ui.fit;
+    if(!ui.art || design!=ui.design){
+        if(!ui.art)
+            ui.art=SDL_CreateTexture(r,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_TARGET,fit.w,fit.h);
+        SDL_Texture *previous=SDL_GetRenderTarget(r);
+        if(!ui.art || !SDL_SetTextureBlendMode(ui.art,SDL_BLENDMODE_BLEND) ||
+           !SDL_SetRenderTarget(r,ui.art)){
+            if(ui.art)SDL_DestroyTexture(ui.art);
+            ui.art=NULL;
+            decorate(design);
+            return;
+        }
+        ui.fit.x=ui.fit.y=0;
+        if(!SDL_SetRenderDrawColor(r,0,0,0,0) || !SDL_RenderClear(r))ui.failed=1;
+        decorate(design);
+        ui.fit=fit;
+        if(!SDL_SetRenderTarget(r,previous))ui.failed=1;
+        if(ui.failed){
+            SDL_DestroyTexture(ui.art);
+            ui.art=NULL;
+            return;
+        }
+        ui.design=design;
+    }
+    SDL_FRect dst;
+    SDL_RectToFRect(&fit,&dst);
+    if(!SDL_RenderTexture(r,ui.art,NULL,&dst))ui.failed=1;
+}
+static void paint(void){
+    if(active==&pc_guide){paint_pc_guide(fc_pad_connected());return;}
+    if(control_page){paint_controls(active,control_page);return;}
+    const int bottom=PANEL_H-top*2;
+    border(top);
     label(top+21,active->title,3,22,21,0xff8adfff);
     const char *line=active->body;
     for(int i=0;i<body_rows;i++){
@@ -195,33 +265,67 @@ static void paint(uint32_t *out,uint32_t background){
     if(fc_pad_connected())footer=active->rows==1?"ENTER / A   OK      ESC / B   BACK":
         "ARROWS / D-PAD    ENTER / A   SELECT    ESC / B   BACK";
     label(bottom/2-17,footer,2,14,55,0xff75b9ff);
-    painted=1;
 }
-static int draw(const uint8_t *base,int pitch,int w,int h,uint32_t *out,
-                int *dx,int *dy,int *dw,int *dh){
-    (void)base; (void)pitch;
-    if(!active || w!=640 || h!=480) return 0;
-    *dx=*dy=0;
-    if(painted){ *dw=*dh=0; return 2; }
-    *dw=1280; *dh=960;
-    paint(out,FC_PANEL_SHADE);
-    return 2;
+static void panel_capture(SDL_Renderer *r,const SDL_Rect *fit){
+    char path[2048];
+    snprintf(path,sizeof path,"%s/panel-%03d.bmp",captures,sequence++);
+    SDL_Surface *frame=SDL_RenderReadPixels(r,fit);
+    if(!frame)return;
+    SDL_Surface *s=SDL_ConvertSurface(frame,SDL_PIXELFORMAT_ARGB8888);
+    if(s){SDL_SaveBMP(s,path);SDL_DestroySurface(s);}
+    SDL_DestroySurface(frame);
+}
+/* Never change the guest framebuffer. Dialogs and Pause draw the same
+   controls above different pictures, each with a single veil. */
+static int draw(SDL_Renderer *r,const SDL_Rect *fit,const SDL_FRect *shade,Uint32 tint){
+    painted=0;
+    if(!active || !r || fit->w<1 || fit->h<1)return 0;
+    if(ui.renderer!=r){
+        fc_panel_close();
+        ui.renderer=r;
+    }
+    if(!ui.font)ui.font=letter_sheet(r);
+    if(!ui.font)return 0;
+    if(ui.art && (ui.fit.w!=fit->w || ui.fit.h!=fit->h)){
+        SDL_DestroyTexture(ui.art);
+        ui.art=NULL;
+    }
+    ui.fit=*fit;
+    Uint8 red,green,blue,alpha;
+    SDL_BlendMode blend;
+    if(!SDL_GetRenderDrawBlendMode(r,&blend) || !SDL_GetRenderDrawColor(r,&red,&green,&blue,&alpha))return 0;
+    ui.failed=!SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND) ||
+              !SDL_SetRenderDrawColor(r,tint>>16,tint>>8,tint,tint>>24) ||
+              !SDL_RenderFillRect(r,shade) ||
+              !SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
+    paint();
+    SDL_SetRenderDrawBlendMode(r,blend);
+    SDL_SetRenderDrawColor(r,red,green,blue,alpha);
+    painted=!ui.failed;
+    if(painted && capture_requested)panel_capture(r,fit);
+    return painted;
+}
+void fc_panel_paint(SDL_Renderer *r,const SDL_Rect *fit,int extended_width){
+    SDL_FRect shade;
+    SDL_RectToFRect(fit,&shade);
+    if(extended_width){shade.x=0;shade.w=extended_width;}
+    draw(r,fit,&shade,FC_PANEL_SHADE);
 }
 /* Match the host's 640x480 panel placement, independently of the
    viewport occupied by the gameplay behind it. */
 static SDL_Rect panel_rect(int w,int h){
-    FcDisplayPixels fit=fc_classic_fit(w,h,!strcmp(hle_screen_settings(NULL,NULL),"integer"));
-    return (SDL_Rect){(w-fit.w)/2,(h-fit.h)/2,fit.w,fit.h};
+    FcMenuView fit=fc_menu_view(w,h);
+    return (SDL_Rect){fit.x,fit.y,fit.w,fit.h};
 }
-static int hit(int x,int y,SDL_Window *win,double *panel_x){
+static int hit(float x,float y,SDL_Window *win,double *panel_x){
     if(!win) return -1;
     int w,h,pw,ph;
     SDL_GetWindowSize(win,&w,&h);
     SDL_Renderer *ren=SDL_GetRenderer(win);
     if(w<1 || h<1 || !ren || !SDL_GetCurrentRenderOutputSize(ren,&pw,&ph) || pw<2 || ph<2)return -1;
     SDL_Rect dst=panel_rect(pw,ph);
-    double cx=((double)x*pw/w-dst.x)*640/dst.w;
-    double cy=((double)y*ph/h-dst.y)*480/dst.h;
+    double cx=fc_menu_cell(x,w,pw,dst.x,dst.w,PANEL_W)*0.5;
+    double cy=fc_menu_cell(y,h,ph,dst.y,dst.h,PANEL_H)*0.5;
     if(panel_x)*panel_x=cx;
     if(control_page || active==&pc_guide){
         for(int i=0;i<active->rows;i++){
@@ -231,7 +335,7 @@ static int hit(int x,int y,SDL_Window *win,double *panel_x){
         }
         return -1;
     }
-    if(fabs(cx-320)>170) return -1;
+    if(cx<150 || cx>=490) return -1;
     for(int i=0;i<active->rows;i++)
         if(fabs(cy-row_y-row_step*i)<=button_radius && !(active->inactive&(1u<<i))) return i;
     return -1;
@@ -272,16 +376,13 @@ void fc_panel_game_frame(const uint8_t *px,int w,int h,int pitch,int bpp){
 }
 /* Keep the same picture while the dialog owns input, including submenus. */
 static struct {
-    SDL_Texture *scene,*menu;
-    uint32_t *canvas;
-    int w,h,inspecting;
+    SDL_Texture *scene;
+    int w,h,inspecting,integer;
     SDL_FlipMode flip;
 } backdrop;
 void fc_panel_pause_end(void){
     software_ready=0;
     if(backdrop.scene)SDL_DestroyTexture(backdrop.scene);
-    if(backdrop.menu)SDL_DestroyTexture(backdrop.menu);
-    SDL_free(backdrop.canvas);
     memset(&backdrop,0,sizeof backdrop);
 }
 void fc_panel_pause_begin(void){
@@ -294,20 +395,17 @@ void fc_panel_pause_begin(void){
     else if(software_ready && !fc_scene_active()){
         frame=SDL_CreateSurfaceFrom(640,480,SDL_PIXELFORMAT_RGB565,software,sizeof software[0]);
         const char *filter=hle_screen_settings(NULL,NULL);
-        if(!strcmp(filter,"integer") || !strcmp(filter,"nearest"))scale=SDL_SCALEMODE_NEAREST;
+        backdrop.integer=!strcmp(filter,"integer");
+        if(backdrop.integer || !strcmp(filter,"nearest"))scale=SDL_SCALEMODE_NEAREST;
         if(frame)fprintf(stderr,"pause backdrop software 640x480\n");
     }
     if(!frame)return;
     backdrop.w=frame->w;backdrop.h=frame->h;
     backdrop.scene=SDL_CreateTextureFromSurface(ren,frame);
     SDL_DestroySurface(frame);
-    backdrop.menu=SDL_CreateTexture(ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,1280,960);
-    backdrop.canvas=SDL_malloc(1280*960*sizeof *backdrop.canvas);
-    if(!backdrop.scene || !backdrop.menu || !backdrop.canvas ||
+    if(!backdrop.scene ||
        !SDL_SetTextureBlendMode(backdrop.scene,SDL_BLENDMODE_NONE) ||
-       !SDL_SetTextureScaleMode(backdrop.scene,scale) ||
-       !SDL_SetTextureBlendMode(backdrop.menu,SDL_BLENDMODE_BLEND) ||
-       !SDL_SetTextureScaleMode(backdrop.menu,SDL_SCALEMODE_LINEAR))
+       !SDL_SetTextureScaleMode(backdrop.scene,scale))
         fc_panel_pause_end();
 }
 static int draw_pause(SDL_Window *win){
@@ -317,27 +415,20 @@ static int draw_pause(SDL_Window *win){
     if(!ren || !SDL_GetCurrentRenderOutputSize(ren,&w,&h) || w<2 || h<2)return 0;
     int dw=SDL_min(w,(int)((int64_t)h*backdrop.w/backdrop.h));
     int dh=SDL_min(h,(int)((int64_t)w*backdrop.h/backdrop.w));
-    SDL_FRect scene={(w-dw)/2,(h-dh)/2,dw,dh},panel;
+    if(backdrop.integer){
+        FcDisplayPixels fit=fc_classic_fit(w,h,1);
+        dw=fit.w;dh=fit.h;
+    }
+    SDL_FRect scene={(w-dw)/2,(h-dh)/2,dw,dh};
     SDL_Rect bounds=panel_rect(w,h);
-    SDL_RectToFRect(&bounds,&panel);
-    if(backdrop.flip==SDL_FLIP_NONE)scene=panel;
-    if(!backdrop.inspecting)paint(backdrop.canvas,0);
     Uint8 r,g,b,a;
-    SDL_BlendMode blend;
-    SDL_GetRenderDrawBlendMode(ren,&blend);
     SDL_GetRenderDrawColor(ren,&r,&g,&b,&a);
     SDL_SetRenderDrawColor(ren,0,0,0,255);
-    int ok=(backdrop.inspecting || SDL_UpdateTexture(backdrop.menu,NULL,backdrop.canvas,1280*4)) &&
-           SDL_RenderClear(ren) &&
+    int ok=SDL_RenderClear(ren) &&
            SDL_RenderTextureRotated(ren,backdrop.scene,NULL,&scene,0,NULL,backdrop.flip);
     /* A single black veil keeps the brightness consistent. SDL's
        software renderer can apply color modulation twice when scaling. */
-    if(ok && !backdrop.inspecting)
-        ok=SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND) &&
-           SDL_SetRenderDrawColor(ren,0,0,0,115) &&
-           SDL_RenderFillRect(ren,&scene) &&
-           SDL_RenderTexture(ren,backdrop.menu,NULL,&panel);
-    SDL_SetRenderDrawBlendMode(ren,blend);
+    if(ok && !backdrop.inspecting)ok=draw(ren,&bounds,&scene,0x73000000u);
     SDL_SetRenderDrawColor(ren,r,g,b,a);
     if(ok)SDL_RenderPresent(ren);
     else if(!backdrop.inspecting){painted=0;fc_panel_pause_end();}
@@ -488,7 +579,6 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     int old=SDL_CursorVisible();
     SDL_ShowCursor();
     fprintf(stderr,"panel open %s focus=%d\n",p->title,p->focus);
-    hle_screen_overlay_hook=draw;
     Uint32 refreshed=SDL_GetTicks();
     int connected=fc_pad_connected();
     for(;;){
@@ -508,15 +598,11 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
                     fprintf(stderr,"guide topic=%d %s\n",p->focus,p->labels[p->focus]);
                 pc_topic=p->focus;
             }
+            capture_requested=scripted && captures && !note;
             if(!draw_pause(win))hle_screen_present();
+            capture_requested=0;
             if(!painted) { fprintf(stderr,"panel unavailable\n"); break; }
             seen=1;
-            if(scripted && captures && !note) {
-                char path[2048];
-                snprintf(path,sizeof path,"%s/panel-%03d.bmp",captures,sequence++);
-                SDL_Surface *s=SDL_CreateSurfaceFrom(1280,960,SDL_PIXELFORMAT_ARGB8888,pixels,5120);
-                if(s){ SDL_SaveBMP(s,path); SDL_DestroySurface(s); }
-            }
         }
         fc_pad_pump(mode);
         if(!view){
@@ -546,11 +632,12 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             else if(!start_held)break;
         }
         if(fc_is_window_event(e.type)){
-            if(e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type==SDL_EVENT_WINDOW_RESIZED){
+            if(e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type==SDL_EVENT_WINDOW_RESIZED ||
+               e.type==SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED){
                 if(values && values->resized)values->resized(context);
                 painted=0;
             }
-            if(e.type==SDL_EVENT_WINDOW_EXPOSED)painted=0;
+            if(e.type==SDL_EVENT_WINDOW_EXPOSED || e.type==SDL_EVENT_WINDOW_RESTORED)painted=0;
             if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST) pressed=-1;
         }else if(e.type==SDL_EVENT_MOUSE_WHEEL){
             if(!e.wheel.integer_y)continue;
@@ -612,7 +699,6 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
         }
     }
     fc_pad_pump(FC_PAD_OFF);
-    hle_screen_overlay_hook=NULL;
     active=NULL;
     columns=(setting_columns){0};
     control_page=NULL;

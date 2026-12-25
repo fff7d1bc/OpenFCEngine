@@ -568,9 +568,27 @@ static void crash_child(fc_profile_store *s,const char *phase) {
     int code;assert(waitpid(pid,&code,0)==pid);assert(WIFEXITED(code)&&WEXITSTATUS(code)==91);
 #endif
 }
+static void check_menu_axis(int origin,int extent,int output,int units) {
+    /* Try every displayed pixel using both window coordinates and
+       fractional points on a 2x display. No dead seam at a rounded edge. */
+    for(int p=0;p<extent;p++){
+        int i=fc_menu_cell(p+origin,output,output,origin,extent,units);
+        assert(i>=0 && i<units);
+        assert(fc_menu_edge(i,units,extent)<=p && p<fc_menu_edge(i+1,units,extent));
+        if(!(output%2))
+            assert(fc_menu_cell((p+origin)*0.5,output/2,output,origin,extent,units)==i);
+    }
+    if(extent>0){
+        assert(fc_menu_cell(origin-1,output,output,origin,extent,units)<0);
+        assert(fc_menu_cell(origin+extent,output,output,origin,extent,units)==units);
+    }
+}
 static void classic_scaling(void) {
     /* Integer may add borders but must never force a crop below 1x. */
     const struct { int w,h,iw,ih,fw,fh; } sizes[]={
+        {3840,2160,2560,1920,2880,2160},
+        {1901,1001,1280,960,1334,1001},
+        {800,1280,640,480,800,600},
         {1920,1080,1280,960,1440,1080},
         {1440,1080,1280,960,1440,1080},
         {1280,960,1280,960,1280,960},
@@ -586,6 +604,13 @@ static void classic_scaling(void) {
         FcDisplayPixels fit=fc_classic_fit(sizes[i].w,sizes[i].h,0);
         assert(integer.w==sizes[i].iw && integer.h==sizes[i].ih);
         assert(fit.w==sizes[i].fw && fit.h==sizes[i].fh);
+        FcMenuView menu=fc_menu_view(sizes[i].w,sizes[i].h);
+        assert(menu.x==(sizes[i].w-fit.w)/2 && menu.y==(sizes[i].h-fit.h)/2);
+        assert(menu.w==fit.w && menu.h==fit.h);
+        for(int scale=1;scale<=2;scale++){
+            check_menu_axis(menu.x,menu.w,sizes[i].w,640*scale);
+            check_menu_axis(menu.y,menu.h,sizes[i].h,480*scale);
+        }
     }
 }
 static void display_choices(const fc_profile_store *store) {

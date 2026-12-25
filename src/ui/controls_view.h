@@ -1,4 +1,4 @@
-/* Original gamepad guide, drawn on the panel's 1280 by 960 canvas.
+/* Original gamepad guide, laid out on the panel's half-unit grid.
  * The controller shape, button caps and indicators use no image assets.
  * Input geometry below stays in the same 640 by 480 units as other menus. */
 #include "key_guide.h"
@@ -195,7 +195,6 @@ static void draw_gamepad(const fc_control_view *v,int preset){
     static const char *const letters[]={"A","B","X","Y"};
     static const int position[][2]={{786,350},{830,306},{742,306},{786,262}};
     static const int rows[]={5,4,3,2};
-    controller_shell();
     for(int s=0;s<2;s++){
         int sign=2*s-1,x=640+sign*142;
         unsigned t=s?FC_PAD_RT:FC_PAD_LT,b=s?FC_PAD_RB:FC_PAD_LB;
@@ -313,7 +312,7 @@ static void control_test(const fc_control_view *v){
                  v->follow_auto && p->count>1?"AUTO   PRESS A D-PAD DIRECTION ON THE PAD YOU WANT TO TEST.":
                  "PRESS A BUTTON TO LIGHT UP ITS ACTION.",2,CV_BLUE);
 }
-static void panel_frame(const fc_panel *p,int subtitle_scale){
+static void control_border(void){
     /* All artwork stays inside this frame, including at the narrowest
      * fitted (4:3) menu size. */
     for(int y=30;y<930;y++){
@@ -325,12 +324,15 @@ static void panel_frame(const fc_panel *p,int subtitle_scale){
     for(int i=0;i<5;i++)rect(96+13*i,62,8,20,0xff207de9+i*0x010b01);
     rect(171,71,186,2,0xff207de9);
     rect(923,71,256,2,0xff207de9);
-    control_text(640,72,546,p->title,4,CV_WATER);
-    control_text(640,116,1082,p->body,subtitle_scale,CV_ICE);
     rect(96,143,1088,2,CV_LINE);
 }
+static void panel_frame(const fc_panel *p,int subtitle_scale,int gamepad){
+    border(gamepad?BORDER_PAD:BORDER_GUIDE);
+    control_text(640,72,546,p->title,4,CV_WATER);
+    control_text(640,116,1082,p->body,subtitle_scale,CV_ICE);
+}
 static void paint_controls(fc_panel *p,const fc_control_view *v){
-    panel_frame(p,2);
+    panel_frame(p,2,v->page!=FC_CONTROLS_KEYBOARD && v->page!=FC_CONTROLS_REMAP);
     if(v->page==FC_CONTROLS_KEYBOARD)key_table(v->keyboard,v->report_f9);
     else if(v->page!=FC_CONTROLS_REMAP){
         draw_gamepad(v,p->focus);

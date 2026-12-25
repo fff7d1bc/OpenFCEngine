@@ -10,8 +10,8 @@ SDL_Surface *fc_ribbon(const char *text,int scale,int flip);
 /* ARGB tint over the setup screen. The metal grips keep this finish
    both before a dialog opens and while it is on top. */
 #define FC_PANEL_SHADE 0x99000416u
-/* Coordinates in the game's original 640x480 layout. The renderer doubles
-   them to keep the smaller lettering readable on a scaled display. */
+/* Menus share a 640x480 layout. Half-unit details are positioned in
+   output pixels even when the game itself runs at a lower resolution. */
 /* The remapper keeps the ten action IDs and Back in their original
  * slots. The second column uses a separate range of focus IDs. */
 enum { FC_BACK=-1, FC_REVERSE=100, FC_BUTTON=300, FC_REMAP_BACK=FC_PAD_ACTIONS,
@@ -51,6 +51,9 @@ typedef struct {
 int fc_panel_controls(fc_panel *panel,const fc_control_view *view,
                       int (*refresh)(void *),void *context);
 void fc_panel_init(int scripted, int (*pump)(void), const char *captures);
+int fc_panel_active(void);
+void fc_panel_paint(SDL_Renderer *renderer,const SDL_Rect *fit,int extended_width);
+void fc_panel_close(void);
 void fc_panel_game_frame(const uint8_t *px,int w,int h,int pitch,int bpp);
 /* Keep one backdrop for the whole pause dialog, including nested panels. */
 void fc_panel_pause_begin(void);

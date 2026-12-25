@@ -40,9 +40,9 @@ static void inject(unsigned vk, unsigned state, unsigned scan) {
         if(!renderer || !SDL_GetRenderOutputSize(renderer,&pw,&ph) || pw<1 || ph<1){
             pw=SDL_max(w,1);ph=SDL_max(h,1);
         }
-        FcDisplayPixels fit=fc_classic_fit(pw,ph,!strcmp(hle_screen_settings(NULL,NULL),"integer"));
-        int px=(pw-fit.w)/2+(int)state*fit.w/640;
-        int py=(ph-fit.h)/2+(int)scan*fit.h/480;
+        FcMenuView fit=fc_menu_view(pw,ph);
+        int px=fit.x+fc_menu_edge(state,640,fit.w);
+        int py=fit.y+fc_menu_edge(scan,480,fit.h);
         e.motion.x=x=(int)(((long long)px*w+pw/2)/pw);
         e.motion.y=y=(int)(((long long)py*h+ph/2)/ph);
         if(w!=1280 || h!=960)fprintf(stderr,"probe pointer window=%dx%d at=%d,%d\n",w,h,x,y);

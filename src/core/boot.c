@@ -43,9 +43,12 @@ static int cursor(void) { return !updates || MEM32(0x511fb8)!=4; }
 #include "audio/audio_device.h"
 
 static int quick_setup;
+static int original_play(void){
+    return MEM32(0x511fb8)==4 && !fc_scene_active() && !fc_panel_active();
+}
 static int present_game(int covered,int bpp,int w,int h,int output_w,int output_h){
     quick_setup=0;
-    if(covered || bpp!=16 || w!=640 || h!=480)return 0;
+    if(covered || bpp!=16 || w!=640 || h!=480 || fc_panel_active())return 0;
     quick_setup=fc_scene_setup(fc_mainmenu_active()) && fc_mainmenu_fits(output_w,output_h);
     return fc_scene_present(output_w,output_h);
 }
@@ -271,7 +274,7 @@ int main(int argc, char **argv){
 #ifdef FC_DESKTOP_PLAYER
     fc_bind_game_window(probe && !window_probe?NULL:hle_screen_sdl_window());
     fc_screen_player=(FcScreenPlayer){.events=fc_pump_game_events,.defer=defer_refresh,
-                                     .menu_backdrop=fc_menu_paint,
+                                     .original_play=original_play,.modal=fc_mainmenu_modal,
                                      .scene=present_game,.show=present_pixels};
     /* Automated captures must not inherit or publish a player's cache. */
     fc_scene_open(probe?NULL:tape_exe);

@@ -11,6 +11,7 @@
 #include "win32hle.h"
 #include "mainmenu.h"
 #include "panel.h"
+#include "platform/display_mode.h"
 #include "frontend.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "rewrite_menu_layout.h"
@@ -105,7 +106,7 @@ static void pointer_moved(Uint64 now){
 int fc_mainmenu_refresh_due(SDL_Window *window,unsigned elapsed_ms){
     int highlight=focus!=displayed_focus && elapsed_ms>=8;
     if(!highlight && !motion.until)return 0;
-    if(hle_screen_overlay_hook || replay_pending || !fc_mainmenu_active())return 0;
+    if(fc_panel_active() || replay_pending || !fc_mainmenu_active())return 0;
     SDL_WindowFlags flags=SDL_GetWindowFlags(window);
     if(!(flags&SDL_WINDOW_INPUT_FOCUS) || flags&(SDL_WINDOW_HIDDEN|SDL_WINDOW_MINIMIZED)){
         SDL_zero(motion);
@@ -170,8 +171,8 @@ static int menu_layout(layout *l,enum layout_use use){
     if(!MEM8(MAIN_MENU_ACTIVE))return 0;
     /* A modal can show the idle setup page but owns all input and focus. */
     if(use==MENU_BACKDROP){
-        if(!hle_screen_overlay_hook || MEM32(PC_PHASE))return 0;
-    }else if(hle_screen_overlay_hook)return 0;
+        if(!fc_panel_active() || MEM32(PC_PHASE))return 0;
+    }else if(fc_panel_active())return 0;
     /* A PA replay with no next recording cancels the queued map. The
        result handler can still load its bitmap. Only the replay driver
        may look up Quit behind that card once the menu is idle. Leave
@@ -613,8 +614,8 @@ static int letters(SDL_Renderer *r,const SDL_Rect *fit){
     video.font=font;video.renderer=r;video.cell=cell;
     return 1;
 }
-static int xpixel(int x){return video.fit.x+(int)lround(x*video.fit.w/640.0);}
-static int ypixel(int y){return video.fit.y+(int)lround(y*video.fit.h/480.0);}
+static int xpixel(int x){return video.fit.x+fc_menu_edge(x,640,video.fit.w);}
+static int ypixel(int y){return video.fit.y+fc_menu_edge(y,480,video.fit.h);}
 static SDL_FRect area(int x,int y,int w,int h){
     int x0=xpixel(x),y0=ypixel(y);
     return (SDL_FRect){x0,y0,xpixel(x+w)-x0,ypixel(y+h)-y0};
@@ -929,7 +930,7 @@ static void capture(SDL_Renderer *renderer,int w,int h,const layout *l){
     serial++;
 }
 static int paint(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int h){
-    int backdrop=hle_screen_overlay_hook!=NULL;
+    int backdrop=fc_panel_active();
     if(!backdrop && motion.interval)setup_paint_started(SDL_GetTicksNS());
     /* Start publishes the loading bitmap at 0040997F before the menu
        flag clears at 0040BE68. The guest already drew the entire screen.
@@ -984,6 +985,12 @@ static int paint(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int 
         capture(r,w,h,&l);
     }
     return !backdrop || updated;
+}
+int fc_mainmenu_modal(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int h){
+    if(!fc_panel_active())return 0;
+    int extended=paint(r,tex,fit,w,h);
+    fc_panel_paint(r,fit,extended?w:0);
+    return 1;
 }
 void fc_mainmenu_init(const char *logs){
     const char *shots=SDL_getenv("OPENFC_MENU_SHOTS");

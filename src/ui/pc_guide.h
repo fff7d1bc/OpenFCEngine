@@ -193,7 +193,7 @@ static void guide_line(int y,const char *s,int scale,int step,int max,uint32_t c
     text_at(460+(n*step-scale)/2,y,s,scale,step,n,color);
 }
 static void paint_pc_guide(int pad){
-    panel_frame(&pc_guide,3);
+    panel_frame(&pc_guide,3,0);
     for(int i=0;i<pc_guide.rows;i++)
         control_button(pc_guide_box(i),pc_guide.labels[i],i==pc_guide.focus,0);
     rect(430,169,2,665,CV_LINE);
