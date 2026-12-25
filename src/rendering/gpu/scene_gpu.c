@@ -60,7 +60,8 @@ typedef struct { float width,height,offset,pad; } view_params;
 typedef struct {
     int shade;
     float alpha;
-    int detail,filter_world,shadows,lights,glow,pad;
+    int detail,filter_world,shadows,lights,glow;
+    float midtones;
 } draw_params;
 typedef struct {
     float casters[FC_SHADOW_MAX][8],lamps[FC_LIGHT_LIMIT][8];
@@ -457,10 +458,13 @@ static void draw_view(fc_gpu_scene *r,SDL_GPUCommandBuffer *cmd,SDL_GPURenderPas
             SDL_BindGPUFragmentStorageTextures(pass,0,bindings,3);
             bind=false;
         }
-        if(params.shade!=d->shade || params.detail!=detail || params.alpha!=d->alpha){
+        float midtones=d->world_texture?fc_midtone_gain(f->details):0;
+        if(params.shade!=d->shade || params.detail!=detail || params.alpha!=d->alpha ||
+           params.midtones!=midtones){
             params.shade=d->shade;
             params.detail=detail;
             params.alpha=d->alpha;
+            params.midtones=midtones;
             SDL_PushGPUFragmentUniformData(cmd,0,&params,sizeof params);
         }
         SDL_DrawGPUPrimitives(pass,count,1,d->first,0);

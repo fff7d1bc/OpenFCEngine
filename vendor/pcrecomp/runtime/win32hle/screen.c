@@ -435,7 +435,10 @@ static void present(int flip) {
             }
         SDL_UpdateTexture(g_tex, NULL, g_conv, w * 4);
     } else {
-        SDL_UpdateTexture(g_tex, NULL, px, pitch);
+        const Uint8 *picture = bpp == 16 && w == 640 && h == 480 &&
+            fc_screen_player.software_picture && classic_picture()
+            ? fc_screen_player.software_picture() : NULL;
+        SDL_UpdateTexture(g_tex, NULL, picture ? picture : px, picture ? 1280 : pitch);
     }
     SDL_RenderClear(g_ren);
     if (g_bars && (g_dst.w < ww || g_dst.h < wh)) {     /* the bars: the picture, tiny then stretched, dark */

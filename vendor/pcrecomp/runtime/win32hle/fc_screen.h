@@ -20,6 +20,8 @@ typedef struct {
     int (*scene)(int covered,int bpp,int w,int h,int output_w,int output_h);
     /* Only the Original gameplay picture uses the saved scaling filter. */
     int (*original_play)(void);
+    /* Optional adjusted copy of the current 640 x 480 RGB565 frame. */
+    const Uint8 *(*software_picture)(void);
     /* Return true when a modal has drawn its backdrop and controls. */
     int (*modal)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
     void (*show)(SDL_Renderer *);

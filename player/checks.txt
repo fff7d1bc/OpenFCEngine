@@ -6,6 +6,7 @@ tests/maps/custom_validate_test.c src/maps/custom_validate.c
 tests/rendering/opengl/glow_fade_test.c
 tests/rendering/scene_data_test.c src/rendering/scene_data.c
 tests/rendering/opengl/local_lights_test.c
+tests/rendering/opengl/picture_options_test.c
 tests/gameplay/actors/native_actor_routes_rules_test.c
 tests/gameplay/actors/native_actor_selection_rules_test.c src/rendering/effects/native_generation.c
 tests/gameplay/actors/native_actorsvc_rules_test.c src/gameplay/actors/native_actorsvc.c

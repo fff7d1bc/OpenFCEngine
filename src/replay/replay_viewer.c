@@ -449,9 +449,7 @@ static void remember_picture(unsigned tick,const uint8_t *pixels){
 }
 static int show_recent(const fc_replay_picture *p){
     if(!p)return 0;
-    SDL_Surface *frame=p->classic?
-        SDL_CreateSurfaceFrom(640,480,SDL_PIXELFORMAT_RGB565,(void *)p->classic,1280):
-        fc_scene_redraw(p->main,p->left);
+    SDL_Surface *frame=p->classic?fc_panel_classic_frame(p->classic):fc_scene_redraw(p->main,p->left);
     if(!frame)return 0;
     int shown=fc_panel_pause_image(frame,p->main!=NULL);
     SDL_DestroySurface(frame);

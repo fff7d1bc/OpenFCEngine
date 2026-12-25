@@ -119,6 +119,8 @@ int fc_panel_active(void);
 void fc_panel_paint(SDL_Renderer *renderer,const SDL_Rect *fit,int extended_width);
 void fc_panel_close(void);
 void fc_panel_game_frame(const uint8_t *px,int w,int h,int pitch,int bpp);
+const uint8_t *fc_panel_software_picture(void);
+SDL_Surface *fc_panel_classic_frame(const uint8_t *history);
 /* Keep one backdrop for the whole pause dialog, including nested panels. */
 void fc_panel_pause_begin(void);
 /* Replace a paused viewer's backdrop only on success. Borrow the

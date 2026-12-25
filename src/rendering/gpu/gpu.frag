@@ -22,7 +22,7 @@ layout(std140, set = 3, binding = 0) uniform Draw {
     int cast_shadows;
     int local_lights;
     int soft_glow;
-    int pad;
+    float midtones;
 } draw;
 
 layout(std140, set = 3, binding = 1) uniform Lighting {
@@ -193,5 +193,9 @@ void main() {
         c *= smoothstep(0.0, 1.0, max(pos.x, -4.0 * pos.x));
     if ((draw.soft_glow & 2) != 0 && pos.w < -1.5)
         c *= 1.0 + (pos.w + 2.0) * (1.0 - smoothstep(0.0, 1.0, max(max(pos.x, pos.y), pos.z)));
+    if (draw.midtones != 0.0) {
+        c = clamp(c, 0.0, 1.0);
+        c += draw.midtones * c * (1.0 - c);
+    }
     out_color = vec4(clamp(c, 0, 1), a);
 }

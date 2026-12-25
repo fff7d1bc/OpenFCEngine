@@ -686,7 +686,7 @@ void fc_video_start(int probe,const char *logs){
     appearance=(appearance&FC_LOOK_ALL)|details|visuals;
     if(probe && getenv("FC_LOOK_TEST")){
         int n=atoi(getenv("FC_LOOK_TEST"));
-        if(!(n&~(FC_LOOK_ALL|FC_LOOK_MATERIALS)))appearance=n;
+        if(fc_valid_visuals((uint32_t)n&~(FC_LOOK_ALL|FC_LOOK_DETAIL_MASK)))appearance=n;
     }
     int texture=FC_TEXTURE_ORIGINAL;
     upscaling_status=writable?fc_profile_upscaling(&profile,&texture,0):FC_PROFILE_EMPTY;
@@ -1307,7 +1307,8 @@ static void display_choice(options *o,int row,const char *title,const char *curr
         choice=pick_option(title,current,"KEEPS YOUR RESOLUTION AND ASPECT RATIO.",
                            presets,SDL_arraysize(presets),preset);
         if(choice>=0 && choice!=preset){
-            o->look=choice==FC_PRESET_ENHANCED?FC_LOOK_ENHANCED:FC_LOOK_CLASSIC;
+            o->look=(o->look&FC_LOOK_COMFORT)|
+                    (choice==FC_PRESET_ENHANCED?FC_LOOK_ENHANCED:FC_LOOK_CLASSIC);
             o->texture=fc_look_default_texture(o->look);
         }
         break;

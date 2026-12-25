@@ -515,11 +515,14 @@ static void hd_details(const fc_profile_store *store){
     value=FC_LOOK_GLOW;
     assert(fc_profile_visuals(&s,&value,1)==FC_PROFILE_INVALID);
     value=FC_LOOK_EXTRAS;
+    assert(fc_profile_visuals(&s,&value,1)==FC_PROFILE_INVALID); /* reserved brightness code */
+    int all=fc_with_brightness(FC_LOOK_EFFECTS|FC_LOOK_DIM_FLASH,-FC_BRIGHT_STEPS);
+    value=all;
     assert(fc_profile_visuals(&s,&value,1)==FC_PROFILE_OK);
     raw_read(visuals,record);
     assert(record[12]==12 && record[16]==4);
     value=0;
-    assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_OK && value==FC_LOOK_EXTRAS);
+    assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_OK && value==all);
     unsigned unsupported_offsets[]={12,16,36,39,40};
     for(unsigned i=0;i<sizeof unsupported_offsets/sizeof unsupported_offsets[0];i++){
         memcpy(copy,record,sizeof copy);copy[unsupported_offsets[i]]^=128;

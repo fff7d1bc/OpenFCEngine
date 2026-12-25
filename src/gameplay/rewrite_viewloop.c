@@ -9,6 +9,9 @@
 #include "rendering/view/rewrite_view_layout.h"
 #include "rewrite_viewloop_frame.h"
 #include "rendering/rewrite_draw_layout.h"
+#ifdef FC_DESKTOP_PLAYER
+#include "rendering/opengl/appearance.h"
+#endif
 
 enum {
     VL_MAP_SOUND=0x499670, VL_NOTICE=0x4996cc, VL_FROZEN=0x4996d0,
@@ -158,7 +161,13 @@ void fc_guest_flashrect(void) {
     g_ecx=vl_packed(red,green,blue);
     g_edx=red&255;
     player_shift(g_ecx,(blue>>8)&1);
-    vl_put(start+24,g_ecx);
+    /* This last store only colors the full-camera additive rectangle.
+       Preserve its timing, the per-player flash level and return values. */
+    uint32_t tint=g_ecx;
+#ifdef FC_DESKTOP_PLAYER
+    tint=fc_screen_flash(fc_appearance(),tint);
+#endif
+    vl_put(start+24,tint);
     g_esp=sp+4;
 }
 

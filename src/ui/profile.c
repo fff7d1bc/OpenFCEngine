@@ -678,7 +678,7 @@ fc_profile_status fc_profile_visuals(const fc_profile_store *s,int *visuals,int 
     if(!valid_store(s) || !visuals)return FC_PROFILE_INVALID;
     uint8_t data[RECORD_BYTES];
     if(save){
-        if(*visuals & ~FC_LOOK_EXTRAS)return FC_PROFILE_INVALID;
+        if(!fc_valid_visuals((uint32_t)*visuals))return FC_PROFILE_INVALID;
         uint8_t payload[4];
         wr32(payload,(uint32_t)*visuals);
         pack(data,KIND_VISUALS,0,payload,sizeof payload);
@@ -690,7 +690,7 @@ fc_profile_status fc_profile_visuals(const fc_profile_store *s,int *visuals,int 
     if(status!=FC_PROFILE_OK)return status;
     for(unsigned i=PAYLOAD_AT+4;i<RECORD_BYTES;i++)if(data[i])return FC_PROFILE_UNSUPPORTED;
     uint32_t flags=rd32(data+PAYLOAD_AT);
-    if(flags&~(uint32_t)FC_LOOK_EXTRAS)return FC_PROFILE_UNSUPPORTED;
+    if(!fc_valid_visuals(flags))return FC_PROFILE_UNSUPPORTED;
     *visuals=(int)flags;
     return FC_PROFILE_OK;
 }

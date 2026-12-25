@@ -84,7 +84,7 @@ enum { PAGE_DETAIL=1, SOFT_FILTER=2, MATERIAL_DETAILS=4, PROGRAM_COUNT=8 };
 struct hd_program {
  GLuint id;
  GLint shadow_u,casters_u,detail_u,art_u,viewport_u,shade_u,alpha_u,hud_u;
- GLint glow_u,lighting_u,lamps_u,panels_u,cover_u;
+ GLint glow_u,lighting_u,lamps_u,panels_u,cover_u,midtones_u;
  unsigned primed;
  int failed;
 };
@@ -138,7 +138,7 @@ static const char *vertex_shader=
  "out vec4 pos;flat out ivec4 shadow_ids;"
  "uniform vec2 viewport;uniform float hud_offset;out vec2 uv;out vec3 rgb;out float row;void main(){gl_Position=vec4((p.x+hud_offset)*2.0/viewport.x-1.0,1.0-p.y*2.0/viewport.y,0,1);uv=t;rgb=c;row=q;region=ivec4(limits);pos=surface;shadow_ids=ivec4(cast_ids);light_mask=int(lights);}";
 static const char *fragment_shader=
- "uniform usampler2D indices;uniform usampler2D palette;uniform int shade;uniform float alpha;"
+ "uniform usampler2D indices;uniform usampler2D palette;uniform int shade;uniform float alpha,midtones;"
  "uniform bool cast_shadows;uniform vec4 casters[192];in vec4 pos;flat in ivec4 shadow_ids;"
  "flat in ivec4 region;uniform usampler2D art;"
  "in vec2 uv;in vec3 rgb;in float row;out vec4 out_color;"
@@ -237,6 +237,7 @@ static const char *fragment_shader=
  "if((soft_glow&1)!=0&&shade==0&&pos.w<0.0&&pos.w>-1.5)c*=smoothstep(0.0,1.0,max(pos.x,-4.0*pos.x));\n"
  "if((soft_glow&2)!=0&&pos.w< -1.5)c*=1.0+(pos.w+2.0)*(1.0-smoothstep(0.0,1.0,max(max(pos.x,pos.y),pos.z)));\n"
  "#endif\n"
+ "if(midtones!=0.0){c=clamp(c,0.0,1.0);c+=midtones*c*(1.0-c);}"
  "out_color=vec4(clamp(c,0,1),a);}";
 static GLuint shader(struct hd_gl *g,GLenum type,const char **source,int count,char *error,size_t n){
  GLuint id=g->CreateShader(type);
@@ -310,6 +311,7 @@ static struct hd_program *program_for(hd_render *r,unsigned flags,char *error,si
  p->viewport_u=g->GetUniformLocation(p->id,"viewport");
  p->shade_u=g->GetUniformLocation(p->id,"shade");
  p->alpha_u=g->GetUniformLocation(p->id,"alpha");
+ p->midtones_u=g->GetUniformLocation(p->id,"midtones");
  return p;
 }
 static void tex_parameters(struct hd_gl *g){
@@ -556,6 +558,7 @@ static int prepare_blends(hd_render *r,unsigned flags,int enlarged,int aa){
  g->Uniform2f(p->viewport_u,1,1);g->Uniform1f(p->hud_u,0);
  g->Uniform1i(p->shade_u,HD_SOLID);g->Uniform1i(p->shadow_u,0);
  g->Uniform1f(p->alpha_u,1);
+ g->Uniform1f(p->midtones_u,0);
  for(int coverage=0;coverage<=aa;coverage++){
   if(coverage)g->Enable(G_MULTISAMPLE);else g->Disable(G_MULTISAMPLE);
   for(int blend=0;blend<4;blend++){
@@ -680,7 +683,7 @@ static void draw_view(hd_render *r,const hd_camera *v,const hd_presentation *f,h
     view starts with an untextured effect. Every binding cache is local
     to this camera. Never reorder packets to group them by material. */
  int last_hud=3,last_detail=-1,last_shade=-1,last_blend=-1;
- float last_alpha=-1;
+ float last_alpha=-1,last_midtones=-1;
  const hd_texture *last_texture=v->texture_count?v->textures:NULL;
  bind_indexed(r,last_texture?pages+last_texture->slot:NULL);
  GLuint last_art=0;
@@ -751,6 +754,8 @@ static void draw_view(hd_render *r,const hd_camera *v,const hd_presentation *f,h
    bind_indexed(r,pages+last_texture->slot);
   }
   if(d->alpha!=last_alpha){g->Uniform1f(p->alpha_u,d->alpha);last_alpha=d->alpha;}
+  float midtones=d->world_texture?fc_midtone_gain(f->details):0;
+  if(midtones!=last_midtones){g->Uniform1f(p->midtones_u,midtones);last_midtones=midtones;}
   if(last_blend!=d->blend){set_blend(g,d->blend);last_blend=d->blend;}
   g->DrawArrays(G_TRIANGLES,d->first,d->count);
  }

@@ -148,15 +148,17 @@ static void frame(const uint8_t *px,int w,int h,int pitch,int bpp){
 #endif
     timing();
 #ifdef FC_DESKTOP_PLAYER
+    int classic=!fc_scene_active();
+    if(classic)fc_panel_game_frame(px,w,h,pitch,bpp);
     if(playable){
         const char *recording=fc_record_status()==1 && tape_tick?writer.path:NULL;
         fc_report_sample s={.tick=recording?tape_tick:0,.update=updates,.clock=MEM32(0x511ee4),
             .delta=MEM32(0x511f58),.gap_us=previous?visit.last-previous:0,
             .update_draw_us=visit.frame_update_draw_us,.draw_submit_us=visit.last-draw_us,
             .media_id=MEM32(PC_RADIO_STREAM),.media_origin=MEM32(STREAM_FRAME_START),.media_flags=MEM8(STREAM_STATE)};
-        fc_report_submit(s,px,pitch,probe?run:NULL,tape_exe,recording);
+        const uint8_t *adjusted=classic?fc_panel_software_picture():NULL;
+        fc_report_submit(s,adjusted?adjusted:px,adjusted?1280:pitch,probe?run:NULL,tape_exe,recording);
     }
-    if(!fc_scene_active())fc_panel_game_frame(px,w,h,pitch,bpp);
 #endif
     capture(px,w,h,pitch,bpp);
     if (++frames<5 || frames%500==0) fprintf(stderr,"frame %u %dx%d pitch=%d bpp=%d elapsed=%u\n",frames,w,h,pitch,bpp,(Uint32)SDL_GetTicks()-start);
@@ -259,6 +261,7 @@ int main(int argc, char **argv){
     fc_screen_player.events=fc_pump_game_events;
     fc_screen_player.defer=defer_refresh;
     fc_screen_player.original_play=original_play;
+    fc_screen_player.software_picture=fc_panel_software_picture;
     fc_screen_player.modal=fc_mainmenu_modal;
     fc_screen_player.scene=present_game;
     fc_screen_player.show=present_pixels;

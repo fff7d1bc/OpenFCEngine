@@ -13,6 +13,7 @@
 #include "platform/display_mode.h"
 #include "platform/window_mode.h"
 #include "rendering/opengl/texture_mode.h"
+#include "rendering/opengl/appearance.h"
 #include "replay/replay_note.h"
 
 /* A small fixed-width display face. No installed fonts, font server,
@@ -398,14 +399,39 @@ static void move(int delta){
    last gameplay frame while the pixels are available to the observer.
    The HD renderer already retains its own display texture. */
 static uint16_t software[480][640];
-static int software_ready;
+static int software_ready,software_adjusted;
+/* Apply user brightness to the existing pause copy. The renderer can
+   upload that copy directly, leaving the game and recording untouched. */
+const uint8_t *fc_panel_software_picture(void){
+    return software_ready && software_adjusted?(const uint8_t *)software:NULL;
+}
+static void copy_software(const uint8_t *px,int pitch){
+    if(pitch==1280)memcpy(software,px,sizeof software);
+    else for(int y=0;y<480;y++)memcpy(software[y],px+y*pitch,sizeof software[y]);
+    int level=fc_brightness(fc_appearance());
+    software_adjusted=level!=0;
+    if(level){
+        static int previous;
+        static uint16_t table[65536];
+        if(previous!=level){
+            for(int i=0;i<65536;i++)table[i]=fc_midtone_565((uint16_t)i,level);
+            previous=level;
+        }
+        for(int y=0;y<480;y++)for(int x=0;x<640;x++)
+            software[y][x]=table[software[y][x]];
+    }
+}
 void fc_panel_game_frame(const uint8_t *px,int w,int h,int pitch,int bpp){
     unsigned phase=MEM32(0x511fb8);
     if(phase==8)return;
     software_ready=phase==4 && px && w==640 && h==480 && bpp==16 && pitch>=1280;
-    if(!software_ready)return;
-    if(pitch==1280)memcpy(software,px,sizeof software);
-    else for(int y=0;y<480;y++)memcpy(software[y],px+y*pitch,sizeof software[y]);
+    if(software_ready)copy_software(px,pitch);
+}
+/* While the viewer is paused, each step comes from raw history.
+   The SDL texture owns the selected picture as soon as it is uploaded. */
+SDL_Surface *fc_panel_classic_frame(const uint8_t *history){
+    if(history)copy_software(history,sizeof software[0]);
+    return SDL_CreateSurfaceFrom(640,480,SDL_PIXELFORMAT_RGB565,software,sizeof software[0]);
 }
 /* Keep the same picture while the dialog owns input, including submenus. */
 static struct {
@@ -447,7 +473,7 @@ void fc_panel_pause_begin(void){
     SDL_Surface *frame=fc_scene_pause_frame();
     int hd=frame!=NULL;
     if(!frame && software_ready && !fc_scene_active()){
-        frame=SDL_CreateSurfaceFrom(640,480,SDL_PIXELFORMAT_RGB565,software,sizeof software[0]);
+        frame=fc_panel_classic_frame(NULL);
         if(frame)fprintf(stderr,"pause backdrop software 640x480\n");
     }
     if(!frame)return;
@@ -947,7 +973,6 @@ SDL_Surface *fc_ribbon(const char *text,int scale,int flip){
 
 /* Redraw a retained HD submission only when a setting changes. Cache the
    previous pair so alternating at 4K doesn't repeatedly read back the GPU. */
-#include "rendering/opengl/appearance.h"
 /* The visible order also drives mouse targets and pad navigation. */
 enum { PRESET,SHADOWS,FILTER,MSAA, GLOWS,LIGHTS,ZOOM,HIDE,UNDO,
        TEXTURE_LABEL,MODE,SWAP,KEEP, TOOLS };
