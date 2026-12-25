@@ -83,7 +83,7 @@ struct indexed_upload {
 enum { PAGE_DETAIL=1, SOFT_FILTER=2, MATERIAL_DETAILS=4, PROGRAM_COUNT=8 };
 struct hd_program {
  GLuint id;
- GLint shadow_u,casters_u,detail_u,viewport_u,shade_u,alpha_u,hud_u;
+ GLint shadow_u,casters_u,detail_u,art_u,viewport_u,shade_u,alpha_u,hud_u;
  GLint glow_u,lighting_u,lamps_u;
  unsigned primed;
  int failed;
@@ -92,6 +92,7 @@ enum { TARGET_COUNT=2 };
 struct hd_render {
  struct hd_gl gl;GLuint vao,vbo,targets[TARGET_COUNT],fbos[TARGET_COUNT];
  int published,target_w[TARGET_COUNT],target_h[TARGET_COUNT],max_size;
+ GLuint standby[TEXTURE_UNITS];
  struct hd_program programs[PROGRAM_COUNT];
  hd_enlarge enlarge;
  struct art_page art[ART_SHEETS];
@@ -276,7 +277,8 @@ static struct hd_program *program_for(hd_render *r,unsigned flags,char *error,si
  g->UseProgram(p->id);
  g->Uniform1i(g->GetUniformLocation(p->id,"indices"),0);
  g->Uniform1i(g->GetUniformLocation(p->id,"palette"),1);
- g->Uniform1i(g->GetUniformLocation(p->id,"art"),2);
+ p->art_u=g->GetUniformLocation(p->id,"art");
+ g->Uniform1i(p->art_u,2);
  p->detail_u=g->GetUniformLocation(p->id,"detail");
  p->glow_u=g->GetUniformLocation(p->id,"soft_glow");
  p->lighting_u=g->GetUniformLocation(p->id,"local_lights");
@@ -289,6 +291,33 @@ static struct hd_program *program_for(hd_render *r,unsigned flags,char *error,si
  p->alpha_u=g->GetUniformLocation(p->id,"alpha");
  return p;
 }
+static void tex_parameters(struct hd_gl *g){
+ g->TexParameteri(G_TEXTURE_2D,G_MIN_FILTER,G_NEAREST);
+ g->TexParameteri(G_TEXTURE_2D,G_MAG_FILTER,G_NEAREST);
+ g->TexParameteri(G_TEXTURE_2D,G_WRAP_S,G_CLAMP);
+ g->TexParameteri(G_TEXTURE_2D,G_WRAP_T,G_CLAMP);
+}
+/* Keep the warm-up images for solid-only cameras and missing optional art.
+   Drivers can validate every active usampler even when shade or detail is
+   zero. Mesa also specializes by format and power-of-two dimensions. */
+static int create_standby(hd_render *r){
+ struct hd_gl *g=&r->gl;
+ g->ActiveTexture(G_TEXTURE0);
+ g->GenTextures(TEXTURE_UNITS,r->standby);
+ for(int i=0;i<TEXTURE_UNITS;i++){
+  if(!r->standby[i])return 0;
+  g->BindTexture(G_TEXTURE_2D,r->standby[i]);
+  tex_parameters(g);
+  int height=i==2?3:4; /* Only enlarged art has appended source rows. */
+  g->TexImage2D(G_TEXTURE_2D,0,i?G_R16UI:G_R8UI,4,height,0,G_RED_INTEGER,i?G_UNSIGNED_SHORT:G_UNSIGNED_BYTE,NULL);
+ }
+ return !g->GetError();
+}
+static void bind_indexed(hd_render *r,const struct indexed_upload *page){
+ struct hd_gl *g=&r->gl;
+ g->ActiveTexture(G_TEXTURE0);g->BindTexture(G_TEXTURE_2D,page?page->indices:r->standby[0]);
+ g->ActiveTexture(G_TEXTURE0+1);g->BindTexture(G_TEXTURE_2D,page?page->palette:r->standby[1]);
+}
 hd_render *hd_render_create(hd_get_proc loader,char *error,size_t n){
  if(error&&n)*error=0;
  if(!loader)return NULL;
@@ -300,6 +329,10 @@ hd_render *hd_render_create(hd_get_proc loader,char *error,size_t n){
  if(major<3||(major==3&&minor<3)){if(error&&n)snprintf(error,n,"OpenGL3.3 required");free(r);return NULL;}
  g->GetIntegerv(G_MAX_TEXTURE_SIZE,&r->max_size);struct gl_state state;save_state(g,&state);
  if(!program_for(r,0,error,n)){restore_state(g,&state);hd_render_shutdown(r);return NULL;}
+ if(!create_standby(r)){
+  if(error&&n)snprintf(error,n,"cannot allocate integer sampler textures");
+  restore_state(g,&state);hd_render_shutdown(r);return NULL;
+ }
  g->GenVertexArrays(1,&r->vao);g->GenBuffers(1,&r->vbo);g->BindVertexArray(r->vao);g->BindBuffer(G_ARRAY_BUFFER,r->vbo);
  for(unsigned i=0;i<4;i++){int sizes[]={2,2,3,1};size_t offsets[]={0,2,4,7};g->EnableVertexAttribArray(i);g->VertexAttribPointer(i,sizes[i],G_FLOAT,0,sizeof(hd_vertex),(void*)(offsets[i]*sizeof(float)));}
  g->EnableVertexAttribArray(4);g->VertexAttribPointer(4,4,G_FLOAT,0,sizeof(hd_vertex),(void*)offsetof(hd_vertex,shadow.surface));
@@ -315,7 +348,6 @@ void hd_render_set_enlarger(hd_render *r,hd_enlarge enlarge){
  if(r)r->enlarge=enlarge;
 }
 
-static void tex_parameters(struct hd_gl *g){g->TexParameteri(G_TEXTURE_2D,G_MIN_FILTER,G_NEAREST);g->TexParameteri(G_TEXTURE_2D,G_MAG_FILTER,G_NEAREST);g->TexParameteri(G_TEXTURE_2D,G_WRAP_S,G_CLAMP);g->TexParameteri(G_TEXTURE_2D,G_WRAP_T,G_CLAMP);}
 static int target(hd_render *r,int i,int w,int h,hd_stats *s){
  struct hd_gl *g=&r->gl;if(!r->targets[i])g->GenTextures(1,&r->targets[i]);if(!r->fbos[i])g->GenFramebuffers(1,&r->fbos[i]);
  g->BindTexture(G_TEXTURE_2D,r->targets[i]);tex_parameters(g);g->TexImage2D(G_TEXTURE_2D,0,G_RGBA8,w,h,0,G_RGBA,G_UNSIGNED_BYTE,NULL);
@@ -479,7 +511,7 @@ static int prepare_blends(hd_render *r,unsigned flags,int enlarged,int aa){
  GLint rb=0;
  int samples_on=g->IsEnabled(G_MULTISAMPLE);
  g->GetIntegerv(G_RENDERBUFFER_BINDING,&rb);
- GLuint fbo=0,color=0,tex[TEXTURE_UNITS]={0};
+ GLuint fbo=0,color=0;
  int draws=-1;
  struct hd_program *p=program_for(r,flags,NULL,0);
  if(!p)goto done;
@@ -493,19 +525,9 @@ static int prepare_blends(hd_render *r,unsigned flags,int enlarged,int aa){
  for(int i=0;i<8;i++)g->Disable(caps[i]);
  g->ColorMask(1,1,1,1);
  g->Viewport(0,0,1,1);
- g->PixelStorei(G_UNPACK_ALIGNMENT,1);
- for(int i=1;i<4;i++)g->PixelStorei(unpack_states[i],0);
- /* Mesa specializes even texelFetch by sampler format and power-of-two
-    dimensions. Only enlarged pages have the appended source rows. */
- g->GenTextures(TEXTURE_UNITS,tex);
- for(int i=0;i<TEXTURE_UNITS;i++){
-  if(!tex[i])goto done;
-  g->ActiveTexture(G_TEXTURE0+i);
-  g->BindSampler(i,0);g->BindTexture(G_TEXTURE_2D,tex[i]);
-  tex_parameters(g);
-  int height=(i==2 && enlarged)?3:4;
-  g->TexImage2D(G_TEXTURE_2D,0,i?G_R16UI:G_R8UI,4,height,0,G_RED_INTEGER,i?G_UNSIGNED_SHORT:G_UNSIGNED_BYTE,NULL);
- }
+ for(int i=0;i<TEXTURE_UNITS;i++)g->BindSampler(i,0);
+ bind_indexed(r,NULL);
+ g->ActiveTexture(G_TEXTURE0+2);g->BindTexture(G_TEXTURE_2D,r->standby[enlarged?2:1]);
  hd_vertex tri[3]={{.x=0,.y=0},{.x=3,.y=0},{.x=0,.y=3}};
  g->BindVertexArray(r->vao);g->BindBuffer(G_ARRAY_BUFFER,r->vbo);
  g->BufferData(G_ARRAY_BUFFER,sizeof tri,tri,G_STREAM_DRAW);
@@ -523,7 +545,6 @@ static int prepare_blends(hd_render *r,unsigned flags,int enlarged,int aa){
  draws=(aa+1)*4;
 done:
  if(g->GetError())draws=-1;
- g->DeleteTextures(TEXTURE_UNITS,tex);
  if(fbo)g->DeleteFramebuffers(1,&fbo);
  if(color)g->DeleteRenderbuffers(1,&color);
  g->BindRenderbuffer(G_RENDERBUFFER,rb);
@@ -633,15 +654,17 @@ static void draw_view(hd_render *r,const hd_camera *v,const hd_presentation *f,h
     to this camera. Never reorder packets to group them by material. */
  int last_hud=3,last_detail=-1,last_shade=-1,last_blend=-1;
  float last_alpha=-1;
- const hd_texture *last_texture=NULL;
+ const hd_texture *last_texture=v->texture_count?v->textures:NULL;
+ bind_indexed(r,last_texture?pages+last_texture->slot:NULL);
  GLuint last_art=0;
- if(f->texture_mode && p->detail_u>=0){
+ if(p->art_u>=0){
+  last_art=r->standby[fc_texture_scale(f->texture_mode)>1?2:1];
   for(int i=0;i<ART_SHEETS;i++){
    if(r->art[i].mode!=f->texture_mode || !r->art[i].gl)continue;
    last_art=r->art[i].gl;
-   g->ActiveTexture(G_TEXTURE0+2);g->BindTexture(G_TEXTURE_2D,last_art);
    break;
   }
+  g->ActiveTexture(G_TEXTURE0+2);g->BindTexture(G_TEXTURE_2D,last_art);
  }
  /* Switching off multisampling on a multisampled target can leave
     some samples of an earlier world edge visible through blended
@@ -698,9 +721,7 @@ static void draw_view(hd_render *r,const hd_camera *v,const hd_presentation *f,h
   if(detail!=last_detail){g->Uniform1i(p->detail_u,detail);last_detail=detail;}
   if(d->shade && last_texture!=&v->textures[d->tex]){
    last_texture=&v->textures[d->tex];
-   const struct indexed_upload *page=pages+last_texture->slot;
-   g->ActiveTexture(G_TEXTURE0);g->BindTexture(G_TEXTURE_2D,page->indices);
-   g->ActiveTexture(G_TEXTURE0+1);g->BindTexture(G_TEXTURE_2D,page->palette);
+   bind_indexed(r,pages+last_texture->slot);
   }
   if(d->alpha!=last_alpha){g->Uniform1f(p->alpha_u,d->alpha);last_alpha=d->alpha;}
   if(last_blend!=d->blend){set_blend(g,d->blend);last_blend=d->blend;}
@@ -851,6 +872,7 @@ void hd_render_shutdown(hd_render *r){
  hd_render_reset(r);
  hd_render_drop_targets(r);
  struct hd_gl *g=&r->gl;
+ g->DeleteTextures(TEXTURE_UNITS,r->standby);
  if(r->vbo)g->DeleteBuffers(1,&r->vbo);
  if(r->vao)g->DeleteVertexArrays(1,&r->vao);
  for(int i=0;i<PROGRAM_COUNT;i++)if(r->programs[i].id)g->DeleteProgram(r->programs[i].id);
