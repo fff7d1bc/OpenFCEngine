@@ -108,12 +108,16 @@ void fc_guest_projectpoints(void) {
     g_eax=count;
     player_test(count);
     if ((int32_t)count>0) {
+#ifdef FC_DESKTOP_PLAYER
+        unsigned vertices=count,display_margin=0;
+        uint8_t *columns=NULL;
+#endif
         g_ecx=projectsvc_word(sp+4);
         MEM32(sp-20)=g_esi;
         MEM32(sp-24)=g_ebx;
         projectsvc_store(sp-8,count);
         do {
-            uint32_t depth=projectsvc_i16(g_ecx+PC_POINT_Z),code=1;
+            uint32_t depth=projectsvc_i16(g_ecx+PC_POINT_Z),code=1,column=0;
             if ((int32_t)depth>FC_PROJECT_LIST_NEAR) {
                 projectsvc_store(sp+4,projectsvc_i16(g_ecx));
                 projectsvc_store(sp+12,fc_view_project_scale(depth));
@@ -122,7 +126,8 @@ void fc_guest_projectpoints(void) {
                 uint32_t sx=projectsvc_word(sp+12);
                 uint32_t y=projectsvc_word(sp-12);
                 uint32_t sy=projectsvc_word(sp+12);
-                uint32_t column=fc_project_component(FC_PROJECT_X,center,x,sx),margin=0;
+                uint32_t margin=0;
+                column=fc_project_component(FC_PROJECT_X,center,x,sx);
                 g_edx=fc_project_component(FC_PROJECT_Y,center,y,sy);
 #ifdef FC_DESKTOP_PLAYER
                 margin=fc_wide_margin();
@@ -132,6 +137,13 @@ void fc_guest_projectpoints(void) {
                 projectsvc_store16(g_ecx+PC_POINT_Y,g_edx);
             }
             uint32_t out=projectsvc_word(sp+8);
+#ifdef FC_DESKTOP_PLAYER
+            /* Keep exactly the game's original reads and writes. The
+               display also sees the full column before 16-bit packing. */
+            if(count==vertices)columns=fc_wide_model_columns(out,count,&display_margin);
+            if(columns)*columns++=(uint8_t)(code==1?code:
+                fc_projection_code(column,g_edx,center,display_margin));
+#endif
             player_flags(FK_DEC,1,1,g_ecx+PC_POINT_BYTES<g_ecx);
             g_ecx+=PC_POINT_BYTES;
             projectsvc_store8(out,code);

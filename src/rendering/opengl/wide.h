@@ -8,6 +8,9 @@ int fc_scene_wide(void);             /* quarter pixels added per side of this ca
 /* Authenticated generated-unit seams; stock is invoked exactly once. */
 void fc_wide_terrain(void (*stock)(void));
 void fc_wide_model(void (*stock)(void)); /* validated model draws only */
+/* Optional destination for the display camera's horizontal clip bits.
+   The game always receives its original projection. */
+uint8_t *fc_wide_model_columns(uint32_t clips,unsigned count,unsigned *margin);
 /* First private packet of a wide-only fan, or zero on rejection. */
 uint32_t fc_wide_glow(uint32_t instance,uint32_t view);
 /* Save an already projected particle rejected by the PC horizontal bound. */

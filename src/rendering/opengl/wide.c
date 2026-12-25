@@ -416,7 +416,17 @@ enum { REFLECTION_SHEET=9, FACE_PAIR=2*PACKET };
 /* Copy the complete instance. From the resource header we need only
    the fields through the pointer to the per-frame boxes. */
 enum { INSTANCE_BYTES=80, RESOURCE_BYTES=PC_MODEL_BOXES+4 };
-static int model_kind(uint32_t instance,uint32_t flags,unsigned *vertex_count) {
+/* Some rigid, unlit models ask for reflection normal zero but store no
+   normals. The PC computes its UVs using the first six bytes following
+   that empty list. Accept only the known layout where those bytes are
+   part of a complete, adjacent radii header. Never invent a normal or
+   use this exception for lighting. */
+static int empty_reflection_basis(uint32_t normals,uint32_t radii) {
+    return normals<=UINT32_MAX-16 && radii==normals+16 &&
+           payload(normals,0x34444e4c,4)==4 && MEM32(normals-4)==1 &&
+           payload(radii,0x3344524c,4)==4 && MEM32(radii-4)==1 && !MEM32(radii);
+}
+static int model_kind(uint32_t instance,uint32_t flags,unsigned *vertex_count,unsigned *capacity) {
     if(!readable(instance,INSTANCE_BYTES) || !readable(flags,4) || (MEM32(flags)&0x20))return 0;
     uint32_t resource=MEM32(instance+PC_SHAPE_MODEL);
     if(!readable(resource,RESOURCE_BYTES))return 0;
@@ -445,39 +455,32 @@ static int model_kind(uint32_t instance,uint32_t flags,unsigned *vertex_count) {
        !readable(MEM32(resource+PC_MODEL_BOXES),16+16*frame))return 0;
     uint32_t n=MEM32(commands);
     if(!n || n>2048 || !readable(commands,4+MODEL_COMMAND_BYTES*n) || n>MAX_PACKETS-wide.aux_count)return 0;
-    /* A reflected face writes the reflection and then its surface. Only
-       expand rigid meshes made entirely of pairs. Reserve the worst case
-       before the first primitive, including faces culled in the stock view. */
-    int reflected=fc_model_command(MEM32(commands+4)).reflected;
-    if(reflected){
-        if(model!=RIGID || n>(MAX_PACKETS-wide.aux_count)/2 ||
-           !(MEM8(instance+PC_SHAPE_DRAW_FLAGS)&FC_MODEL_CAMERA) ||
-           !readable(MEM32(PC_VIEW),12) ||
-           !readable(MEM32(fc_draw_sheet_slot(REFLECTION_SHEET)),52))return 0;
-        model|=REFLECTED;
-    }
+    /* A mesh can interleave ordinary faces, reflections and effects. Each
+       reflected polygon needs a second slot, even if the old camera culled
+       it. Reserve the full output before touching the auxiliary arena. */
     uint32_t extents=MEM32(params+slot),limit=n;
+    int empty_basis=!nn && model==RIGID && empty_reflection_basis(nb,extents);
     for(unsigned i=0;i<n;i++){
         uint32_t p=commands+4+MODEL_COMMAND_BYTES*i,word=MEM32(p);
         FcModelCommand command=fc_model_command(word);
-        if(command.reflected!=reflected)return 0;
         unsigned kind=command.shape;
         FcModelShade style=fc_model_shade(word);
         if(kind==FC_MODEL_SQUARE || kind==FC_MODEL_STRIP || kind==FC_MODEL_FAN){
-            if(reflected)return 0;
             model|=EFFECTS;
             if(!readable(extents,4) || MEM32(extents)>256 ||
                !readable(extents,4+2*MEM32(extents)) || MEM8(p+4)>=nv)return 0;
             if(kind==FC_MODEL_FAN){
-                /* 004271c0 uses inline colours. The high word bounds a
-                   whole fan, not a material offset or a single packet. */
+                /* Fans emit their own wedges and return no surface for
+                   reflection. Even a flagged fan uses inline colours and
+                   a wedge count, never a material offset or a second layer. */
                 unsigned cap=word>>16;
                 if(!fan_cap(cap) || MEM8(p+8)>=MEM32(extents))return 0;
                 limit+=cap-1;
                 if(limit>MAX_PACKETS-wide.aux_count)return 0;
                 continue;
             }
-            if((style!=FC_MODEL_FLAT_MONO && style!=FC_MODEL_SPECIAL_RGB) || MEM8(p+6)>=MEM32(extents) ||
+            if(command.reflected || (style!=FC_MODEL_FLAT_MONO && style!=FC_MODEL_SPECIAL_RGB) ||
+               MEM8(p+6)>=MEM32(extents) ||
                (kind==FC_MODEL_STRIP && (MEM8(p+5)>=nv || MEM8(p+7)>=MEM32(extents))))return 0;
         }else{
             if(kind!=FC_MODEL_TRIANGLE && kind!=FC_MODEL_QUAD)return 0;
@@ -492,9 +495,20 @@ static int model_kind(uint32_t instance,uint32_t flags,unsigned *vertex_count) {
         if(style==FC_MODEL_FACE_MONO || style==FC_MODEL_FACE_RGB)normal_count=1;
         if(style==FC_MODEL_VERTEX_MONO || style==FC_MODEL_VERTEX_RGB)normal_count=kind;
         /* Reflection coordinates read a normal per corner even on a flat face. */
-        if(reflected)normal_count=kind;
-        for(unsigned j=0;j<normal_count;j++)if(MEM8(p+8+j)>=nn)return 0;
+        if(command.reflected){
+            model|=REFLECTED;
+            normal_count=kind;
+            if(++limit>MAX_PACKETS-wide.aux_count)return 0;
+        }
+        unsigned available=nn;
+        if(empty_basis && command.reflected && style==FC_MODEL_FLAT_MONO)available=1;
+        for(unsigned j=0;j<normal_count;j++)if(MEM8(p+8+j)>=available)return 0;
     }
+    if((model&REFLECTED) &&
+       (!(model&RIGID) || !(MEM8(instance+PC_SHAPE_DRAW_FLAGS)&FC_MODEL_CAMERA) ||
+        !readable(MEM32(PC_VIEW),12) ||
+        !readable(MEM32(fc_draw_sheet_slot(REFLECTION_SHEET)),52)))return 0;
+    if(capacity)*capacity=limit;
     return model;
 }
 /* The model draw is shared. Only tag a registered class 10 support or
@@ -510,11 +524,11 @@ static int occlusion_model(uint32_t instance,uint32_t flags,unsigned *nv){
         if(count>FC_PLATFORM_SUPPORTS)return OCC_OTHER;
         for(unsigned i=0;i<count;i++)
             if(MEM32(PC_PLATFORM_SUPPORT_LIST+PC_PLATFORM_SUPPORT_BYTES*i)==actor &&
-               model_kind(instance,flags,nv)==RIGID)return OCC_DECK;
+               model_kind(instance,flags,nv,NULL)==RIGID)return OCC_DECK;
     }else if(MEM8(actor+PC_ACTOR_CLASS)==FC_CLASS_LINKED_MODEL &&
              MEM32(actor+PC_ACTOR_METHOD)==pc_actor_callback(FC_ACTOR_LINKED_MODEL) &&
              readable(actor,PC_LINKED_PARENT+4) && !MEM32(actor+PC_LINKED_PARENT) &&
-             model_kind(instance,flags,nv)==RIGID && *nv==10){
+             model_kind(instance,flags,nv,NULL)==RIGID && *nv==10){
         /* model_kind validated the complete command span and indices. */
         uint32_t commands=MEM32(MEM32(instance+PC_SHAPE_MODEL)+PC_MODEL_LINKS);
         if(MEM32(commands)!=7)return OCC_OTHER;
@@ -554,40 +568,51 @@ static void tag_faces(struct fc_occlusion_list *list,uint32_t begin,uint32_t end
     }
 }
 
-/* The reflection inherits its blend byte from the packet arena. Keep each
-   original pair verbatim, in emission order. Only faces wholly in one of
-   the new side margins can be insertions. If a pair cannot be accounted
-   for, discard the private draw and keep the stock model. */
-static int reflection_pairs(uint32_t begin,uint32_t end,uint32_t lo,uint32_t cursor){
-    if((end-begin)%FACE_PAIR || (cursor-lo)%FACE_PAIR ||
-       (end!=begin && !readable(begin,end-begin)))return 0;
+/* Surface shading always writes style 2..5. Only the reflection pass
+   emits a textured command with style zero, immediately before its mate. */
+static int reflection_layer(uint32_t packet){
+    return (MEM8(packet+FC_DRAW_COMMAND)&0xf0)==FC_MODEL_TEXTURED;
+}
+
+static int same_face(uint32_t a,uint32_t b,unsigned corners){
+    return MEM32(a)==MEM32(b) &&
+           !memcmp(hle_ptr(a+FC_DRAW_XY),hle_ptr(b+FC_DRAW_XY),4*corners);
+}
+
+/* Preserve the entire stock stream as an ordered subsequence. A strip can
+   already be present outside the old width, so match before testing X.
+   Never split a reflection from its surface or reuse a stale blend byte. */
+static int merge_reflections(uint32_t begin,uint32_t end,uint32_t lo,uint32_t cursor){
+    if(end!=begin && !readable(begin,end-begin))return 0;
     int width=2*(int)fc_projection_center(MEM8(PC_SPLIT));
-    for(uint32_t p=lo;p<cursor;p+=FACE_PAIR){
+    for(uint32_t p=lo;p<cursor;){
         unsigned corners=MEM8(p+FC_DRAW_COMMAND)&7;
-        if((corners!=3 && corners!=4) || (MEM8(p+PACKET+FC_DRAW_COMMAND)&7)!=corners ||
-           MEM32(p)!=MEM32(p+PACKET) ||
-           memcmp(hle_ptr(p+FC_DRAW_XY),hle_ptr(p+PACKET+FC_DRAW_XY),4*corners))return 0;
+        if(corners!=3 && corners!=4)return 0;
+        unsigned span=reflection_layer(p)?FACE_PAIR:PACKET;
+        if(span==FACE_PAIR &&
+           (cursor-p<span || reflection_layer(p+PACKET) ||
+            (MEM8(p+PACKET+FC_DRAW_COMMAND)&7)!=corners ||
+            !same_face(p,p+PACKET,corners)))return 0;
+        unsigned matched=0;
+        while(matched<span && matched<end-begin &&
+              MEM8(begin+matched+FC_DRAW_COMMAND)==MEM8(p+matched+FC_DRAW_COMMAND) &&
+              same_face(begin+matched,p+matched,corners))matched+=PACKET;
+        if(matched==span){
+            memcpy(hle_ptr(p),hle_ptr(begin),span);
+            begin+=span;
+            p+=span;
+            continue;
+        }
+        if(matched)return 0;
         int left=1,right=1;
         for(unsigned j=0;j<corners;j++){
             int x=(int16_t)MEM16(fc_draw_x(p,j));
             if(x>=0)left=0;
             if(x<width)right=0;
         }
-        if(left || right){
-            /* New reflections have no previous slot. Start with the same
-               blend class as the standard surface material. */
-            MEM8(p+FC_DRAW_BLEND)=1;
-            continue;
-        }
-        if(begin==end)return 0;
-        for(unsigned layer=0;layer<FACE_PAIR;layer+=PACKET){
-            uint32_t old=begin+layer,added=p+layer;
-            if(MEM32(old)!=MEM32(added) ||
-               MEM8(old+FC_DRAW_COMMAND)!=MEM8(added+FC_DRAW_COMMAND) ||
-               memcmp(hle_ptr(old+FC_DRAW_XY),hle_ptr(added+FC_DRAW_XY),4*corners))return 0;
-        }
-        memcpy(hle_ptr(p),hle_ptr(begin),FACE_PAIR);
-        begin+=FACE_PAIR;
+        if(!left && !right)return 0;
+        if(span==FACE_PAIR)MEM8(p+FC_DRAW_BLEND)=1;
+        p+=span;
     }
     return begin==end;
 }
@@ -660,10 +685,27 @@ static void model_globals(enum model_copy action,struct rigid_state *saved,int c
 #endif
 }
 
+/* One projection, two clip masks. Articulated models may project the
+   parts in any order. Never use points left by a previous model. */
+static struct {
+    uint8_t clip[256];
+    unsigned captured;
+} display_projection;
+
+uint8_t *fc_wide_model_columns(uint32_t clips,unsigned count,unsigned *margin){
+    if(!impact.model || wide.running || !wide.terrain_ready || !count)return NULL;
+    uint32_t offset=clips-MEM32(MODEL_CLIP);
+    if(offset>=sizeof display_projection.clip || count>sizeof display_projection.clip-offset)return NULL;
+    *margin=wide.margin;
+    display_projection.captured+=count;
+    return display_projection.clip+offset;
+}
+
 void fc_wide_model(void (*stock)(void)) {
     if(wide.running){stock();return;}
     uint32_t args[]={A32(0),A32(1),A32(2)},begin=MEM32(FC_DRAW_CURSOR);
     unsigned model=impact.model=++impact.next;
+    display_projection.captured=0;
     stock(); /* Preserve the original result, flags and any source scheduling. */
     impact.model=0;
     uint32_t end=MEM32(FC_DRAW_CURSOR);
@@ -675,11 +717,18 @@ void fc_wide_model(void (*stock)(void)) {
     if(begin<wide.old_end || end<begin || (begin-wide.old_base)%PACKET ||
        (end-begin)%PACKET || end-wide.old_base>5024*PACKET ||
        wide.slice_count>=MAX_SLICES){wide.model_skips++;return;}
-    int kind=role?RIGID:model_kind(args[0],args[1],&nv);
+    unsigned capacity=0;
+    int kind=role?RIGID:model_kind(args[0],args[1],&nv,&capacity);
     if(!kind){wide.model_skips++;return;}
-    /* If 004280a0 admitted the model and all projected points already
-       passed X or failed near, widening cannot add any faces. */
-    if(kind!=RIGID && (g_eax&255)){
+    /* A rejected bounding sphere has no pose. Only then do we need
+       the full camera path. A projected model keeps its exact vertices,
+       lighting, animation and normals. */
+    int projected=(g_eax&255) && display_projection.captured==nv;
+    if(projected){
+        uint32_t codes=MEM32(MODEL_CLIP);
+        if(!readable(codes,nv) || !readable(MEM32(MODEL_POINTS),8*nv)){wide.model_skips++;return;}
+        if(!memcmp(hle_ptr(codes),display_projection.clip,nv))return;
+    }else if(kind!=RIGID && (g_eax&255)){
         uint32_t codes=MEM32(MODEL_CLIP);
         if(!readable(codes,nv)){wide.model_skips++;return;}
         unsigned i=0;while(i<nv && (MEM8(codes+i)&0x41))i++;
@@ -695,14 +744,18 @@ void fc_wide_model(void (*stock)(void)) {
     wide.running=1;wide.failed=0;wide.failure=NULL;
     recomp_yield_hook=NULL;g_esp=wide.base+STACK_OFF+STACK_N-64;
     uint32_t first=wide.aux_count,lo=wide.base+first*PACKET;
-    if(kind&REFLECTED){
-        uint32_t commands=MEM32(MEM32(instance)+PC_MODEL_LINKS);
-        memset(hle_ptr(lo),0,MEM32(commands)*FACE_PAIR);
-    }
-    MEM32(FC_DRAW_CURSOR)=lo;MEM32(MODEL_POINTS)=wide.base+MODEL_VERTEX_OFF;
+    if(kind&REFLECTED)memset(hle_ptr(lo),0,capacity*PACKET);
+    MEM32(FC_DRAW_CURSOR)=lo;
     MEM32(MODEL_CLIP)=wide.base+MODEL_FLAG_OFF;
     impact.model=model;
-    hle_call_guest(0x4280a0,3,call);
+    if(projected){
+        memcpy(hle_ptr(MEM32(MODEL_CLIP)),display_projection.clip,nv);
+        call[1]=(MEM32(flags)>>25)&1;
+        hle_call_guest(0x4284b0,3,call);
+    }else{
+        MEM32(MODEL_POINTS)=wide.base+MODEL_VERTEX_OFF;
+        hle_call_guest(0x4280a0,3,call);
+    }
     impact.model=0;
     uint32_t cursor=MEM32(FC_DRAW_CURSOR);
     if(cursor<lo || cursor>wide.base+ARENA_N || (cursor-lo)%PACKET)fail("model packet cursor");
@@ -721,13 +774,15 @@ void fc_wide_model(void (*stock)(void)) {
        billboard or a different primitive can then reuse a quad's address. */
     unsigned original=(end-begin)/PACKET;
     if(kind!=RIGID && count<=original)count=0;
-    if(count && (kind&REFLECTED) && !reflection_pairs(begin,end,lo,cursor))count=0;
+    if(count && (kind&REFLECTED) &&
+       (count>capacity || !merge_reflections(begin,end,lo,cursor)))count=0;
     if(impact.extra_end>first+count){
         memset(impact.extra.face+first+count,0,(impact.extra_end-first-count)*sizeof *impact.extra.face);
         impact.extra_end=first+count;
     }
     if(!count)return;
-    if(role)tag_faces(&wide.extra_occluders,lo,cursor,wide.base+MODEL_VERTEX_OFF,nv,role,height);
+    if(role)tag_faces(&wide.extra_occluders,lo,cursor,
+                      projected?MEM32(MODEL_POINTS):wide.base+MODEL_VERTEX_OFF,nv,role,height);
     if(kind&ARTICULATED)wide.articulated++;
     if(kind&EFFECTS)wide.with_effects++;
     if(kind!=RIGID)wide.extra_packets+=count-original;
@@ -807,16 +862,29 @@ static void insert_clouds(uint32_t end) {
    distance and view transforms. The 00457200 result was 0. Keep its Y
    bound and add just the new horizontal margin to its X bound. Never run
    the effect traversal or change stock visibility / the source arena. */
-static int inside_depth_range(int32_t key) {
-    /* A new extremum could move unrelated geometry into different buckets.
-       Every private packet so far will be present in the merged list. */
-    unsigned bounds=0;
-    for(unsigned i=0;i<wide.aux_count;i++){
-        int32_t k=(int32_t)MEM32(wide.base+PACKET*i);
+static unsigned depth_bounds(unsigned bounds,int32_t key,uint32_t begin,uint32_t end) {
+    for(uint32_t p=begin;p<end;p+=PACKET){
+        int32_t k=(int32_t)MEM32(p);
         if(k)bounds|=(k<=key) | ((k>=key)<<1);
-        if(bounds==3)return 1;
+        if(bounds==3)break;
     }
-    return 0;
+    return bounds;
+}
+static int inside_depth_range(int32_t key,uint32_t cursor) {
+    /* A new extremum could move unrelated geometry into different buckets.
+       Include retained model packets even when the display clip mask was
+       identical. Only the gaps between replacements survive the merge. */
+    unsigned bounds=depth_bounds(0,key,wide.base,wide.base+wide.aux_count*PACKET);
+    if(bounds==3)return 1;
+    uint32_t p=wide.old_end;
+    if(cursor<p || !readable(p,cursor-p))return 0;
+    for(unsigned i=1;i<wide.slice_count;i++){
+        struct view_splice slice=wide.slices[i];
+        if(slice.begin<p || slice.end<slice.begin || slice.end>cursor)return 0;
+        bounds=depth_bounds(bounds,key,p,slice.begin);
+        p=slice.end;
+    }
+    return depth_bounds(bounds,key,p,cursor)==3;
 }
 uint32_t fc_wide_glow(uint32_t instance,uint32_t view) {
     int split=!!MEM8(PC_SPLIT);
@@ -833,7 +901,7 @@ uint32_t fc_wide_glow(uint32_t instance,uint32_t view) {
     if((flags&6)==4 || !glow_cap(cap))return 0; /* star producer is different */
     uint32_t source=MEM32(FC_DRAW_CURSOR);
     if(source<wide.slices[wide.slice_count-1].end || (source-wide.old_base)%PACKET ||
-       source-wide.old_base>5024*PACKET || !inside_depth_range(z-512))return 0;
+       source-wide.old_base>5024*PACKET || !inside_depth_range(z-512,source))return 0;
     /* Leave space for every possible later source packet. */
     if(wide.aux_count+cap+5024-(wide.old_end-wide.old_begin)/PACKET>MAX_PACKETS)return 0;
     uint32_t phase=(flags&2)?((uint32_t)(int32_t)(int16_t)MEM16(instance+0x90)<<8) |
