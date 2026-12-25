@@ -3,6 +3,27 @@
 #include <stdio.h>
 #include <string.h>
 
+static void shell_fans(void){
+    const uint32_t blue=0x40000000,red=0x00002000,blast=0x0064ff00;
+    assert(fc_light_fan_color(0,blue,1)==blue);
+    assert(fc_light_fan_color(0xff,red,1)==red);
+    assert(fc_light_fan_color(0,blue,0)==0);
+    assert(fc_light_fan_color(blast,blue,0)==blast);
+    assert(fc_light_fan_color(blast,red,1)==blast);
+    struct fc_light_position p={0};
+    struct fc_light_pass pass={0};
+    /* No light at the dark point of the pulse. The packet's low byte
+       is separate from the three colour channels. */
+    fc_light_record(&pass,FC_LIGHT_GLOW,p,4560,fc_light_fan_color(0,0xff,1));
+    assert(!pass.count);
+    fc_light_record(&pass,FC_LIGHT_GLOW,p,4560,fc_light_fan_color(0,blue,1));
+    assert(pass.count==1 && pass.sources[0].rgb[2]>0 && pass.sources[0].rgb[0]==0);
+    p.z=2*FC_TILE_UNITS;
+    fc_light_record(&pass,FC_LIGHT_WIDE_GLOW,p,1280,fc_light_fan_color(0,red,1));
+    assert(pass.count==2 && pass.sources[1].rgb[0]>0 && pass.sources[1].rgb[2]==0);
+    assert(pass.sources[1].reach<pass.sources[0].reach);
+}
+
 static void fire_sources(void){
     /* A stopped wreck can leave visible particles. An active wreck
        already has a light at the tip. IDs alone cannot identify jets. */
@@ -78,10 +99,84 @@ static void flame_receivers(void){
     }
 }
 
+static void weapon_lights(void){
+    const uint32_t green=0x0cff0c00,red=0x0808ff00,arc=0x60606000;
+    struct fc_light_position p={0};
+    struct fc_light_queue queue={0};
+    struct fc_light_pass pass={0};
+    /* A faded row, both halves of a bend and a second, dimmer row. */
+    fc_light_collect(&queue,FC_LIGHT_ELECTRIC,p,0);
+    assert(!queue.count);
+    fc_light_collect(&queue,FC_LIGHT_ELECTRIC,p,arc);
+    fc_light_collect(&queue,FC_LIGHT_ELECTRIC,p,arc);
+    p.z=1024;
+    fc_light_collect(&queue,FC_LIGHT_ELECTRIC,p,0x24242400);
+    p.z=3*FC_TILE_UNITS;
+    fc_light_collect(&queue,FC_LIGHT_ELECTRIC,p,arc);
+    p.x=2*FC_TILE_UNITS;
+    fc_light_collect(&queue,FC_LIGHT_ELECTRIC,p,arc);
+    fc_light_arcs(&pass,&queue);
+    assert(pass.count==3 && !queue.count);
+    assert(pass.sources[0].center.z==0 && pass.sources[0].kind==FC_LIGHT_ELECTRIC);
+    assert(pass.sources[0].rgb[0]==pass.sources[0].rgb[2] && pass.sources[0].rgb[0]>0);
+    assert(pass.sources[1].center.x==p.x && pass.sources[2].center.z==p.z);
+
+    /* Two pulses with a gap. Keep each packet's own tint. */
+    pass.count=0;
+    fc_light_collect(&queue,FC_LIGHT_LASER,p,green);
+    p.x+=4*FC_TILE_UNITS;
+    fc_light_collect(&queue,FC_LIGHT_LASER,p,red);
+    fc_light_pulses(&pass,&queue);
+    assert(pass.count==2 && !queue.shots.count);
+    const struct fc_light_source *a=pass.sources,*b=a+1;
+    assert(a->kind==FC_LIGHT_LASER && a->rgb[1]>a->rgb[0] && a->rgb[0]==a->rgb[2]);
+    assert(b->kind==FC_LIGHT_LASER && b->rgb[0]>b->rgb[1] && b->rgb[1]==b->rgb[2]);
+    assert(a->reach+b->reach<b->center.x-a->center.x);
+    pass.count=0;
+    fc_light_pulses(&pass,&queue);
+    fc_light_arcs(&pass,&queue);
+    assert(!pass.count);
+}
+
+static void crossing_fire(void){
+    struct fc_light_position p={0};
+    for(unsigned reverse=0;reverse<2;reverse++){
+        struct fc_light_pass pass={0};
+        struct fc_light_queue queue={0};
+        for(unsigned step=0;step<2;step++){
+            if(step==reverse){
+                for(int i=0;i<32;i++){
+                    p.x=i*FC_TILE_UNITS/2;
+                    fc_light_collect(&queue,FC_LIGHT_ELECTRIC,p,0x60606000);
+                }
+            }else{
+                for(int i=1;i<=9;i++){
+                    p.x=-i*FC_TILE_UNITS;
+                    fc_light_record(&pass,i==1?FC_LIGHT_TRAIL:FC_LIGHT_GLOW,p,1024,0x08080800);
+                }
+                fc_light_collect(&queue,FC_LIGHT_LASER,p,0x0cff0c00); /* already lit */
+                p.x=0;
+                fc_light_collect(&queue,FC_LIGHT_LASER,p,0x0cff0c00);
+            }
+        }
+        struct fc_light_pass before=pass;
+        fc_light_pulses(&pass,&queue);
+        fc_light_arcs(&pass,&queue);
+        assert(pass.count==FC_LIGHT_LIMIT && !queue.count && !queue.shots.count);
+        assert(!memcmp(pass.sources,before.sources,before.count*sizeof *pass.sources));
+        assert(pass.sources[9].kind==FC_LIGHT_LASER);
+        assert(pass.sources[10].kind==FC_LIGHT_ELECTRIC && pass.sources[10].center.x==0);
+        assert(pass.sources[11].center.x==31*FC_TILE_UNITS/2);
+    }
+}
+
 int main(void){
+    shell_fans();
     fire_sources();
     flame_receivers();
     flame_overlap();
+    weapon_lights();
+    crossing_fire();
     struct fc_light_pass pass={0};
     struct fc_light_position p={0};
     const uint32_t white=0x7f7f7f00;
@@ -114,5 +209,5 @@ int main(void){
     fc_light_record(&pass,FC_LIGHT_BURN,p,8192,white);
     fc_light_record(&pass,FC_LIGHT_FLAME,p,0,0x0080ff00);
     assert(!memcmp(&pass,&full,sizeof pass));
-    puts("Local light colour, overlap, flame path and camera budget PASS");
+    puts("Local light colour, overlap, flame path, weapon pulses, arcs and camera budget PASS");
 }

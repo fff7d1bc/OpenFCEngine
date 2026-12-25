@@ -898,11 +898,16 @@ void fc_guest_resume_glowmethod_4(void) { generator_glow_action(g_esp,FC_GLOW_AC
 void fc_guest_resume_glowmethod_5(void) { generator_glow_action(g_esp,FC_GLOW_RELAY); }
 
 #ifdef FC_DESKTOP_PLAYER
-/* The draw preserves the resolved pose in EDI and owner in ESI.
-   The fan puts the center color on vertex zero of every wedge. */
+/* Both fan paths preserve the resolved pose in EDI and owner in ESI.
+   A detached link stores a transform in place of its actor pointer. */
 static void generator_glow_light(enum fc_light_kind kind,uint32_t first) {
-    int radius=(int16_t)MEM16(g_esi+18)*16;
-    fc_light_emit(kind,fc_light_position_at(g_edi+36),radius,MEM32(fc_draw_colour(first,0)));
+    int radius=(int16_t)MEM16(g_esi+PC_FX_WIDTH)*16;
+    uint32_t link=MEM32(g_esi+PC_FX_ATTACHMENT);
+    uint32_t actor=link && !MEM8(link+PC_FX_LINK_KIND)?MEM32(link+PC_FX_LINK_OWNER):0;
+    int shell=actor && MEM8(actor+PC_ACTOR_CLASS)==FC_CLASS_SPLIT;
+    uint32_t color=fc_light_fan_color(MEM32(fc_draw_colour(first,0)),
+                                      MEM32(fc_draw_colour(first,1)),shell);
+    fc_light_emit(kind,fc_light_position_at(g_edi+36),radius,color);
 }
 #endif
 

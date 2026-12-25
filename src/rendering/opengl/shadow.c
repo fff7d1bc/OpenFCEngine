@@ -40,6 +40,7 @@ static struct {
     unsigned n;
     caster casters[FC_SHADOW_MAX];
     struct fc_light_pass lights;
+    struct fc_light_queue weapons;
     unsigned sprites;
     flame_sprite visible[PC_SPRITE_CAPACITY];
     terrain stock,expanded,*current;
@@ -57,6 +58,7 @@ void fc_shadow_begin(uint32_t stack){
         capture.active=fc_scene_active() && MEM32(0x511fb8)==4;
         capture.n=0;
         capture.lights.count=0;
+        capture.weapons.shots.count=capture.weapons.count=0;
         capture.sprites=0;
         capture.stock.count=capture.expanded.count=0;
         capture.stock.failed=capture.expanded.failed=0;
@@ -72,7 +74,10 @@ void fc_shadow_begin(uint32_t stack){
    or carry its lifetime or position into another frame. */
 void fc_light_emit(enum fc_light_kind kind,struct fc_light_position position,
                    int radius,uint32_t color){
-    if(capture.active)fc_light_record(&capture.lights,kind,position,radius,color);
+    if(!capture.active)return;
+    if(kind==FC_LIGHT_LASER || kind==FC_LIGHT_ELECTRIC)
+        fc_light_collect(&capture.weapons,kind,position,color);
+    else fc_light_record(&capture.lights,kind,position,radius,color);
 }
 /* trail_packets has already admitted a live tip to the original PC
    draw list. Measure the wreck's plume only in world coordinates. */
@@ -143,10 +148,12 @@ static void fire_lights(void){
 }
 const struct fc_light_pass *fc_lights_prepare(void){
     if(!capture.active)return NULL;
+    fc_light_pulses(&capture.lights,&capture.weapons);
     if(capture.sprites){
         fire_lights();
         capture.sprites=0;
     }
+    fc_light_arcs(&capture.lights,&capture.weapons);
     if(!capture.lights.count)return NULL;
     uint32_t camera=MEM32(PC_VIEW);
     if(!camera)return NULL;

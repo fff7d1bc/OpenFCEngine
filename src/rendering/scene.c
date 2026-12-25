@@ -442,7 +442,10 @@ static int shot_requested(unsigned tick){
    kind and the contributors at explicitly requested frame numbers. */
 static void light_probe(unsigned tick,const hd_frame *frame,int picked){
     if(!scene.logs || !scene.shots || !(frame->details&FC_LOOK_DYNAMIC) || !frame->lights)return;
-    static const char *names[FC_LIGHT_KINDS]={"flash","beacon","glow","wide","trail","flame","burn"};
+    static const char *names[]={
+        "flash","beacon","glow","wide","trail","flame","burn","laser","electric"
+    };
+    _Static_assert(SDL_arraysize(names)==FC_LIGHT_KINDS,"name each light in the scene log");
     for(unsigned i=0;i<frame->lights->count;i++){
         const struct fc_light_source *s=frame->lights->sources+i;
         if(!picked && (scene.seen_lamps&(1u<<s->kind)))continue;

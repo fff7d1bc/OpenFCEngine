@@ -6,6 +6,34 @@
 #include "math/native_vector.h"
 #include "core/abi/rewrite_mesh_frame.h"
 
+#ifdef FC_DESKTOP_PLAYER
+#include "rendering/opengl/local_lights.h"
+#include "rendering/scene.h"
+
+/* PC packets are in camera-local quarter pixels. The stock quad test
+   admits some packets wholly outside a split view. A thin line must
+   also survive the original pixel rounding used by the HD scene. */
+static int beam_visible(uint32_t packet,unsigned count) {
+    int width=MEM8(PC_SPLIT)?1280:2560,margin=fc_scene_wide();
+    unsigned outside=15;
+    for (unsigned i=0;i<count;i++) {
+        int x=(int16_t)MEM16(fc_draw_x(packet,i)),y=(int16_t)MEM16(fc_draw_y(packet,i));
+        outside&=(x < -margin) | ((x>=width+margin)<<1) | ((y<0)<<2) | ((y>=1920)<<3);
+    }
+    if (outside) return 0;
+    if (count==2)
+        return (MEM16(fc_draw_x(packet,0))>>2)!=(MEM16(fc_draw_x(packet,1))>>2) &&
+               (MEM16(fc_draw_y(packet,0))>>2)!=(MEM16(fc_draw_y(packet,1))>>2);
+    return 1;
+}
+
+static struct fc_light_position beam_midpoint(uint32_t start) {
+    struct fc_light_position a=fc_light_position_at(start),b=fc_light_position_at(start+12);
+    return (struct fc_light_position){((int64_t)a.x+b.x)/2,((int64_t)a.y+b.y)/2,
+                                      ((int64_t)a.z+b.z)/2};
+}
+#endif
+
 void fc_guest_lineinit(void) {
     uint32_t sp=g_esp,s=sp-28;
     fc_frame_save(s+16);
@@ -219,10 +247,22 @@ void fc_guest_linedraw(void) {
     g_ebp=mesh_word(line+64);
     g_edi=color&0xffffff00u;
     player_flags(FK_TEST,color,0xffffff00u,0);
+#ifdef FC_DESKTOP_PLAYER
+    uint32_t first=MEM32(FC_DRAW_CURSOR);
+#endif
     line_half(s,0,0,0x43c5e7);
     line_half(s,0,1,0x43c61a);
     line_half(s,1,0,0x43c63f);
     line_half(s,1,1,0x43c668);
+#ifdef FC_DESKTOP_PLAYER
+    /* One travelling pulse, with the live colour on the shared seam. */
+    if (MEM32(FC_DRAW_CURSOR)==first+4*FC_DRAW_PACKET_BYTES) {
+        for (unsigned i=0;i<4;i++) if (beam_visible(first+i*FC_DRAW_PACKET_BYTES,4)) {
+            fc_light_emit(FC_LIGHT_LASER,beam_midpoint(line+16),0,MEM32(fc_draw_colour(first,3)));
+            break;
+        }
+    }
+#endif
 done:
     fc_frame_return(s+16);
     player_add(s+16,56);
@@ -711,6 +751,24 @@ static uint32_t strand_channel(unsigned n) {
     return mesh_byte(strand_row()+PC_STRAND_ROW_RGB+n);
 }
 
+#ifdef FC_DESKTOP_PLAYER
+static void strand_light(uint32_t s,uint32_t packet,unsigned vertices) {
+    /* Direct shots join fixed endpoints. Boosted strikes join actors.
+       Ignore attached and periodic generators, still sparks and the
+       shield links that run from a fixed point to an actor. */
+    unsigned flags=MEM16(g_ebp+PC_STRAND_FLAGS);
+    if ((flags&(FC_STRAND_RETIRE_WHEN_EMPTY|FC_STRAND_PERIODIC|FC_STRAND_ATTACHED))!=
+        FC_STRAND_RETIRE_WHEN_EMPTY || !MEM16(g_ebp+PC_STRAND_MOTION)) return;
+    uint32_t head=MEM32(g_ebp+PC_STRAND_HEAD),tail=MEM32(g_ebp+PC_STRAND_TAIL);
+    if (!head || !tail || !!MEM32(head)!=!!MEM32(tail) || !beam_visible(packet,vertices)) return;
+    /* strand_extend reuses EDX. The saved index still identifies this
+       segment in the unprojected row, including a clipped thin stroke. */
+    uint32_t row=MEM32(g_ebp+PC_STRAND_ROWS)+g_ebx;
+    uint32_t start=MEM32(row+PC_STRAND_ROW_POINTS)+12*MEM32(s+124);
+    fc_light_emit(FC_LIGHT_ELECTRIC,beam_midpoint(start),0,MEM32(fc_draw_colour(packet,0)));
+}
+#endif
+
 static void strand_line(uint32_t s) {
     MEM16(s+52)=mesh_half(g_esi+8);
     g_edx=fc_frame_low16(g_edx,mesh_half(g_esi+10));
@@ -734,6 +792,9 @@ static void strand_line(uint32_t s) {
     uint32_t blue=strand_channel(2);
     mesh_store8(cmd+24,0);
     mesh_store8(cmd+27,blue);
+#ifdef FC_DESKTOP_PLAYER
+    strand_light(s,cmd,2);
+#endif
 }
 
 /* A thick stroke consists of two shaded quads. Keep the two original
@@ -812,8 +873,12 @@ static void strand_quad(uint32_t s,int plus) {
         tail=mesh_half(g_esi+10);
     }
     mesh_store16(cmd+54,tail);
-    if (strand_visible(cmd,left,(int16_t)tail)) strand_shade(s,cmd,plus);
-    else mesh_store(FC_DRAW_CURSOR,mesh_word(FC_DRAW_CURSOR)-FC_DRAW_PACKET_BYTES);
+    if (strand_visible(cmd,left,(int16_t)tail)) {
+        strand_shade(s,cmd,plus);
+#ifdef FC_DESKTOP_PLAYER
+        strand_light(s,cmd,4);
+#endif
+    } else mesh_store(FC_DRAW_CURSOR,mesh_word(FC_DRAW_CURSOR)-FC_DRAW_PACKET_BYTES);
 }
 
 static void strand_render(unsigned resume) {
