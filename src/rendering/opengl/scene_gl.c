@@ -89,6 +89,10 @@ static unsigned preview(void *state,int look,int mode,hd_stats *stats){
     gl_scene *gl=state;
     return hd_render_preview_mode(gl->renderer,look,mode,stats);
 }
+static unsigned redraw(void *state,const hd_camera *main,const hd_camera *left){
+    gl_scene *gl=state;
+    return hd_render_redraw(gl->renderer,main,left);
+}
 static int frame(void *state,const hd_frame *f,hd_stats *stats){
     gl_scene *gl=state;
     int rc=hd_render_frame(gl->renderer,f,stats);
@@ -230,6 +234,7 @@ bool fc_gl_backend(fc_scene_backend *out,SDL_Window *window,int w,int h,bool cac
         .state=gl,.name="OPENGL",.device=device,
         .begin=begin,.end=end,.close=close_scene,.reset=reset,.drop_targets=drop_targets,
         .warm=warm,.prepare=prepare,.frame=frame,.image=image,.preview=preview,
+        .decoded=hd_render_decoded(gl->renderer),.redraw=redraw,
         .ribbon=ribbon,.present=present,.read=read_image
     };
     return true;

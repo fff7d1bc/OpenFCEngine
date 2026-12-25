@@ -3,7 +3,12 @@
 #include <stdint.h>
 #include <stddef.h>
 struct SDL_Surface;
+struct hd_camera;
 struct SDL_Surface *fc_scene_pause_frame(void);
+/* Replay inspection borrows only fully decoded cameras. Invalidate
+   copies when the level changes, along with its prepared textures. */
+const struct hd_camera *fc_scene_cameras(unsigned tick,const struct hd_camera **left,unsigned *generation);
+struct SDL_Surface *fc_scene_redraw(const struct hd_camera *main,const struct hd_camera *left);
 struct SDL_Surface *fc_scene_preview(int look,int *msaa_unavailable);
 /* Active HD upscaling choice, loaded from Preferences before mission entry. */
 int fc_scene_texture(void);

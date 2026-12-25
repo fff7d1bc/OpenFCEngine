@@ -41,7 +41,7 @@ struct fc_gpu_scene {
     SDL_GPUDevice *device;
     SDL_GPUFence *last_scene;
     SDL_GPUPresentMode mode,play_mode,menu_mode;
-    bool manage_mode,playing;
+    bool manage_mode,playing,restore_vertices;
     hd_scene *scene;
     SDL_GPUGraphicsPipeline *pipeline[2][BLENDS];
     SDL_GPUTexture *dummy,*samples;
@@ -495,12 +495,20 @@ static bool draw_scene(fc_gpu_scene *r,hd_stats *s,bool preview){
     if(preview){
         if(split)prepare_preview(r,copy,&r->left,s);
         prepare_preview(r,copy,&r->main,s);
-    }else{
+    }
+    if(!preview || r->restore_vertices){
         if(split)ok=upload_view(r,copy,&r->left,s);
         if(ok)ok=upload_view(r,copy,&r->main,s);
     }
     SDL_EndGPUCopyPass(copy);
-    if(!ok){SDL_CancelGPUCommandBuffer(cmd);return false;}
+    if(!ok){
+        SDL_CancelGPUCommandBuffer(cmd);
+        /* A cancelled historical draw must not leave the live frame
+           believing its indices and palettes are already resident. */
+        for(unsigned i=0;i<HD_MAX_TEXTURES;i++)
+            r->main.pages[i].revision=r->left.pages[i].revision=0;
+        return false;
+    }
     const uint8_t *c=f->clear_rgba;
     SDL_GPUColorTargetInfo target={
         .texture=aa?r->samples:p->color,
@@ -521,6 +529,7 @@ static bool draw_scene(fc_gpu_scene *r,hd_stats *s,bool preview){
     draw_view(r,cmd,pass,&r->main,false,s);
     SDL_EndGPURenderPass(pass);
     if(!submit(r,cmd,true))return false;
+    r->restore_vertices=false;
     s->msaa=aa;
     return true;
 }
@@ -550,6 +559,12 @@ static bool setup(void *state,bool active){
     return active && r->manage_mode && r->mode==SDL_GPU_PRESENTMODE_MAILBOX;
 }
 
+static void select_cameras(fc_gpu_scene *r,const hd_camera *main,const hd_camera *left){
+    r->main.camera=main;
+    r->left.camera=left;
+    if(main)r->main.format=main->presentation;
+    if(left)r->left.format=left->presentation;
+}
 static int fc_gpu_frame(void *state,const hd_frame *f,hd_stats *s){
     fc_gpu_scene *r=state;
     r->main.camera=r->left.camera=NULL;
@@ -557,10 +572,7 @@ static int fc_gpu_frame(void *state,const hd_frame *f,hd_stats *s){
     if(rc!=1)return rc;
     r->playing=true;
     present_mode(r,r->play_mode);
-    r->main.camera=hd_scene_camera(r->scene,f->view);
-    r->left.camera=hd_scene_camera(r->scene,HD_VIEW_LEFT);
-    r->main.format=r->main.camera->presentation;
-    if(r->left.camera)r->left.format=r->left.camera->presentation;
+    select_cameras(r,hd_scene_camera(r->scene,f->view),hd_scene_camera(r->scene,HD_VIEW_LEFT));
     if(!draw_scene(r,s,false)){
         snprintf(s->reason,sizeof s->reason,"GPU drawing: %.130s",SDL_GetError());
         return -1;
@@ -573,6 +585,19 @@ static int fc_gpu_frame(void *state,const hd_frame *f,hd_stats *s){
 static unsigned fc_gpu_image(void *state){
     fc_gpu_scene *r=state;
     return 1+r->published;
+}
+
+static unsigned fc_gpu_redraw(void *state,const hd_camera *main,const hd_camera *left){
+    fc_gpu_scene *r=state;
+    const hd_camera *current=r->main.camera,*other=r->left.camera;
+    hd_stats stats={0};
+    select_cameras(r,main,left);
+    /* A past camera needs its own geometry. Reuse prepared art, draw to
+       the inactive slot and leave the published picture untouched. */
+    bool ok=draw_scene(r,&stats,false);
+    select_cameras(r,current,other);
+    r->restore_vertices=true;
+    return ok?2-r->published:0;
 }
 
 static void preview_format(view_state *view,int look,int mode){
@@ -775,6 +800,7 @@ fc_scene_backend fc_gpu_backend(fc_gpu_scene *r){
         .setup=setup,
         .close=fc_gpu_close,.reset=fc_gpu_reset,.drop_targets=fc_gpu_drop_targets,
         .prepare=fc_gpu_prepare,.frame=fc_gpu_frame,.image=fc_gpu_image,.preview=fc_gpu_preview,
+        .decoded=r->scene,.redraw=fc_gpu_redraw,
         .ribbon=fc_gpu_ribbon,.present=present,.read=fc_gpu_read
     };
 }

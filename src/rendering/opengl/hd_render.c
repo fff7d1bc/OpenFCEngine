@@ -574,7 +574,9 @@ int hd_render_prepare_effects(hd_render *r,int mode,int look){
 }
 
 static const struct art_page *prepared_art(const hd_render *r,const hd_texture *t,int mode){
- if(!t->original)return NULL;
+ /* A replay frame keeps the identity of the prepared sheet. It does
+    not need a second copy of the source pixels used to enlarge it. */
+ if(!t->serial)return NULL;
  const struct art_page *a=&r->art[t->sheet];
  if(a->serial==t->serial && a->mode==mode && a->gl)return a;
  a=&r->split_art[t->sheet];
@@ -799,6 +801,19 @@ int hd_render_frame(hd_render *r,const hd_frame *f,hd_stats *s){
  }
  r->published=1-r->published;
  return 1;
+}
+
+const hd_scene *hd_render_decoded(const hd_render *r){return r->scene;}
+unsigned hd_render_redraw(hd_render *r,const hd_camera *main,const hd_camera *left){
+ const hd_camera *current=r->main,*other=r->left;
+ int dest=1-r->published;
+ hd_stats stats={0};
+ r->main=main;
+ r->left=left;
+ int ok=draw_frame(r,&main->presentation,left?&left->presentation:NULL,&stats,dest,0);
+ r->main=current;
+ r->left=other;
+ return ok>0?r->targets[dest]:0;
 }
 
 static hd_presentation preview_frame(const hd_camera *view,int look,int mode){

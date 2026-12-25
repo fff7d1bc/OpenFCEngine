@@ -35,7 +35,7 @@ static struct {
     SDL_ThreadID thread;
     int gpu_request,allow_switch;
     Uint64 first_draw_start;
-    unsigned display_texture;
+    unsigned display_texture,frame_tick,generation;
     unsigned submitted,shown,skipped,images,displayed;
     unsigned prev_submitted,prev_shown,prev_skipped,expanded;
     int w,h,expand,ready,frame_wide,frame_msaa;
@@ -277,7 +277,7 @@ void fc_scene_open(const char *binary) {
     fc_texture_enable(scene.h!=0);
     if(binary)fc_texture_cache_begin(binary);
 }
-/* Called exactly at mission entry and after Pause comparisons. Preparing
+/* Called at mission entry and after appearance edits in Pause. Preparing
    every valid sheet includes custom maps, unseen rooms and both views. */
 void fc_scene_prepare_textures(void) {
     if(!fc_scene_active() || !enter())return;
@@ -301,6 +301,7 @@ void fc_scene_prepare_textures(void) {
             scene.texture_mode,loaded,s.art_uploads,s.art_bytes,s.art_failures,(Uint32)SDL_GetTicks()-start);
 }
 static void discard_image(void){
+    scene.generation++;
     map_pass=0;
     scene.pending=scene.frame_maps=0;
     scene.ready=0;
@@ -559,6 +560,7 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
             s.cache_hits+=scene.first.cache_hits;s.skipped+=scene.first.skipped;
         }
         scene.frame_msaa=s.msaa;
+        scene.frame_tick=tick;
         scene.ready=1;
         scene.expanded+=scene.frame_wide;
         if(!(scene.submitted++%500))
@@ -599,6 +601,22 @@ SDL_Surface *fc_report_pixels(fc_report_display *d,const uint8_t *px,int pitch){
     SDL_Surface *copy=SDL_CreateSurface(640,480,SDL_PIXELFORMAT_RGB565);
     if(copy)for(int y=0;y<480;y++)memcpy((Uint8*)copy->pixels+y*copy->pitch,px+y*pitch,1280);
     return copy;
+}
+
+const hd_camera *fc_scene_cameras(unsigned tick,const hd_camera **left,unsigned *generation){
+    /* A tactical map adds a ribbon after the draw list. Use full replay
+       for it and for a refused scene instead of losing part of the view. */
+    if(!scene.ready || scene.frame_maps || scene.frame_tick!=tick || !output.decoded)return NULL;
+    *generation=scene.generation;
+    *left=hd_scene_camera(output.decoded,HD_VIEW_LEFT);
+    return hd_scene_camera(output.decoded,*left?HD_VIEW_RIGHT:HD_VIEW_SINGLE);
+}
+SDL_Surface *fc_scene_redraw(const hd_camera *main,const hd_camera *left){
+    if(!scene.ready || !output.redraw || !main || main->presentation.width!=scene.w ||
+       main->presentation.height!=scene.h || !enter())return NULL;
+    SDL_Surface *frame=read_frame(output.redraw(output.state,main,left));
+    leave();
+    return frame;
 }
 
 SDL_Surface *fc_scene_pause_frame(void){

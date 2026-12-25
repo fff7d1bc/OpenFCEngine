@@ -75,6 +75,55 @@ static void inspect(SDL_Renderer *renderer,const fc_scene_backend *output){
     assert(SDL_RenderPresent(renderer));
 }
 
+static void same_picture(const fc_scene_backend *output,unsigned image,const SDL_Surface *expected){
+    SDL_Surface *actual=output->read(output->state,image);
+    assert(actual && actual->w==expected->w && actual->h==expected->h);
+    assert(actual->format==SDL_PIXELFORMAT_RGBA32 && actual->format==expected->format);
+    for(int y=0;y<actual->h;y++){
+        const Uint8 *a=(const Uint8 *)actual->pixels+y*actual->pitch;
+        const Uint8 *b=(const Uint8 *)expected->pixels+y*expected->pitch;
+        assert(!memcmp(a,b,4*actual->w));
+    }
+    SDL_DestroySurface(actual);
+}
+
+static void check_redraw(const fc_scene_backend *output,hd_frame f,const hd_camera *past,
+                         const SDL_Surface *blue){
+    void *r=output->state;
+    /* Narrow the magenta quad. A stale vertex buffer leaves colour in
+       the gap, while a stale palette turns the remaining strip blue. */
+    put16(commands+STEP+fc_draw_x(0,0),8*240);
+    put16(commands+STEP+fc_draw_x(0,3),8*240);
+    f.serial++;
+    hd_stats s;
+    assert(output->frame(r,&f,&s)==1 && !s.uploads);
+    const hd_camera *live=hd_scene_camera(output->decoded,HD_VIEW_SINGLE);
+    assert(live && live!=past && live->serial==f.serial && live->texture_count==1);
+    assert(live->textures->slot==past->textures->slot && live->textures->revision!=past->textures->revision);
+    unsigned shown=output->image(r);
+    SDL_Surface *magenta=output->read(r,shown);
+    pixel(magenta,400,240,4,8,12);
+    pixel(magenta,560,240,255,0,255);
+    int before=reads;
+    unsigned prior=output->redraw(r,past,NULL);
+    assert(prior && prior!=shown && output->image(r)==shown);
+    same_picture(output,prior,blue);
+    same_picture(output,shown,magenta);
+
+    /* Compare Appearance must still use the live camera. Also exercise
+       a direct return to gameplay without a preview to restore uploads. */
+    unsigned preview=output->preview(r,FC_LOOK_CLASSIC,FC_TEXTURE_ORIGINAL,&s);
+    assert(preview && preview!=shown && output->image(r)==shown);
+    same_picture(output,preview,magenta);
+    assert(output->redraw(r,past,NULL)==prior);
+    assert(reads==before && hd_scene_camera(output->decoded,HD_VIEW_SINGLE)==live);
+    assert(output->image(r)==shown && live->serial==f.serial);
+    same_picture(output,shown,magenta);
+    assert(output->frame(r,&f,&s)==1);
+    same_picture(output,output->image(r),magenta);
+    SDL_DestroySurface(magenta);
+}
+
 static void indexed_page(const fc_scene_backend *output,hd_frame f){
     void *r=output->state;
     /* Two quads share a page. Index zero must leave the background visible
@@ -92,6 +141,13 @@ static void indexed_page(const fc_scene_backend *output,hd_frame f){
     put16(commands+PALETTE,0xffff);
     put16(commands+PALETTE+510,0x001f);
     f.antialias=0;
+    /* A separate decoder owns the old geometry and page while the live
+       decoder reuses its arrays and updates the same texture slot. */
+    hd_scene *history=hd_scene_create(f.width);
+    assert(history && output->decoded && output->redraw && hd_scene_decode(history,&f,NULL)==1);
+    const hd_camera *past=hd_scene_camera(history,HD_VIEW_SINGLE);
+    assert(past && past->texture_count==1);
+    SDL_Surface *blue=NULL;
     for(int frame=0;frame<3;frame++){
         if(frame==2)commands[PALETTE+511]=0xf8; /* Only the palette changes, blue to magenta. */
         hd_stats s;
@@ -100,9 +156,13 @@ static void indexed_page(const fc_scene_backend *output,hd_frame f){
         SDL_Surface *held=output->read(r,output->image(r));
         pixel(held,160,240,4,8,12);
         pixel(held,480,240,frame==2?255:0,0,255);
-        SDL_DestroySurface(held);
+        if(!frame)blue=held;
+        else SDL_DestroySurface(held);
     }
-    puts("GPU index zero, shared page and palette replacement passed");
+    check_redraw(output,f,past,blue);
+    SDL_DestroySurface(blue);
+    hd_scene_destroy(history);
+    puts("GPU index zero, shared page, palette replacement and historical redraw passed");
 }
 
 int main(void){
