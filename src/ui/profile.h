@@ -1,5 +1,5 @@
-#ifndef FC_PREVIEW_PROFILE_H
-#define FC_PREVIEW_PROFILE_H
+#ifndef FC_PROFILE_H
+#define FC_PROFILE_H
 #include <stddef.h>
 #include <stdint.h>
 #include "input/pad_layout.h"
@@ -9,7 +9,7 @@
 #define FC_PROFILE_PATH_BYTES 4096u
 #define FC_PROFILE_LABEL_BYTES 96u
 
-/* Native preview files only. No original save.cfg import, guest memory access,
+/* Native engine files only. No original save.cfg import, guest memory access,
  * working-directory lookup or UI. Call on the host's UI thread. */
 typedef enum fc_profile_status {
     FC_PROFILE_OK = 0,
@@ -36,8 +36,10 @@ typedef struct fc_profile_data {
     char label[FC_PROFILE_LABEL_BYTES]; /* generated ASCII, never user input */
 } fc_profile_data;
 
-/* Resolve the running executable, then fixed child OpenFC-preview-profile.
- * Does not create anything; rejects an existing symlink/reparse point root. */
+/* Use one directory beside the executable for every read and write in a
+ * session. Prefer OpenFCEngine names. Reuse an existing older directory
+ * in place if it is the only one. Reject unsafe paths without falling
+ * through to another profile. Initialization creates no files. */
 fc_profile_status fc_profile_init(fc_profile_store *store);
 fc_profile_status fc_profile_init_development(fc_profile_store *store);
 /* Preserve the original off/on bytes. Ask is saved independently of

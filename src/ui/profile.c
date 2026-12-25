@@ -235,7 +235,7 @@ fail:
 }
 #endif
 
-static fc_profile_status init_profile(fc_profile_store *store,const char *suffix) {
+static fc_profile_status init_profile(fc_profile_store *store,const char *name,const char *legacy) {
     if(!store) return FC_PROFILE_INVALID;
     fc_profile_store value; memset(&value,0,sizeof value);
 #ifdef _WIN32
@@ -253,18 +253,25 @@ static fc_profile_status init_profile(fc_profile_store *store,const char *suffix
 #endif
     char *slash=strrchr(value.directory,'/'); if(!slash) return FC_PROFILE_IO;
     size_t prefix=(size_t)(slash-value.directory)+1;
-    size_t size=strlen(suffix)+1;
-    if(prefix+size>sizeof value.directory) return FC_PROFILE_IO;
-    memcpy(value.directory+prefix,suffix,size); value.initialized=STORE_TAG;
+    if(strlen(name)>=sizeof value.directory-prefix) return FC_PROFILE_IO;
+    strcpy(value.directory+prefix,name);
+    value.initialized=STORE_TAG;
     fc_profile_status status=root_ready(&value,0);
+    /* A new profile wins as a whole, even if a particular slot is empty.
+       Mixing folders per file can bring back progress a player removed. */
+    if(status==FC_PROFILE_EMPTY && strlen(legacy)<sizeof value.directory-prefix){
+        strcpy(value.directory+prefix,legacy);
+        status=root_ready(&value,0);
+        if(status==FC_PROFILE_EMPTY)strcpy(value.directory+prefix,name);
+    }
     if(status!=FC_PROFILE_OK && status!=FC_PROFILE_EMPTY) return status;
     *store=value; return FC_PROFILE_OK;
 }
 fc_profile_status fc_profile_init(fc_profile_store *store) {
-    return init_profile(store,"OpenFC-preview-profile");
+    return init_profile(store,"OpenFCEngine-profile","OpenFC-preview-profile");
 }
 fc_profile_status fc_profile_init_development(fc_profile_store *store) {
-    return init_profile(store,"OpenFC-developer-profile");
+    return init_profile(store,"OpenFCEngine-developer-profile","OpenFC-developer-profile");
 }
 int fc_profile_progress_supported(const uint8_t p[FC_PROFILE_PROGRESS_BYTES]) {
     _Static_assert(FC_PROFILE_PROGRESS_BYTES==FC_SAVE_BYTES,"profile extent");
@@ -582,8 +589,8 @@ const char *fc_profile_status_string(fc_profile_status status) {
     switch(status) {
     case FC_PROFILE_OK:return "OK";
     case FC_PROFILE_EMPTY:return "Empty slot / no saved preferences";
-    case FC_PROFILE_CORRUPT:return "Corrupt or truncated preview file";
-    case FC_PROFILE_UNSUPPORTED:return "Unsupported preview format or progress values";
+    case FC_PROFILE_CORRUPT:return "Corrupt or truncated profile file";
+    case FC_PROFILE_UNSUPPORTED:return "Unsupported profile format or progress values";
     case FC_PROFILE_IO:return "Profile I/O failed";
     case FC_PROFILE_INVALID:return "Invalid argument or unsafe profile path";
     case FC_PROFILE_EXISTS:return "Slot already exists; confirm overwrite";

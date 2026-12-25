@@ -87,11 +87,52 @@ static void fill(uint8_t p[68],unsigned seed) {
 static void path(char *out,const fc_profile_store *s,const char *name) { assert(snprintf(out,8192,"%s/%s",s->directory,name)<8192); }
 static void raw_write(const char *p,const void *data,size_t n) { FILE *f=open_utf8(p,"wb");assert(f);assert(fwrite(data,1,n,f)==n);assert(!fclose(f)); }
 static void raw_read(const char *p,uint8_t data[104]) { FILE *f=open_utf8(p,"rb");assert(f);assert(fread(data,1,104,f)==104);assert(fgetc(f)==EOF);assert(!fclose(f)); }
+
+static void previous_folder(const fc_profile_store *fresh,const char *name,const char *legacy,
+                            fc_profile_status (*init)(fc_profile_store *)) {
+    char old[8192];
+    const char *leaf=strrchr(fresh->directory,'/');
+    assert(leaf && !strcmp(leaf+1,name));
+    int prefix=(int)(leaf+1-fresh->directory);
+    assert(snprintf(old,sizeof old,"%.*s%s",prefix,fresh->directory,legacy)<(int)sizeof old);
+    fc_profile_store active;
+    fc_profile_data first,loaded;
+    assert(fc_profile_load(fresh,1,&first)==FC_PROFILE_OK);
+#ifdef _WIN32
+    wchar_t current_dir[8192],old_dir[8192];
+    assert(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,fresh->directory,-1,current_dir,8192));
+    assert(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,old,-1,old_dir,8192));
+    assert(MoveFileW(current_dir,old_dir));
+#else
+    assert(!rename(fresh->directory,old));
+#endif
+    assert(init(&active)==FC_PROFILE_OK && !strcmp(active.directory,old));
+    assert(fc_profile_load(&active,1,&loaded)==FC_PROFILE_OK);
+    assert(!memcmp(first.progress,loaded.progress,sizeof first.progress));
+    assert(fc_profile_save(&active,1,first.progress,0)==FC_PROFILE_EXISTS);
+#ifdef _WIN32
+    assert(CreateDirectoryW(current_dir,NULL));
+#else
+    assert(!symlink(old,fresh->directory));
+    assert(init(&active)==FC_PROFILE_INVALID);
+    assert(!unlink(fresh->directory));
+    assert(!mkdir(fresh->directory,0700));
+#endif
+    assert(init(&active)==FC_PROFILE_OK && !strcmp(active.directory,fresh->directory));
+    assert(fc_profile_load(&active,1,&loaded)==FC_PROFILE_EMPTY);
+#ifdef _WIN32
+    assert(RemoveDirectoryW(current_dir) && MoveFileW(old_dir,current_dir));
+#else
+    assert(!rmdir(fresh->directory));
+    assert(!rename(old,fresh->directory));
+#endif
+    assert(fc_profile_load(fresh,1,&loaded)==FC_PROFILE_OK);
+}
 #ifdef _WIN32
 static int long_profile(void) {
     fc_profile_store store;
     assert(fc_profile_init(&store)==FC_PROFILE_OK);
-    /* 214 characters for the app, then /OpenFC-preview-profile and NUL. */
+    /* 216 characters for the app, then /OpenFCEngine-profile and NUL. */
     assert(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,store.directory,-1,long_root,MAX_PATH)==238);
     assert(CreateDirectoryW(long_root,NULL));
     assert(swprintf(stale_name,10,L".%08x",(unsigned)GetCurrentProcessId()^1u)==9);
@@ -120,7 +161,7 @@ static int long_profile(void) {
     char copy[sizeof partial];
     assert(f && fread(copy,1,sizeof copy,f)==sizeof copy && fgetc(f)==EOF && !fclose(f));
     assert(!memcmp(copy,partial,sizeof partial));
-    puts("PASS 214-character app, five 247-character temporary paths, stale collision and slot overwrite");
+    puts("PASS 216-character app, five 247-character temporary paths, stale collision and slot overwrite");
     return 0;
 }
 #endif
@@ -672,7 +713,7 @@ int main(int argc,char **argv) {
     const char sentinel[]="ORIGINAL SAVE MUST STAY EXACT\r\n\032";
     raw_write("save.cfg",sentinel,sizeof sentinel);
     assert(fc_profile_init(&store)==FC_PROFILE_OK);
-    assert(strstr(store.directory,"OpenFC-preview-profile"));assert(!strstr(store.directory,"foreign-working-directory"));
+    assert(strstr(store.directory,"OpenFCEngine-profile"));assert(!strstr(store.directory,"foreign-working-directory"));
 #ifdef _WIN32
     /* Optional identity probe: launch from app-é in a UTF-8 Wine locale.
      * The ordinary ASCII fixture remains independent of Wine's locale map. */
@@ -844,6 +885,9 @@ int main(int argc,char **argv) {
     assert(fc_profile_save(&developer,1,p,0)==FC_PROFILE_OK);
     assert(fc_profile_load(&store,1,&value)==FC_PROFILE_OK);
     puts("PASS separate developer profile and recorder setting");
+    previous_folder(&store,"OpenFCEngine-profile","OpenFC-preview-profile",fc_profile_init);
+    previous_folder(&developer,"OpenFCEngine-developer-profile","OpenFC-developer-profile",fc_profile_init_development);
+    puts("PASS both legacy profiles remain usable, new folders never mix with old slots");
     upscaling(&store);
     hd_details(&store);
     preferences(&store);

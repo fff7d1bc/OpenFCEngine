@@ -1335,10 +1335,10 @@ static void ui_dialog(void) {
     } else if(id==101) {
         if(!automatic) preferences();
     } else if(id==167 || id==168) {
-        if(!automatic) notice("NETWORK PLAY","THIS PREVIEW SUPPORTS LOCAL PLAY ONLY.");
+        if(!automatic) notice("NETWORK PLAY","OPENFCENGINE SUPPORTS LOCAL PLAY ONLY.");
     } else {
         fprintf(stderr,"unsupported frontend id=%u\n",id);
-        if(!automatic) notice("FUTURE COP","THIS OPTION IS UNAVAILABLE IN THE PREVIEW.");
+        if(!automatic) notice("FUTURE COP","THIS OPTION IS UNAVAILABLE.");
     }
     RET(0,5);
 }
@@ -1356,6 +1356,9 @@ void fc_register_ui(int automated,int (*input)(void),const char *logs) {
     movie_captures=logs;
     writable=fc_profile_init(&profile)==FC_PROFILE_OK;
     dev_store=fc_profile_init_development(&development)==FC_PROFILE_OK;
+    fprintf(stderr,"profile main=%s developer=%s\n",
+            writable?strrchr(profile.directory,'/')+1:"unavailable",
+            dev_store?strrchr(development.directory,'/')+1:"unavailable");
     int enabled=0;
     if(writable && fc_profile_recording(&profile,&enabled,0)==FC_PROFILE_OK)
         fc_record_configure(enabled);
@@ -1374,7 +1377,7 @@ void fc_register_ui(int automated,int (*input)(void),const char *logs) {
    because even Load can truncate the old save.cfg. */
 static void progress_slots(void){
     if(!writable || MEM32(0x498d00)!=PC_PROGRESS || MEM8(0x498d10)>1){
-        notice("PROFILE","PREVIEW PROFILE UNAVAILABLE.");
+        notice("PROFILE","PLAYER PROFILE UNAVAILABLE.");
         return;
     }
     int load=MEM8(0x498d10);
@@ -1421,7 +1424,7 @@ static void progress_slots(void){
         menu.labels[4]=pages;
         menu.body=load?(valid?"SELECT SAVED PROGRESS.":"NO SAVED GAMES AVAILABLE ON THIS PAGE."):
                   from_custom?"SAVE CRIME WAR AND PRECINCT ASSAULT PROGRESS.":
-                  "SAVE PROGRESS AND EQUIPMENT IN A PREVIEW SLOT.";
+                  "SAVE PROGRESS AND EQUIPMENT IN A SLOT.";
         int selected=fc_panel_show(&menu);
         if(selected==FC_BACK || selected==5) return;
         if(load && selected==6){dev=!dev;page=0;menu.focus=0;continue;}
