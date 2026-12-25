@@ -30,6 +30,10 @@ typedef struct {
     int width,height,first_hd,locked;
     const char *aspect,*status;
     unsigned pickers;
+    /* Picture Options gives each control a short explanation and shows
+       the proposed brightness against a neutral reference. */
+    const char *const *descriptions;
+    int brightness;
 } fc_display_view;
 /* 20 intervals for each slider. A pending position belongs to the panel
  * until the pointer is released over the same track. */

@@ -1165,24 +1165,26 @@ static const char *look_value(const options *o,enum fc_look_action action){
     case FC_EDIT_MSAA:return o->look&FC_LOOK_AA?"4X MSAA":"ORIGINAL";
     case FC_EDIT_GLOWS:return o->look&FC_LOOK_GLOW?"ON":"OFF";
     case FC_EDIT_LIGHTS:return o->look&FC_LOOK_DYNAMIC?"ON":"OFF";
+    case FC_EDIT_ACTORS:return o->look&FC_LOOK_ACTORS?"ON":"OFF";
+    case FC_EDIT_BARRIERS:return o->look&FC_LOOK_BARRIERS?"ON":"OFF";
+    case FC_EDIT_FIRE:return o->look&FC_LOOK_FIRE?"ON":"OFF";
     case FC_EDIT_NONE:break;
     }
     return NULL;
 }
-/* The whole display draft fits on one page. Evaluate availability from
+/* Both display pages share one draft. Evaluate availability from
    its resolution and aspect, never from the renderer still on screen.
    A disabled row retains the user's HD choice, including the edge HUD. */
 enum display_row {
     VIDEO_WINDOW, VIDEO_SIZE, VIDEO_RATIO, VIDEO_SCALING, VIDEO_BARS,
     VIDEO_PRESET, VIDEO_HUD, VIDEO_SHADOWS, VIDEO_FILTER, VIDEO_UPSCALE,
-    VIDEO_EDGES, VIDEO_GLOWS, VIDEO_LIGHTS, VIDEO_BACK, VIDEO_ROWS
+    VIDEO_EDGES, VIDEO_PICTURE, VIDEO_BACK, VIDEO_ROWS
 };
 _Static_assert((int)VIDEO_ROWS<=FC_MAX_ROWS,"display settings and Back");
 
 static const enum fc_look_action display_actions[VIDEO_ROWS]={
     [VIDEO_PRESET]=FC_EDIT_PRESET, [VIDEO_HUD]=FC_EDIT_HUD, [VIDEO_SHADOWS]=FC_EDIT_SHADOWS,
-    [VIDEO_FILTER]=FC_EDIT_FILTER, [VIDEO_UPSCALE]=FC_EDIT_UPSCALING, [VIDEO_EDGES]=FC_EDIT_MSAA,
-    [VIDEO_GLOWS]=FC_EDIT_GLOWS, [VIDEO_LIGHTS]=FC_EDIT_LIGHTS
+    [VIDEO_FILTER]=FC_EDIT_FILTER, [VIDEO_UPSCALE]=FC_EDIT_UPSCALING, [VIDEO_EDGES]=FC_EDIT_MSAA
 };
 
 /* Resizing changes the current output, while the draft and its status
@@ -1210,8 +1212,7 @@ static void display_settings(const options *o,int focus,int paused,display_info 
         [VIDEO_FILTER]="SOFT FILTERING BLENDS NEARBY PIXELS DURING PLAY.",
         [VIDEO_UPSCALE]="ENLARGE WORLD TEXTURES WHEN THE MISSION LOADS.",
         [VIDEO_EDGES]="4X MSAA SMOOTHS EDGES AND USES MORE VIDEO MEMORY.",
-        [VIDEO_GLOWS]="ADD A SOFT HALO AROUND BRIGHT EFFECTS.",
-        [VIDEO_LIGHTS]="LIGHT UP NEARBY SURFACES WITH FLASHES AND FIRE.",
+        [VIDEO_PICTURE]="BRIGHTNESS, SCREEN FLASH, LIGHTING AND HD EFFECTS.",
         [VIDEO_BACK]="CHOOSE SAVE CHANGES IN PREFERENCES TO APPLY."
     };
     FcDisplayPixels target=game_view(o->height,o->aspect);
@@ -1229,14 +1230,14 @@ static void display_settings(const options *o,int focus,int paused,display_info 
     *menu=(fc_panel){"DISPLAY",info->text,VIDEO_ROWS,focus,{
         "WINDOW MODE","RESOLUTION","ASPECT RATIO","CLASSIC SCALING","SIDE BARS",
         "HD PRESET","HUD","SHADOWS","TEXTURE FILTERING","TEXTURE UPSCALING",
-        "EDGES","SOFT GLOWS","DYNAMIC LIGHTS"},0};
+        "EDGES","PICTURE OPTIONS"},0};
     *values=(fc_panel_values){.page=FC_SETTINGS_DISPLAY,.row={
         fc_window_name(o->mode),resolution[o->height],aspect_name(o->height,o->aspect),
         scales[o->scale],o->bars?"BLUR":"BLACK"},.hints=tips,.resized=display_size,
         .display=&info->view};
     if(!o->height)menu->inactive|=1u<<VIDEO_RATIO;
     else menu->inactive|=1u<<VIDEO_SCALING;
-    for(int row=VIDEO_PRESET;row<VIDEO_BACK;row++){
+    for(int row=VIDEO_PRESET;row<VIDEO_PICTURE;row++){
         values->row[row]=look_value(o,display_actions[row]);
         if(!o->height || (row==VIDEO_HUD && !o->aspect))
             menu->inactive|=1u<<row;
@@ -1260,6 +1261,65 @@ static int pick_option(const char *title,const char *current,const char *hint,
     fc_panel_values values={.page=FC_SETTINGS_PICKER,.selected=selected};
     int choice=fc_panel_settings(&menu,&values,NULL,NULL);
     return choice>=0 && choice<count?choice:-1;
+}
+static void picture_options(options *o){
+    enum { BRIGHTNESS, FLASH, GLOWS, LIGHTS, UNITS, WALLS, FIRE, BACK, ROWS };
+    static const char *const levels[]={"-4","-3","-2","-1","DEFAULT","+1","+2","+3","+4"};
+    _Static_assert(SDL_arraysize(levels)==2*FC_BRIGHT_STEPS+1,"brightness levels");
+    static const enum fc_look_action effect[ROWS]={
+        [GLOWS]=FC_EDIT_GLOWS,[LIGHTS]=FC_EDIT_LIGHTS,
+        [UNITS]=FC_EDIT_ACTORS,[WALLS]=FC_EDIT_BARRIERS,[FIRE]=FC_EDIT_FIRE
+    };
+    static const char *const descriptions[ROWS]={
+        "ADJUST LIGHT AND DARK TONES", "DIM FULL-SCREEN FLASHES",
+        "BLEND GLOWS INTO UNEVEN GROUND", "LIGHT THE GROUND AND WALLS",
+        "LET WEAPONS LIGHT NEARBY UNITS", "NEEDS DYNAMIC LIGHTS OR UNIT LIGHTING",
+        "SOFTEN FLAMES AT THE GROUND"
+    };
+    const char *const tips[ROWS]={
+        o->height?"ADJUST WORLD TEXTURES. THE HUD STAYS THE SAME.":
+                  "AT 480P THIS CHANGES THE WHOLE GAME PICTURE.",
+        "REDUCES THE BRIGHT FLASH WHEN YOU RESPAWN.",
+        "FADE SHARP EDGES WHERE GLOWS MEET UNEVEN GROUND.",
+        "FLASHES AND FIRE LIGHT NEARBY SURFACES.",
+        "WORKS WITH OR WITHOUT DYNAMIC LIGHTS ON THE GROUND.",
+        "REDUCES LIGHT SPILL THROUGH VISIBLE SOLID WALLS.",
+        "FADE THE EDGE WHERE A FLAME MEETS THE TERRAIN.",
+        "SAVE CHANGES IN PREFERENCES TO APPLY."
+    };
+    char subtitle[80];
+    FcDisplayPixels frame=game_view(o->height,o->aspect);
+    snprintf(subtitle,sizeof subtitle,"GAME VIEW    %dX%d    %s",frame.w,frame.h,
+             aspect_name(o->height,o->aspect));
+    int focus=BRIGHTNESS;
+    while(!fc_window_close_requested()){
+        int level=fc_brightness(o->look);
+        fc_display_view view={.first_hd=GLOWS,.descriptions=descriptions,
+            .brightness=level,.pickers=1u<<BRIGHTNESS,
+            .status=o->height?"HD PRESETS RESET THESE EFFECTS AND KEEP YOUR VISIBILITY SETTINGS.":
+                              "CHOOSE 720P OR HIGHER IN DISPLAY TO USE THE HD EFFECTS."};
+        fc_panel menu={"PICTURE OPTIONS",subtitle,ROWS,focus,{
+            "BRIGHTNESS","SCREEN FLASH","SOFT GLOWS","DYNAMIC LIGHTS","UNIT LIGHTING","WALLS BLOCK LIGHT",
+            "SOFT FIRE EDGES","BACK TO DISPLAY"},0};
+        fc_panel_values values={.page=FC_SETTINGS_DISPLAY,.display=&view,.hints=tips,
+            .row={levels[level+FC_BRIGHT_STEPS],o->look&FC_LOOK_DIM_FLASH?"REDUCED":"NORMAL"}};
+        for(int i=GLOWS;i<BACK;i++){
+            values.row[i]=look_value(o,effect[i]);
+            if(!o->height || (i==WALLS && !fc_light_receivers(o->look)))menu.inactive|=1u<<i;
+        }
+        int choice=fc_panel_settings(&menu,&values,NULL,NULL);
+        if(choice<0 || fc_window_close_requested())break;
+        int direction;
+        focus=setting_row(choice,&direction);
+        if(focus>=BACK)break;
+        if(focus==BRIGHTNESS){
+            int n=pick_option("BRIGHTNESS",values.row[BRIGHTNESS],
+                "DARKER     -4      DEFAULT      +4     BRIGHTER",
+                levels,SDL_arraysize(levels),level+FC_BRIGHT_STEPS);
+            if(n>=0)o->look=fc_with_brightness(o->look,n-FC_BRIGHT_STEPS);
+        }else if(focus==FLASH)o->look^=FC_LOOK_DIM_FLASH;
+        else fc_look_adjust(effect[focus],direction,0,&o->look,&o->texture);
+    }
 }
 static void display_choice(options *o,int row,const char *title,const char *current){
     /* All three aspect choices show the pixels they would render. 2160p
@@ -1304,7 +1364,7 @@ static void display_choice(options *o,int row,const char *title,const char *curr
     case VIDEO_PRESET:{
         const char *presets[]={"CLASSIC","ENHANCED"};
         int preset=fc_look_preset_index(o->look,o->texture);
-        choice=pick_option(title,current,"KEEPS YOUR RESOLUTION AND ASPECT RATIO.",
+        choice=pick_option(title,current,"RESETS HD EFFECTS. KEEPS RESOLUTION AND ASPECT RATIO.",
                            presets,SDL_arraysize(presets),preset);
         if(choice>=0 && choice!=preset){
             o->look=(o->look&FC_LOOK_COMFORT)|
@@ -1322,6 +1382,7 @@ static void display_choice(options *o,int row,const char *title,const char *curr
         break;
     }
     case VIDEO_BARS:o->bars=!o->bars;break;
+    case VIDEO_PICTURE:picture_options(o);break;
     default:fc_look_adjust(display_actions[row],1,0,&o->look,&o->texture);break;
     }
 }

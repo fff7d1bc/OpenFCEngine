@@ -21,7 +21,7 @@ layout(std140, set = 3, binding = 0) uniform Draw {
     int filter_world;
     int cast_shadows;
     int local_lights;
-    int soft_glow;
+    int surface_flags;
     float midtones;
 } draw;
 
@@ -189,9 +189,9 @@ void main() {
     }
 
     // W = -1 marks a soft glow. W = -2 minus the fade strength marks a flame.
-    if ((draw.soft_glow & 1) != 0 && draw.shade == HD_SOLID && pos.w < 0.0 && pos.w > -1.5)
+    if ((draw.surface_flags & 1) != 0 && draw.shade == HD_SOLID && pos.w < 0.0 && pos.w > -1.5)
         c *= smoothstep(0.0, 1.0, max(pos.x, -4.0 * pos.x));
-    if ((draw.soft_glow & 2) != 0 && pos.w < -1.5)
+    if ((draw.surface_flags & 2) != 0 && pos.w < -1.5)
         c *= 1.0 + (pos.w + 2.0) * (1.0 - smoothstep(0.0, 1.0, max(max(pos.x, pos.y), pos.z)));
     if (draw.midtones != 0.0) {
         c = clamp(c, 0.0, 1.0);

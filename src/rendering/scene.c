@@ -457,7 +457,7 @@ static int shot_requested(unsigned tick){
 /* Only for replay diagnostics. Record the first sighting of each source
    kind and the contributors at explicitly requested frame numbers. */
 static void light_probe(unsigned tick,const hd_frame *frame,int picked){
-    if(!scene.logs || !scene.shots || !(frame->details&FC_LOOK_DYNAMIC) || !frame->lights)return;
+    if(!scene.logs || !scene.shots || !fc_light_receivers(frame->details) || !frame->lights)return;
     static const char *names[]={
         "flash","beacon","glow","wide","trail","flame","burn","laser","electric"
     };

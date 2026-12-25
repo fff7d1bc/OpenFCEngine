@@ -115,9 +115,14 @@ static void paint_audio(const fc_panel *p,const fc_audio_view *audio){
 }
 
 static SDL_Rect display_box(const fc_panel *p,const fc_display_view *v,int row){
+    if(!v->descriptions && row>=p->rows-2)
+        return (SDL_Rect){row==p->rows-1?326:44,403,270,28};
     if(row==p->rows-1)return (SDL_Rect){182,403,276,28};
-    if(row<v->first_hd)return (SDL_Rect){44,110+34*row,242,28};
-    return (SDL_Rect){296,110+34*(row-v->first_hd),300,28};
+    /* Picture Options keeps the chart under two visibility controls.
+       The five effects on the right each have a one-line caption. */
+    int spacing=v->descriptions?53:37;
+    if(row<v->first_hd)return (SDL_Rect){44,110+spacing*row,242,28};
+    return (SDL_Rect){296,110+spacing*(row-v->first_hd),300,28};
 }
 static SDL_Rect settings_box(const fc_panel *p,const fc_panel_values *v,int row){
     if(v->page==FC_SETTINGS_HOME)return preferences_box(row);
@@ -129,8 +134,13 @@ static SDL_Rect settings_box(const fc_panel *p,const fc_panel_values *v,int row)
  * Across the gap, land on the nearest enabled row in the other column.
  * With 480p selected the entire right column can be unavailable. */
 static void display_across(fc_panel *p,const fc_display_view *v,int right){
+    int end_hd=p->rows-(v->descriptions?1:2);
+    if(!v->descriptions && p->focus>=end_hd){
+        p->focus=end_hd+right;
+        return;
+    }
     int from=display_box(p,v,p->focus).y,best=INT_MAX;
-    int first=right?v->first_hd:0,end=right?p->rows-1:v->first_hd;
+    int first=right?v->first_hd:0,end=right?end_hd:v->first_hd;
     for(int row=first;row<end;row++){
         if(p->inactive&(1u<<row))continue;
         int d=abs(display_box(p,v,row).y-from);
@@ -178,12 +188,32 @@ static void display_diagram(const fc_display_view *v){
     control_text(437,666,256,dimensions,4,CV_GOLD);
 }
 
+static void brightness_chart(const fc_display_view *v){
+    /* Use the actual curve with neutral black and white end points.
+       Keep the comparison static even when editing the flash setting. */
+    for(int row=0;row<2;row++){
+        int y=478+row*150;
+        control_text(330,y,478,row?"YOUR BRIGHTNESS":"DEFAULT BRIGHTNESS",2,CV_BLUE);
+        for(int i=0;i<16;i++){
+            int gray=fc_midtone_channel(17*i,255,row?v->brightness:0);
+            rect(106+28*i,y+24,28,40,0xff000000u+0x10101u*gray);
+        }
+    }
+}
 static void paint_display(const fc_panel *p,const fc_display_view *v){
     panel_frame(p,2,0);
-    control_text(330,183,480,"SCREEN",3,CV_WATER);
-    control_text(892,183,598,"HD APPEARANCE",3,CV_WATER);
-    for(int row=0;row<p->rows;row++)display_button(p,v,row);
-    display_diagram(v);
+    control_text(330,183,480,v->descriptions?"VISIBILITY":"SCREEN",3,CV_WATER);
+    control_text(892,183,598,v->descriptions?"HD EFFECTS":"HD APPEARANCE",3,CV_WATER);
+    for(int row=0;row<p->rows;row++){
+        display_button(p,v,row);
+        if(v->descriptions && v->descriptions[row]){
+            SDL_Rect b=display_box(p,v,row);
+            control_text(2*b.x+b.w,2*(b.y+b.h)+16,2*b.w,v->descriptions[row],2,
+                         (p->inactive>>row)&1?0xff65789e:CV_ICE);
+        }
+    }
+    if(v->descriptions)brightness_chart(v);
+    else display_diagram(v);
     rect(96,758,1088,2,CV_LINE);
     control_text(640,781,1088,columns.values->hints[p->focus],3,CV_WATER);
     control_text(640,890,1088,v->status,2,CV_GOLD);

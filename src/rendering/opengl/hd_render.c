@@ -84,7 +84,7 @@ enum { PAGE_DETAIL=1, SOFT_FILTER=2, MATERIAL_DETAILS=4, PROGRAM_COUNT=8 };
 struct hd_program {
  GLuint id;
  GLint shadow_u,casters_u,detail_u,art_u,viewport_u,shade_u,alpha_u,hud_u;
- GLint glow_u,lighting_u,lamps_u,panels_u,cover_u,midtones_u;
+ GLint surface_u,lighting_u,lamps_u,panels_u,cover_u,midtones_u;
  unsigned primed;
  int failed;
 };
@@ -234,8 +234,8 @@ static const char *fragment_shader=
  /* Only reduce light on a verified terrain crossing. A small recovery
     on the hidden side keeps gaps in a later occluder visible. */
  "\n#ifdef MATERIAL_DETAILS\n"
- "if((soft_glow&1)!=0&&shade==0&&pos.w<0.0&&pos.w>-1.5)c*=smoothstep(0.0,1.0,max(pos.x,-4.0*pos.x));\n"
- "if((soft_glow&2)!=0&&pos.w< -1.5)c*=1.0+(pos.w+2.0)*(1.0-smoothstep(0.0,1.0,max(max(pos.x,pos.y),pos.z)));\n"
+ "if((surface_flags&1)!=0&&shade==0&&pos.w<0.0&&pos.w>-1.5)c*=smoothstep(0.0,1.0,max(pos.x,-4.0*pos.x));\n"
+ "if((surface_flags&2)!=0&&pos.w< -1.5)c*=1.0+(pos.w+2.0)*(1.0-smoothstep(0.0,1.0,max(max(pos.x,pos.y),pos.z)));\n"
  "#endif\n"
  "if(midtones!=0.0){c=clamp(c,0.0,1.0);c+=midtones*c*(1.0-c);}"
  "out_color=vec4(clamp(c,0,1),a);}";
@@ -273,7 +273,8 @@ static GLuint link_program(struct hd_gl *g,const char *vertex,const char **fragm
  return id;
 }
 static unsigned program_flags(int mode,int smooth,int details){
- return (mode?PAGE_DETAIL:0)|(smooth?SOFT_FILTER:0)|(details?MATERIAL_DETAILS:0);
+ /* All programs can adjust midtones, including the indexed fallback. */
+ return (mode?PAGE_DETAIL:0)|(smooth?SOFT_FILTER:0)|((details&~FC_LOOK_BRIGHTNESS)?MATERIAL_DETAILS:0);
 }
 /* Caller owns the current GL state. Keep a failed optional variant out of
    the draw loop and retain the mandatory indexed path. */
@@ -285,7 +286,7 @@ static struct hd_program *program_for(hd_render *r,unsigned flags,char *error,si
  const char *fragment[]={"#version 330 core\n",
   flags&PAGE_DETAIL?"uniform int detail;":"const int detail=0;",
   flags&SOFT_FILTER?"const bool filter_world=true;":"const bool filter_world=false;",
-  flags&MATERIAL_DETAILS?"\n#define MATERIAL_DETAILS\nuniform int soft_glow,local_lights;"
+  flags&MATERIAL_DETAILS?"\n#define MATERIAL_DETAILS\nuniform int surface_flags,local_lights;"
                          "uniform vec4 lamps[24],panels[20],cover[3];flat in int light_mask;\n":"",
   fragment_shader};
  p->id=link_program(g,vertex_shader,fragment,sizeof fragment/sizeof *fragment,error,n);
@@ -300,7 +301,7 @@ static struct hd_program *program_for(hd_render *r,unsigned flags,char *error,si
  p->art_u=g->GetUniformLocation(p->id,"art");
  g->Uniform1i(p->art_u,2);
  p->detail_u=g->GetUniformLocation(p->id,"detail");
- p->glow_u=g->GetUniformLocation(p->id,"soft_glow");
+ p->surface_u=g->GetUniformLocation(p->id,"surface_flags");
  p->lighting_u=g->GetUniformLocation(p->id,"local_lights");
  p->lamps_u=g->GetUniformLocation(p->id,"lamps[0]");
  p->panels_u=g->GetUniformLocation(p->id,"panels[0]");
@@ -634,7 +635,7 @@ static void draw_view(hd_render *r,const hd_camera *v,const hd_presentation *f,h
  struct hd_gl *g=&r->gl;
  struct hd_program *p=program_for(r,program_flags(f->texture_mode,f->smooth_textures,f->details),NULL,0);
  if(!p){
-  s->missing_details|=f->details;
+  s->missing_details|=f->details&~FC_LOOK_BRIGHTNESS;
   p=program_for(r,program_flags(f->texture_mode,f->smooth_textures,0),NULL,0);
   if(!p)p=&r->programs[0];
   s->art_failures++;
@@ -660,9 +661,9 @@ static void draw_view(hd_render *r,const hd_camera *v,const hd_presentation *f,h
  float margin=fmaxf(0,(3*f->width-4*f->height)/(f->view?12.0f:6.0f));
  int casting=f->surface_shadows && v->caster_count;
  g->Uniform1i(p->shadow_u,casting);
- if(p->glow_u>=0){
+ if(p->surface_u>=0){
   int glow=(f->details&FC_LOOK_GLOW)!=0;
-  g->Uniform1i(p->glow_u,fc_edge_options(f->details));
+  g->Uniform1i(p->surface_u,fc_surface_options(f->details));
   if(glow)s->soft_glows+=v->soft_glows;
  }
  if(p->lighting_u>=0){
@@ -675,7 +676,7 @@ static void draw_view(hd_render *r,const hd_camera *v,const hd_presentation *f,h
     g->Uniform4fv(p->cover_u,3,v->walls->masks[0]);
    }
    s->light_sources+=v->lamp_count;
-   s->lit_faces+=v->lit_faces;
+   s->lit_faces+=hd_lit_faces(v,lighting);
   }
  }
  if(casting)g->Uniform4fv(p->casters_u,2*v->caster_count,v->casters[0]);

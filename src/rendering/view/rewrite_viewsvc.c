@@ -635,21 +635,21 @@ void fc_guest_resume_terrainpoints_9(void) { view_terrain_points(TR_ADVANCE_ROW)
 
 static void view_terrain_block(uint32_t f) {
     g_esi=viewsvc_word(g_edi-4);
-    g_eax=viewsvc_i8(g_esi+879);
+    g_eax=viewsvc_i8(g_esi+PC_SECTION_LIGHT_GRID);
     player_sub(g_eax,0xffffffffu);
     if (g_eax!=0xffffffffu) {
-        g_ecx=viewsvc_i8(0x50dc61);
+        g_ecx=viewsvc_i8(PC_LIGHT_GRID_CURRENT);
         player_sub(g_eax,g_ecx);
         if (g_eax!=g_ecx) {
             g_edx=g_eax;
-            viewsvc_store8(0x50dc61,g_eax);
-            g_eax=viewsvc_word(0x50dc64+4*g_edx);
+            viewsvc_store8(PC_LIGHT_GRID_CURRENT,g_eax);
+            g_eax=viewsvc_word(PC_LIGHT_GRIDS+4*g_edx);
             VIEWSVC_INVOKE(f,0x4533f4,FC_ENTRY(fc_guest_terrainlight),g_eax);
         }
     }
-    g_ecx=viewsvc_i8(g_esi+968);
+    g_ecx=viewsvc_i8(g_esi+PC_SECTION_SCROLL_U);
     VIEWSVC_INVOKE(f,0x453404,FC_ENTRY(fc_guest_uvoffset),g_ecx);
-    g_edx=viewsvc_i8(g_esi+969);
+    g_edx=viewsvc_i8(g_esi+PC_SECTION_SCROLL_V);
     g_ebp=g_eax;
     VIEWSVC_INVOKE(f,0x453416,FC_ENTRY(fc_guest_uvoffset),g_edx);
     g_edx=MEM32(f+48);
@@ -684,7 +684,7 @@ void fc_guest_terrainview(void) {
     fc_frame_save(f+16);
     MEM32(f+36)=fc_shift_signed(z,9)-(MEM32(sp+4)<<8);
     MEM32(f+40)=fc_shift_signed(x,9)-(MEM32(sp+8)<<8);
-    viewsvc_store8(0x50dc61,255);
+    viewsvc_store8(PC_LIGHT_GRID_CURRENT,255);
     MEM32(f+28)=5;
     do {
         g_edx=MEM32(f+44);

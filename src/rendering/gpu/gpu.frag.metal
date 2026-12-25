@@ -1,5 +1,5 @@
 // From gpu.frag via gpu_shaders.py --update-metal
-// SHA256 eb44ba2a2dc052828afcc7dbc8c2ee0502c579d2625672a0b793e66206dc1050
+// SHA256 befc413dd164cbab4fdfe1453ecf34425acc85b4e0b739d90889922e327fadf7
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
 
 #include <metal_stdlib>
@@ -23,7 +23,7 @@ struct Draw
     int filter_world;
     int cast_shadows;
     int local_lights;
-    int soft_glow;
+    int surface_flags;
     float midtones;
 };
 
@@ -445,7 +445,7 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
             c *= (1.0 - ((fast::min(0.800000011920928955078125, ctr.w * mix(1.2000000476837158203125, 1.519999980926513671875, contact)) * profile) * coverage));
         }
     }
-    bool _1047 = (draw.soft_glow & 1) != 0;
+    bool _1047 = (draw.surface_flags & 1) != 0;
     bool _1053;
     if (_1047)
     {
@@ -477,7 +477,7 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
     {
         c *= smoothstep(0.0, 1.0, fast::max(in.pos.x, (-4.0) * in.pos.x));
     }
-    bool _1082 = (draw.soft_glow & 2) != 0;
+    bool _1082 = (draw.surface_flags & 2) != 0;
     bool _1088;
     if (_1082)
     {

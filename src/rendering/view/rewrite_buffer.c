@@ -113,7 +113,7 @@ static void sector_base(uint32_t s) {
     uint32_t directory=mesh_word(PC_TERRAIN_SECTIONS);
     g_edx=MEM32(s+32);
     mesh_store(directory+4*g_edx,g_ecx);
-    mesh_store8(g_ecx+879,255);
+    mesh_store8(g_ecx+PC_SECTION_LIGHT_GRID,255);
 }
 
 static void sector_animations(uint32_t s) {
@@ -144,19 +144,19 @@ static void sector_effect(void) {
         mesh_store8(0x4a3d09,1);
         key&=0xffffff03;
     }
-    uint32_t count=mesh_i8(0x50dc60);
+    uint32_t count=mesh_i8(PC_LIGHT_GRID_COUNT);
     uint32_t i=count;
     while ((int32_t)i>0) {
-        g_edx=0x50dc64+4*--i;
+        g_edx=PC_LIGHT_GRIDS+4*--i;
         if (mesh_word(g_edx)==key) {
-            mesh_store8(g_ebx+879,i);
+            mesh_store8(g_ebx+PC_SECTION_LIGHT_GRID,i);
             return;
         }
     }
-    mesh_store8(0x50dc60,mesh_byte(0x50dc60)+1);
+    mesh_store8(PC_LIGHT_GRID_COUNT,mesh_byte(PC_LIGHT_GRID_COUNT)+1);
     g_edx=key&0xf0000000;
-    mesh_store(0x50dc64+4*count,key);
-    mesh_store8(g_ebx+879,count);
+    mesh_store(PC_LIGHT_GRIDS+4*count,key);
+    mesh_store8(g_ebx+PC_SECTION_LIGHT_GRID,count);
 }
 
 static void sector_bind(unsigned resume) {

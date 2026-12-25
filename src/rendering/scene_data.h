@@ -77,8 +77,8 @@ typedef struct hd_texture {
     const uint16_t *original;          /* optional FC_PAGE_PIXELS RGB555 pixels */
 } hd_texture;
 
-/* The low twelve bits select lights. The high bit selects a different
-   receiver in the same batch, including when comparing a paused frame. */
+/* The low twelve bits select lights. The high bit marks unit receivers
+   in the same batch, including when comparing a paused frame. */
 enum { HD_UNIT_LIGHT=0x8000 };
 typedef struct hd_vertex {
     float x,y,u,v,r,g,b,row;          /* camera pixels, UV, tint, palette row */
@@ -132,9 +132,14 @@ typedef struct hd_camera {
     const float (*casters)[8];
     const float (*lamps)[8];          /* XYZ, inverse reach squared, RGB, unit response */
     const hd_light_walls *walls;
-    unsigned caster_count,lamp_count,lit_faces,soft_glows;
+    unsigned caster_count,lamp_count,lit_terrain,lit_units,soft_glows;
 } hd_camera;
 
+/* Camera capture keeps both kinds of receiver for Pause. Count only
+   those requested by the current draw, using the shader's receiver bits. */
+static inline unsigned hd_lit_faces(const hd_camera *camera,int receivers){
+    return (receivers&1?camera->lit_terrain:0)+(receivers&2?camera->lit_units:0);
+}
 /* i ranges from zero to draw_count-1. */
 static inline const hd_draw *hd_camera_draw(const hd_camera *camera,unsigned i){
     return &camera->draws[camera->order?camera->order[i]:i];

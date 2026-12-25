@@ -67,7 +67,7 @@ static inline int fc_light_options(int look,int barriers){
     int receivers=fc_light_receivers(look);
     return receivers && barriers && (look&FC_LOOK_BARRIERS)?receivers|4:receivers;
 }
-static inline int fc_edge_options(int look){
+static inline int fc_surface_options(int look){
     return (look&FC_LOOK_GLOW?1:0) | (look&FC_LOOK_FIRE?2:0);
 }
 /* Preserve the texture implied by old profiles without upscaling.fcp.
@@ -97,7 +97,8 @@ static inline void fc_look_switch(int *look,int *texture){
    independent of row numbers, shortcuts and the stored profile format. */
 enum fc_look_action {
     FC_EDIT_NONE, FC_EDIT_PRESET, FC_EDIT_HUD, FC_EDIT_SHADOWS, FC_EDIT_FILTER,
-    FC_EDIT_UPSCALING, FC_EDIT_MSAA, FC_EDIT_GLOWS, FC_EDIT_LIGHTS
+    FC_EDIT_UPSCALING, FC_EDIT_MSAA, FC_EDIT_GLOWS, FC_EDIT_LIGHTS,
+    FC_EDIT_ACTORS, FC_EDIT_BARRIERS, FC_EDIT_FIRE
 };
 static inline void fc_look_adjust(enum fc_look_action action,int direction,int unavailable,
                                   int *look,int *texture){
@@ -115,6 +116,11 @@ static inline void fc_look_adjust(enum fc_look_action action,int direction,int u
         break;
     case FC_EDIT_GLOWS:*look^=FC_LOOK_GLOW;break;
     case FC_EDIT_LIGHTS:*look^=FC_LOOK_DYNAMIC;break;
+    case FC_EDIT_ACTORS:*look^=FC_LOOK_ACTORS;break;
+    case FC_EDIT_BARRIERS:
+        if(fc_light_receivers(*look))*look^=FC_LOOK_BARRIERS;
+        break;
+    case FC_EDIT_FIRE:*look^=FC_LOOK_FIRE;break;
     }
 }
 int fc_appearance(void);

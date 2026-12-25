@@ -99,7 +99,7 @@ static hd_frame frame(struct input *in,int view,unsigned version){
         in->visibility.tags[1].depth[j]=version==1?12000:6000;
     }
     in->floor=(struct fc_terrain_polygon){
-        4,{{0,0,T,3072},{T,0,T,3072},{T,0,0,2560},{0,0,0,2560}}
+        .count=4,.p={{0,0,T,3072},{T,0,T,3072},{T,0,0,2560},{0,0,0,2560}}
     };
     in->terrain=(struct fc_terrain_pass){WALL,1,&in->floor};
     in->lamps=(struct fc_light_pass){.eye={T/2,-4*T,-4*T},.count=1,
@@ -145,7 +145,8 @@ static void inspect(const hd_camera *v,unsigned version){
     assert(font->indices[0]==(version==1?10:11) && font->indices[1]==(version==1?3:12));
     assert(font->palette[15]==0x800+version);
     assert(v->caster_count==version && v->casters[0][0]==42*version && wall->shadow.ids[0]==version);
-    assert(v->lamp_count==1 && v->lamps[0][4]==version && v->lit_faces==2);
+    assert(v->lamp_count==1 && v->lamps[0][4]==version && hd_lit_faces(v,1)==2);
+    assert(hd_lit_faces(v,2)==0);
     assert(wall->lights==1 && wall->shadow.surface[3]==1.f/3072);
     printf("Camera %u holds sheet generation %u and %u shadow caster%s. "
            "Both triangles are lit. %s draws first.\n",
@@ -450,6 +451,8 @@ static void unit_lighting(hd_scene *scene){
         const hd_camera *v=hd_scene_camera(scene,view);
         assert(v && !v->vertices[v->draws[2].first].lights);
         const hd_vertex *unit=&v->vertices[v->draws[1].first];
+        assert(!hd_lit_faces(v,1));
+        assert(hd_lit_faces(v,2)==(view==HD_VIEW_RIGHT?0u:2u));
         if(view==HD_VIEW_RIGHT){
             assert(!unit->lights);
             unit=hd_scene_camera(scene,HD_VIEW_LEFT)->vertices+6;

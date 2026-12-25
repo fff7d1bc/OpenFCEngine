@@ -48,7 +48,7 @@ struct camera_storage {
     uint16_t order[HD_MAX_DRAWS];
     float casters[FC_SHADOW_MAX][8];
     float lamps[FC_LIGHT_LIMIT][8],lamp_rise[FC_LIGHT_LIMIT],reach2[FC_LIGHT_LIMIT];
-    unsigned lamp_count,lit_faces,wedges;
+    unsigned lamp_count,lit_terrain,lit_units,wedges;
     struct light_walls walls;
     struct cached_texture cache[HD_MAX_TEXTURES];
     struct original_sheet art[FC_TEXTURE_SHEETS];
@@ -306,7 +306,7 @@ static void map_xy(const hd_presentation *f,float *x,float *y){
    world poses have gone away. Keep a compact table per camera. */
 static void snapshot_lights(struct camera_storage *v,const hd_frame *f){
  const struct fc_light_pass *pass=f->lights;
- v->lamp_count=v->lit_faces=0;
+ v->lamp_count=v->lit_terrain=v->lit_units=0;
  v->walls=(struct light_walls){0};
  if(!pass || !f->terrain || !f->terrain->faces || pass->count>FC_LIGHT_LIMIT)return;
  for(unsigned i=0;i<pass->count;i++){
@@ -407,7 +407,8 @@ static void light_surface(struct camera_storage *v,const hd_frame *f,uint32_t va
  for(unsigned t=0;t<n-2;t++,idx+=3,dst+=3){
   unsigned mask=light_mask(v,f->lights->eye,p+idx[0],p+idx[1],p+idx[2]);
   if(!mask)continue;
-  v->lit_faces++;
+  if(tag==HD_UNIT_LIGHT)v->lit_units++;
+  else v->lit_terrain++;
   for(unsigned k=0;k<3;k++){
    const struct fc_terrain_corner *q=p+idx[k];
    float w=1.f/q->depth;
@@ -696,7 +697,7 @@ static int decode_view(hd_scene *scene,struct camera_storage *r,const hd_frame *
     .vertex_count=r->vertex_count,.draw_count=r->draw_count,.texture_count=r->texture_count,
     .casters=r->casters,.caster_count=casters,.lamps=r->lamps,.lamp_count=r->lamp_count,
     .walls=r->walls.count?&r->walls.data:NULL,
-    .lit_faces=r->lit_faces,.soft_glows=glows
+    .lit_terrain=r->lit_terrain,.lit_units=r->lit_units,.soft_glows=glows
  };
  if(f->fire && f->terrain)fade_fire(f,&r->result,r->vertices);
  return 1;

@@ -25,6 +25,13 @@ enum {
     PC_VIEW_FIELDS=0x50dc80, PC_VIEW_TILE_BYTES=20,
     PC_VIEW_STRIDE=FC_VIEW_TILES*FC_VIEW_TILES*PC_VIEW_TILE_BYTES
 };
+/* Map sections can share one animated light grid. The signed section
+   slot is -1 when absent. Scroll rates are signed bytes per axis. */
+enum {
+    PC_SECTION_LIGHT_GRID=879, PC_SECTION_SCROLL_U=968, PC_SECTION_SCROLL_V=969,
+    PC_LIGHT_GRID_COUNT=0x50dc60, PC_LIGHT_GRID_CURRENT=0x50dc61,
+    PC_LIGHT_GRIDS=0x50dc64
+};
 static inline uint32_t pc_view_tile_offset(uint32_t row,uint32_t column) {
     return PC_VIEW_TILE_BYTES*(FC_VIEW_TILES*row+column);
 }

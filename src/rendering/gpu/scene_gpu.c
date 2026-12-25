@@ -60,7 +60,7 @@ typedef struct { float width,height,offset,pad; } view_params;
 typedef struct {
     int shade;
     float alpha;
-    int detail,filter_world,shadows,lights,glow;
+    int detail,filter_world,shadows,lights,surface_flags;
     float midtones;
 } draw_params;
 typedef struct {
@@ -402,7 +402,7 @@ static void draw_view(fc_gpu_scene *r,SDL_GPUCommandBuffer *cmd,SDL_GPURenderPas
     draw_params params={
         .filter_world=!!f->smooth_textures,.shadows=f->surface_shadows && v->caster_count,
         .lights=v->lamp_count?fc_light_options(f->details,v->walls!=NULL):0,
-        .glow=fc_edge_options(f->details)
+        .surface_flags=fc_surface_options(f->details)
     };
     /* Integer pages use samplerless loads. Binding a filtering sampler to an
        integer texture violates SDL's portable GPU contract. */
@@ -483,9 +483,10 @@ static void describe_view(view_state *view,bool aa,hd_stats *s){
     while(end && !hd_camera_draw(v,end-1)->polygon)end--;
     view->resolve_at=end;
     if(f->details&FC_LOOK_GLOW)s->soft_glows+=v->soft_glows;
-    if(fc_light_receivers(f->details)){
+    int receivers=fc_light_receivers(f->details);
+    if(receivers){
         s->light_sources+=v->lamp_count;
-        s->lit_faces+=v->lit_faces;
+        s->lit_faces+=hd_lit_faces(v,receivers);
     }
 }
 static bool draw_scene(fc_gpu_scene *r,hd_stats *s,bool preview){

@@ -975,10 +975,11 @@ SDL_Surface *fc_ribbon(const char *text,int scale,int flip){
    previous pair so alternating at 4K doesn't repeatedly read back the GPU. */
 /* The visible order also drives mouse targets and pad navigation. */
 enum { PRESET,SHADOWS,FILTER,MSAA, GLOWS,LIGHTS,ZOOM,HIDE,UNDO,
-       TEXTURE_LABEL,MODE,SWAP,KEEP, TOOLS };
+       UNITS,WALLS,FIRE, TEXTURE_LABEL,MODE,SWAP,KEEP, TOOLS };
 static const enum fc_look_action compare_action[TOOLS]={
     [PRESET]=FC_EDIT_PRESET,[SHADOWS]=FC_EDIT_SHADOWS,[FILTER]=FC_EDIT_FILTER,
     [MSAA]=FC_EDIT_MSAA,[GLOWS]=FC_EDIT_GLOWS,[LIGHTS]=FC_EDIT_LIGHTS,
+    [UNITS]=FC_EDIT_ACTORS,[WALLS]=FC_EDIT_BARRIERS,[FIRE]=FC_EDIT_FIRE,
     [MODE]=FC_EDIT_UPSCALING
 };
 typedef struct {
@@ -1049,20 +1050,27 @@ static int compare_tools(SDL_Renderer *ren,SDL_Rect area,SDL_Rect boxes[TOOLS],
         [GLOWS]=view->unavailable&FC_LOOK_GLOW?"G GLOWS N/A":look&FC_LOOK_GLOW?"G GLOWS ON":"G GLOWS OFF",
         [LIGHTS]=view->unavailable&FC_LOOK_DYNAMIC?"L LIGHTS N/A":look&FC_LOOK_DYNAMIC?"L LIGHTS ON":"L LIGHTS OFF",
         [ZOOM]=zoom?"Z ZOOM 3X":"Z ZOOM 1X",[HIDE]="SPACE HIDE",[UNDO]="R UNDO EDITS",
+        [UNITS]=view->unavailable&FC_LOOK_ACTORS?"U UNIT LIGHT N/A":
+                look&FC_LOOK_ACTORS?"U UNIT LIGHT ON":"U UNIT LIGHT OFF",
+        [WALLS]=!fc_light_receivers(look)?"B NEEDS LIGHTS":view->unavailable&FC_LOOK_BARRIERS?
+                "B WALL BLOCK N/A":look&FC_LOOK_BARRIERS?"B WALL BLOCK ON":"B WALL BLOCK OFF",
+        [FIRE]=view->unavailable&FC_LOOK_FIRE?"F SOFT FIRE N/A":
+               look&FC_LOOK_FIRE?"F SOFT FIRE ON":"F SOFT FIRE OFF",
         [TEXTURE_LABEL]=view->coverage==FC_TEXTURE_UNAVAILABLE?"NO MATCH HERE":
                         view->coverage==FC_TEXTURE_PARTIAL?"PARTIAL HERE":pad?"UPSCALING":"X UPSCALING",
         [MODE]=fc_panel_texture_name(view->mode),[SWAP]=swap,[KEEP]=pad?"A/B SAVE":"ENTER/ESC SAVE"
     };
-    for(int i=PRESET;i<=UNDO;i++)names[i]=shortcut_label(names[i],pad);
+    for(int i=PRESET;i<=FIRE;i++)names[i]=shortcut_label(names[i],pad);
     int cell=SDL_min(area.w/4,area.h*28/100);
     int h=cell*13/89,gap=SDL_max(1,h/10);
     if(h<=2*gap)return 0;
     for(int i=0;i<TOOLS;i++){
-        /* Keep the same three rows. Five short controls share the middle
-           row, leaving room for the full texture names below. */
-        int row=i<GLOWS?0:i<TEXTURE_LABEL?1:2;
-        int col=i-(row==0?PRESET:row==1?GLOWS:TEXTURE_LABEL);
-        int columns=row==1?5:4,cells=row==0?17:row==1?12:14;
+        /* Keep the texture list under its label. Each row has stable
+           targets across both short and long state names. */
+        int row=i<GLOWS?0:i<UNITS?1:i<TEXTURE_LABEL?2:3;
+        static const int first[]={PRESET,GLOWS,UNITS,TEXTURE_LABEL,TOOLS};
+        int col=i-first[row],columns=first[row+1]-first[row];
+        int cells=row==1?12:row==3?14:17;
         int selected=i==focus,len=(int)strlen(names[i]);
         if(len>cells)return 0;
         char text[18]="                 ";
@@ -1071,9 +1079,9 @@ static int compare_tools(SDL_Renderer *ren,SDL_Rect area,SDL_Rect boxes[TOOLS],
         if(i==MODE)text[cells-1]='>';
         else if(selected && len<=cells-2){text[0]='<';text[cells-1]='>';}
         int x=area.x+area.w/2-2*cell+col*4*cell/columns+gap;
-        int y=area.y+area.h/40+row*(h+gap)+(row==2?gap:0);
+        int y=area.y+area.h/40+row*(h+gap)+(row==3?gap:0);
         boxes[i]=(SDL_Rect){x,y,4*cell/columns-gap*2,h};
-        int warn=i==TEXTURE_LABEL && view->coverage;
+        int warn=(i==TEXTURE_LABEL && view->coverage) || (i==WALLS && !fc_light_receivers(look));
         if(!draw_compare_label(ren,text,selected,warn,boxes[i]))return 0;
     }
     return 1;
@@ -1206,6 +1214,9 @@ int fc_panel_compare(int *appearance,int *texture){
                 action=KEEP;break;
             case SDL_SCANCODE_G:action=GLOWS;break;
             case SDL_SCANCODE_L:action=LIGHTS;break;
+            case SDL_SCANCODE_U:action=UNITS;break;
+            case SDL_SCANCODE_B:action=WALLS;break;
+            case SDL_SCANCODE_F:action=FIRE;break;
             case SDL_SCANCODE_R:action=UNDO;break;
             case SDL_SCANCODE_SPACE:action=HIDE;break;
             case SDL_SCANCODE_S:action=SHADOWS;break;
@@ -1225,6 +1236,7 @@ int fc_panel_compare(int *appearance,int *texture){
             }
         }
         if(action<0)continue;
+        if(action==WALLS && !fc_light_receivers(look))continue;
         if(action==KEEP){fc_panel_click();*appearance=look;*texture=mode;result=1;break;}
         fc_look_adjust(compare_action[action],direction,views[0].unavailable,&look,&mode);
         if(action==UNDO){

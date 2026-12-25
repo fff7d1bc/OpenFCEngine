@@ -523,6 +523,15 @@ static void hd_details(const fc_profile_store *store){
     assert(record[12]==12 && record[16]==4);
     value=0;
     assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_OK && value==all);
+    /* Read old mixed records, but never accept the obsolete option on write. */
+    memcpy(copy,record,sizeof copy);
+    copy[38]|=1;checksum(copy);raw_write(visuals,copy,sizeof copy);
+    value=0;
+    assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_OK && value==all);
+    value|=65536;
+    assert(fc_profile_visuals(&s,&value,1)==FC_PROFILE_INVALID);
+    copy[38]|=2;checksum(copy);raw_write(visuals,copy,sizeof copy);
+    assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_UNSUPPORTED);
     unsigned unsupported_offsets[]={12,16,36,39,40};
     for(unsigned i=0;i<sizeof unsupported_offsets/sizeof unsupported_offsets[0];i++){
         memcpy(copy,record,sizeof copy);copy[unsupported_offsets[i]]^=128;

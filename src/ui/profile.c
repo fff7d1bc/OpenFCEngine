@@ -689,7 +689,9 @@ fc_profile_status fc_profile_visuals(const fc_profile_store *s,int *visuals,int 
     status=unpack(data,KIND_VISUALS,0,4);
     if(status!=FC_PROFILE_OK)return status;
     for(unsigned i=PAYLOAD_AT+4;i<RECORD_BYTES;i++)if(data[i])return FC_PROFILE_UNSUPPORTED;
-    uint32_t flags=rd32(data+PAYLOAD_AT);
+    /* Retired water glints occupied bit 16. Accept checksummed records
+       from that preview without changing their other choices. */
+    uint32_t flags=rd32(data+PAYLOAD_AT)&~UINT32_C(0x10000);
     if(!fc_valid_visuals(flags))return FC_PROFILE_UNSUPPORTED;
     *visuals=(int)flags;
     return FC_PROFILE_OK;
