@@ -146,7 +146,10 @@ static int bookmarks(const fc_replay_entry *e,const fc_replay_details *d,fc_repl
         for(;;){
             int choice=fc_panel_show(&menu);
             if(choice<0 || choice==menu.rows-1)return 0;
-            if(choice>=FC_REVERSE)choice=choice<2*FC_REVERSE?prev:next;
+            if(choice>=FC_REVERSE){
+                choice=choice<2*FC_REVERSE?prev:next;
+                if(choice>=0)fc_panel_click();
+            }
             if(choice<0)continue;
             if(choice==prev){begin-=PAGE;break;}
             if(choice==next){begin+=PAGE;break;}
@@ -416,6 +419,7 @@ static void browse(fc_replay_catalog *catalog){
         }
         if(action>=FC_REVERSE || choice==page){
             if(pages>1){
+                if(choice!=page)fc_panel_click();
                 s.first=((s.first/PAGE+(back?pages-1:1))%pages)*PAGE;
                 n=s.count-s.first;
                 focus=choice==page?(n>PAGE?PAGE:n)+1:0;

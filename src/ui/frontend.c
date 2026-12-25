@@ -836,7 +836,10 @@ static int refresh_controls(void *context){
                 SDL_Gamepad *old=SDL_GetGamepadFromID(d->info.instance);
                 if(!old || !SDL_GamepadConnected(old))return -1;
             }
-        }else if(info.start_held && !d->start_held)return -1;
+        }else if(info.start_held && !d->start_held){
+            fc_panel_click();
+            return -1;
+        }
         d->start_held=info.start_held;
     }
     char name[70];
@@ -1433,6 +1436,7 @@ static void progress_slots(void){
             return;
         }
         if(selected>=FC_REVERSE || selected==4){
+            if(selected>=FC_REVERSE)fc_panel_click();
             page=(page+((selected>=FC_REVERSE && selected<2*FC_REVERSE)?4:1))%5;
             menu.focus=0;
             continue;

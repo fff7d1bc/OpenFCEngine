@@ -14,5 +14,6 @@ typedef enum {
 
 FcAudioStatus fc_read_installed_data(FILE *file, const char **digest);
 FcAudioStatus fc_check_menu_samples(unsigned char *bytes, unsigned size, const char *expected);
+int fc_effects_muted(void);
 
 #endif

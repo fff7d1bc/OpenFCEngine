@@ -554,7 +554,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     if(remap && !view->listening)mode=FC_PAD_REMAP;
     SDL_Window *win=fc_game_window();
     if(!win || active || backdrop.inspecting || p->rows<1 || p->rows>FC_MAX_ROWS) return FC_BACK;
-    int answer=FC_BACK,pressed=-1,seen=0;
+    int answer=FC_BACK,pressed=-1,seen=0,back_pressed=0;
     body_rows=1;
     for(const char *s=p->body;*s;s++) if(*s=='\n') body_rows++;
     int extra=20*(body_rows-1+(values && values->hints));
@@ -621,7 +621,12 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
         if(note && note_event(note,p,&e))continue;
         if(capture){
             int control=fc_pad_capture_event(capture,&e);
-            if(control==FC_PAD_CANCEL)break;
+            if(control==FC_PAD_CANCEL){
+                /* Start cancels deliberately. Focus and device loss also
+                   end capture, without selecting anything. */
+                back_pressed=e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+                break;
+            }
             if(control>=0){answer=FC_BUTTON+control;break;}
         }
         /* A quick Start tap can fall entirely between meter refreshes.
@@ -629,7 +634,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
         if(tester!=FC_PAD_AUTO && (e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type==SDL_EVENT_GAMEPAD_BUTTON_UP) &&
            e.gbutton.which==tester && e.gbutton.button==SDL_GAMEPAD_BUTTON_START){
             if(e.type==SDL_EVENT_GAMEPAD_BUTTON_UP)start_held=0;
-            else if(!start_held)break;
+            else if(!start_held){back_pressed=1;break;}
         }
         if(fc_is_window_event(e.type)){
             if(e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type==SDL_EVENT_WINDOW_RESIZED ||
@@ -647,7 +652,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             int i=hit(e.motion.x,e.motion.y,win,NULL);
             if(i>=0 && i!=p->focus){p->focus=i;painted=0;}
         }else if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN){
-            if(e.button.button==SDL_BUTTON_RIGHT) break;
+            if(e.button.button==SDL_BUTTON_RIGHT){back_pressed=1;break;}
             if(e.button.button==SDL_BUTTON_LEFT) {
                 pressed=hit(e.button.x,e.button.y,win,NULL);
                 if(pressed>=0){p->focus=pressed;painted=0;}
@@ -656,7 +661,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             double x;
             if(pressed>=0 && pressed==hit(e.button.x,e.button.y,win,&x)){
                 /* The topic already follows focus. Only Back dismisses it. */
-                if(guide && pressed!=PC_TOPICS){pressed=-1;continue;}
+                if(guide && pressed!=PC_TOPICS){fc_panel_click();pressed=-1;continue;}
                 answer=pressed+(reverse_at(pressed,x)?FC_REVERSE:0);
                 break;
             }
@@ -664,12 +669,13 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
         }else if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat){
             SDL_Scancode key=e.key.scancode;
             if(panel_alt_shortcut(&e.key))continue;
-            if(key==SDL_SCANCODE_ESCAPE) break;
+            if(key==SDL_SCANCODE_ESCAPE){back_pressed=1;break;}
             if(guide){
                 if(key==SDL_SCANCODE_LEFT){move(-1);continue;}
                 if(key==SDL_SCANCODE_RIGHT){move(1);continue;}
                 if(p->focus!=PC_TOPICS && (key==SDL_SCANCODE_RETURN ||
                    key==SDL_SCANCODE_KP_ENTER || key==SDL_SCANCODE_SPACE)){
+                    fc_panel_click();
                     move(1);
                     continue;
                 }
@@ -693,11 +699,17 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             if(key==SDL_SCANCODE_UP) move(-1);
             if(key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_RIGHT ||
                key==SDL_SCANCODE_RETURN || key==SDL_SCANCODE_KP_ENTER || key==SDL_SCANCODE_SPACE){
+                if(p->inactive&(1u<<p->focus))continue;
                 answer=p->focus+(key==SDL_SCANCODE_LEFT?FC_REVERSE:key==SDL_SCANCODE_RIGHT?2*FC_REVERSE:0);
                 break;
             }
         }
     }
+    /* A sideways press on an ordinary button has no action here.
+       The page owners handle their own additional arrow shortcuts. */
+    if(back_pressed || (answer>=0 && (answer<FC_REVERSE || answer>=FC_BUTTON ||
+       setting_value(answer%FC_REVERSE) || (view && view->page==FC_CONTROLS_STICKS))))
+        fc_panel_click();
     fc_pad_pump(FC_PAD_OFF);
     active=NULL;
     columns=(setting_columns){0};
@@ -970,7 +982,7 @@ int fc_panel_compare(int *appearance,int *texture){
             }
         }
         if(action<0)continue;
-        if(action==KEEP){*appearance=look;*texture=mode;result=1;break;}
+        if(action==KEEP){fc_panel_click();*appearance=look;*texture=mode;result=1;break;}
         fc_look_adjust(compare_action[action],direction,views[0].unavailable,&look,&mode);
         if(action==UNDO){
             look=*appearance;
@@ -982,6 +994,8 @@ int fc_panel_compare(int *appearance,int *texture){
         if(mode!=FC_TEXTURE_ORIGINAL)trial=mode;
         if(action==ZOOM)zoom=!zoom;
         if(action==HIDE)hidden=!hidden;
+        /* An unavailable MSAA target can be switched off but not on. */
+        if(action!=MSAA || look!=views[0].look)fc_panel_click();
         changed=1;
     }
     if(old)SDL_ShowCursor();else SDL_HideCursor();

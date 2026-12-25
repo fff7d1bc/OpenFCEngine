@@ -4,6 +4,7 @@
 #include "video/movie.h"
 #include "replay/replay_session.h"
 #include "audio_device.h"
+#include "menu_audio.h"
 
 static int instrument;
 void fc_audio_instrument(void){instrument=1;}
@@ -12,9 +13,12 @@ static int open_output(int rate,FcAudioMixer mixer){
 }
 
 /* Stock Cwav effects are all 16-bit mono. The PC gain curve has an
-   audible floor even at zero. Silence just this family at the endpoint.
+   audible floor even at zero. Silence these and menu chimes at the endpoint.
    The 8-bit voice and music buffers retain the game's own controls. */
 static SDL_AtomicInt effects_muted;
+int fc_effects_muted(void){
+    return SDL_GetAtomicInt(&effects_muted);
+}
 void fc_effects_level(int value){
     SDL_SetAtomicInt(&effects_muted,value<=0);
     if(instrument) fprintf(stderr,"effects level=%d\n",value);
@@ -27,7 +31,7 @@ void fc_audio_speech_level(int percent){
 }
 static float buffer_gain(int speech,int channels,int bits){
     if(speech)return (100+SDL_GetAtomicInt(&speech_offset))*0.01f;
-    if(channels==1 && bits==16 && SDL_GetAtomicInt(&effects_muted))return 0.0f;
+    if(channels==1 && bits==16 && fc_effects_muted())return 0.0f;
     return 1.0f;
 }
 #define FC_BUFFER_GAIN(b) buffer_gain((b)->speech,(b)->channels,(b)->bits)

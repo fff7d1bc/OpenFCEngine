@@ -51,6 +51,9 @@ typedef struct {
 int fc_panel_controls(fc_panel *panel,const fc_control_view *view,
                       int (*refresh)(void *),void *context);
 void fc_panel_init(int scripted, int (*pump)(void), const char *captures);
+/* Ordinary selections play in the panel loop. Owners of extra paging
+   shortcuts acknowledge them only when they turn a page. */
+void fc_panel_click(void);
 int fc_panel_active(void);
 void fc_panel_paint(SDL_Renderer *renderer,const SDL_Rect *fit,int extended_width);
 void fc_panel_close(void);
