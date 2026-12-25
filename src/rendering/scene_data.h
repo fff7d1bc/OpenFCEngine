@@ -97,7 +97,7 @@ enum hd_blend { HD_OPAQUE, HD_OVER, HD_ADD, HD_SUBTRACT };
 typedef struct hd_draw {
     unsigned first,count,tex;         /* tex applies to all but HD_SOLID */
     int shade,blend;                  /* hd_shade and hd_blend */
-    int hud,polygon,world_texture;
+    int hud,polygon,world_texture,full_view;
     float alpha;
     uint32_t glow_packet;             /* packet key for effects and their receivers */
 } hd_draw;
@@ -147,6 +147,12 @@ static inline const hd_draw *hd_camera_draw(const hd_camera *camera,unsigned i){
 int hd_view_width(const hd_presentation *view);
 int hd_source_extent(const hd_presentation *view);
 float hd_view_scale(const hd_presentation *view);
+hd_presentation hd_preview_style(const hd_camera *camera,int look,int mode);
+/* Reframe a captured wide view without re-reading packets. The caller
+   supplies space for camera->vertex_count vertices. All other data
+   remains borrowed from the completed camera. */
+void hd_reframe(hd_camera *out,hd_vertex *buffer,const hd_camera *camera,
+                int width,int height,int look,int mode);
 
 typedef struct hd_scene hd_scene;
 /* max_size bounds both dimensions of the complete output. Storage is

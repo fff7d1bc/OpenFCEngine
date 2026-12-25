@@ -20,8 +20,9 @@ void hd_render_set_enlarger(hd_render *renderer,hd_enlarge enlarge);
    Refusal leaves the previously published texture intact. The implementation
    restores caller GL bindings/state. Never suppress the software fallback. */
 int hd_render_frame(hd_render *renderer,const hd_frame *frame,hd_stats *stats);
-const hd_scene *hd_render_decoded(const hd_render *renderer);
-unsigned hd_render_redraw(hd_render *renderer,const hd_camera *main,const hd_camera *left);
+hd_scene *hd_render_decoded(hd_render *renderer);
+int hd_render_image_size(const hd_render *renderer,unsigned image,int *w,int *h);
+unsigned hd_render_redraw(hd_render *renderer,const hd_camera *main,const hd_camera *left,hd_stats *preview);
 /* Returns a temporary GL texture valid until the next render/preview.
    A pending or rejected submission leaves no complete draw list to preview
    and returns zero here. The last published texture stays available. */

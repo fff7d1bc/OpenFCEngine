@@ -35,10 +35,11 @@ typedef struct {
     int (*frame)(void *,const hd_frame *,hd_stats *);
     unsigned (*image)(void *);
     unsigned (*preview)(void *,int look,int mode,hd_stats *);
-    /* A viewer can copy completed cameras without a readback. Redraw
-       takes an independent copy and uses the unpublished image slot. */
-    const hd_scene *decoded;
-    unsigned (*redraw)(void *,const hd_camera *main,const hd_camera *left);
+    /* A Classic pause can decode a camera without publishing an HD
+       picture. Redraw borrows complete cameras and writes only to the
+       spare slot. A comparison can request new art and coverage stats. */
+    hd_scene *decoded;
+    unsigned (*redraw)(void *,const hd_camera *main,const hd_camera *left,hd_stats *preview);
     bool (*ribbon)(void *,const SDL_Surface *,int x,int bottom);
     fc_present_result (*present)(void *,const SDL_Rect *);
     /* Both backends return caller-owned, bottom-up RGBA pixels. */

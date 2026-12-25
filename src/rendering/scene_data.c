@@ -1,6 +1,7 @@
 /* Decode the PC's linked draw packets into geometry and material data.
    All reads from the game and its effect passes finish in this file. */
 #include "scene_data.h"
+#include "opengl/appearance.h"
 #include "rewrite_draw_layout.h"
 #include "opengl/local_lights.h"
 #include "opengl/occlusion_order.h"
@@ -302,6 +303,44 @@ static void map_xy(const hd_presentation *f,float *x,float *y){
  float scale=hd_view_scale(f);
  *x=(*x-hd_source_extent(f)*0.5f)*scale+hd_view_width(f)*0.5f;*y=(*y-960.0f)*scale+f->height*0.5f;
 }
+hd_presentation hd_preview_style(const hd_camera *camera,int look,int mode){
+ hd_presentation f=camera->presentation;
+ f.texture_mode=mode;
+ f.details=fc_look_render(look);
+ f.edge_hud=look&FC_LOOK_HUD;
+ f.surface_shadows=look&FC_LOOK_SHADOW;
+ f.smooth_textures=look&FC_LOOK_SMOOTH;
+ f.antialias=look&FC_LOOK_AA;
+ return f;
+}
+void hd_reframe(hd_camera *out,hd_vertex *buffer,const hd_camera *camera,
+                int width,int height,int look,int mode){
+ *out=*camera;
+ out->presentation=hd_preview_style(camera,look,mode);
+ hd_presentation *to=&out->presentation;
+ const hd_presentation *from=&camera->presentation;
+ to->width=width;
+ to->height=height;
+ to->aspect=width*3>height*4?HD_ASPECT_EXPAND:HD_ASPECT_FIT;
+ if(from->width==width && from->height==height)return;
+ /* Invert map_xy about each local camera centre. Vertical field of
+    view is fixed. Keep UV, lighting, draw order and HUD tags intact. */
+ double scale=(double)height/from->height;
+ int w=hd_view_width(to),old_w=hd_view_width(from);
+ out->vertices=buffer;
+ for(unsigned i=0;i<camera->vertex_count;i++){
+  hd_vertex v=camera->vertices[i];
+  v.x=(float)((v.x-old_w*0.5)*scale+w*0.5);
+  v.y=(float)(v.y*scale);
+  buffer[i]=v;
+ }
+ /* Screen flashes cover the viewport itself, including the side strips. */
+ for(unsigned i=0;i<camera->draw_count;i++){
+  const hd_draw *d=camera->draws+i;
+  if(d->full_view)for(unsigned j=d->first;j<d->first+d->count;j++)
+   buffer[j].x=camera->vertices[j].x>0?(float)w:0;
+ }
+}
 /* Pause can turn either effect on after the draw list and its temporary
    world poses have gone away. Keep a compact table per camera. */
 static void snapshot_lights(struct camera_storage *v,const hd_frame *f){
@@ -579,7 +618,8 @@ static int decode_draw_packet(struct camera_storage *r,const hd_frame *f,uint32_
  }else{
   for(unsigned i=0;i<n;i++)map_xy(&r->retained,&v[i].x,&v[i].y);
  }
- if(f->aspect==HD_ASPECT_EXPAND && !d->hud && is_view_flash(p,hd_source_extent(&r->retained))){
+ d->full_view=!d->hud && is_view_flash(p,hd_source_extent(&r->retained));
+ if(f->aspect==HD_ASPECT_EXPAND && d->full_view){
   v[0].x=v[3].x=0;
   v[1].x=v[2].x=(float)hd_view_width(&r->retained);
  }

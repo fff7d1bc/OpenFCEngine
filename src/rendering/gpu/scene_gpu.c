@@ -307,8 +307,14 @@ static bool finish_scene(fc_gpu_scene *r){
     return ok;
 }
 
-/* The copy calls above only record work. Never let a failed submission
-   publish those serials as a cache hit on the next visit or comparison. */
+/* Copies only record work. A cancelled draw or a failed submission must
+   retry both the textured art and the indexed pages on the next frame. */
+static void invalidate_uploads(fc_gpu_scene *r){
+    for(unsigned i=0;i<FC_TEXTURE_SHEETS;i++)
+        r->art[i].serial=r->split_art[i].serial=0;
+    for(unsigned i=0;i<HD_MAX_TEXTURES;i++)
+        r->main.pages[i].revision=r->left.pages[i].revision=0;
+}
 static bool submit(fc_gpu_scene *r,SDL_GPUCommandBuffer *cmd,bool drawing){
     if(!drawing){
         if(SDL_SubmitGPUCommandBuffer(cmd))return true;
@@ -321,10 +327,7 @@ static bool submit(fc_gpu_scene *r,SDL_GPUCommandBuffer *cmd,bool drawing){
         else SDL_CancelGPUCommandBuffer(cmd);
         if(r->last_scene)return true;
     }
-    for(unsigned i=0;i<FC_TEXTURE_SHEETS;i++)
-        r->art[i].serial=r->split_art[i].serial=0;
-    for(unsigned i=0;i<HD_MAX_TEXTURES;i++)
-        r->main.pages[i].revision=r->left.pages[i].revision=0;
+    invalidate_uploads(r);
     return false;
 }
 static void fc_gpu_prepare(void *state,int mode,const fc_texture_page *pages,hd_stats *s){
@@ -512,10 +515,7 @@ static bool draw_scene(fc_gpu_scene *r,hd_stats *s,bool preview){
     SDL_EndGPUCopyPass(copy);
     if(!ok){
         SDL_CancelGPUCommandBuffer(cmd);
-        /* A cancelled historical draw must not leave the live frame
-           believing its indices and palettes are already resident. */
-        for(unsigned i=0;i<HD_MAX_TEXTURES;i++)
-            r->main.pages[i].revision=r->left.pages[i].revision=0;
+        invalidate_uploads(r);
         return false;
     }
     const uint8_t *c=f->clear_rgba;
@@ -596,35 +596,28 @@ static unsigned fc_gpu_image(void *state){
     return 1+r->published;
 }
 
-static unsigned fc_gpu_redraw(void *state,const hd_camera *main,const hd_camera *left){
+static unsigned fc_gpu_redraw(void *state,const hd_camera *main,const hd_camera *left,hd_stats *preview){
     fc_gpu_scene *r=state;
     const hd_camera *current=r->main.camera,*other=r->left.camera;
-    hd_stats stats={0};
+    hd_stats local,*stats=preview?preview:&local;
+    *stats=(hd_stats){0};
     select_cameras(r,main,left);
-    /* A past camera needs its own geometry. Reuse prepared art, draw to
-       the inactive slot and leave the published picture untouched. */
-    bool ok=draw_scene(r,&stats,false);
+    /* Rewinding and reframing both replace the vertex buffer. Rewinding
+       uses preloaded sheets. Only a comparison may prepare a new size. */
+    r->restore_vertices=true;
+    bool ok=draw_scene(r,stats,preview!=NULL);
+    if(ok && preview)r->previews++;
     select_cameras(r,current,other);
     r->restore_vertices=true;
     return ok?2-r->published:0;
 }
 
-static void preview_format(view_state *view,int look,int mode){
-    hd_presentation *f=&view->format;
-    *f=view->camera->presentation;
-    f->texture_mode=mode;
-    f->details=fc_look_render(look);
-    f->surface_shadows=look&FC_LOOK_SHADOW;
-    f->smooth_textures=look&FC_LOOK_SMOOTH;
-    f->antialias=look&FC_LOOK_AA;
-    f->edge_hud=look&FC_LOOK_HUD;
-}
 static unsigned fc_gpu_preview(void *state,int look,int mode,hd_stats *s){
     fc_gpu_scene *r=state;
     *s=(hd_stats){0};
     if(!r->main.camera || (unsigned)mode>=FC_TEXTURE_COUNT)return 0;
-    preview_format(&r->main,look,mode);
-    if(r->left.camera)preview_format(&r->left,look,mode);
+    r->main.format=hd_preview_style(r->main.camera,look,mode);
+    if(r->left.camera)r->left.format=hd_preview_style(r->left.camera,look,mode);
     if(!draw_scene(r,s,true))return 0;
     r->previews++;
     return 2-r->published;

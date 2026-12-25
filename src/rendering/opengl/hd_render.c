@@ -394,7 +394,10 @@ static void free_samples(hd_render *r){
 /* Acquire one extra color surface only when requested. A failed
    allocation leaves normal single-sample rendering available. */
 static int samples(hd_render *r,int w,int h){
- if(r->ms_disabled)return 0;
+ /* A large photo may exceed the available memory even when the live
+    game can use MSAA. Only remember a failure for that target size. */
+ if(r->ms_disabled && r->ms_w==w && r->ms_h==h)return 0;
+ r->ms_disabled=0;
  struct hd_gl *g=&r->gl;
  if(r->ms_color && r->ms_w==w && r->ms_h==h){
   g->BindFramebuffer(G_DRAW_FRAMEBUFFER,r->ms_fbo);
@@ -420,7 +423,7 @@ static int samples(hd_render *r,int w,int h){
   }
   free_samples(r);
  }
- r->ms_disabled=1;
+ r->ms_w=w;r->ms_h=h;r->ms_disabled=1;
  fprintf(stderr,"HD polygon smoothing unavailable, continuing without MSAA\n");
  return 0;
 }
@@ -834,35 +837,35 @@ int hd_render_frame(hd_render *r,const hd_frame *f,hd_stats *s){
  return 1;
 }
 
-const hd_scene *hd_render_decoded(const hd_render *r){return r->scene;}
-unsigned hd_render_redraw(hd_render *r,const hd_camera *main,const hd_camera *left){
+hd_scene *hd_render_decoded(hd_render *r){return r->scene;}
+int hd_render_image_size(const hd_render *r,unsigned image,int *w,int *h){
+ if(image)for(int i=0;i<TARGET_COUNT;i++)if(r->targets[i]==image){
+  *w=r->target_w[i];*h=r->target_h[i];
+  return 1;
+ }
+ return 0;
+}
+unsigned hd_render_redraw(hd_render *r,const hd_camera *main,const hd_camera *left,hd_stats *preview){
  const hd_camera *current=r->main,*other=r->left;
  int dest=1-r->published;
- hd_stats stats={0};
+ hd_stats local,*stats=preview?preview:&local;
+ *stats=(hd_stats){0};
  r->main=main;
  r->left=left;
- int ok=draw_frame(r,&main->presentation,left?&left->presentation:NULL,&stats,dest,0);
+ int ok=draw_frame(r,&main->presentation,left?&left->presentation:NULL,stats,dest,preview!=NULL);
  r->main=current;
  r->left=other;
  return ok>0?r->targets[dest]:0;
 }
 
-static hd_presentation preview_frame(const hd_camera *view,int look,int mode){
- hd_presentation f=view->presentation;
- f.texture_mode=mode;
- f.details=fc_look_render(look);
- f.edge_hud=look&FC_LOOK_HUD;f.surface_shadows=look&FC_LOOK_SHADOW;
- f.smooth_textures=look&FC_LOOK_SMOOTH;f.antialias=look&FC_LOOK_AA;
- return f;
-}
 /* Draw into the inactive texture. Never execute another guest frame, read
    guest storage, or replace the published image for a menu comparison. */
 unsigned hd_render_preview_mode(hd_render *r,int look,int mode,hd_stats *s){
  if(!s)return 0;
  memset(s,0,sizeof *s);
  if(!r || !r->main || (unsigned)mode>=FC_TEXTURE_COUNT)return 0;
- hd_presentation f=preview_frame(r->main,look,mode),left;
- if(f.view==HD_VIEW_RIGHT)left=preview_frame(r->left,look,mode);
+ hd_presentation f=hd_preview_style(r->main,look,mode),left;
+ if(f.view==HD_VIEW_RIGHT)left=hd_preview_style(r->left,look,mode);
  int dest=1-r->published;
  if(draw_frame(r,&f,f.view==HD_VIEW_RIGHT?&left:NULL,s,dest,1)<=0)return 0;
  return r->targets[dest];

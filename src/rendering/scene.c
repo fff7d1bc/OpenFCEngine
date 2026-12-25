@@ -641,7 +641,7 @@ const hd_camera *fc_scene_cameras(unsigned tick,const hd_camera **left,unsigned 
 SDL_Surface *fc_scene_redraw(const hd_camera *main,const hd_camera *left){
     if(!scene.ready || !output.redraw || !main || main->presentation.width!=scene.w ||
        main->presentation.height!=scene.h || !enter())return NULL;
-    SDL_Surface *frame=read_frame(output.redraw(output.state,main,left));
+    SDL_Surface *frame=read_frame(output.redraw(output.state,main,left,NULL));
     leave();
     return frame;
 }

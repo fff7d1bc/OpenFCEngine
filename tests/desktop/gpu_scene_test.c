@@ -105,9 +105,25 @@ static void check_redraw(const fc_scene_backend *output,hd_frame f,const hd_came
     pixel(magenta,400,240,4,8,12);
     pixel(magenta,560,240,255,0,255);
     int before=reads;
-    unsigned prior=output->redraw(r,past,NULL);
+    unsigned prior=output->redraw(r,past,NULL,NULL);
     assert(prior && prior!=shown && output->image(r)==shown);
     same_picture(output,prior,blue);
+    same_picture(output,shown,magenta);
+
+    /* A wider photo has its own unscaled pixel size and new vertices.
+       The live 640x480 texture and camera must survive the round trip. */
+    hd_vertex scratch[24];
+    hd_camera wide;
+    assert(live->vertex_count<=SDL_arraysize(scratch));
+    hd_reframe(&wide,scratch,live,1280,720,FC_LOOK_CLASSIC,FC_TEXTURE_ORIGINAL);
+    unsigned photo=output->redraw(r,&wide,NULL,&s);
+    assert(photo && photo!=shown && output->image(r)==shown);
+    SDL_Surface *full=output->read(r,photo);
+    assert(full && full->w==1280 && full->h==720);
+    pixel(full,760,360,4,8,12);
+    pixel(full,1000,360,255,0,255);
+    pixel(full,1260,360,4,8,12);
+    SDL_DestroySurface(full);
     same_picture(output,shown,magenta);
 
     /* Compare Appearance must still use the live camera. Also exercise
@@ -115,7 +131,7 @@ static void check_redraw(const fc_scene_backend *output,hd_frame f,const hd_came
     unsigned preview=output->preview(r,FC_LOOK_CLASSIC,FC_TEXTURE_ORIGINAL,&s);
     assert(preview && preview!=shown && output->image(r)==shown);
     same_picture(output,preview,magenta);
-    assert(output->redraw(r,past,NULL)==prior);
+    assert(output->redraw(r,past,NULL,NULL)==prior);
     assert(reads==before && hd_scene_camera(output->decoded,HD_VIEW_SINGLE)==live);
     assert(output->image(r)==shown && live->serial==f.serial);
     same_picture(output,shown,magenta);
@@ -144,7 +160,7 @@ static void masked_add(const fc_scene_backend *output,const hd_camera *past){
     view.draws=&flash;view.draw_count=1;view.order=NULL;
     view.presentation.smooth_textures=1;
     view.presentation.texture_mode=FC_TEXTURE_4X;
-    unsigned image=output->redraw(output->state,&view,NULL);
+    unsigned image=output->redraw(output->state,&view,NULL,NULL);
     assert(image);
     SDL_Surface *held=output->read(output->state,image);
     int top=view.presentation.height-1;

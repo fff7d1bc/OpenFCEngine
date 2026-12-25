@@ -89,9 +89,9 @@ static unsigned preview(void *state,int look,int mode,hd_stats *stats){
     gl_scene *gl=state;
     return hd_render_preview_mode(gl->renderer,look,mode,stats);
 }
-static unsigned redraw(void *state,const hd_camera *main,const hd_camera *left){
+static unsigned redraw(void *state,const hd_camera *main,const hd_camera *left,hd_stats *preview_stats){
     gl_scene *gl=state;
-    return hd_render_redraw(gl->renderer,main,left);
+    return hd_render_redraw(gl->renderer,main,left,preview_stats);
 }
 static int frame(void *state,const hd_frame *f,hd_stats *stats){
     gl_scene *gl=state;
@@ -105,7 +105,7 @@ static int frame(void *state,const hd_frame *f,hd_stats *stats){
         snprintf(stats->reason,sizeof stats->reason,"incomplete scene attachment");
         return -1;
     }
-    /* Both retained images and previews use this size until drop_targets. */
+    /* Blit the published frame at its own size, even after a comparison. */
     gl->width=f->width;
     gl->height=f->height;
     return 1;
@@ -139,13 +139,14 @@ static fc_present_result present(void *state,const SDL_Rect *dst){
    the read fails so the next blit always presents the published frame. */
 static SDL_Surface *read_image(void *state,unsigned texture){
     gl_scene *gl=state;
-    if(!texture || !gl->width || !gl->height)return NULL;
+    int w,h;
+    if(!hd_render_image_size(gl->renderer,texture,&w,&h))return NULL;
     SDL_Surface *bmp=NULL;
     gl->Bind(GL_READ_FRAMEBUFFER,gl->read_fbo);
     attach(gl,texture);
     if(gl->Status(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE){
-        bmp=SDL_CreateSurface(gl->width,gl->height,SDL_PIXELFORMAT_RGBA32);
-        if(bmp)glReadPixels(0,0,gl->width,gl->height,GL_RGBA,GL_UNSIGNED_BYTE,bmp->pixels);
+        bmp=SDL_CreateSurface(w,h,SDL_PIXELFORMAT_RGBA32);
+        if(bmp)glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,bmp->pixels);
     }
     attach(gl,image(gl));
     gl->Bind(GL_READ_FRAMEBUFFER,0);

@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rendering/scene_data.h"
+#include "rendering/opengl/appearance.h"
+#include "platform/display_mode.h"
 #include "rendering/impact_depth.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "rendering/opengl/occlusion.h"
@@ -582,6 +584,51 @@ static void flame(hd_scene *scene){
     free(in);
 }
 
+/* Check a held camera against fresh projections, including a full-width
+   flash and a HUD tag. No packet or source sheet may be read on a resize. */
+static void compare_views(hd_scene *scene){
+    struct input *in=calloc(1,sizeof *in);
+    hd_scene *reference=hd_scene_create(4096);
+    assert(in && reference);
+    for(int view=HD_VIEW_SINGLE;view<=HD_VIEW_LEFT;view++){
+        hd_frame f=frame(in,view,2);
+        f.width=3840;f.height=2160;
+        uint8_t *p=in->bytes+GLASS;
+        p[FC_DRAW_COMMAND]=0x3c;p[FC_DRAW_BLEND]=2;
+        for(unsigned i=0;i<4;i++){
+            put16(p+fc_draw_x(0,i),(i==1 || i==2)?(view?1280:2560):0);
+            put16(p+fc_draw_y(0,i),i>=2?1920:0);
+        }
+        int result=view?HD_BUFFERED:1;
+        assert(hd_scene_decode(scene,&f,NULL)==result);
+        const hd_camera *held=hd_scene_camera(scene,view);
+        assert(held && held->vertex_count==24 && held->draws[2].full_view);
+        hd_vertex original[24];
+        memcpy(original,held->vertices,sizeof original);
+        for(int h=FC_RES_720;h<FC_RES_COUNT;h++)for(int a=0;a<FC_RATIO_COUNT;a++){
+            FcDisplayPixels size=fc_hd_target(h,a);
+            f.width=size.w;f.height=size.h;
+            f.aspect=a==FC_RATIO_4_3?HD_ASPECT_FIT:HD_ASPECT_EXPAND;
+            assert(hd_scene_decode(reference,&f,NULL)==result);
+            const hd_camera *direct=hd_scene_camera(reference,view);
+            hd_camera preview;
+            hd_vertex scratch[24];
+            unsigned before=reads;
+            hd_reframe(&preview,scratch,held,f.width,f.height,FC_LOOK_ENHANCED,FC_TEXTURE_4X);
+            assert(before==reads && preview.vertices && preview.presentation.aspect==f.aspect);
+            assert(preview.presentation.edge_hud && preview.presentation.surface_shadows);
+            assert(preview.presentation.texture_mode==FC_TEXTURE_4X && preview.textures==held->textures);
+            assert(preview.draws==held->draws && preview.order==held->order && preview.serial==held->serial);
+            assert(!memcmp(original,held->vertices,sizeof original));
+            for(unsigned i=0;i<24;i++){
+                assert(preview.vertices[i].x==direct->vertices[i].x);
+                assert(preview.vertices[i].y==direct->vertices[i].y);
+            }
+        }
+    }
+    hd_scene_destroy(reference);
+    free(in);
+}
 int main(void){
     hd_scene *scene=hd_scene_create(4096);
     assert(scene);
@@ -591,6 +638,7 @@ int main(void){
     unit_lighting(scene);
     solid_cover();
     flame(scene);
+    compare_views(scene);
     hd_scene_destroy(scene);
     return 0;
 }
