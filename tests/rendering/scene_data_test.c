@@ -425,12 +425,50 @@ static void split_impact(hd_scene *scene){
     free(in);
 }
 
+/* The next camera reuses the point list. Its actor must not borrow a
+   light, packet identity or screen centre from the previous eye. */
+static void unit_lighting(hd_scene *scene){
+    struct input *in=calloc(1,sizeof *in);
+    assert(in);
+    hd_stats s;
+    for(int view=HD_VIEW_SINGLE;view<=HD_VIEW_RIGHT;view++){
+        hd_frame f=frame(in,view,1);
+        f.occlusion=NULL;
+        f.impacts=&in->impacts;
+        in->impacts.base=WALL;
+        in->impacts.face[1]=(struct fc_impact_face){.unit=1,.model=5,.depth={4096,4096,4096,4096}};
+        in->impacts.face[2]=in->impacts.face[1]; /* glass still rejects a light */
+        int center=view?640:1280;
+        quad(in->bytes,DECK,GLASS,center,32);
+        quad(in->bytes,GLASS,BANNER,center,3);
+        in->lamps=(struct fc_light_pass){.eye={256,0,512},.count=1,
+            .basis={{0,0,1},{0,1,0},{-1,0,0}},
+            .sources={{.center={64000,10000,-2000},.reach=T,.rgb={1,0,0},.kind=FC_LIGHT_BEACON}}};
+        if(view==HD_VIEW_RIGHT)in->impacts.face[1].depth[1]=0;
+        assert(hd_scene_decode(scene,&f,&s)==(view==HD_VIEW_LEFT?HD_BUFFERED:1));
+        const hd_camera *v=hd_scene_camera(scene,view);
+        assert(v && !v->vertices[v->draws[2].first].lights);
+        const hd_vertex *unit=&v->vertices[v->draws[1].first];
+        if(view==HD_VIEW_RIGHT){
+            assert(!unit->lights);
+            unit=hd_scene_camera(scene,HD_VIEW_LEFT)->vertices+6;
+        }
+        assert(unit->lights==(HD_UNIT_LIGHT|1));
+        const float *hit=unit->shadow.surface;
+        assert(hit[3]==1.f/4096 && hit[0]/hit[3]==65792);
+        assert(hit[1]/hit[3]==12800 && hit[2]/hit[3]==512);
+        assert(v->lamps[0][7]>0 && v->lamps[0][7]<0.1f);
+    }
+    free(in);
+}
+
 int main(void){
     hd_scene *scene=hd_scene_create(4096);
     assert(scene);
     pair(scene);
     cache_and_refusal(scene);
     split_impact(scene);
+    unit_lighting(scene);
     hd_scene_destroy(scene);
     return 0;
 }

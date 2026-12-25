@@ -157,7 +157,11 @@ const struct fc_light_pass *fc_lights_prepare(void){
     if(!capture.lights.count)return NULL;
     uint32_t camera=MEM32(PC_VIEW);
     if(!camera)return NULL;
-    capture.lights.eye=fc_light_position_at(camera+124);
+    capture.lights.eye=fc_light_position_at(camera+PC_VIEW_EYE);
+    /* A rotation's inverse is its transpose. Keep the original display
+       basis, never the temporary transform of the last model drawn. */
+    for(unsigned i=0;i<3;i++)for(unsigned j=0;j<3;j++)
+        capture.lights.basis[i][j]=(int32_t)MEM32(camera+PC_VIEW_MATRIX+i*12+j*4)/65536.f;
     return &capture.lights;
 }
 void fc_shadow_section(uint32_t stack){

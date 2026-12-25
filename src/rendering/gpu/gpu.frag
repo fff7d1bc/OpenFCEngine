@@ -27,7 +27,7 @@ layout(std140, set = 3, binding = 0) uniform Draw {
 
 layout(std140, set = 3, binding = 1) uniform Lighting {
     vec4 casters[192];  // center and strength, then the two inverse basis vectors
-    vec4 lamps[24];     // center and inverse reach squared, then color and reach
+    vec4 lamps[24];     // center and inverse reach squared, then color and unit response
 };
 
 // Match enum hd_shade in scene_data.h. HD_INDEXED (1) takes the plain RGB565 path.
@@ -116,18 +116,19 @@ void main() {
         if (draw.shade == HD_TINTED) c *= rgb;
     }
 
-    // Recover the terrain hit from the interpolated position divided by depth.
+    // Recover the surface hit from the interpolated position divided by depth.
     // Each channel can brighten only in proportion to its available headroom.
-    if (draw.local_lights != 0 && light_mask != 0 && pos.w > 0.0) {
+    bool unit = (light_mask & 32768) != 0;
+    int mask = light_mask & 4095;
+    if ((draw.local_lights & (unit ? 2 : 1)) != 0 && mask != 0 && pos.w > 0.0) {
         vec3 world = pos.xyz / pos.w;
         vec3 light = vec3(0);
-        int mask = light_mask;
         for (int k = 0; mask != 0 && k < 24; k += 2, mask >>= 1) {
             if ((mask & 1) == 0) continue;
             vec4 src = lamps[k];
             vec3 d = world - src.xyz;
             float v = max(0.0, 1.0 - dot(d, d) * src.w);
-            light += lamps[k + 1].rgb * (v * v);
+            light += lamps[k + 1].rgb * (v * v) * (unit ? lamps[k + 1].w : 1.0);
         }
         vec3 gain = light * c;
         c += max(vec3(0.0), 1.0 - c) * (gain / (1.0 + gain));

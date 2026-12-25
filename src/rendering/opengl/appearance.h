@@ -10,11 +10,20 @@ enum {
     FC_LOOK_ALL=31,
     FC_LOOK_GLOW=1024, FC_LOOK_DYNAMIC=4096,
     FC_LOOK_DETAIL_MASK=FC_LOOK_GLOW|FC_LOOK_DYNAMIC,
+    FC_LOOK_ACTORS=8192,
+    FC_LOOK_EXTRAS=FC_LOOK_ACTORS,
+    FC_LOOK_MATERIALS=FC_LOOK_DETAIL_MASK|FC_LOOK_EXTRAS,
     FC_LOOK_ENHANCED=FC_LOOK_ENHANCED_BASE|FC_LOOK_GLOW|FC_LOOK_DYNAMIC,
-    FC_LOOK_GAME=(FC_LOOK_ALL&~FC_LOOK_MENU)|FC_LOOK_DETAIL_MASK
+    FC_LOOK_GAME=(FC_LOOK_ALL&~FC_LOOK_MENU)|FC_LOOK_MATERIALS
 };
 static inline int fc_look_details(int look){
     return look&FC_LOOK_DETAIL_MASK;
+}
+static inline int fc_look_render(int look){
+    return look&FC_LOOK_MATERIALS;
+}
+static inline int fc_light_receivers(int look){
+    return (!!(look&FC_LOOK_DYNAMIC)) | ((!!(look&FC_LOOK_ACTORS))<<1);
 }
 /* Preserve the texture implied by old profiles without upscaling.fcp.
    In particular, HUD and shadows alone used to imply original textures. */

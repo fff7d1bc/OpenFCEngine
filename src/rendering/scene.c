@@ -285,7 +285,7 @@ void fc_scene_prepare_textures(void) {
     if(!fc_scene_active() || !enter())return;
     Uint32 start=SDL_GetTicks();
     int warm=output.warm?output.warm(output.state,scene.texture_mode,fc_appearance()):0;
-    int details=fc_look_details(fc_appearance());
+    int details=fc_look_render(fc_appearance());
     if(details)fprintf(stderr,"HD details=%d mode=%d\n",details,scene.texture_mode);
     if(warm)fprintf(stderr,"scene prepare blends=%d ms=%u\n",warm,(Uint32)SDL_GetTicks()-start);
     if(!scene.texture_mode){leave();return;}
@@ -524,7 +524,7 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
     frame.smooth_textures=!tactical() && (fc_appearance()&FC_LOOK_SMOOTH);
     frame.original=fc_texture_original;
     frame.texture_mode=tactical()?FC_TEXTURE_ORIGINAL:scene.texture_mode;
-    frame.details=tactical()?0:fc_look_details(fc_appearance());
+    frame.details=tactical()?0:fc_look_render(fc_appearance());
     frame.occlusion=fc_occlusion_prepare(frame.aspect==HD_ASPECT_EXPAND);
     if(!tactical()){
         /* Collect once per camera. Pause can toggle Soft Glows and

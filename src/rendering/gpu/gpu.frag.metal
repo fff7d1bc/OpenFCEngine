@@ -1,5 +1,5 @@
 // From gpu.frag via gpu_shaders.py --update-metal
-// SHA256 79fb328458a16f476ac0c968da1fc4cb90a0d06a62edf9c348f133255d679ba0
+// SHA256 df4f2f61d0e033378bb273bbdd786d472a4ff7247031fb35de5a4e3da8291f97
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
 
 #include <metal_stdlib>
@@ -183,7 +183,7 @@ float3 tap(thread int2& p, thread const int& y, thread const uint& v, thread con
     return _355;
 }
 
-fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(0)]], constant Lighting& _639 [[buffer(1)]], texture2d<uint> indices [[texture(0)]], texture2d<uint> palette [[texture(1)]], texture2d<uint> art [[texture(2)]])
+fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(0)]], constant Lighting& _648 [[buffer(1)]], texture2d<uint> indices [[texture(0)]], texture2d<uint> palette [[texture(1)]], texture2d<uint> art [[texture(2)]])
 {
     main0_out out = {};
     float3 c = in.rgb;
@@ -281,54 +281,56 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
             c *= in.rgb;
         }
     }
-    bool _585 = draw.local_lights != 0;
-    bool _591;
-    if (_585)
+    bool unit = (in.light_mask & 32768) != 0;
+    int mask = in.light_mask & 4095;
+    bool _602 = ((draw.local_lights & (unit ? 2 : 1)) != 0) && (mask != 0);
+    bool _610;
+    if (_602)
     {
-        _591 = in.light_mask != 0;
+        _610 = in.pos.w > 0.0;
     }
     else
     {
-        _591 = _585;
+        _610 = _602;
     }
-    bool _599;
-    if (_591)
-    {
-        _599 = in.pos.w > 0.0;
-    }
-    else
-    {
-        _599 = _591;
-    }
-    if (_599)
+    if (_610)
     {
         float3 world = in.pos.xyz / float3(in.pos.w);
         float3 light = float3(0.0);
-        for (int mask = in.light_mask, k = 0; (mask != 0) && (k < 24); k += 2, mask = mask >> 1)
+        float _677;
+        for (int k = 0; (mask != 0) && (k < 24); k += 2, mask = mask >> 1)
         {
             if ((mask & 1) == 0)
             {
                 continue;
             }
-            float4 src = _639.lamps[k];
+            float4 src = _648.lamps[k];
             float3 d_1 = world - src.xyz;
             float v_1 = fast::max(0.0, 1.0 - (dot(d_1, d_1) * src.w));
-            light += (_639.lamps[k + 1].xyz * (v_1 * v_1));
+            if (unit)
+            {
+                _677 = _648.lamps[k + 1].w;
+            }
+            else
+            {
+                _677 = 1.0;
+            }
+            light += ((_648.lamps[k + 1].xyz * (v_1 * v_1)) * _677);
         }
         float3 gain = light * c;
         c += (fast::max(float3(0.0), float3(1.0) - c) * (gain / (float3(1.0) + gain)));
     }
-    bool _691 = draw.cast_shadows != 0;
-    bool _698;
-    if (_691)
+    bool _711 = draw.cast_shadows != 0;
+    bool _718;
+    if (_711)
     {
-        _698 = in.shadow_ids.x > 0;
+        _718 = in.shadow_ids.x > 0;
     }
     else
     {
-        _698 = _691;
+        _718 = _711;
     }
-    if (_698)
+    if (_718)
     {
         float3 world_1 = in.pos.xyz / float3(in.pos.w);
         for (int i = 0; i < 4; i++)
@@ -338,8 +340,8 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
             {
                 break;
             }
-            float4 ctr = _639.casters[k_1];
-            float4 mat = _639.casters[k_1 + 1];
+            float4 ctr = _648.casters[k_1];
+            float4 mat = _648.casters[k_1 + 1];
             float2 delta = world_1.xz - ctr.xz;
             float2 v_2 = abs(float2(dot(mat.xy, delta), dot(mat.zw, delta)));
             float r = fast::max(v_2.x, v_2.y) + (fast::min(v_2.x, v_2.y) / 3.0);
@@ -349,26 +351,26 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
             c *= (1.0 - ((fast::min(0.800000011920928955078125, ctr.w * mix(1.2000000476837158203125, 1.519999980926513671875, contact)) * profile) * coverage));
         }
     }
-    bool _828 = draw.soft_glow != 0;
-    bool _834;
-    if (_828)
+    bool _848 = draw.soft_glow != 0;
+    bool _854;
+    if (_848)
     {
-        _834 = draw.shade == 0;
+        _854 = draw.shade == 0;
     }
     else
     {
-        _834 = _828;
+        _854 = _848;
     }
-    bool _840;
-    if (_834)
+    bool _860;
+    if (_854)
     {
-        _840 = in.pos.w < 0.0;
+        _860 = in.pos.w < 0.0;
     }
     else
     {
-        _840 = _834;
+        _860 = _854;
     }
-    if (_840)
+    if (_860)
     {
         c *= smoothstep(0.0, 1.0, fast::max(in.pos.x, (-4.0) * in.pos.x));
     }

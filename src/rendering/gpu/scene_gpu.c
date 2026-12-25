@@ -397,7 +397,7 @@ static void draw_view(fc_gpu_scene *r,SDL_GPUCommandBuffer *cmd,SDL_GPURenderPas
     float margin=fmaxf(0,(3*f->width-4*h)/(f->view?12.0f:6.0f));
     draw_params params={
         .filter_world=!!f->smooth_textures,.shadows=f->surface_shadows && v->caster_count,
-        .lights=(f->details&FC_LOOK_DYNAMIC) && v->lamp_count,.glow=!!(f->details&FC_LOOK_GLOW)
+        .lights=v->lamp_count?fc_light_receivers(f->details):0,.glow=!!(f->details&FC_LOOK_GLOW)
     };
     /* Integer pages use samplerless loads. Binding a filtering sampler to an
        integer texture violates SDL's portable GPU contract. */
@@ -475,7 +475,7 @@ static void describe_view(view_state *view,bool aa,hd_stats *s){
     while(end && !hd_camera_draw(v,end-1)->polygon)end--;
     view->resolve_at=end;
     if(f->details&FC_LOOK_GLOW)s->soft_glows+=v->soft_glows;
-    if(f->details&FC_LOOK_DYNAMIC){
+    if(fc_light_receivers(f->details)){
         s->light_sources+=v->lamp_count;
         s->lit_faces+=v->lit_faces;
     }
@@ -604,7 +604,7 @@ static void preview_format(view_state *view,int look,int mode){
     hd_presentation *f=&view->format;
     *f=view->camera->presentation;
     f->texture_mode=mode;
-    f->details=fc_look_details(look);
+    f->details=fc_look_render(look);
     f->surface_shadows=look&FC_LOOK_SHADOW;
     f->smooth_textures=look&FC_LOOK_SMOOTH;
     f->antialias=look&FC_LOOK_AA;

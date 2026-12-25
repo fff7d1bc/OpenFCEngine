@@ -11,6 +11,7 @@ struct fc_impact_face {
     uint16_t model;
     int16_t depth[4],bias;
     uint32_t attachment;  /* Loose fragment instead of an intact model. */
+    uint8_t unit;         /* Opaque unit surface eligible for lighting. */
 };
 struct fc_impact_flash {
     uint32_t first;

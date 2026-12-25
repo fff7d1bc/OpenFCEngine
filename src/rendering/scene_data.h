@@ -76,11 +76,14 @@ typedef struct hd_texture {
     const uint16_t *original;          /* optional FC_PAGE_PIXELS RGB555 pixels */
 } hd_texture;
 
+/* The low twelve bits select lights. The high bit selects a different
+   receiver in the same batch, including when comparing a paused frame. */
+enum { HD_UNIT_LIGHT=0x8000 };
 typedef struct hd_vertex {
     float x,y,u,v,r,g,b,row;          /* camera pixels, UV, tint, palette row */
     struct fc_shadow_vertex shadow;
     uint8_t bounds[4];                 /* minimum U,V followed by maximum U,V */
-    uint16_t lights;                   /* bit per entry in this camera's lamps */
+    uint16_t lights;                   /* lamp mask and receiver */
 } hd_vertex;
 
 /* MARKED modes take coverage from the palette. MASKED_ADD uses only
@@ -117,7 +120,7 @@ typedef struct hd_camera {
     const hd_texture *textures;
     unsigned vertex_count,draw_count,texture_count;
     const float (*casters)[8];
-    const float (*lamps)[8];          /* XYZ, inverse reach squared, RGB, reach */
+    const float (*lamps)[8];          /* XYZ, inverse reach squared, RGB, unit response */
     unsigned caster_count,lamp_count,lit_faces,soft_glows;
 } hd_camera;
 

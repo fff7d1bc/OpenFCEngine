@@ -1353,6 +1353,9 @@ static int model_triangle(uint32_t f) {
     uint32_t c=modelsvc_i16(g_ebp+PC_POINT_Z);
     uint32_t b=modelsvc_i16(MEM32(f+FACE_SECOND_POINT)+PC_POINT_Z);
     g_edx=MEM32(f+PRIM_OUTPUT);
+#if defined(FC_DESKTOP_PLAYER)
+    fc_wide_face_depth(g_ecx,a,b,c,c,MEM32(f+PRIM_BIAS));
+#endif
     modelsvc_store(g_ecx,fc_model_triangle_depth(a,b,c)-MEM32(f+PRIM_BIAS));
     modelsvc_store8(g_ecx+FC_DRAW_COMMAND,modelsvc_byte(g_esi));
     modelsvc_store(g_edx,g_ecx);

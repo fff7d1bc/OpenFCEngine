@@ -32,6 +32,7 @@ struct fc_light_pass {
     struct fc_light_position eye;
     unsigned count;
     struct fc_light_source sources[FC_LIGHT_LIMIT];
+    float basis[3][3]; /* Camera axes in world space, stored by world component. */
 };
 const struct fc_light_pass *fc_lights_prepare(void);
 

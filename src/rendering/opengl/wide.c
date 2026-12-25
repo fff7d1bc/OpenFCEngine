@@ -82,13 +82,14 @@ static struct {
    renderer, including on a frame that falls back to the original view. */
 static struct {
     struct fc_impact_pass stock,extra,merged;
-    unsigned next,model,extra_end;
+    unsigned next,model,extra_end,unit,has_units;
 } impact;
 _Static_assert((unsigned)MAX_PACKETS<=FC_IMPACT_PACKETS,
                "Impact slots must cover the whole packet arena");
 
 static void begin_impacts(uint32_t base){
     impact.model=impact.next=impact.extra_end=0;
+    impact.unit=impact.has_units=0;
     impact.stock.base=fc_scene_active()?base:0;
     impact.stock.count=impact.extra.count=impact.merged.count=0;
     if(!impact.stock.base)return;
@@ -100,7 +101,9 @@ void fc_wide_face_depth(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_
     uint32_t off=packet-pass->base;
     if(off%PACKET || off/PACKET>=FC_IMPACT_PACKETS)return;
     if(!a || !b || !c || !d || (a|b|c|d|bias)>INT16_MAX)return;
-    pass->face[off/PACKET]=(struct fc_impact_face){.model=impact.model,.depth={a,b,c,d},.bias=bias};
+    pass->face[off/PACKET]=(struct fc_impact_face){.model=impact.model,.depth={a,b,c,d},.bias=bias,
+                                                 .unit=impact.unit};
+    if(impact.unit)impact.has_units=1;
     if(wide.running && impact.extra_end<=off/PACKET)impact.extra_end=off/PACKET+1;
 }
 /* Loose pieces are projected by the effect system into the original
@@ -140,7 +143,7 @@ void fc_wide_flash_depth(uint32_t first,uint32_t end,uint32_t instance,int depth
 const struct fc_impact_pass *fc_wide_impacts(int expanded){
     if(expanded && !wide.sorted_ready)return NULL;
     const struct fc_impact_pass *pass=expanded?&impact.merged:&impact.stock;
-    return pass->count?pass:NULL;
+    return pass->count || impact.has_units?pass:NULL;
 }
 
 /* hle_call_guest currently saves only part of the flags/FPU model. Preserve
@@ -701,10 +704,24 @@ uint8_t *fc_wide_model_columns(uint32_t clips,unsigned count,unsigned *margin){
     return display_projection.clip+offset;
 }
 
+/* The model path also draws scenery, particles and menu previews. Only
+   a game unit's own model and flag block establish an eligible surface. */
+static int unit_model(uint32_t instance,uint32_t flags){
+    if(!impact.stock.base || instance<PC_ACTOR_MODEL)return 0;
+    uint32_t actor=instance-PC_ACTOR_MODEL;
+    if(flags!=actor+PC_ACTOR_FLAGS || !readable(actor,PC_ACTOR_MODEL+INSTANCE_BYTES))return 0;
+    switch(MEM8(actor+PC_ACTOR_CLASS)){
+    case FC_CLASS_PLAYER:case FC_CLASS_ANIMATED:case FC_CLASS_TURRET:
+    case FC_CLASS_AIRCRAFT:case FC_CLASS_PLAYER_PROXY:case FC_CLASS_CARRIER:
+    case FC_CLASS_SQUAD:case FC_CLASS_CAPTAIN:return 1;
+    default:return 0;
+    }
+}
 void fc_wide_model(void (*stock)(void)) {
     if(wide.running){stock();return;}
     uint32_t args[]={A32(0),A32(1),A32(2)},begin=MEM32(FC_DRAW_CURSOR);
     unsigned model=impact.model=++impact.next;
+    impact.unit=unit_model(args[0],args[1]);
     display_projection.captured=0;
     stock(); /* Preserve the original result, flags and any source scheduling. */
     impact.model=0;
@@ -1035,7 +1052,7 @@ int fc_wide_hud_side(uint32_t va) {
 static void merge_span(uint32_t dest,uint32_t source,unsigned count,int extra){
     if(!count)return;
     memcpy(hle_ptr(dest),hle_ptr(source),count*PACKET);
-    if(impact.stock.base && (impact.stock.count || impact.extra.count)){
+    if(impact.stock.base && (impact.stock.count || impact.extra.count || impact.has_units)){
         const struct fc_impact_pass *pass=extra?&impact.extra:&impact.stock;
         memcpy(impact.merged.face+(dest-impact.merged.base)/PACKET,
                pass->face+(source-pass->base)/PACKET,count*sizeof *pass->face);

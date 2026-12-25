@@ -194,11 +194,12 @@ static const char *fragment_shader=
     Bound the response in the available headroom of each colour channel.
     Black ink stays black, overlapping flashes retain the floor pattern. */
  "\n#ifdef MATERIAL_DETAILS\n"
- "if(local_lights && light_mask!=0 && pos.w>0.0){"
+ "bool unit=(light_mask&32768)!=0;int mask=light_mask&4095;"
+ "if((local_lights&(unit?2:1))!=0 && mask!=0 && pos.w>0.0){"
  "vec3 world=pos.xyz/pos.w;vec3 light=vec3(0);"
- "int mask=light_mask;for(int k=0;mask!=0 && k<24;k+=2,mask>>=1){"
+ "for(int k=0;mask!=0 && k<24;k+=2,mask>>=1){"
  "if((mask&1)==0)continue;vec4 src=lamps[k];vec3 d=world-src.xyz;"
- "float v=max(0.0,1.0-dot(d,d)*src.w);light+=lamps[k+1].rgb*(v*v);}"
+ "float v=max(0.0,1.0-dot(d,d)*src.w);light+=lamps[k+1].rgb*(v*v)*(unit?lamps[k+1].w:1.0);}"
  "vec3 gain=light*c;c+=max(vec3(0.0),1.0-c)*(gain/(1.0+gain));}\n"
  "#endif\n"
  /* Preserve the octagonal support and the fade to each receiver. A large
@@ -267,7 +268,7 @@ static struct hd_program *program_for(hd_render *r,unsigned flags,char *error,si
  const char *fragment[]={"#version 330 core\n",
   flags&PAGE_DETAIL?"uniform int detail;":"const int detail=0;",
   flags&SOFT_FILTER?"const bool filter_world=true;":"const bool filter_world=false;",
-  flags&MATERIAL_DETAILS?"\n#define MATERIAL_DETAILS\nuniform bool soft_glow,local_lights;"
+  flags&MATERIAL_DETAILS?"\n#define MATERIAL_DETAILS\nuniform bool soft_glow;uniform int local_lights;"
                          "uniform vec4 lamps[24];flat in int light_mask;\n":"",
   fragment_shader};
  p->id=link_program(g,vertex_shader,fragment,sizeof fragment/sizeof *fragment,error,n);
@@ -559,7 +560,7 @@ int hd_render_prepare_effects(hd_render *r,int mode,int look){
  if(!r || (unsigned)mode>=FC_TEXTURE_COUNT)return -1;
  /* The tactical map uses the original program. In split screen one
     player can open it while the other is still using MSAA. */
- unsigned flags=program_flags(mode,look&FC_LOOK_SMOOTH,fc_look_details(look));
+ unsigned flags=program_flags(mode,look&FC_LOOK_SMOOTH,fc_look_render(look));
  int aa=!!(look&FC_LOOK_AA) && !r->ms_disabled;
  if(aa){
   GLint max=0;r->gl.GetIntegerv(G_MAX_SAMPLES,&max);
@@ -644,7 +645,7 @@ static void draw_view(hd_render *r,const hd_camera *v,const hd_presentation *f,h
   if(glow)s->soft_glows+=v->soft_glows;
  }
  if(p->lighting_u>=0){
-  int lighting=(f->details&FC_LOOK_DYNAMIC) && v->lamp_count;
+  int lighting=v->lamp_count?fc_light_receivers(f->details):0;
   g->Uniform1i(p->lighting_u,lighting);
   if(lighting){
    g->Uniform4fv(p->lamps_u,2*v->lamp_count,v->lamps[0]);
@@ -821,7 +822,7 @@ unsigned hd_render_redraw(hd_render *r,const hd_camera *main,const hd_camera *le
 static hd_presentation preview_frame(const hd_camera *view,int look,int mode){
  hd_presentation f=view->presentation;
  f.texture_mode=mode;
- f.details=fc_look_details(look);
+ f.details=fc_look_render(look);
  f.edge_hud=look&FC_LOOK_HUD;f.surface_shadows=look&FC_LOOK_SHADOW;
  f.smooth_textures=look&FC_LOOK_SMOOTH;f.antialias=look&FC_LOOK_AA;
  return f;

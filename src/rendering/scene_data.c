@@ -45,7 +45,7 @@ struct camera_storage {
     unsigned vertex_count,draw_count,texture_count;
     uint16_t order[HD_MAX_DRAWS];
     float casters[FC_SHADOW_MAX][8];
-    float lamps[FC_LIGHT_LIMIT][8],lamp_rise[FC_LIGHT_LIMIT];
+    float lamps[FC_LIGHT_LIMIT][8],lamp_rise[FC_LIGHT_LIMIT],reach2[FC_LIGHT_LIMIT];
     unsigned lamp_count,lit_faces,wedges;
     struct cached_texture cache[HD_MAX_TEXTURES];
     struct original_sheet art[FC_TEXTURE_SHEETS];
@@ -310,9 +310,13 @@ static void snapshot_lights(struct camera_storage *v,const hd_frame *f){
   if(s->kind==FC_LIGHT_WIDE_GLOW && f->aspect!=HD_ASPECT_EXPAND)continue;
   if(!(s->reach>0))continue;
   v->lamp_rise[v->lamp_count]=s->rise;
+  v->reach2[v->lamp_count]=s->reach*s->reach;
   float *out=v->lamps[v->lamp_count++];
   out[0]=s->center.x;out[1]=s->center.y;out[2]=s->center.z;out[3]=1.f/(s->reach*s->reach);
-  out[4]=s->rgb[0];out[5]=s->rgb[1];out[6]=s->rgb[2];out[7]=s->reach;
+  out[4]=s->rgb[0];out[5]=s->rgb[1];out[6]=s->rgb[2];
+  /* The two police lamps nearly touch the hull. A road-strength
+     response would turn the cockpit permanently red. */
+  out[7]=s->kind==FC_LIGHT_BEACON?0.06f:0.55f;
  }
 }
 static float outside(float p,int a,int b,int c){
@@ -339,23 +343,60 @@ static unsigned light_mask(const struct camera_storage *v,struct fc_light_positi
   const float *p=v->lamps[j];
   float dx=outside(p[0],a->x,b->x,c->x),dy=outside(p[1],a->y,b->y,c->y);
   float dz=outside(p[2],a->z,b->z,c->z);
-  if(dx*dx+dy*dy+dz*dz>=p[7]*p[7])continue;
+  if(dx*dx+dy*dy+dz*dz>=v->reach2[j])continue;
   float distance=nx*(p[0]-a->x)+ny*(p[1]-a->y)+nz*(p[2]-a->z);
   if(!fc_light_faces_eye(side,distance,normal2,ny,v->lamp_rise[j]))continue;
   mask|=1u<<j;
  }
  return mask;
 }
-static void light_terrain(struct camera_storage *v,const hd_frame *f,uint32_t va,
-                          hd_vertex *dst,const unsigned *idx,unsigned n){
+/* The model drawer has already applied the live pose of every joint.
+   Undo its quarter-pixel projection, not the actor's rest transform.
+   Like the software projector, use the integer reciprocal of packed Z.
+   The corner depths stay in packed units for perspective interpolation. */
+static int unit_points(const hd_frame *f,uint32_t va,const uint8_t *packet,
+                       struct fc_terrain_corner *out,unsigned n){
+ const struct fc_impact_pass *pass=f->impacts;
+ if(!pass || va<pass->base)return 0;
+ unsigned off=va-pass->base;
+ if(off%FC_DRAW_PACKET_BYTES || off/FC_DRAW_PACKET_BYTES>=FC_IMPACT_PACKETS)return 0;
+ const struct fc_impact_face *face=pass->face+off/FC_DRAW_PACKET_BYTES;
+ if(!face->unit || !face->model || face->attachment)return 0;
+ const struct fc_light_pass *camera=f->lights;
+ int center=f->view?640:1280;
+ for(unsigned i=0;i<n;i++){
+  int z=face->depth[i];
+  if(z<=0)return 0;
+  float scale=65536.f/(0x10000000/z);
+  float x=(s16(packet+fc_draw_x(0,i))-center)*scale;
+  float y=(960-s16(packet+fc_draw_y(0,i)))*scale;
+  float world[]={camera->eye.x,camera->eye.y,camera->eye.z};
+  for(unsigned k=0;k<3;k++){
+   const float *axis=camera->basis[k];
+   world[k]+=16.f*(x*axis[0]+y*axis[1]+z*axis[2]);
+   if(!(fabsf(world[k])<2147483648.f))return 0;
+  }
+  out[i]=(struct fc_terrain_corner){(int)world[0],(int)world[1],(int)world[2],z};
+ }
+ return 1;
+}
+static void light_surface(struct camera_storage *v,const hd_frame *f,uint32_t va,
+                          const uint8_t *packet,hd_vertex *dst,const unsigned *idx,unsigned n){
  const struct fc_terrain_pass *terrain=f->terrain;
- if(va<terrain->base)return;
  unsigned off=va-terrain->base;
- if(off%FC_DRAW_PACKET_BYTES || off/FC_DRAW_PACKET_BYTES>=terrain->count)return;
- const struct fc_terrain_polygon *face=terrain->faces+off/FC_DRAW_PACKET_BYTES;
- if(face->count!=n)return;
+ struct fc_terrain_corner unit[4];
+ const struct fc_terrain_corner *p;
+ unsigned tag=0;
+ if(va>=terrain->base && !(off%FC_DRAW_PACKET_BYTES) && off/FC_DRAW_PACKET_BYTES<terrain->count){
+  const struct fc_terrain_polygon *face=terrain->faces+off/FC_DRAW_PACKET_BYTES;
+  if(face->count!=n)return;
+  p=face->p;
+ }else{
+  if(!unit_points(f,va,packet,unit,n))return;
+  p=unit;
+  tag=HD_UNIT_LIGHT;
+ }
  for(unsigned t=0;t<n-2;t++,idx+=3,dst+=3){
-  const struct fc_terrain_corner *p=face->p;
   unsigned mask=light_mask(v,f->lights->eye,p+idx[0],p+idx[1],p+idx[2]);
   if(!mask)continue;
   v->lit_faces++;
@@ -364,7 +405,7 @@ static void light_terrain(struct camera_storage *v,const hd_frame *f,uint32_t va
    float w=1.f/q->depth;
    float *world=dst[k].shadow.surface;
    world[0]=q->x*w;world[1]=q->y*w;world[2]=q->z*w;world[3]=w;
-   dst[k].lights=(uint16_t)mask;
+   dst[k].lights=(uint16_t)(mask|tag);
   }
  }
 }
@@ -552,7 +593,7 @@ static int decode_draw_packet(struct camera_storage *r,const hd_frame *f,uint32_
  d->glow_packet=0;
  if(f->terrain && d->polygon){
   if(is_glow_wedge(p)){d->glow_packet=va;r->wedges++;}
-  else if(opaque_textured && (kind==PACKET_QUAD || f->impacts))d->glow_packet=va;
+  else if(opaque_textured && (kind==PACKET_QUAD || (f->impacts && f->impacts->count)))d->glow_packet=va;
  }
  if(f->occlusion)record_occlusion(&surfaces[r->draw_count-1],f->occlusion,va,v,n,d->hud,opaque_textured);
  /* Pause also needs atlas bounds for half-blended and unfiltered draws. */
@@ -577,7 +618,7 @@ static int decode_draw_packet(struct camera_storage *r,const hd_frame *f,uint32_
   if(sv)dst->shadow=sv[i];
  }
  if(r->lamp_count && d->world_texture && opaque_textured)
-  light_terrain(r,f,va,r->vertices+d->first,triangle_corners,n);
+  light_surface(r,f,va,p,r->vertices+d->first,triangle_corners,n);
  d->count=count;
  s->triangles+=count/3;
  s->packets++;
@@ -624,7 +665,7 @@ static int decode_view(hd_scene *scene,struct camera_storage *r,const hd_frame *
  const uint16_t *order=reordered?r->order:NULL;
  unsigned glows=r->wedges<FC_GLOW_WEDGES?0:fc_glow_fade(f->terrain,r->draws,r->vertices,r->draw_count,
                                                        order,hd_view_scale(&r->retained));
- if(f->impacts && r->wedges){
+ if(f->impacts && f->impacts->count && r->wedges){
   if(!order)for(unsigned i=0;i<r->draw_count;i++)r->order[i]=(uint16_t)i;
   struct impact_mesh m={r->draws,r->vertices,r->order,
                         r->draw_count,r->vertex_count,HD_MAX_DRAWS,HD_MAX_VERTICES};

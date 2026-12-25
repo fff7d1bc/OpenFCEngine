@@ -679,7 +679,7 @@ void fc_video_start(int probe,const char *logs){
     appearance=(appearance&FC_LOOK_ALL)|details;
     if(probe && getenv("FC_LOOK_TEST")){
         int n=atoi(getenv("FC_LOOK_TEST"));
-        if(!(n&~(FC_LOOK_ALL|FC_LOOK_DETAIL_MASK)))appearance=n;
+        if(!(n&~(FC_LOOK_ALL|FC_LOOK_MATERIALS)))appearance=n;
     }
     int texture=FC_TEXTURE_ORIGINAL;
     upscaling_status=writable?fc_profile_upscaling(&profile,&texture,0):FC_PROFILE_EMPTY;
