@@ -172,7 +172,7 @@ static unsigned fc_glow_fade(const struct fc_terrain_pass *pass,const hd_draw *d
         unsigned j=0;
         for(;j<FC_GLOW_WEDGES;j++){
             const hd_draw *d=&draws[order?order[i+j]:i+j];
-            if(d->count!=3 || !d->glow_packet || d->glow_packet!=va+j*FC_DRAW_PACKET_BYTES)break;
+            if(d->count!=3 || d->shade!=HD_SOLID || !d->glow_packet || d->glow_packet!=va+j*FC_DRAW_PACKET_BYTES)break;
             ring[j]=vertices+d->first;
         }
         if(j!=FC_GLOW_WEDGES)continue;

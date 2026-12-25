@@ -36,6 +36,7 @@ const int HD_TINTED = 2;
 const int HD_FLAT_ADD_SUB = 3;
 const int HD_MARKED = 4;
 const int HD_MARKED_TINT = 5;
+const int HD_MASKED_ADD = 6;
 
 vec3 color(uint v) {
     // The two PC tint tables drop the low green bit. One clamps the tint
@@ -92,6 +93,12 @@ void main() {
         ivec2 tc = ivec2(floor(uv)) & ivec2(255);
         uint ix = texelFetch(indices, tc, 0).r;
         if (ix == 0u) discard;
+        // The original flash already shows through the cutouts. On the
+        // surface itself restore its vertex color without a second tint.
+        if (draw.shade == HD_MASKED_ADD) {
+            out_color = vec4(clamp(c, 0, 1), a);
+            return;
+        }
         int py = clamp(int(floor(row)), 0, textureSize(palette, 0).y - 1);
         uint v = texelFetch(palette, ivec2(int(ix), py), 0).r;
         if (draw.shade >= HD_MARKED && (v & 32u) != 0u) a = 0.5;

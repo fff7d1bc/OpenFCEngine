@@ -507,6 +507,7 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
         /* Collect once per camera. Pause can toggle Soft Glows and
            Dynamic Lights independently after the draw packets expire. */
         frame.terrain=fc_terrain_prepare(frame.aspect==HD_ASPECT_EXPAND);
+        if(frame.terrain)frame.impacts=fc_wide_impacts(frame.aspect==HD_ASPECT_EXPAND);
         if(frame.terrain)frame.lights=fc_lights_prepare();
     }
     frame.shadows=fc_shadow_prepare(frame.aspect==HD_ASPECT_EXPAND,tick);

@@ -179,6 +179,8 @@ static const char *fragment_shader=
  "if(shade>=4&&((v^w)&32u)!=0u)return center;return resolve(p,tc,y,w);}"
  "void main(){vec3 c=rgb;float a=alpha;"
  "if(shade!=0){ivec2 tc=ivec2(floor(uv))&ivec2(255);uint ix=texelFetch(indices,tc,0).r;if(ix==0u)discard;"
+ /* HD_MASKED_ADD shares the receiver's cutouts, never its color. */
+ "if(shade==6){out_color=vec4(clamp(c,0,1),a);return;}"
  "int py=clamp(int(floor(row)),0,textureSize(palette,0).y-1);uint v=texelFetch(palette,ivec2(int(ix),py),0).r;"
  "if(shade>=4&&(v&32u)!=0u)a=0.5;"
  "int n=max(1,detail);vec2 st=uv*float(n);"

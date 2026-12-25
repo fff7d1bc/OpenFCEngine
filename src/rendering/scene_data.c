@@ -5,6 +5,7 @@
 #include "opengl/local_lights.h"
 #include "opengl/occlusion_order.h"
 #include "opengl/glow_fade.h"
+#include "impact_overlay.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -551,7 +552,7 @@ static int decode_draw_packet(struct camera_storage *r,const hd_frame *f,uint32_
  d->glow_packet=0;
  if(f->terrain && d->polygon){
   if(is_glow_wedge(p)){d->glow_packet=va;r->wedges++;}
-  else if(kind==PACKET_QUAD && opaque_textured)d->glow_packet=va;
+  else if(opaque_textured && (kind==PACKET_QUAD || f->impacts))d->glow_packet=va;
  }
  if(f->occlusion)record_occlusion(&surfaces[r->draw_count-1],f->occlusion,va,v,n,d->hud,opaque_textured);
  /* Pause also needs atlas bounds for half-blended and unfiltered draws. */
@@ -623,6 +624,18 @@ static int decode_view(hd_scene *scene,struct camera_storage *r,const hd_frame *
  const uint16_t *order=reordered?r->order:NULL;
  unsigned glows=r->wedges<FC_GLOW_WEDGES?0:fc_glow_fade(f->terrain,r->draws,r->vertices,r->draw_count,
                                                        order,hd_view_scale(&r->retained));
+ if(f->impacts && r->wedges){
+  if(!order)for(unsigned i=0;i<r->draw_count;i++)r->order[i]=(uint16_t)i;
+  struct impact_mesh m={r->draws,r->vertices,r->order,
+                        r->draw_count,r->vertex_count,HD_MAX_DRAWS,HD_MAX_VERTICES};
+  impact_overlays(&m,f->impacts,hd_view_scale(&r->retained));
+  if(m.draws>r->draw_count){
+   order=r->order;
+   s->triangles+=(m.vertices-r->vertex_count)/3;
+   r->draw_count=m.draws;
+   r->vertex_count=m.vertices;
+  }
+ }
  unsigned casters=f->shadows?f->shadows->count:0;
  if(casters>FC_SHADOW_MAX)return refuse(s,0,"shadow count exceeds capacity");
  if(casters)memcpy(r->casters,f->shadows->transforms,casters*sizeof *r->casters);

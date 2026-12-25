@@ -24,6 +24,12 @@ uint32_t fc_wide_horizontal(uint32_t value);
 int fc_wide_packet_room(void);       /* guard terrain and model writers */
 int fc_wide_fan_room(uint32_t cap);  /* reserve a whole radial fan */
 
+/* Record geometry before sorting and borrow it only until the HD decode. */
+void fc_wide_face_depth(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_t d,uint32_t bias);
+void fc_wide_fragment_depth(uint32_t packet,uint32_t attachment,uint32_t points,unsigned corners);
+void fc_wide_flash_depth(uint32_t first,uint32_t end,uint32_t instance,int depth);
+const struct fc_impact_pass *fc_wide_impacts(int expanded);
+
 /* GPU only. The original software head/arena are never changed. Map both
    world_begin and world_end through address(), after selecting the head.
    Boundaries must be outside all replaced ranges. Zero stays zero.

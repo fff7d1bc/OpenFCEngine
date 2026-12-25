@@ -1,10 +1,12 @@
 /* Invented PC packets. Both eyes use the same command arena, palette
    bank, font and effect passes. No display, game data or runtime. */
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "rendering/scene_data.h"
+#include "rendering/impact_depth.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "rendering/opengl/occlusion.h"
 #include "rendering/opengl/local_lights.h"
@@ -23,6 +25,7 @@ struct input {
     struct fc_terrain_pass terrain;
     struct fc_light_pass lamps;
     struct fc_occlusion_pass visibility;
+    struct fc_impact_pass impacts;
 };
 static unsigned generation,reads,sheets,copies;
 
@@ -234,11 +237,200 @@ static void cache_and_refusal(hd_scene *scene){
     free(in);
 }
 
+enum {
+    FAN=BANNER+FC_DRAW_PACKET_BYTES, FRONT=FAN+4*FC_DRAW_PACKET_BYTES,
+    PIECE=FRONT+FC_DRAW_PACKET_BYTES
+};
+
+static const hd_camera *decode_impact(hd_scene *scene,const hd_frame *f,unsigned packets,unsigned restored){
+    hd_stats s;
+    assert(hd_scene_decode(scene,f,&s)==1 && s.packets==packets);
+    const hd_camera *v=hd_scene_camera(scene,HD_VIEW_SINGLE);
+    assert(v && v->draw_count==packets+restored && v->vertex_count==3*s.triangles);
+    assert((v->order!=NULL)==(restored!=0));
+    unsigned next=0;
+    for(unsigned i=0;i<v->draw_count;i++){
+        const hd_draw *d=hd_camera_draw(v,i);
+        if(d<v->draws+packets){
+            assert(d==v->draws+next);
+            next++;
+        }
+    }
+    assert(next==packets);
+    assert(hd_camera_draw(v,v->draw_count-1)==v->draws+packets-1); /* foreground stays last */
+    return v;
+}
+
+static void check_repair(const hd_camera *v,unsigned at,uint32_t receiver,float right,double expected){
+    const hd_draw *under=hd_camera_draw(v,at-1),*d=hd_camera_draw(v,at);
+    assert(under->glow_packet==receiver && under->blend==HD_OPAQUE);
+    assert(d->shade==HD_MASKED_ADD && d->blend==HD_ADD && d->alpha==1);
+    assert(d->tex==under->tex);
+    const hd_vertex *origin=v->vertices+under->first;
+    const hd_vertex *p=v->vertices+d->first;
+    double area=0;
+    for(unsigned i=0;i<d->count;i++){
+        float weight=1-(fabsf(p[i].x-180)+fabsf(p[i].y-90))/40;
+        assert(p[i].x<=right && weight>=-0.0001f);
+        if(under->count==3)assert(p[i].y<=p[i].x-90);
+        /* Even a clipped corner inside a wedge must sample the same
+           cutout as the original 100 by 100 textured face. */
+        assert(fabsf(p[i].u-(4+0.32f*(p[i].x-origin->x)))<0.0001f);
+        assert(fabsf(p[i].v-(6+0.64f*(p[i].y-origin->y)))<0.0001f);
+        assert(fabsf(p[i].r-weight)<0.0001f && p[i].g==p[i].r/2 && p[i].b==p[i].r/4);
+        if(i%3==0){
+            const hd_vertex *a=p+i,*b=a+1,*c=a+2;
+            area+=fabs((b->x-a->x)*(c->y-a->y)-(b->y-a->y)*(c->x-a->x))/2;
+        }
+    }
+    assert(fabs(area-expected)<0.01);
+}
+
+static void check_impact(hd_scene *scene,const hd_frame *f,unsigned restored){
+    const hd_camera *v=decode_impact(scene,f,8,restored);
+    /* Right panel, four intact wedges, glass, left panel, optional repair, foreground. */
+    for(unsigned i=1;i<=4;i++){
+        const hd_vertex *center=v->vertices+v->draws[i].first;
+        assert(v->draws[i].count==3 && center->x==180 && center->y==90);
+        assert(center->r==1 && center->g==0.5f && center->b==0.25f);
+    }
+    if(!restored){
+        assert(v->vertex_count==36);
+        return;
+    }
+    const hd_draw *d=hd_camera_draw(v,7);
+    assert(d==v->draws+8 && d->first==36 && d->first+d->count==v->vertex_count);
+    /* Only the 20-pixel right tip of the diamond was already visible. */
+    check_repair(v,7,DECK,200,2*40*40-20*20);
+}
+
+static void fragment_impact(hd_scene *scene,struct input *in,hd_frame f){
+    uint8_t *ram=in->bytes;
+    struct fc_impact_flash *flash=in->impacts.flash;
+    struct fc_impact_face *piece=&in->impacts.face[(PIECE-WALL)/FC_DRAW_PACKET_BYTES];
+    flash->attachment=42;
+    flash->front=6000;
+    *piece=(struct fc_impact_face){.depth={6000,8000,8000,6000},.attachment=42};
+
+    /* The first piece exactly replaces the late panel. Its opaque write
+       must separate the two additions so the flash appears only once. */
+    quad(ram,FRONT,0,240,1);
+    put32(ram+DECK,PIECE);
+    quad(ram,PIECE,FRONT,400,1);
+    const hd_camera *v=decode_impact(scene,&f,9,2);
+    check_repair(v,7,DECK,200,2800);
+    check_repair(v,9,PIECE,200,2800);
+
+    /* Both intact faces disappear. The piece moves off center, leaving
+       only the left tip under it. An unrelated foreground overlaps it. */
+    f.head=FAN;
+    put32(ram+GLASS,PIECE);
+    quad(ram,PIECE,FRONT,240,1);
+    quad(ram,FRONT,0,600,1);
+    check_repair(decode_impact(scene,&f,7,1),6,PIECE,160,20*20);
+    piece->depth[0]=5999; /* one corner nearer than the burst */
+    decode_impact(scene,&f,7,0);
+    piece->depth[0]=6000;
+    piece->attachment=43;
+    decode_impact(scene,&f,7,0);
+    piece->attachment=42;
+    flash->attachment=0;
+    decode_impact(scene,&f,7,0);
+    flash->attachment=42;
+    /* A hole exposes the original flash. The mask still restores the
+       surrounding pixels and discards the transparent index at draw time. */
+    ram[PIXELS+38*256+33]=0;
+    check_repair(decode_impact(scene,&f,7,1),6,PIECE,160,20*20);
+    ram[PIXELS+38*256+33]=1;
+
+    /* A triangular piece bisects the diamond along its diagonal. */
+    quad(ram,PIECE,FRONT,520,1);
+    ram[PIECE+FC_DRAW_COMMAND]=0x83;
+    piece->depth[3]=0;
+    check_repair(decode_impact(scene,&f,7,1),6,PIECE,220,40*40);
+
+    /* A piece already drawn before the fan needs no extra brightness. */
+    f.head=PIECE;
+    put32(ram+PIECE,FAN);
+    put32(ram+GLASS,FRONT);
+    decode_impact(scene,&f,7,0);
+}
+
+static void split_impact(hd_scene *scene){
+    struct input *in=calloc(1,sizeof *in);
+    assert(in);
+    uint8_t *ram=in->bytes;
+    memset(ram+PIXELS,1,65536);
+    quad(ram,WALL,FAN,800,1);
+    quad(ram,GLASS,DECK,600,1);
+    quad(ram,DECK,FRONT,400,1);
+    quad(ram,FRONT,0,240,1);
+    static const int rim[4][2]={{880,360},{720,520},{560,360},{720,200}};
+    for(unsigned i=0;i<4;i++){
+        uint8_t *p=ram+FAN+i*FC_DRAW_PACKET_BYTES;
+        put32(p,i==3?GLASS:FAN+(i+1)*FC_DRAW_PACKET_BYTES);
+        p[FC_DRAW_COMMAND]=0x5b;
+        p[FC_DRAW_FORMAT]=7;
+        p[FC_DRAW_BLEND]=2;
+        put32(p+FC_DRAW_COLOUR,0x2040f600);
+        put16(p+fc_draw_x(0,0),720);
+        put16(p+fc_draw_y(0,0),360);
+        for(unsigned j=0;j<2;j++){
+            put16(p+fc_draw_x(0,j+1),rim[(i+j)%4][0]);
+            put16(p+fc_draw_y(0,j+1),rim[(i+j)%4][1]);
+        }
+    }
+    struct fc_impact_pass *pass=&in->impacts;
+    pass->base=WALL;
+    pass->count=1;
+    pass->flash[0]=(struct fc_impact_flash){.first=FAN,.key=7100,.wedges=4};
+    pass->face[0]=(struct fc_impact_face){.model=1,.depth={8000,12000,12000,8000},.bias=256};
+    pass->face[1]=(struct fc_impact_face){.model=1,.depth={6000,8000,8000,6000},.bias=256};
+    hd_frame f={.read=read_span,.opaque=in,.head=WALL,.width=640,.height=480,
+                .source_width=640,.source_height=480,.terrain=&in->terrain,.impacts=pass};
+    check_impact(scene,&f,1);
+
+    /* At x=180 the perspective-correct depth is 7500 before bias. Linear
+       interpolation or ignoring the bias would accept 7300 too. */
+    pass->flash[0].key=7300;
+    check_impact(scene,&f,0);
+    pass->flash[0].key=7100;
+    pass->face[0].model=2;
+    check_impact(scene,&f,0);
+    pass->face[0].model=1;
+    quad(ram,WALL,FAN,804,1); /* one-pixel gap */
+    check_impact(scene,&f,0);
+    quad(ram,WALL,FAN,800,1);
+    pass->face[0].depth[1]+=100; /* projected join hides a bend */
+    check_impact(scene,&f,0);
+    pass->face[0].depth[1]-=100;
+    pass->flash[0].wedges=3;
+    check_impact(scene,&f,0);
+    pass->flash[0].wedges=4;
+    put16(ram+fc_draw_x(FAN,1),881); /* open rim */
+    check_impact(scene,&f,0);
+    put16(ram+fc_draw_x(FAN,1),880);
+    ram[FAN+FC_DRAW_PACKET_BYTES+FC_DRAW_BLEND]=1;
+    check_impact(scene,&f,0);
+    ram[FAN+FC_DRAW_PACKET_BYTES+FC_DRAW_BLEND]=2;
+    ram[PIXELS+38*256+30]=0; /* hole under the flash */
+    check_impact(scene,&f,1);
+    ram[PIXELS+38*256+30]=1;
+    pass->face[(FRONT-WALL)/FC_DRAW_PACKET_BYTES]=(struct fc_impact_face){
+        .model=2,.depth={5000,5000,5000,5000}};
+    check_impact(scene,&f,1);
+    quad(ram,FRONT,0,600,1); /* nearer model covers the center */
+    check_impact(scene,&f,0);
+    fragment_impact(scene,in,f);
+    free(in);
+}
+
 int main(void){
     hd_scene *scene=hd_scene_create(4096);
     assert(scene);
     pair(scene);
     cache_and_refusal(scene);
+    split_impact(scene);
     hd_scene_destroy(scene);
     return 0;
 }

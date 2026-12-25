@@ -11,6 +11,7 @@
 #include "rewrite_sprites_frame.h"
 #ifdef FC_DESKTOP_PLAYER
 #include "rendering/opengl/local_lights.h"
+#include "rendering/opengl/wide.h"
 #endif
 
 enum {
@@ -689,7 +690,15 @@ static void sprite_fragment_material(uint32_t f,uint32_t part) {
     MEM32(f-8)=g_eax;
     MEM32(f-12)=g_edx;
     MEM32(f-16)=g_edi;
+#ifdef FC_DESKTOP_PLAYER
+    uint32_t first=MEM32(FC_DRAW_CURSOR),owner=MEM32(f+0xb8);
+    unsigned corners=(uint8_t)g_edi;
+#endif
     sprites_call(0x438352,FC_ENTRY(fc_guest_fragmaterial),f-20,4);
+#ifdef FC_DESKTOP_PLAYER
+    if(MEM32(FC_DRAW_CURSOR)==first+FC_DRAW_PACKET_BYTES)
+        fc_wide_fragment_depth(first,MEM32(owner+PC_FX_ATTACHMENT),points,corners);
+#endif
 }
 
 static void sprite_fragment_project(uint32_t f,uint32_t part) {

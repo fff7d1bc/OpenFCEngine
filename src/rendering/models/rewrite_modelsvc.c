@@ -1394,8 +1394,12 @@ static int model_quad(uint32_t f) {
     uint32_t b=modelsvc_i16(MEM32(f+FACE_SECOND_POINT)+PC_POINT_Z);
     uint32_t a=modelsvc_i16(g_ebx+PC_POINT_Z);
     uint32_t d=modelsvc_i16(MEM32(f+FACE_FOURTH_POINT)+PC_POINT_Z);
-    g_ecx=fc_model_quad_depth(a,b,c,d)-MEM32(f+PRIM_BIAS);
+    uint32_t bias=MEM32(f+PRIM_BIAS);
+    g_ecx=fc_model_quad_depth(a,b,c,d)-bias;
     g_edx=MEM32(f+PRIM_OUTPUT);
+#if defined(FC_DESKTOP_PLAYER)
+    fc_wide_face_depth(packet,a,b,c,d,bias);
+#endif
     modelsvc_store(packet,g_ecx);
     g_ecx=fc_frame_low8(g_ecx,modelsvc_byte(g_esi));
     modelsvc_store8(packet+FC_DRAW_COMMAND,g_ecx);

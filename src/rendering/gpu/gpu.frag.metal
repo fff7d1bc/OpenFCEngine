@@ -1,5 +1,5 @@
 // From gpu.frag via gpu_shaders.py --update-metal
-// SHA256 1f591f4544841129484c7e00f9fccf4d59db84393f6bf2f34cfbd23e86a90ad7
+// SHA256 79fb328458a16f476ac0c968da1fc4cb90a0d06a62edf9c348f133255d679ba0
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
 
 #include <metal_stdlib>
@@ -183,7 +183,7 @@ float3 tap(thread int2& p, thread const int& y, thread const uint& v, thread con
     return _355;
 }
 
-fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(0)]], constant Lighting& _620 [[buffer(1)]], texture2d<uint> indices [[texture(0)]], texture2d<uint> palette [[texture(1)]], texture2d<uint> art [[texture(2)]])
+fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(0)]], constant Lighting& _639 [[buffer(1)]], texture2d<uint> indices [[texture(0)]], texture2d<uint> palette [[texture(1)]], texture2d<uint> art [[texture(2)]])
 {
     main0_out out = {};
     float3 c = in.rgb;
@@ -196,19 +196,24 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
         {
             discard_fragment();
         }
+        if (draw.shade == 6)
+        {
+            out.out_color = float4(fast::clamp(c, float3(0.0), float3(1.0)), a);
+            return out;
+        }
         int py = clamp(int(floor(in.row)), 0, int2(palette.get_width(), palette.get_height()).y - 1);
         uint v = palette.read(uint2(int2(int(ix), py)), 0).x;
-        bool _411 = draw.shade >= 4;
-        bool _417;
-        if (_411)
+        bool _432 = draw.shade >= 4;
+        bool _438;
+        if (_432)
         {
-            _417 = (v & 32u) != 0u;
+            _438 = (v & 32u) != 0u;
         }
         else
         {
-            _417 = _411;
+            _438 = _432;
         }
-        if (_417)
+        if (_438)
         {
             a = 0.5;
         }
@@ -218,28 +223,28 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
         int2 param_1 = tc;
         int param_2 = py;
         uint param_3 = v;
-        float3 _449 = resolve(param, param_1, param_2, param_3, draw, in.rgb, in.region, art);
-        c = _449;
-        bool _452 = draw.filter_world != 0;
-        bool _461;
-        if (_452)
+        float3 _470 = resolve(param, param_1, param_2, param_3, draw, in.rgb, in.region, art);
+        c = _470;
+        bool _473 = draw.filter_world != 0;
+        bool _482;
+        if (_473)
         {
-            _461 = in.region.z > in.region.x;
+            _482 = in.region.z > in.region.x;
         }
         else
         {
-            _461 = _452;
+            _482 = _473;
         }
-        bool _470;
-        if (_461)
+        bool _491;
+        if (_482)
         {
-            _470 = in.region.w > in.region.y;
+            _491 = in.region.w > in.region.y;
         }
         else
         {
-            _470 = _461;
+            _491 = _482;
         }
-        if (_470)
+        if (_491)
         {
             int2 p = int2(floor(st - float2(0.5)));
             float2 d = fract(st - float2(0.5));
@@ -248,27 +253,27 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
             uint param_6 = v;
             float3 param_7 = c;
             int param_8 = n;
-            float3 _495 = tap(param_4, param_5, param_6, param_7, param_8, draw, in.rgb, in.region, art, indices, palette);
+            float3 _516 = tap(param_4, param_5, param_6, param_7, param_8, draw, in.rgb, in.region, art, indices, palette);
             int2 param_9 = p + int2(1, 0);
             int param_10 = py;
             uint param_11 = v;
             float3 param_12 = c;
             int param_13 = n;
-            float3 _508 = tap(param_9, param_10, param_11, param_12, param_13, draw, in.rgb, in.region, art, indices, palette);
-            float3 u = mix(_495, _508, float3(d.x));
+            float3 _529 = tap(param_9, param_10, param_11, param_12, param_13, draw, in.rgb, in.region, art, indices, palette);
+            float3 u = mix(_516, _529, float3(d.x));
             int2 param_14 = p + int2(0, 1);
             int param_15 = py;
             uint param_16 = v;
             float3 param_17 = c;
             int param_18 = n;
-            float3 _526 = tap(param_14, param_15, param_16, param_17, param_18, draw, in.rgb, in.region, art, indices, palette);
+            float3 _547 = tap(param_14, param_15, param_16, param_17, param_18, draw, in.rgb, in.region, art, indices, palette);
             int2 param_19 = p + int2(1);
             int param_20 = py;
             uint param_21 = v;
             float3 param_22 = c;
             int param_23 = n;
-            float3 _539 = tap(param_19, param_20, param_21, param_22, param_23, draw, in.rgb, in.region, art, indices, palette);
-            float3 l = mix(_526, _539, float3(d.x));
+            float3 _560 = tap(param_19, param_20, param_21, param_22, param_23, draw, in.rgb, in.region, art, indices, palette);
+            float3 l = mix(_547, _560, float3(d.x));
             c = mix(c, mix(u, l, float3(d.y)), float3(0.64999997615814208984375));
         }
         if (draw.shade == 2)
@@ -276,26 +281,26 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
             c *= in.rgb;
         }
     }
-    bool _564 = draw.local_lights != 0;
-    bool _570;
-    if (_564)
+    bool _585 = draw.local_lights != 0;
+    bool _591;
+    if (_585)
     {
-        _570 = in.light_mask != 0;
+        _591 = in.light_mask != 0;
     }
     else
     {
-        _570 = _564;
+        _591 = _585;
     }
-    bool _580;
-    if (_570)
+    bool _599;
+    if (_591)
     {
-        _580 = in.pos.w > 0.0;
+        _599 = in.pos.w > 0.0;
     }
     else
     {
-        _580 = _570;
+        _599 = _591;
     }
-    if (_580)
+    if (_599)
     {
         float3 world = in.pos.xyz / float3(in.pos.w);
         float3 light = float3(0.0);
@@ -305,25 +310,25 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
             {
                 continue;
             }
-            float4 src = _620.lamps[k];
+            float4 src = _639.lamps[k];
             float3 d_1 = world - src.xyz;
             float v_1 = fast::max(0.0, 1.0 - (dot(d_1, d_1) * src.w));
-            light += (_620.lamps[k + 1].xyz * (v_1 * v_1));
+            light += (_639.lamps[k + 1].xyz * (v_1 * v_1));
         }
         float3 gain = light * c;
         c += (fast::max(float3(0.0), float3(1.0) - c) * (gain / (float3(1.0) + gain)));
     }
-    bool _673 = draw.cast_shadows != 0;
-    bool _680;
-    if (_673)
+    bool _691 = draw.cast_shadows != 0;
+    bool _698;
+    if (_691)
     {
-        _680 = in.shadow_ids.x > 0;
+        _698 = in.shadow_ids.x > 0;
     }
     else
     {
-        _680 = _673;
+        _698 = _691;
     }
-    if (_680)
+    if (_698)
     {
         float3 world_1 = in.pos.xyz / float3(in.pos.w);
         for (int i = 0; i < 4; i++)
@@ -333,8 +338,8 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
             {
                 break;
             }
-            float4 ctr = _620.casters[k_1];
-            float4 mat = _620.casters[k_1 + 1];
+            float4 ctr = _639.casters[k_1];
+            float4 mat = _639.casters[k_1 + 1];
             float2 delta = world_1.xz - ctr.xz;
             float2 v_2 = abs(float2(dot(mat.xy, delta), dot(mat.zw, delta)));
             float r = fast::max(v_2.x, v_2.y) + (fast::min(v_2.x, v_2.y) / 3.0);
@@ -344,26 +349,26 @@ fragment main0_out main0(main0_in in [[stage_in]], constant Draw& draw [[buffer(
             c *= (1.0 - ((fast::min(0.800000011920928955078125, ctr.w * mix(1.2000000476837158203125, 1.519999980926513671875, contact)) * profile) * coverage));
         }
     }
-    bool _811 = draw.soft_glow != 0;
-    bool _817;
-    if (_811)
+    bool _828 = draw.soft_glow != 0;
+    bool _834;
+    if (_828)
     {
-        _817 = draw.shade == 0;
+        _834 = draw.shade == 0;
     }
     else
     {
-        _817 = _811;
+        _834 = _828;
     }
-    bool _823;
-    if (_817)
+    bool _840;
+    if (_834)
     {
-        _823 = in.pos.w < 0.0;
+        _840 = in.pos.w < 0.0;
     }
     else
     {
-        _823 = _817;
+        _840 = _834;
     }
-    if (_823)
+    if (_840)
     {
         c *= smoothstep(0.0, 1.0, fast::max(in.pos.x, (-4.0) * in.pos.x));
     }

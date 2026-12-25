@@ -90,6 +90,8 @@ int main(void){
     puts("PASS incomplete, malformed, nonplanar, mismatched and bent terrain keeps original");
 
     hd_vertex *fan=vertices+draws[TILES].first;
+    setup(1);draws[TILES+4].shade=HD_INDEXED;unchanged(order); /* a fragment, not a wedge */
+    draws[TILES+4].shade=HD_SOLID;
     setup(1);draws[TILES+4].glow_packet++;unchanged(order);
     setup(1);fan[2].x++;unchanged(order);
     setup(1);fan[6].b=1;unchanged(order);

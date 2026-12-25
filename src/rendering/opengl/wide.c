@@ -10,6 +10,7 @@
 #include "gameplay/missions/native_progression.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "rendering/effects/rewrite_cloud_layout.h"
+#include "rendering/effects/rewrite_effect_layout.h"
 #include "gameplay/actors/rewrite_component_layout.h"
 #include "platform/rewrite_display_layout.h"
 #include "rendering/models/rewrite_model_layout.h"
@@ -32,6 +33,7 @@
 #include "wide.h"
 #include "rendering/scene.h"
 #include "occlusion.h"
+#include "rendering/impact_depth.h"
 
 enum { DATA=0x486000, DATA_N=0x8e000, POINT_N=PC_TERRAIN_POINT_BYTES,
        PACKET=FC_DRAW_PACKET_BYTES, MAX_PACKETS=8192, ARENA_N=MAX_PACKETS*PACKET,
@@ -74,6 +76,72 @@ static struct {
     winport_read_cache reads;
 #endif
 } wide;
+
+/* Preserve the identity of each model invocation across a wider projection.
+   The effect pass reads the same packet arena (original or spliced) as the
+   renderer, including on a frame that falls back to the original view. */
+static struct {
+    struct fc_impact_pass stock,extra,merged;
+    unsigned next,model,extra_end;
+} impact;
+_Static_assert((unsigned)MAX_PACKETS<=FC_IMPACT_PACKETS,
+               "Impact slots must cover the whole packet arena");
+
+static void begin_impacts(uint32_t base){
+    impact.model=impact.next=impact.extra_end=0;
+    impact.stock.base=fc_scene_active()?base:0;
+    impact.stock.count=impact.extra.count=impact.merged.count=0;
+    if(!impact.stock.base)return;
+    memset(impact.stock.face,0,sizeof impact.stock.face);
+}
+void fc_wide_face_depth(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_t d,uint32_t bias){
+    if(!impact.model || impact.model>UINT16_MAX || !impact.stock.base)return;
+    struct fc_impact_pass *pass=wide.running?&impact.extra:&impact.stock;
+    uint32_t off=packet-pass->base;
+    if(off%PACKET || off/PACKET>=FC_IMPACT_PACKETS)return;
+    if(!a || !b || !c || !d || (a|b|c|d|bias)>INT16_MAX)return;
+    pass->face[off/PACKET]=(struct fc_impact_face){.model=impact.model,.depth={a,b,c,d},.bias=bias};
+    if(wide.running && impact.extra_end<=off/PACKET)impact.extra_end=off/PACKET+1;
+}
+/* Loose pieces are projected by the effect system into the original
+   arena. Its scratch points expire when the piece draw returns. */
+void fc_wide_fragment_depth(uint32_t packet,uint32_t attachment,uint32_t points,unsigned corners){
+    if(!impact.stock.base || !attachment || !points || wide.running ||
+       (corners!=3 && corners!=4))return;
+    uint32_t off=packet-impact.stock.base;
+    if(off%PACKET || off/PACKET>=FC_IMPACT_PACKETS)return;
+    struct fc_impact_face piece={.attachment=attachment};
+    for(unsigned i=0;i<corners;i++){
+        piece.depth[i]=(int16_t)MEM16(points+i*PC_POINT_BYTES+PC_POINT_Z);
+        if(piece.depth[i]<=0)return;
+    }
+    impact.stock.face[off/PACKET]=piece;
+}
+static void record_flash(struct fc_impact_pass *pass,uint32_t first,uint32_t end,
+                         uint32_t instance,int depth){
+    if(!impact.stock.base || pass->count>=FC_IMPACT_FLASHES || first<pass->base ||
+       end<=first || end-pass->base>FC_IMPACT_PACKETS*PACKET ||
+       (first-pass->base)%PACKET || (end-first)%PACKET)return;
+    struct fc_impact_flash flash={.first=first,.key=(int32_t)MEM32(first),
+                                  .wedges=(end-first)/PACKET};
+    if(instance && depth>0){
+        int radius=(int16_t)MEM16(instance+PC_FX_WIDTH);
+        uint32_t link=MEM32(instance+PC_FX_ATTACHMENT);
+        if(link && radius>0){
+            flash.attachment=link;
+            flash.front=depth-radius;
+        }
+    }
+    pass->flash[pass->count++]=flash;
+}
+void fc_wide_flash_depth(uint32_t first,uint32_t end,uint32_t instance,int depth){
+    record_flash(&impact.stock,first,end,instance,depth);
+}
+const struct fc_impact_pass *fc_wide_impacts(int expanded){
+    if(expanded && !wide.sorted_ready)return NULL;
+    const struct fc_impact_pass *pass=expanded?&impact.merged:&impact.stock;
+    return pass->count?pass:NULL;
+}
 
 /* hle_call_guest currently saves only part of the flags/FPU model. Preserve
    the complete caller here, and keep auxiliary writes off its guest stack. */
@@ -259,6 +327,7 @@ void fc_wide_terrain(void (*stock)(void)) {
     wide.slice_count=wide.aux_count=wide.model_attempts=0;
     wide.point_count=0;
     wide.stock_occluders.count=wide.extra_occluders.count=wide.merged_occluders.count=0;
+    begin_impacts(old_base);
     int margin=policy(),z_count=0,x_count=0;
 #ifdef FC_DESKTOP_PLAYER
     wide.reads.count=0;
@@ -271,6 +340,9 @@ void fc_wide_terrain(void (*stock)(void)) {
     if(!readable(MEM32(PC_TERRAIN_POINTS),POINT_N)){fail("stock point scratch unreadable");report_refusal();return;}
     if(!validate_grid((int32_t)args[0],(int32_t)args[1],&z_count,&x_count)){report_refusal();return;}
     if(!allocate()){report_refusal();return;}
+    impact.extra.base=wide.base;
+    impact.merged.base=wide.base+MERGE_OFF;
+    memset(impact.extra.face,0,sizeof impact.extra.face);
     struct machine saved;save_machine(&saved);
     memcpy(wide.saved_data,hle_ptr(DATA),DATA_N);
     memcpy(hle_ptr(wide.base+POINT_OFF),hle_ptr(MEM32(PC_TERRAIN_POINTS)),POINT_N);
@@ -591,7 +663,9 @@ static void model_globals(enum model_copy action,struct rigid_state *saved,int c
 void fc_wide_model(void (*stock)(void)) {
     if(wide.running){stock();return;}
     uint32_t args[]={A32(0),A32(1),A32(2)},begin=MEM32(FC_DRAW_CURSOR);
+    unsigned model=impact.model=++impact.next;
     stock(); /* Preserve the original result, flags and any source scheduling. */
+    impact.model=0;
     uint32_t end=MEM32(FC_DRAW_CURSOR);
     unsigned nv=0;
     int role=occlusion_model(args[0],args[1],&nv);
@@ -627,7 +701,9 @@ void fc_wide_model(void (*stock)(void)) {
     }
     MEM32(FC_DRAW_CURSOR)=lo;MEM32(MODEL_POINTS)=wide.base+MODEL_VERTEX_OFF;
     MEM32(MODEL_CLIP)=wide.base+MODEL_FLAG_OFF;
+    impact.model=model;
     hle_call_guest(0x4280a0,3,call);
+    impact.model=0;
     uint32_t cursor=MEM32(FC_DRAW_CURSOR);
     if(cursor<lo || cursor>wide.base+ARENA_N || (cursor-lo)%PACKET)fail("model packet cursor");
     unsigned count=wide.failed?0:(cursor-lo)/PACKET;
@@ -640,11 +716,17 @@ void fc_wide_model(void (*stock)(void)) {
         else if(!count)wide.compact_empty++;
     }else wide.full_draws++;
 #endif
-    if(wide.failed){wide.model_skips++;wide.failed=0;return;}
-    /* Keep unchanged animated and effect packets byte-for-byte. */
+    if(wide.failed){wide.model_skips++;wide.failed=0;}
+    /* A rejected projection gives its slots back to the next model. A
+       billboard or a different primitive can then reuse a quad's address. */
     unsigned original=(end-begin)/PACKET;
-    if(!count || (kind!=RIGID && count<=original))return;
-    if((kind&REFLECTED) && !reflection_pairs(begin,end,lo,cursor))return;
+    if(kind!=RIGID && count<=original)count=0;
+    if(count && (kind&REFLECTED) && !reflection_pairs(begin,end,lo,cursor))count=0;
+    if(impact.extra_end>first+count){
+        memset(impact.extra.face+first+count,0,(impact.extra_end-first-count)*sizeof *impact.extra.face);
+        impact.extra_end=first+count;
+    }
+    if(!count)return;
     if(role)tag_faces(&wide.extra_occluders,lo,cursor,wide.base+MODEL_VERTEX_OFF,nv,role,height);
     if(kind&ARTICULATED)wide.articulated++;
     if(kind&EFFECTS)wide.with_effects++;
@@ -781,6 +863,7 @@ uint32_t fc_wide_glow(uint32_t instance,uint32_t view) {
     wide.slices[s].begin=wide.slices[s].end=source;
     wide.slices[s].first=wide.aux_count;wide.slices[s].count=count;
     wide.aux_count+=count;wide.glows++;wide.glow_packets+=count;
+    record_flash(&impact.extra,lo,cursor,instance,z);
     return lo;
 }
 
@@ -881,9 +964,22 @@ int fc_wide_hud_side(uint32_t va) {
 }
 /* Copy only the depth tags on the span that actually won the splice.
    A wide-only model may have emitted no original packets at all. */
-static void merge_span(uint32_t dest,uint32_t source,unsigned count,const struct fc_occlusion_list *tags){
+static void merge_span(uint32_t dest,uint32_t source,unsigned count,int extra){
     if(!count)return;
     memcpy(hle_ptr(dest),hle_ptr(source),count*PACKET);
+    if(impact.stock.base && (impact.stock.count || impact.extra.count)){
+        const struct fc_impact_pass *pass=extra?&impact.extra:&impact.stock;
+        memcpy(impact.merged.face+(dest-impact.merged.base)/PACKET,
+               pass->face+(source-pass->base)/PACKET,count*sizeof *pass->face);
+        for(unsigned i=0;i<pass->count && impact.merged.count<FC_IMPACT_FLASHES;i++){
+            struct fc_impact_flash flash=pass->flash[i];
+            uint32_t off=flash.first-source;
+            if(off>=count*PACKET || off/PACKET+flash.wedges>count)continue;
+            flash.first=dest+off;
+            impact.merged.flash[impact.merged.count++]=flash;
+        }
+    }
+    const struct fc_occlusion_list *tags=extra?&wide.extra_occluders:&wide.stock_occluders;
     struct fc_occlusion_list *merged=&wide.merged_occluders;
     for(unsigned i=0;i<tags->count && merged->count<FC_OCCLUSION_FACES;i++){
         struct fc_occlusion_face face=tags->face[i];
@@ -901,6 +997,7 @@ void fc_wide_capture(void) {
     unsigned groups=wide.pending_count;
     wide.pending_count=wide.hud_count=0;
     wide.sorted_ready=0;
+    impact.merged.count=0;
     /* A fitted frame uses guest addresses. This includes a tactical map
        with no terrain pass, where radio strips still join at the seam. */
     if((!wide.terrain_ready || !policy()) && groups && groups<=MAX_HUD_GROUPS){
@@ -929,13 +1026,13 @@ void fc_wide_capture(void) {
         if(begin<source || finish<begin || finish>end){fail("overlapping GPU splice");return;}
         unsigned before=(begin-source)/PACKET,added=wide.slices[i].count;
         if(before+added>MAX_PACKETS-count){fail("merged GPU packet capacity");report_refusal();return;}
-        merge_span(dest+count*PACKET,source,before,&wide.stock_occluders);count+=before;
-        merge_span(dest+count*PACKET,wide.base+wide.slices[i].first*PACKET,added,&wide.extra_occluders);
+        merge_span(dest+count*PACKET,source,before,0);count+=before;
+        merge_span(dest+count*PACKET,wide.base+wide.slices[i].first*PACKET,added,1);
         count+=added;source=finish;
     }
     unsigned after=(end-source)/PACKET;
     if(after>MAX_PACKETS-count){fail("merged GPU packet capacity");report_refusal();return;}
-    merge_span(dest+count*PACKET,source,after,&wide.stock_occluders);count+=after;
+    merge_span(dest+count*PACKET,source,after,0);count+=after;
     if(!bucket(dest,count,base,(end-base)/PACKET,&wide.head)){fail("unsupported bucket key domain");report_refusal();return;}
     wide.merged_count=count;wide.source_end=end;wide.sorted_ready=1;wide.submitted++;
     map_hud(groups);
@@ -968,5 +1065,6 @@ void fc_wide_close(void) {
         wide.frames,wide.submitted,wide.refused,wide.models,wide.model_packets,wide.model_skips,
         wide.articulated,wide.with_effects,wide.extra_packets,wide.glows,wide.glow_packets);
     if(wide.base)hle_vm_release(wide.base,PRIVATE_N);
+    memset(&impact,0,sizeof impact);
     free(wide.saved_data);memset(&wide,0,sizeof wide);
 }

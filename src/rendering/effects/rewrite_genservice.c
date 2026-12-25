@@ -959,7 +959,10 @@ static void generator_glow_packet(uint32_t f) {
 #endif
     genservice_call(0x43cd6a,FC_ENTRY(fc_guest_glowfan),f-32,7);
 #ifdef FC_DESKTOP_PLAYER
-    if (MEM32(FC_DRAW_CURSOR)>first) generator_glow_light(FC_LIGHT_GLOW,first);
+    if (MEM32(FC_DRAW_CURSOR)>first) {
+        fc_wide_flash_depth(first,MEM32(FC_DRAW_CURSOR),g_esi,(int16_t)MEM16(f+20));
+        generator_glow_light(FC_LIGHT_GLOW,first);
+    }
 #endif
 }
 

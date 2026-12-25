@@ -124,6 +124,41 @@ static void check_redraw(const fc_scene_backend *output,hd_frame f,const hd_came
     SDL_DestroySurface(magenta);
 }
 
+static void masked_add(const fc_scene_backend *output,const hd_camera *past){
+    /* A flash over the last two texels of the indexed page. Only the
+       indices control coverage. Red ramps with X, green and blue stay
+       fixed, and the clear colour must still contribute on lit pixels. */
+    hd_vertex triangle[]={
+        {.x=0,  .y=0,  .u=-1.25f,.v=255.25f},
+        {.x=256,.y=0,  .u= 2.75f,.v=255.25f,.r=1},
+        {.x=0,  .y=256,.u=-1.25f,.v=259.25f}
+    };
+    for(unsigned i=0;i<SDL_arraysize(triangle);i++){
+        triangle[i].g=0.25f;
+        triangle[i].b=0.125f;
+        triangle[i].bounds[2]=triangle[i].bounds[3]=255;
+    }
+    hd_draw flash={.count=3,.shade=HD_MASKED_ADD,.blend=HD_ADD,.alpha=1,.polygon=1,.world_texture=1};
+    hd_camera view=*past;
+    view.vertices=triangle;view.vertex_count=3;
+    view.draws=&flash;view.draw_count=1;view.order=NULL;
+    view.presentation.smooth_textures=1;
+    view.presentation.texture_mode=FC_TEXTURE_4X;
+    unsigned image=output->redraw(output->state,&view,NULL);
+    assert(image);
+    SDL_Surface *held=output->read(output->state,image);
+    int top=view.presentation.height-1;
+    /* floor(U) wraps -2 and -1 to 254 and 255. The next column and
+       row wrap to index zero, even though its palette entry is white. */
+    pixel(held, 8,top-20,12,72,44);
+    pixel(held,16,top-20,20,72,44);
+    pixel(held,79,top-20,83,72,44);
+    pixel(held,80,top-20,4,8,12);
+    pixel(held,32,top-47,36,72,44);
+    pixel(held,32,top-48,4,8,12);
+    SDL_DestroySurface(held);
+}
+
 static void indexed_page(const fc_scene_backend *output,hd_frame f){
     void *r=output->state;
     /* Two quads share a page. Index zero must leave the background visible
@@ -137,8 +172,10 @@ static void indexed_page(const fc_scene_backend *output,hd_frame f){
         put32(p+FC_DRAW_PIXELS,BASE+INDICES);
         put32(p+FC_DRAW_PALETTE,BASE+PALETTE);
     }
+    commands[INDICES+FC_PAGE_PIXELS-2]=1;
     commands[INDICES+FC_PAGE_PIXELS-1]=255;
     put16(commands+PALETTE,0xffff);
+    put16(commands+PALETTE+2,0xf820); /* Marked red next to blue for the flash mask. */
     put16(commands+PALETTE+510,0x001f);
     f.antialias=0;
     /* A separate decoder owns the old geometry and page while the live
@@ -160,9 +197,10 @@ static void indexed_page(const fc_scene_backend *output,hd_frame f){
         else SDL_DestroySurface(held);
     }
     check_redraw(output,f,past,blue);
+    masked_add(output,past);
     SDL_DestroySurface(blue);
     hd_scene_destroy(history);
-    puts("GPU index zero, shared page, palette replacement and historical redraw passed");
+    puts("GPU index zero, shared page, palette replacement, historical redraw and masked addition passed");
 }
 
 int main(void){

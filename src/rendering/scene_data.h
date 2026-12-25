@@ -44,6 +44,7 @@ typedef struct hd_frame {
     int details;                     /* optional HD materials for this view */
     const struct fc_terrain_pass *terrain; /* borrowed only while decoding the camera */
     const struct fc_light_pass *lights;
+    const struct fc_impact_pass *impacts;
 } hd_frame;
 
 /* The decoder counts packets, primitives, skips and CPU cache hits for
@@ -82,10 +83,11 @@ typedef struct hd_vertex {
     uint16_t lights;                   /* bit per entry in this camera's lamps */
 } hd_vertex;
 
-/* The last two modes take coverage from the palette. Preserve the
-   numeric order used by the fragment program. */
+/* MARKED modes take coverage from the palette. MASKED_ADD uses only
+   the index-zero cutout. Keep the fragment programs in sync. */
 enum hd_shade {
-    HD_SOLID, HD_INDEXED, HD_TINTED, HD_FLAT_ADD_SUB, HD_MARKED, HD_MARKED_TINT
+    HD_SOLID, HD_INDEXED, HD_TINTED, HD_FLAT_ADD_SUB, HD_MARKED, HD_MARKED_TINT,
+    HD_MASKED_ADD
 };
 enum hd_blend { HD_OPAQUE, HD_OVER, HD_ADD, HD_SUBTRACT };
 typedef struct hd_draw {
@@ -93,7 +95,7 @@ typedef struct hd_draw {
     int shade,blend;                  /* hd_shade and hd_blend */
     int hud,polygon,world_texture;
     float alpha;
-    uint32_t glow_packet;             /* packet key used to match glow wedges */
+    uint32_t glow_packet;             /* packet key for wedges and their receivers */
 } hd_draw;
 
 typedef struct hd_presentation {
