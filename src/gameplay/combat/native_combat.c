@@ -105,12 +105,52 @@ enum FcFlightGoal fc_flight_goal(uint8_t kind,int has_target) {
     return kind==FC_CLASS_CAPTAIN?FC_FLIGHT_STORED_GOAL:FC_FLIGHT_ORPHAN;
 }
 
+enum { MAX_LIFT=6144, VERTICAL_DEAD_ZONE=512, PITCH_LIMIT=32768 };
+
+FcFlightBand fc_flight_band(uint32_t floor,int16_t height,uint32_t actual) {
+    uint32_t preferred=floor+((uint32_t)height<<4);
+    return (FcFlightBand){floor,actual,preferred,(int32_t)actual<(int32_t)preferred};
+}
+
+FcFlightCorrection fc_flight_correction(FcFlightBand band,int16_t limit) {
+    uint32_t edge=band.floor+((uint32_t)limit<<4);
+    int32_t y=(int32_t)band.actual;
+    if (band.lower && y<=(int32_t)edge) return (FcFlightCorrection){edge,0,MAX_LIFT};
+    if (!band.lower && y>=(int32_t)edge) return (FcFlightCorrection){edge,0,-MAX_LIFT};
+    return (FcFlightCorrection){edge,band.preferred-band.actual,0};
+}
+
+/* The interval fraction is already rounded. Keep only the low word
+   of this second product before shifting, even on a steep slope. */
+uint32_t fc_flight_slope(uint32_t fraction) {
+    return fc_asr32(fraction*MAX_LIFT,16);
+}
+uint32_t fc_flight_vertical(uint32_t lift) {
+    /* INT32_MIN retains its sign when negated and also falls in the dead zone. */
+    return (int32_t)fc_magnitude32(lift)<=VERTICAL_DEAD_ZONE?0:lift;
+}
+
+/* Unlike the bank history blend, both losses truncate toward zero. */
+uint32_t fc_flight_bank_y(uint32_t history) {
+    return history-(uint32_t)((int32_t)history/4);
+}
+FcFlightTilt fc_flight_tilt(uint32_t direction_y,uint32_t request_y) {
+    uint32_t combined=direction_y+request_y;
+    uint32_t loss=(uint32_t)((int32_t)combined/8);
+    return (FcFlightTilt){combined,loss,combined-loss};
+}
+FcFlightPitch fc_flight_pitch(int32_t scaled_y) {
+    /* Equality on the lower edge still runs the upper comparison. */
+    if (scaled_y<-PITCH_LIMIT) return (FcFlightPitch){-PITCH_LIMIT,-PITCH_LIMIT};
+    return (FcFlightPitch){scaled_y>PITCH_LIMIT?PITCH_LIMIT:scaled_y,PITCH_LIMIT};
+}
+
 /* Banking reduces speed. The first division truncates toward zero,
    while the other fixed-point stages round down by arithmetic shifts. */
 uint32_t fc_flight_cruise(uint32_t previous_up_y,uint32_t velocity,uint32_t elapsed) {
     uint32_t loss=2*(65536-fc_magnitude32(previous_up_y));
     loss-=(uint32_t)((int32_t)loss/16);
-    uint32_t factor=512-(uint32_t)((int32_t)loss>>8);
-    uint32_t step=(uint32_t)((int32_t)(velocity*elapsed)>>8);
-    return (uint32_t)((int32_t)(factor*step)>>9);
+    uint32_t factor=512-fc_asr32(loss,8);
+    uint32_t step=fc_asr32(velocity*elapsed,8);
+    return fc_asr32(factor*step,9);
 }

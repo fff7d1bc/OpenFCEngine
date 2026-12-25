@@ -231,36 +231,33 @@ static void battle_flight_vector(uint32_t f) {
     COMBAT_INVOKE(f,0x420a49,FC_ENTRY(fc_guest_scale_xyz),g_edi,g_eax);
 }
 
-/* Keep the two interval coefficients distinct. The corresponding stores
-   to the working pair are reversed above the preferred height. */
+/* The terrain sample plus model clearance is still in EBX. Preserve the
+   opposite scratch order on the two slopes and skip the unused scale. */
 static enum FlightPhase battle_flight_height(void) {
-    g_eax=(combat_i16(g_esi+PC_AIRCRAFT_HEIGHT)<<4)+g_ebx;
+    int16_t height=(int16_t)combat_half(g_esi+PC_AIRCRAFT_HEIGHT);
     g_ecx=combat_word(g_esi+PC_ACTOR_Y);
-    if ((int32_t)g_ecx<(int32_t)g_eax) {
-        g_edx=(combat_i16(g_esi+PC_AIRCRAFT_LOWER)<<4)+g_ebx;
-        if ((int32_t)g_ecx<=(int32_t)g_edx) {
-            g_eax=0x1800;
-            return FLIGHT_VERTICAL;
-        }
-        MEM32(g_ebp-4)=combat_word(g_esi+PC_AIRCRAFT_LOWER_SCALE);
-        MEM32(g_ebp-8)=g_eax-g_ecx;
-    } else {
-        g_edx=(combat_i16(g_esi+PC_AIRCRAFT_UPPER)<<4)+g_ebx;
-        if ((int32_t)g_ecx>=(int32_t)g_edx) {
-            g_eax=0xffffe800u;
-            return FLIGHT_VERTICAL;
-        }
-        MEM32(g_ebp-8)=combat_word(g_esi+PC_AIRCRAFT_UPPER_SCALE);
-        MEM32(g_ebp-4)=g_eax-g_ecx;
+    FcFlightBand band=fc_flight_band(g_ebx,height,g_ecx);
+    uint32_t limit=band.lower?PC_AIRCRAFT_LOWER:PC_AIRCRAFT_UPPER;
+    FcFlightCorrection lift=fc_flight_correction(band,(int16_t)combat_half(g_esi+limit));
+    g_edx=lift.edge;
+    if (lift.fixed_lift) {
+        g_eax=(uint32_t)lift.fixed_lift;
+        return FLIGHT_VERTICAL;
     }
-    g_eax=fc_fixed16(MEM32(g_ebp-4),MEM32(g_ebp-8));
+    if (band.lower) {
+        MEM32(g_ebp-4)=combat_word(g_esi+PC_AIRCRAFT_LOWER_SCALE);
+        MEM32(g_ebp-8)=lift.error;
+    } else {
+        MEM32(g_ebp-8)=combat_word(g_esi+PC_AIRCRAFT_UPPER_SCALE);
+        MEM32(g_ebp-4)=lift.error;
+    }
+    g_eax=fc_fixed_product(MEM32(g_ebp-4),MEM32(g_ebp-8));
     return FLIGHT_SLOPE;
 }
 
 static void battle_flight_steer(uint32_t f) {
-    uint32_t mask=(int32_t)fc_magnitude32(g_eax)<=512?0:UINT32_MAX;
-    fc_frame_test32(mask,g_eax);
-    g_ecx=mask&g_eax;
+    g_ecx=fc_flight_vertical(g_eax);
+    fc_frame_test32(g_ecx?UINT32_MAX:0,g_eax);
     g_edx=g_ebp-20;
     g_eax=g_esi+PC_AIRCRAFT_BANK;
     MEM32(f-4)=g_eax;
@@ -270,28 +267,42 @@ static void battle_flight_steer(uint32_t f) {
     g_ecx=combat_word(g_esi+PC_AIRCRAFT_BANK+4);
     MEM32(f-4)=g_edi=g_esi+PC_AIRCRAFT_DIRECTION;
     g_edx=MEM32(g_ebp-16);
-    g_ecx-=(uint32_t)((int32_t)g_ecx/4);
+    g_ecx=fc_flight_bank_y(g_ecx);
     g_eax=MEM32(g_ebp-20);
     combat_store(g_esi+PC_AIRCRAFT_BANK+4,g_ecx);
     g_ecx=combat_word(g_edi)+g_eax;
     g_eax=MEM32(g_ebp-12);
     combat_store(g_edi,g_ecx);
-    g_ecx=combat_word(g_esi+PC_AIRCRAFT_DIRECTION+4)+g_edx;
+    FcFlightTilt tilt=fc_flight_tilt(combat_word(g_esi+PC_AIRCRAFT_DIRECTION+4),g_edx);
     g_edx=combat_word(g_esi+PC_AIRCRAFT_DIRECTION+8)+g_eax;
     combat_store(g_esi+PC_AIRCRAFT_DIRECTION+8,g_edx);
-    g_edx=(g_ecx>>31)*7;
-    g_eax=(uint32_t)((int32_t)g_ecx/8);
-    player_sub(g_ecx,g_eax);
-    g_ecx-=g_eax;
+    g_edx=(tilt.combined>>31)*7;
+    g_eax=tilt.loss;
+    player_sub(tilt.combined,tilt.loss);
+    g_ecx=tilt.damped;
     combat_store(g_esi+PC_AIRCRAFT_DIRECTION+4,g_ecx);
     combat_call(0x420b56,FC_ENTRY(fc_guest_capvector),f-8,1);
-    g_eax=combat_word(g_esi+PC_AIRCRAFT_DIRECTION+4);
-    player_sub(g_eax,0xffff8000u);
-    if ((int32_t)g_eax<-32768) g_eax=0xffff8000u;
-    else {
-        player_sub(g_eax,32768);
-        if ((int32_t)g_eax>32768) g_eax=32768;
-    }
+    uint32_t scaled_y=combat_word(g_esi+PC_AIRCRAFT_DIRECTION+4);
+    FcFlightPitch pitch=fc_flight_pitch((int32_t)scaled_y);
+    player_sub(scaled_y,(uint32_t)pitch.compared);
+    g_eax=(uint32_t)pitch.value;
+}
+
+/* Move on each normalized axis in order. The Z direction is read before
+   publishing Y, and the final height check can write Y a second time. */
+static void battle_flight_travel(uint32_t advance,uint32_t floor) {
+    MEM32(g_ebp-8)=g_eax=combat_word(g_edi);
+    g_edx=combat_word(g_esi+PC_ACTOR_X)+fc_fixed_product(g_eax,advance);
+    combat_store(g_esi+PC_ACTOR_X,g_edx);
+    MEM32(g_ebp-8)=g_edx=combat_word(g_esi+PC_AIRCRAFT_DIRECTION+4);
+    g_edi=combat_word(g_esi+PC_ACTOR_Y)+fc_fixed_product(g_edx,advance);
+    g_eax=combat_word(g_esi+PC_AIRCRAFT_DIRECTION+8);
+    combat_store(g_esi+PC_ACTOR_Y,g_edi);
+    MEM32(g_ebp-8)=g_eax;
+    g_edx=combat_word(g_esi+PC_ACTOR_Z)+fc_fixed_product(g_eax,advance);
+    g_eax=combat_word(g_esi+PC_ACTOR_Y);
+    combat_store(g_esi+PC_ACTOR_Z,g_edx);
+    if ((int32_t)g_eax<(int32_t)floor) combat_store(g_esi+PC_ACTOR_Y,floor);
 }
 
 static void battle_flight_integrate(uint32_t f) {
@@ -303,18 +314,7 @@ static void battle_flight_integrate(uint32_t f) {
     g_ecx=MEM32(g_ebp+16);
     uint32_t advance=fc_flight_cruise(previous_up_y,speed,g_ecx);
     MEM32(g_ebp+16)=advance;
-    MEM32(g_ebp-8)=g_eax=combat_word(g_edi);
-    g_edx=combat_word(g_esi+PC_ACTOR_X)+fc_fixed16(g_eax,advance);
-    combat_store(g_esi+PC_ACTOR_X,g_edx);
-    MEM32(g_ebp-8)=g_edx=combat_word(g_esi+PC_AIRCRAFT_DIRECTION+4);
-    g_edi=combat_word(g_esi+PC_ACTOR_Y)+fc_fixed16(g_edx,advance);
-    g_eax=combat_word(g_esi+PC_AIRCRAFT_DIRECTION+8);
-    combat_store(g_esi+PC_ACTOR_Y,g_edi);
-    MEM32(g_ebp-8)=g_eax;
-    g_edx=combat_word(g_esi+PC_ACTOR_Z)+fc_fixed16(g_eax,advance);
-    g_eax=combat_word(g_esi+PC_ACTOR_Y);
-    combat_store(g_esi+PC_ACTOR_Z,g_edx);
-    if ((int32_t)g_eax<(int32_t)g_ebx) combat_store(g_esi+PC_ACTOR_Y,g_ebx);
+    battle_flight_travel(advance,g_ebx);
     /* Service the weapon after travel, before the next pose is published. */
     if (combat_byte(g_esi+PC_ACTOR_CLASS)==FC_CLASS_CAPTAIN ||
         combat_byte(g_esi+PC_AIRCRAFT_MOVEMENT)==FC_FLIGHT_NORMAL) {
@@ -485,7 +485,7 @@ static void battle_flight(uint32_t f,enum FlightPhase phase) {
         phase=battle_flight_height();
     }
     if (phase==FLIGHT_SLOPE) {
-        g_eax=fc_asr32(3*g_eax<<11,16);
+        g_eax=fc_flight_slope(g_eax);
         phase=FLIGHT_VERTICAL;
     }
     if (phase==FLIGHT_VERTICAL) {

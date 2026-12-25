@@ -35,16 +35,17 @@ FcSpawnAdmission fc_spawn_apply(const FcSpawnRecord *record,uint32_t method,uint
          * publication. Clamping or adding to the entire word differs. */
         a.status=FC_SPAWN_QUEUED;
         a.flags=record->read(ctx,FC_SPAWN_FLAGS);
-        unsigned shift=value?8:12;
-        a.increment=1u+((a.flags>>shift)&15);
-        a.packed=(a.flags&~(15u<<shift))|(a.increment<<shift);
+        a.queue=value?FC_QUEUE_FIRST:FC_QUEUE_SECOND;
+        unsigned shift=a.queue==FC_QUEUE_FIRST?FC_QUEUE_FIRST_SHIFT:FC_QUEUE_SECOND_SHIFT;
+        a.increment=1u+((a.flags>>shift)&FC_QUEUE_MASK);
+        a.packed=(a.flags&~(FC_QUEUE_MASK<<shift))|(a.increment<<shift);
         record->write(ctx,FC_SPAWN_FLAGS,(uint16_t)a.packed);
     }
     return a;
 }
 
 static void service_queue(const FcSpawnRecord *r,FcSpawnSource source,unsigned shift,FcSpawnField field) {
-    unsigned n=(r->read(r->context,field)>>shift)&15;
+    unsigned n=(r->read(r->context,field)>>shift)&FC_QUEUE_MASK;
     for (;n;n--) r->attempt(r->context,source,n,0,0);
 }
 
@@ -53,8 +54,8 @@ void fc_spawn_update(const FcSpawnRecord *r,uint16_t elapsed) {
     /* Each queue snapshots its own length. The first can change the
      * second. A queued attempt is serviced even if the periodic route
      * is inhibited or the last attempt filled the remaining capacity. */
-    service_queue(r,FC_QUEUE_FIRST,8,FC_SPAWN_FIRST_QUEUE);
-    service_queue(r,FC_QUEUE_SECOND,12,FC_SPAWN_SECOND_QUEUE);
+    service_queue(r,FC_QUEUE_FIRST,FC_QUEUE_FIRST_SHIFT,FC_SPAWN_FIRST_QUEUE);
+    service_queue(r,FC_QUEUE_SECOND,FC_QUEUE_SECOND_SHIFT,FC_SPAWN_SECOND_QUEUE);
     uint16_t live=r->read(ctx,FC_SPAWN_LIVE);
     uint16_t flags=r->read(ctx,FC_SPAWN_FLAGS);
     r->write(ctx,FC_SPAWN_FLAGS,flags&255);

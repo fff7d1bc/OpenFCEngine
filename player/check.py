@@ -160,6 +160,7 @@ def actor_index(output, mission=False):
 EXAMPLES = {
     'native_strategy_rules': 'Sky Captain on patrol',
     'rewrite_flight_strategy': 'How ordinary aircraft and Sky Captain choose a destination',
+    'rewrite_flight_motion': 'From a flight command to the next position',
     'native_route_policy_rules': 'Tank at a four-way junction',
     'rewrite_route_policy': 'From a tank’s exit choice to its next turn',
     'rewrite_cadence_rules': 'Turret between bursts',
@@ -169,6 +170,7 @@ EXAMPLES = {
     'native_lock_rules': 'Player target selection',
     'native_health_rules': 'Player starting at 10 health',
     'native_spawns_rules': 'Enabling a spawn point and servicing requests',
+    'rewrite_paid_order': 'From a Dreadnought payment to an actor on the roster',
     'rewrite_selector': 'Who receives a mission command?',
     'native_commands_rules': 'Changing health on a squad',
     'native_props_rules': 'A prop changes animation speed',
@@ -191,13 +193,13 @@ def run(case, work, cc, mission=None):
         synthetic_input(folder)
         flags = ['-DFC_INSTALLED_DATA', '-I', folder]
     if name in ('rewrite_selector', 'rewrite_route_policy', 'rewrite_flight_strategy',
-                'rewrite_turret', 'rewrite_prison_turret'):
+                'rewrite_flight_motion', 'rewrite_turret', 'rewrite_prison_turret', 'rewrite_paid_order'):
         # Exercise the actual adapters with synthetic memory and
         # the same callback declarations as the desktop player.
         header = sources.entry_points.named_declarations(sources.entries())
         (folder/'recomp_funcs.h').write_text(header, encoding='ascii')
         flags = ['-fno-strict-aliasing', '-I', folder, '-I', ROOT/'vendor/pcrecomp/runtime/recomp32']
-        if name in ('rewrite_turret', 'rewrite_prison_turret'):
+        if name in ('rewrite_flight_motion', 'rewrite_turret', 'rewrite_prison_turret', 'rewrite_paid_order'):
             # The actor adapters also define other classes. Link the
             # selected methods and their children into the synthetic test.
             discard = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'

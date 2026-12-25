@@ -41,12 +41,12 @@ static uint16_t read_field(void *context,FcSpawnField k) {
     if (k==FC_SPAWN_FIRST_QUEUE || k==FC_SPAWN_SECOND_QUEUE) {
         /* Only the low word is loaded. Preserve the high bits of the
          * preceding callback result when forming the flag operands. */
-        unsigned shift=k==FC_SPAWN_FIRST_QUEUE?8:12;
+        unsigned shift=k==FC_SPAWN_FIRST_QUEUE?FC_QUEUE_FIRST_SHIFT:FC_QUEUE_SECOND_SHIFT;
         uint32_t v=low(g_eax,value);
         uint32_t sign=(0u-(v>>31))<<(32-shift);
         uint32_t sample=sign|(v>>shift);
-        flags(FK_TEST,sample,15,0);
-        g_eax=sample&15;
+        flags(FK_TEST,sample,FC_QUEUE_MASK,0);
+        g_eax=sample&FC_QUEUE_MASK;
     } else if (k==FC_SPAWN_LIVE) {
         g_ecx=low(g_ecx,value);
     } else if (k==FC_SPAWN_LIMIT) {
@@ -97,9 +97,10 @@ void fc_guest_spawn_apply(void) {
         flags(FK_NARROW(FK_CMP,16),0,0,0);
         break;
     case FC_SPAWN_QUEUED: {
-        g_ecx=value?a.increment:a.increment<<12;
-        g_edx=value?a.increment<<8:a.packed;
-        uint32_t merged=a.packed|(value?(g_esi&0xffff0000u):0);
+        int first=a.queue==FC_QUEUE_FIRST;
+        g_ecx=first?a.increment:a.increment<<FC_QUEUE_SECOND_SHIFT;
+        g_edx=first?a.increment<<FC_QUEUE_FIRST_SHIFT:a.packed;
+        uint32_t merged=a.packed|(first?(g_esi&0xffff0000u):0);
         flags(FK_TEST,merged,merged,0);
         break;
     }

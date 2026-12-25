@@ -119,12 +119,13 @@ static void packed_counts(void) {
     for (unsigned second=0; second<=1; ++second) {
         p.flags = (second<<12) | 0x0f05;
         FcSpawnAdmission a = fc_spawn_apply(&record, FC_SPAWN_REQUEST, 1);
-        assert(a.status == FC_SPAWN_QUEUED && a.increment == 16);
+        assert(a.status == FC_SPAWN_QUEUED && a.queue == FC_QUEUE_FIRST && a.increment == 16);
         assert(a.packed == 0x1005 && p.flags == 0x1005);
     }
     /* The second queue can spill beyond the stored 16 bits. */
     p.flags = 0xf105;
     FcSpawnAdmission a = fc_spawn_apply(&record, FC_SPAWN_REQUEST, 0);
+    assert(a.status == FC_SPAWN_QUEUED && a.queue == FC_QUEUE_SECOND);
     assert(a.increment == 16 && a.packed == 0x10105 && p.flags == 0x0105);
 }
 

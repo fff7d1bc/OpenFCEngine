@@ -179,6 +179,62 @@ static void pursuit(void) {
     assert(fc_flight_axis(0,0x80000000u).distance==8388608);
 }
 
+static void altitude(void) {
+    /* A negative floor and unequal spans. Only the exact lower edge and
+       points below it take full upward lift. At the preferred height
+       start the upper interval, even though its error is zero. */
+    static const struct {
+        int32_t y,edge,fixed,slope;
+    } cases[]={
+        {-40961,-40960, 6144,0}, {-40960,-40960, 6144,0}, {-40959,-40960,0,6143},
+        {-32769,-40960,0,0},     {-32768,-16384,0,0},     {-32767,-16384,0,-1},
+        {-16385,-16384,0,-6144}, {-16384,-16384,-6144,0}, {-16383,-16384,-6144,0}
+    };
+    for (unsigned i=0;i<sizeof cases/sizeof *cases;i++) {
+        FcFlightBand band=fc_flight_band(-32768,0,cases[i].y);
+        assert((int32_t)band.preferred==-32768 && band.lower==(cases[i].y<-32768));
+        FcFlightCorrection lift=fc_flight_correction(band,band.lower?-512:1024);
+        assert((int32_t)lift.edge==cases[i].edge && lift.fixed_lift==cases[i].fixed);
+        if (lift.fixed_lift) continue;
+        uint32_t fraction=fc_fixed_product(lift.error,band.lower?8*65536:4*65536);
+        assert((int32_t)lift.error==-32768-cases[i].y);
+        assert((int32_t)fc_flight_slope(fraction)==cases[i].slope);
+    }
+
+    /* Compare after adding a signed halfword to the floor, even when
+       that crosses the sign bit. A zero-width upper interval saturates. */
+    FcFlightBand wrapped=fc_flight_band(0x7ffffff0u,1,INT32_MIN);
+    assert(wrapped.preferred==0x80000000u && !wrapped.lower);
+    assert(fc_flight_correction(wrapped,1).fixed_lift==-6144);
+    assert(fc_flight_band(0x80000000u,-1,0).lower);
+    assert(fc_flight_slope(0x80000000u)==0);
+    assert(fc_flight_slope(0x80000020u)==3);
+}
+
+static void steering(void) {
+    /* The dead zone includes both endpoints. Pitch is limited only
+       outside its endpoints. At -32768 both comparisons still run. */
+    for (int sign=-1;sign<=1;sign+=2) {
+        for (int n=511;n<=513;n++)
+            assert((int32_t)fc_flight_vertical(sign*n)==(n==513?sign*n:0));
+        for (int n=32767;n<=32769;n++) {
+            FcFlightPitch pitch=fc_flight_pitch(sign*n);
+            assert(pitch.value==sign*(n>32768?32768:n));
+            assert(pitch.compared==(sign*n<-32768?-32768:32768));
+        }
+    }
+    assert(fc_flight_vertical(INT32_MIN)==0);
+    assert(fc_flight_vertical(INT32_MIN+1)==0x80000001u);
+    for (int y=-17;y<=17;y++) {
+        assert((int32_t)fc_flight_bank_y(y)==y-y/4);
+        FcFlightTilt tilt=fc_flight_tilt(20,y-20);
+        assert((int32_t)tilt.combined==y && (int32_t)tilt.loss==y/8);
+        assert((int32_t)tilt.damped==y-y/8);
+    }
+    FcFlightTilt wrap=fc_flight_tilt(INT32_MAX,1);
+    assert(wrap.combined==0x80000000u && wrap.damped==0x90000000u);
+}
+
 static void cruise(void) {
     /* The previous up vector sets the gain. At this speed the unscaled
        step is 873 for forward travel and -874 for reverse travel. */
@@ -226,6 +282,8 @@ int main(void) {
     pitch();
     aircraft_clocks();
     pursuit();
+    altitude();
+    steering();
     cruise();
     return 0;
 }

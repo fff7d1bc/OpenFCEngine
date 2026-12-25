@@ -85,6 +85,7 @@ tests/gameplay/actors/native_setupsvc_rules_test.c src/gameplay/actors/native_se
 tests/audio/native_soundsvc_rules_test.c src/audio/native_soundsvc.c
 tests/rendering/software/native_spansvc_rules_test.c
 tests/gameplay/missions/native_spawns_rules_test.c src/gameplay/missions/native_spawns.c
+tests/gameplay/missions/rewrite_paid_order_test.c src/gameplay/ai/sky_captain.c src/gameplay/ai/sky_captain_rules.c src/math/native_vector.c src/gameplay/scripts/rewrite_schedule.c src/gameplay/scripts/native_schedule.c src/gameplay/scripts/rewrite_expression.c src/gameplay/scripts/native_expression.c src/gameplay/missions/rewrite_spawns.c src/gameplay/missions/native_spawns.c src/gameplay/actors/rewrite_schedsvc.c src/gameplay/actors/native_schedsvc.c
 tests/audio/native_speech_rules_test.c
 tests/rendering/effects/native_sprite_draw_rules_test.c src/rendering/effects/native_sprite_draw.c
 tests/rendering/effects/native_sprites_rules_test.c src/rendering/effects/native_sprites.c
@@ -92,6 +93,7 @@ tests/platform/native_startupsvc_rules_test.c
 tests/rendering/effects/native_strand_rules_test.c src/rendering/effects/native_strand.c src/math/native_vector.c
 tests/gameplay/ai/native_strategy_rules_test.c src/math/native_vector.c src/gameplay/ai/sky_captain_rules.c
 tests/gameplay/ai/rewrite_flight_strategy_test.c src/gameplay/combat/rewrite_aircraft.c src/gameplay/combat/native_combat.c src/gameplay/ai/rewrite_flight.c src/gameplay/ai/native_flight.c src/gameplay/ai/sky_captain.c src/gameplay/ai/sky_captain_rules.c src/math/native_vector.c
+tests/gameplay/ai/rewrite_flight_motion_test.c src/gameplay/combat/rewrite_aircraft.c src/gameplay/combat/native_combat.c src/gameplay/ai/rewrite_flight.c src/gameplay/ai/native_flight.c src/math/rewrite_adapter.c src/math/rewrite_vector.c src/math/rewrite_geometry.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/native_bank.c src/resources/native_lifetime.c
 tests/platform/runtime/native_streamlife_rules_test.c
 tests/resources/native_streamsvc_rules_test.c src/resources/native_streamsvc.c
 tests/rendering/view/native_terrain_rules_test.c

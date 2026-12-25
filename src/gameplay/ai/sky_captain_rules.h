@@ -74,7 +74,10 @@ bool fc_sky_bypass_counter(unsigned policy,int32_t difficulty);
 typedef struct { uint32_t minimum; int32_t capacity; bool allowed; } FcSkyPatrolGate;
 FcSkyPatrolGate fc_sky_patrol_gate(uint32_t difficulty,int32_t reserved);
 int32_t fc_sky_seed_air(uint32_t random,int32_t reserved,int32_t funds);
-bool fc_sky_patrol_special(uint32_t funds);
+/* One paid request for the mission script. The spawn point owns its
+   separate capacity test and the live actor count. */
+typedef struct { uint32_t balance; bool paid; } FcSkyPatrolOrder;
+FcSkyPatrolOrder fc_sky_patrol_special(uint32_t funds);
 bool fc_sky_defense_special(uint32_t funds,uint32_t random);
 /* An unoccupied slot has no score to read. Only inspect the ranks needed. */
 bool fc_sky_ground_alert(int32_t difficulty,FcSkyRank (*read_rank)(FcSkyChoice key));

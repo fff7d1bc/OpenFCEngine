@@ -226,8 +226,10 @@ int32_t fc_sky_seed_air(uint32_t random,int32_t reserved,int32_t funds) {
 
 /* With no qualifying friendly Dreadnought, patrol checks the signed
    balance and can spend exactly the price. */
-bool fc_sky_patrol_special(uint32_t funds) {
-    return fc_sky_signed(funds) >= FC_SKY_SPECIAL_PRICE;
+FcSkyPatrolOrder fc_sky_patrol_special(uint32_t funds) {
+    if (fc_sky_signed(funds) < FC_SKY_SPECIAL_PRICE)
+        return (FcSkyPatrolOrder){funds, false};
+    return (FcSkyPatrolOrder){fc_sky_debit(funds, FC_SKY_SPECIAL_PRICE), true};
 }
 
 /* The Sky Fortress threshold uses an unsigned balance and a strict inequality.

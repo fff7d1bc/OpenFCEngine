@@ -16,6 +16,11 @@ typedef enum {
 } FcSpawnField;
 typedef enum { FC_QUEUE_FIRST, FC_QUEUE_SECOND, FC_PERIODIC } FcSpawnSource;
 
+/* The two request counts live in the high byte of the point's flags.
+   A zero payload (including a PA Dreadnought request) selects the second.
+   Periodic attempts have no queue. */
+enum { FC_QUEUE_FIRST_SHIFT=8, FC_QUEUE_SECOND_SHIFT=12, FC_QUEUE_MASK=15 };
+
 typedef struct {
     void *context;
     uint16_t (*read)(void *ctx,FcSpawnField field);
@@ -30,6 +35,7 @@ typedef enum {
 typedef struct {
     FcSpawnStatus status;
     uint16_t live,limit,flags;
+    FcSpawnSource queue; /* valid for FC_SPAWN_QUEUED */
     uint32_t increment,packed;
 } FcSpawnAdmission;
 

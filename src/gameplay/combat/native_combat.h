@@ -1,5 +1,6 @@
 #ifndef FC_NATIVE_COMBAT_H
 #define FC_NATIVE_COMBAT_H
+#include <stdbool.h>
 #include <stdint.h>
 #include "math/native_integer.h"
 
@@ -141,5 +142,29 @@ static inline uint16_t fc_flight_landing_periods(uint16_t level) {
 static inline uint16_t fc_flight_landing_delay(uint16_t level) {
     return (uint16_t)(150*fc_flight_landing_periods(level));
 }
+
+/* Y coordinates are signed 16.16 words. Add each signed height offset
+   to the terrain plus model clearance before choosing a side. Only that
+   side's limit is read, and only the sloping interval needs a scale. */
+typedef struct {
+    uint32_t floor,actual,preferred;
+    bool lower;
+} FcFlightBand;
+typedef struct {
+    uint32_t edge,error;
+    int32_t fixed_lift; /* zero selects the slope */
+} FcFlightCorrection;
+FcFlightBand fc_flight_band(uint32_t floor,int16_t height,uint32_t actual);
+FcFlightCorrection fc_flight_correction(FcFlightBand band,int16_t limit);
+uint32_t fc_flight_slope(uint32_t fraction);
+uint32_t fc_flight_vertical(uint32_t lift);
+
+/* History and direction decay separately. The direction cap applies
+   before the final normalization, so the resulting Y can exceed it. */
+typedef struct { uint32_t combined,loss,damped; } FcFlightTilt;
+typedef struct { int32_t value,compared; } FcFlightPitch;
+uint32_t fc_flight_bank_y(uint32_t history);
+FcFlightTilt fc_flight_tilt(uint32_t direction_y,uint32_t request_y);
+FcFlightPitch fc_flight_pitch(int32_t scaled_y);
 uint32_t fc_flight_cruise(uint32_t previous_up_y,uint32_t velocity,uint32_t elapsed);
 #endif

@@ -42,7 +42,9 @@ static void claims(void) {
                    Four claims leave enough to order one at 170. */
                 if (!taken && (initial==169 || initial==170)) {
                     assert(acquired==15 && funds==initial-120);
-                    assert(fc_sky_patrol_special((uint32_t)funds)==(initial==170));
+                    FcSkyPatrolOrder order=fc_sky_patrol_special((uint32_t)funds);
+                    assert(order.paid==(initial==170));
+                    assert(order.balance==(order.paid?0u:49u));
                 }
             }
         }
@@ -109,8 +111,12 @@ static void ground_alerts(void) {
 
 static void defenses(void) {
     assert(FC_SKY_SPECIAL_PRICE==50);
-    assert(fc_sky_patrol_special(51));
-    assert(!fc_sky_patrol_special(UINT32_MAX));
+    const uint32_t funds[]={0,49,50,51,INT32_MAX,INT32_MAX+1u,UINT32_MAX};
+    for (unsigned i=0;i<sizeof funds/sizeof *funds;++i) {
+        FcSkyPatrolOrder order=fc_sky_patrol_special(funds[i]);
+        bool paid=funds[i]>=50 && funds[i]<=INT32_MAX;
+        assert(order.paid==paid && order.balance==funds[i]-(paid?50u:0u));
+    }
     for (int r=0;r<16;r++) {
         int threshold=65+r%8;
         assert(!fc_sky_defense_special(threshold,r));

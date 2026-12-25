@@ -429,21 +429,25 @@ static void patrol_ground(void) {
     order_batch(FC_SKY_PATROL_HOME, PC_SESSION_HOME_QUEUE, fc_sky_signed(g_esi), word, event);
 }
 
-/* With no qualifying friendly Dreadnought, patrol can spend the points
-   left after outposts on one special order before testing ground capacity.
-   A mission script must still request the unit from a spawn point. */
+/* Publish the payment first, then reacquire the session for global 46.
+   The mission owns the link from that word to a template. A later
+   FC_SPAWN_REQUEST can still fail at the template's live limit. */
+static void reserve_dreadnought(void) {
+    uint32_t funds = field(PC_SESSION_CPU_POINTS);
+    g_eax = funds;
+    FcSkyPatrolOrder order = fc_sky_patrol_special(funds);
+    if (!order.paid) return;
+    store(g_edi + PC_SESSION_CPU_POINTS, 4, order.balance);
+    g_eax = mission();
+    uint32_t queue = g_eax + PC_SESSION_SPECIAL_QUEUE;
+    store(queue, 4, MEM32(queue) + 1);
+    g_edi = mission();
+}
+
+/* Spend after outposts and before testing ordinary ground capacity. */
 static void patrol_orders(void) {
-    if (!candidate(FC_SKY_FRIEND_28)) {
-        uint32_t funds = field(PC_SESSION_CPU_POINTS);
-        g_eax = funds;
-        if (fc_sky_patrol_special(funds)) {
-            store(g_edi + PC_SESSION_CPU_POINTS, 4, fc_sky_debit(funds, FC_SKY_SPECIAL_PRICE));
-            g_eax = mission();
-            uint32_t dreadnought_queue = g_eax + PC_SESSION_SPECIAL_QUEUE;
-            store(dreadnought_queue, 4, MEM32(dreadnought_queue) + 1);
-            g_edi = mission();
-        }
-    } else g_eax = candidate(FC_SKY_FRIEND_28);
+    if (!candidate(FC_SKY_FRIEND_28)) reserve_dreadnought();
+    else g_eax = candidate(FC_SKY_FRIEND_28);
     if (patrol_permitted()) patrol_ground();
     g_edx = owner_of(g_ebx);
     unsigned policy = MEM8(g_edx + PC_CAPTAIN_POLICY);
