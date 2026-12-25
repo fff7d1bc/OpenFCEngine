@@ -52,6 +52,54 @@ static void check_next_bookmark(void){
     d.marks[1].tick=3;
     check_pause(&d,1,0,NULL,1);
 }
+static void check_rewind(void){
+    fc_watch_history h={0};
+    assert(!fc_watch_back(&h,1,0).tick);
+    fc_watch_remember(&h,0,0);
+    fc_watch_remember(&h,2,7);
+    assert(!fc_watch_back(&h,2,7).tick);
+    fc_watch_remember(&h,3,7);
+    assert(h.latest==3 && h.previous==2 && h.count==1 && fc_watch_back(&h,3,7).tick==2);
+    fc_watch_remember(&h,4,19);
+    /* A step from 4 must wait through non-drawing inputs 5..8.
+       A bookmark at 5 must never silently select picture 9. */
+    assert(!fc_watch_picture_due(h.latest,5,0));
+    fc_watch_remember(&h,9,47);
+    fc_watch_remember(&h,9,47);
+    assert(h.previous==4);
+    assert(fc_watch_picture_due(h.latest,5,0));
+    assert(!fc_watch_picture_due(h.latest,5,1));
+    assert(fc_watch_picture_due(h.latest,9,1));
+    assert(!fc_watch_picture_due(h.latest,0,0));
+    assert(fc_watch_back(&h,9,47).tick==2);
+    assert(fc_watch_back(&h,201,1518).tick==2);
+    assert(fc_watch_back(&h,201,1519).tick==4);
+    assert(fc_watch_back(&h,201,1547).tick==9);
+    /* A large gap of non-drawing samples leaves one older picture. */
+    fc_watch_remember(&h,300,3100);
+    assert(fc_watch_back(&h,300,3100).tick==9);
+    assert(fc_watch_back(&h,9,47).tick==2);
+    /* Wrap the worst-case queue repeatedly, including duplicate unlocks. */
+    for(unsigned i=1;i<=3*FC_WATCH_HISTORY;i++){
+        fc_watch_remember(&h,300+i,3100+i);
+        fc_watch_remember(&h,300+i,3100+i);
+        assert(h.count<=FC_WATCH_HISTORY);
+        assert(fc_watch_back(&h,300+i,3100+i).tick==(i<1500?9:300+i-1500));
+        if(i>4500)assert(fc_watch_back(&h,300+i-3000,3100+i-3000).tick==300+i-4500);
+    }
+    assert(h.count==FC_WATCH_HISTORY);
+    fc_replay_details d={.count=1,.total=1,.marks={{.tick=2,.text="ORIGINAL"}}};
+    assert(fc_watch_pending(&d,notes,5));
+    assert(d.count==6 && d.total==6);
+    check_pause(&d,1,0,"THIRD",5);
+    check_pause(&d,2,5,"ORIGINAL",0);
+    check_pause(&d,2,6,"AT THE END!",0);
+    d.total=d.count=FC_REPLAY_MARK_LIMIT-1;
+    assert(!fc_watch_pending(&d,notes,2));
+    assert(fc_watch_pending(&d,notes,1) && d.total==FC_REPLAY_MARK_LIMIT);
+    assert(!fc_watch_pending(&d,notes,1));
+    puts("PASS rewind timing, sparse and repeated pictures, previous edits and mark cap");
+}
 static void check_copy(void){
     FILE *source=tmpfile(),*copy=tmpfile();
     assert(source && copy);
@@ -166,6 +214,7 @@ static void check_late_error(void){
 int main(void){
     check_bookmarks();
     check_next_bookmark();
+    check_rewind();
     check_copy();
     check_limits();
     check_late_error();

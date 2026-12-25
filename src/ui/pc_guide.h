@@ -90,8 +90,8 @@ static const struct pc_topic pc_topics[]={
         {"AUDIO",{
             "A NEW MIXER PLAYS THE ORIGINAL RECORDINGS.",
             "SOME EFFECTS MAY SOUND CRISPER THAN IN 1998.",
-            "AT ZERO SOUND FX, SPEECH AND MENU CLICKS",
-            "CAN STILL PLAY."}}
+            "ZERO SOUND FX ALSO MUTES MENU CLICKS.",
+            "SPEECH HAS ITS OWN VOLUME CONTROL."}}
     }},
     {"CONTROLS",{
         {"KEYBOARD AND GAMEPAD",{
@@ -146,14 +146,15 @@ static const struct pc_topic pc_topics[]={
             "ASK PROMPTS BEFORE A MATCH. EACH RECORDED",
             "MISSION GETS ITS OWN FILE."}},
         {"WATCH AND ANNOTATE",{
-            "OPEN REPLAYS ON THE MAIN MENU. KEEP THE",
-            "MATCHING MAP. SPACE, ESC OR START PAUSES.",
-            "ADD A BOOKMARK OR NOTE TO SAVE A NEW COPY.",
-            "IN VIEW FRAME, RIGHT STEPS ONE FRAME."}},
+            "SPACE, ESC OR START PAUSES A REPLAY.",
+            "IN VIEW FRAME, LEFT GOES BACK FIVE SECONDS.",
+            "STEP WITH SHIFT+LEFT OR RIGHT. N ADDS A NOTE.",
+            "NEW NOTES AND MARKS SAVE TO A COPY."}},
         {"FRAME REPORTS",{
-            "F8 SAVES A LOCAL REPORT IN OPENFCENGINE-LOGS",
-            "AND BOOKMARKS AN ACTIVE RECORDING. USE F9",
-            "IF A PLAYER HAS F8 BOUND TO A GAME ACTION."}}
+            "F8 SAVES A REPORT IN OPENFCENGINE-LOGS AND",
+            "MARKS AN ACTIVE RECORDING. USE F9 IF F8 IS",
+            "BOUND TO A GAME ACTION. DURING A REPLAY,",
+            "F8 PAUSES AND ADDS A BOOKMARK."}}
     }},
     {"TEST TOOLS",{
         {"UNLOCK ALL FOR TESTING",{

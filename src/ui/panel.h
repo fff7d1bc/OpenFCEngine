@@ -82,10 +82,17 @@ void fc_panel_close(void);
 void fc_panel_game_frame(const uint8_t *px,int w,int h,int pitch,int bpp);
 /* Keep one backdrop for the whole pause dialog, including nested panels. */
 void fc_panel_pause_begin(void);
+/* Replace a paused viewer's backdrop only on success. Borrow the
+ * supplied pixels for this call. HD readbacks are bottom up. */
+int fc_panel_pause_image(SDL_Surface *frame,int hd);
 void fc_panel_pause_end(void);
-/* Between replay pause panels, show just the captured frame. Right requests
-   one step (1). Return 0 to dismiss, -1 if the frame is unavailable. */
-int fc_panel_inspect_frame(int (*abort_check)(void *));
+/* Between replay pause panels, show just the captured frame. Release the
+ * inspector before opening a note or seeking. Return 0 on dismissal and
+ * -1 for an unavailable frame. A nonzero deadline in SDL ticks also
+ * lets recent pictures play up to the paused simulation. */
+enum { FC_INSPECT_STEP=1, FC_INSPECT_NOTE, FC_INSPECT_REWIND, FC_INSPECT_NEXT,
+       FC_INSPECT_MARK, FC_INSPECT_PREVIOUS };
+int fc_panel_inspect_frame(int (*abort_check)(void *),Uint64 until);
 /* Normal returns update both drafts. Interrupted (0) and unavailable (-1)
    comparisons leave them alone. */
 int fc_panel_compare(int *look,int *texture);

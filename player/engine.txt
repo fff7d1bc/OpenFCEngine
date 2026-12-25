@@ -23,6 +23,7 @@ src/core/live_report.c
 src/maps/custom.c
 src/maps/custom_validate.c
 src/replay/replay_library.c
+src/replay/replay_frames.c
 src/replay/replay_viewer.c
 src/replay/replay_browser.c
 src/core/compiled_boot.c

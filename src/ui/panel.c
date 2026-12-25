@@ -66,11 +66,12 @@ static int panel_alt_shortcut(const SDL_KeyboardEvent *key){
 /* A panel can consume both sides of a focus change. Complete the same
    ordered cleanup as the window pump before handing back fresh input. */
 extern int (*fc_input_filter)(const SDL_Event *,int);
-static int panel_wait(SDL_Event *event){
-    if(!SDL_WaitEventTimeout(event,12) || !fc_game_event(event))return 0;
+static int panel_wait_ms(SDL_Event *event,int ms){
+    if(!SDL_WaitEventTimeout(event,ms) || !fc_game_event(event))return 0;
     if(fc_is_window_event(event->type) && fc_input_filter)fc_input_filter(event,0);
     return 1;
 }
+static int panel_wait(SDL_Event *event){return panel_wait_ms(event,12);}
 void fc_panel_init(int interactive_probe,int (*pump)(void),const char *logs){
     panel_pad_hints=0;
     scripted=interactive_probe;
@@ -408,28 +409,41 @@ void fc_panel_pause_end(void){
     if(backdrop.scene)SDL_DestroyTexture(backdrop.scene);
     memset(&backdrop,0,sizeof backdrop);
 }
-void fc_panel_pause_begin(void){
+int fc_panel_pause_image(SDL_Surface *frame,int hd){
     SDL_Window *win=fc_game_window();
     SDL_Renderer *ren=win?SDL_GetRenderer(win):NULL;
-    if(!ren)return;
-    SDL_Surface *frame=fc_scene_pause_frame();
+    if(!ren || !frame || backdrop.inspecting)return 0;
+    SDL_Texture *texture=SDL_CreateTextureFromSurface(ren,frame);
+    if(!texture)return 0;
+    int integer=0;
     SDL_ScaleMode scale=SDL_SCALEMODE_LINEAR;
-    if(frame)backdrop.flip=SDL_FLIP_VERTICAL;
-    else if(software_ready && !fc_scene_active()){
-        frame=SDL_CreateSurfaceFrom(640,480,SDL_PIXELFORMAT_RGB565,software,sizeof software[0]);
+    if(!hd){
         const char *filter=hle_screen_settings(NULL,NULL);
-        backdrop.integer=!strcmp(filter,"integer");
-        if(backdrop.integer || !strcmp(filter,"nearest"))scale=SDL_SCALEMODE_NEAREST;
+        integer=!strcmp(filter,"integer");
+        if(integer || !strcmp(filter,"nearest"))scale=SDL_SCALEMODE_NEAREST;
+    }
+    if(!SDL_SetTextureBlendMode(texture,SDL_BLENDMODE_NONE) ||
+       !SDL_SetTextureScaleMode(texture,scale)){
+        SDL_DestroyTexture(texture);
+        return 0;
+    }
+    if(backdrop.scene)SDL_DestroyTexture(backdrop.scene);
+    backdrop.scene=texture;
+    backdrop.flip=hd?SDL_FLIP_VERTICAL:SDL_FLIP_NONE;
+    backdrop.integer=integer;
+    backdrop.w=frame->w;backdrop.h=frame->h;
+    return 1;
+}
+void fc_panel_pause_begin(void){
+    SDL_Surface *frame=fc_scene_pause_frame();
+    int hd=frame!=NULL;
+    if(!frame && software_ready && !fc_scene_active()){
+        frame=SDL_CreateSurfaceFrom(640,480,SDL_PIXELFORMAT_RGB565,software,sizeof software[0]);
         if(frame)fprintf(stderr,"pause backdrop software 640x480\n");
     }
     if(!frame)return;
-    backdrop.w=frame->w;backdrop.h=frame->h;
-    backdrop.scene=SDL_CreateTextureFromSurface(ren,frame);
+    fc_panel_pause_image(frame,hd);
     SDL_DestroySurface(frame);
-    if(!backdrop.scene ||
-       !SDL_SetTextureBlendMode(backdrop.scene,SDL_BLENDMODE_NONE) ||
-       !SDL_SetTextureScaleMode(backdrop.scene,scale))
-        fc_panel_pause_end();
 }
 static int draw_pause(SDL_Window *win){
     if(!backdrop.scene)return 0;
@@ -460,7 +474,7 @@ static int draw_pause(SDL_Window *win){
 /* The replay owns the simulation clock. Reuse its last presented image,
    including the HD vertical flip, without pumping guest messages or drawing
    a second game frame. The ordinary panel pad gate waits for neutral. */
-int fc_panel_inspect_frame(int (*abort_check)(void *)){
+int fc_panel_inspect_frame(int (*abort_check)(void *),Uint64 until){
     SDL_Window *win=fc_game_window();
     if(!win || !backdrop.scene || backdrop.inspecting || active || hle_screen_overlay_hook)return -1;
     if(fc_window_close_requested())return 0;
@@ -475,7 +489,12 @@ int fc_panel_inspect_frame(int (*abort_check)(void *)){
         }
         fc_pad_pump(FC_PAD_PANEL);
         SDL_Event e;
-        if(!panel_wait(&e))continue;
+        Uint64 now=SDL_GetTicks();
+        int wait=until?(now>=until?0:(int)SDL_min(until-now,12)):12;
+        if(!panel_wait_ms(&e,wait)){
+            if(until && SDL_GetTicks()>=until){result=FC_INSPECT_NEXT;break;}
+            continue;
+        }
         if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
             hle_post_message(hle_first_hwnd(),0x10,0,0);
             break;
@@ -483,16 +502,27 @@ int fc_panel_inspect_frame(int (*abort_check)(void *)){
         if(e.type==SDL_EVENT_WINDOW_RESIZED || e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
            e.type==SDL_EVENT_WINDOW_EXPOSED || e.type==SDL_EVENT_WINDOW_RESTORED)redraw=1;
         if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN)break;
+        if(e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN && fc_pad_enabled() &&
+           e.gbutton.button==SDL_GAMEPAD_BUTTON_START)break;
         if(e.type!=SDL_EVENT_KEY_DOWN || e.key.repeat || (e.key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI|SDL_KMOD_ALT)))continue;
         SDL_Scancode key=e.key.scancode;
-        if(key==SDL_SCANCODE_RIGHT){result=1;break;}
+        if(key==SDL_SCANCODE_RIGHT){result=FC_INSPECT_STEP;break;}
+        if(key==SDL_SCANCODE_LEFT){
+            result=(e.key.mod&SDL_KMOD_SHIFT)?FC_INSPECT_PREVIOUS:FC_INSPECT_REWIND;
+            break;
+        }
+        if(key==SDL_SCANCODE_N){result=FC_INSPECT_NOTE;break;}
+        if(key==SDL_SCANCODE_F8){result=FC_INSPECT_MARK;break;}
         if(key==SDL_SCANCODE_ESCAPE || key==SDL_SCANCODE_RETURN ||
            key==SDL_SCANCODE_KP_ENTER || key==SDL_SCANCODE_SPACE)break;
     }
-    fc_pad_pump(FC_PAD_OFF);
-    if(cursor)SDL_ShowCursor();else SDL_HideCursor();
+    if(result!=FC_INSPECT_NEXT){
+        fc_pad_pump(FC_PAD_OFF);
+        if(cursor)SDL_ShowCursor();else SDL_HideCursor();
+    }
     backdrop.inspecting=0;
-    if(result>=0)fprintf(stderr,"replay inspect frame=%dx%d step=%d\n",backdrop.w,backdrop.h,result);
+    if(result>=0 && result!=FC_INSPECT_NEXT)
+        fprintf(stderr,"replay inspect frame=%dx%d step=%d\n",backdrop.w,backdrop.h,result);
     return result;
 }
 /* SDL supplies composed characters separately from navigation keys. Keep a

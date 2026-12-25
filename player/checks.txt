@@ -109,6 +109,7 @@ tests/gameplay/weapons/native_weapon_rules_test.c
 tests/platform/native_windowsvc_rules_test.c
 tests/ui/profile_test.c src/ui/profile.c
 tests/replay/replay_content_test.c src/ui/profile.c
+tests/replay/replay_frames_test.c src/replay/replay_frames.c src/rendering/scene_data.c
 tests/replay/replay_menu_test.c
 tests/gameplay/actors/rewrite_actor_callbacks_test.c src/gameplay/actors/actor_dispatch_rules.c src/maps/custom_validate.c
 tests/gameplay/ai/rewrite_aircraft_layout_test.c

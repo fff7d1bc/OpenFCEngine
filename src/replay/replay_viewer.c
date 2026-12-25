@@ -26,6 +26,7 @@
 #include "win32hle.h"
 #include "replay_session.h"
 #include "replay_bookmarks.h"
+#include "replay_frames.h"
 #include "replay_viewer.h"
 #include "gameplay/missions/progress_layout.h"
 #include "gameplay/missions/mission_slots.h"
@@ -38,7 +39,9 @@
 int fc_file_identity(const char *,char [65]);
 extern int (*fc_opening_input)(const SDL_Event *);
 
-enum { SIGNATURE=0x46565731 };
+enum { SIGNATURE=0x46565732 };
+_Static_assert(FC_WATCH_HISTORY>FC_REPLAY_RECENT_UNITS+FC_WATCH_BACK_UNITS,
+               "Keep time for a full rewind from the oldest retained picture");
 typedef struct {
     unsigned signature;
 #ifdef _WIN32
@@ -49,15 +52,23 @@ typedef struct {
     _Atomic int cancel, result;
 #endif
     fc_replay_entry entry;
-    unsigned selected;
+    unsigned selected,prior,rate;
+    /* A clean stop may ask the owner to play to an earlier picture.
+       The child consumes this once, before opening the recording. */
+    unsigned back,from,inspect;
+    uint64_t back_time;
     fc_replay_details details;
     fc_watch_edits edits;
 } watch_session;
 
 static watch_session *viewer;
-static int stopping,finished,inspecting;
+static int stopping,finished,inspecting,rewinding;
 static unsigned target,selected_mark,last_tick;
-static uint64_t elapsed;
+static uint64_t elapsed,target_time;
+static fc_watch_history history;
+static fc_replay_frames *recent;
+static unsigned generation;
+static int cache_enabled,cache_hd;
 
 /* Values are milliseconds per 300 recorded clock units. Only presentation
    waits change. The input, clock and delta reaching the game stay intact. */
@@ -91,7 +102,10 @@ static void poll_owner(watch_session *s){
 static int child_result(const watch_session *s,int failed,fc_watch_edits *edits){
     int status=s->result;
     if(failed && status!=FC_WATCH_MISSING && status!=FC_WATCH_INCOMPATIBLE)status=FC_WATCH_FAILED;
-    if(s->edits.count<=FC_REPLAY_MARK_LIMIT)*edits=s->edits;
+    if(s->edits.count>FC_REPLAY_MARK_LIMIT-edits->count)return FC_WATCH_FAILED;
+    memcpy(edits->marks+edits->count,s->edits.marks,s->edits.count*sizeof *edits->marks);
+    edits->count+=s->edits.count;
+    if(s->edits.drift && (!edits->drift || s->edits.drift<edits->drift))edits->drift=s->edits.drift;
     return status;
 }
 
@@ -258,14 +272,31 @@ int fc_watch_launch(const fc_replay_entry *entry,const fc_replay_details *detail
     watch_session *s=create_session(&channel);
     if(!s)return FC_WATCH_FAILED;
     s->signature=SIGNATURE;
-    s->entry=*entry;
     s->selected=selected;
-    s->details=*details;
+    s->rate=NORMAL_RATE;
 
     int mixer=fc_watch_hold_audio(1);
     fc_pad_pump(FC_PAD_OFF);
     SDL_HideWindow(window);
-    int status=run_child(channel,s,seek,edits);
+    int status;
+    for(;;){
+        /* Each pass has a fresh simulation and an empty output list.
+           The browser still holds the original read pin. A failed
+           restart cannot overwrite earlier notes or trigger a retry. */
+        s->entry=*entry;
+        s->details=*details;
+        if(!fc_watch_pending(&s->details,edits->marks,edits->count)){status=FC_WATCH_FAILED;break;}
+        s->prior=edits->count;
+        s->edits=(fc_watch_edits){.drift=edits->drift};
+        s->result=FC_WATCH_FAILED;
+        status=run_child(channel,s,seek,edits);
+        if(status!=FC_WATCH_STOPPED || !s->back)break;
+        poll_owner(s);
+        if(s->cancel || fc_window_close_requested())break;
+        if(s->back>=s->from || s->from>details->ticks || s->rate>=SDL_arraysize(rates) ||
+           s->inspect>1){status=FC_WATCH_FAILED;break;}
+        seek=s->back;
+    }
     SDL_ShowWindow(window);
     SDL_RaiseWindow(window);
     if(mixer)fc_watch_hold_audio(0);
@@ -277,9 +308,12 @@ int fc_watch_launch(const fc_replay_entry *entry,const fc_replay_details *detail
 FILE *fc_watch_open(const char *token){
     watch_session *s=receive_session(token);
     if(!s)return NULL;
-    if(s->signature!=SIGNATURE || s->edits.count ||
+    if(s->signature!=SIGNATURE || s->edits.count || s->prior>s->details.count ||
+       s->rate>=SDL_arraysize(rates) || s->inspect>1 ||
+       (s->back && (s->back>=s->from || s->from>s->details.ticks)) ||
        s->details.count>FC_REPLAY_MARK_LIMIT || s->details.count>s->details.total ||
        s->selected>s->details.count || fc_watch_mark_tick(&s->details,s->selected)>s->details.ticks ||
+       (s->back && s->selected && fc_watch_mark_tick(&s->details,s->selected)!=s->back) ||
        s->entry.file[SDL_arraysize(s->entry.file)-1] || !s->entry.file[0] ||
        s->entry.archive[sizeof s->entry.archive-1] || s->entry.sha[sizeof s->entry.sha-1]){
         unmap_session(s);
@@ -298,8 +332,15 @@ FILE *fc_watch_open(const char *token){
         return NULL;
     }
     viewer=s;
+    const char *cache=SDL_getenv("OPENFC_REPLAY_CACHE");
+    cache_enabled=!cache || strcmp(cache,"0");
     selected_mark=s->selected;
-    target=fc_watch_mark_tick(&s->details,selected_mark);
+    rewinding=!!s->back;
+    target=rewinding?s->back:fc_watch_mark_tick(&s->details,selected_mark);
+    target_time=rewinding?s->back_time:selected_mark?s->details.marks[selected_mark-1].elapsed:0;
+    rate=s->rate;
+    inspecting=rewinding && s->inspect;
+    s->back=0;
     fc_watch_silence(target!=0);
     fprintf(stderr,"viewer visit archive=%s target=%u\n",s->entry.archive,target);
     return f;
@@ -357,7 +398,49 @@ static int viewer_input(const SDL_Event *event){
         return 0;
     }
 }
+static void discard_recent(void){
+    fc_replay_frames_destroy(recent);
+    recent=NULL;
+}
+/* Keep the last few seconds in the viewer only. A 4K readback for
+   every tick would stall the GPU and use several gigabytes. Borrow the
+   decoder's finished cameras now and only draw a copy when requested. */
+static void remember_picture(unsigned tick,const uint8_t *pixels){
+    if(!cache_enabled)return;
+    int hd=fc_scene_active();
+    unsigned epoch=0;
+    fc_replay_picture p={.tick=tick,.previous=history.previous,.elapsed=elapsed};
+    if(hd)p.main=fc_scene_cameras(tick,&p.left,&epoch);
+    else p.classic=pixels;
+    /* A gap would silently skip pictures during review. Keep only a
+       contiguous run from one set of texture revisions. */
+    if((!p.main && !p.classic) ||
+       (target>tick && target_time>elapsed && target_time-elapsed>FC_REPLAY_RECENT_UNITS)){
+        discard_recent();
+        return;
+    }
+    if(hd!=cache_hd || epoch!=generation)discard_recent();
+    cache_hd=hd;
+    generation=epoch;
+    if(!recent)recent=fc_replay_frames_create(128u*1024*1024);
+    if(!fc_replay_frames_push(recent,&p)){
+        discard_recent();
+        cache_enabled=0;
+        fprintf(stderr,"viewer recent pictures unavailable tick=%u\n",tick);
+    }
+}
+static int show_recent(const fc_replay_picture *p){
+    if(!p)return 0;
+    SDL_Surface *frame=p->classic?
+        SDL_CreateSurfaceFrom(640,480,SDL_PIXELFORMAT_RGB565,(void *)p->classic,1280):
+        fc_scene_redraw(p->main,p->left);
+    if(!frame)return 0;
+    int shown=fc_panel_pause_image(frame,p->main!=NULL);
+    SDL_DestroySurface(frame);
+    return shown;
+}
 static void leave_viewer(int result){
+    discard_recent();
     stopping=1;
     viewer->result=result;
     fprintf(stderr,"viewer leaving result=%d marks=%u\n",result,viewer->edits.count);
@@ -367,95 +450,196 @@ static int owner_check(void *unused){
     (void)unused;
     return owner_closed()?-1:0;
 }
-static int add_mark(unsigned tick,int note){
+static int add_mark(fc_watch_point point,int note){
     fc_watch_edits *edits=&viewer->edits;
-    if(viewer->details.total>=FC_REPLAY_MARK_LIMIT-edits->count)return 0;
+    if(viewer->details.total>=FC_REPLAY_MARK_LIMIT)return 0;
     fc_replay_mark *mark=&edits->marks[edits->count];
-    *mark=(fc_replay_mark){.tick=tick,.elapsed=elapsed};
+    *mark=(fc_replay_mark){.tick=point.tick,.elapsed=point.elapsed};
     if(note && !fc_panel_note(mark->text,sizeof mark->text,owner_check))return 0;
+    /* A review can now reach a note again before leaving this process.
+       Keep the working menu sorted and the owner's output list separate. */
+    if(!fc_watch_pending(&viewer->details,mark,1))return 0;
     ++edits->count;
-    fprintf(stderr,"viewer bookmark tick=%u text=%d\n",tick,note);
+    fprintf(stderr,"viewer bookmark tick=%u text=%d\n",point.tick,note);
     return 1;
 }
 void fc_watch_drift(unsigned tick){
-    if(!viewer || viewer->edits.drift || !tick)return;
+    if(!viewer || !tick || (viewer->edits.drift && viewer->edits.drift<=tick))return;
     viewer->edits.drift=tick;
     fprintf(stderr,"viewer state differs tick=%u\n",tick);
 }
-static void pause_viewer(unsigned tick,int reached){
-    fprintf(stderr,"viewer paused tick=%u target=%d\n",tick,reached);
+enum review_choice {
+    REVIEW_RESUME, REVIEW_MARK, REVIEW_NOTE, REVIEW_FRAME, REVIEW_SPEED,
+    REVIEW_BACK, REVIEW_NEXT, REVIEW_STOP, REVIEW_CHOICES
+};
+
+/* The simulation stays at head while the cursor is on a recent picture.
+   Use the cursor's clock for the menu, stepping and every new bookmark. */
+static int review_menu(fc_watch_point point,unsigned head,int focus,const char *status,
+                       fc_pause_bookmarks marks,unsigned back){
     const fc_replay_details *d=&viewer->details;
-    fc_watch_edits *edits=&viewer->edits;
-    int mixer=fc_watch_hold_audio(1),quit=0;
-    fc_panel_pause_begin();
-    const char *status=reached && !inspecting?"BOOKMARK REACHED.":"";
-    if(mark_requested && add_mark(tick,0))status="BOOKMARK ADDED.";
-    mark_requested=pause_requested=0;
-    target=0;
-    fc_pause_bookmarks marks=fc_watch_bookmarks_at(d,tick,selected_mark);
-    char note[104]="\n";
+    char body[480],warning[64],note[104]="\n",hint[80];
     if(marks.note)wrap_note(note,marks.note);
-    selected_mark=0;
-    enum { RESUME, MARK, NOTE, FRAME, SPEED, NEXT_MARK, STOP, CHOICES };
-    int focus=RESUME;
-    for(;;){
-        int frame=inspecting;
-        if(frame)inspecting=0;
-        else{
-            char body[480],warning[64];
-            snprintf(warning,sizeof warning,"PLAYBACK DIFFERS FROM TICK %u.",edits->drift);
-            unsigned sec=(unsigned)(elapsed/300),total=(unsigned)(d->elapsed/300);
-            int full=d->total>=FC_REPLAY_MARK_LIMIT-edits->count;
-            snprintf(body,sizeof body,
-                "%02u:%02u.%02u / %02u:%02u     TICK %u\n%s\n%s\n%s\n%s",
-                sec/60,sec%60,(unsigned)(elapsed%300/3),total/60,total%60,tick,
-                full?"BOOKMARK LIMIT REACHED.":status,note,
-                edits->drift?warning:rate!=NORMAL_RATE?"SOUND OFF UNTIL SPEED RETURNS TO NORMAL.":
-                    edits->count?"NEW MARKS SAVE TO ONE COPY ON RETURN.":
-                                 "YOUR ORIGINAL RECORDING STAYS INTACT.",
-                "IN VIEW FRAME    RIGHT STEPS    ESC RETURNS");
-            fc_panel menu={"REPLAY PAUSED",body,CHOICES,focus,
-                {"RESUME","ADD BOOKMARK","ADD NOTE","VIEW FRAME","SPEED","NEXT BOOKMARK","STOP REPLAY"},
-                (full?(1u<<MARK)|(1u<<NOTE):0)|(marks.next_row?0:1u<<NEXT_MARK)};
-            fc_panel_values values={.cells=6,.row={[SPEED]=rates[rate].label}};
-            int action=fc_panel_settings(&menu,&values,owner_check,NULL);
-            if(action<0 || fc_window_close_requested() || owner_closed())break;
-            int choice=action%FC_REVERSE;
-            if(choice==SPEED){
+    snprintf(warning,sizeof warning,"PLAYBACK DIFFERS FROM TICK %u.",viewer->edits.drift);
+    int browsing=point.tick!=head,full=d->total>=FC_REPLAY_MARK_LIMIT;
+    int picture=browsing || point.tick==history.latest;
+    unsigned sec=(unsigned)(point.elapsed/300),total=(unsigned)(d->elapsed/300);
+    if(browsing)snprintf(hint,sizeof hint,"REVIEW PLAYS SILENTLY TO %02u:%02u.%02u.",
+        (unsigned)(elapsed/18000),(unsigned)(elapsed/300%60),(unsigned)(elapsed%300/3));
+    else if(back && !fc_replay_frames_find(recent,back))
+        strcpy(hint,"REWIND PLAYS FROM THE START AND CAN TAKE TIME.");
+    else strcpy(hint,"BACK 5 SECONDS STOPS ON AN EARLIER FRAME.");
+    snprintf(body,sizeof body,
+        "%02u:%02u.%02u / %02u:%02u     TICK %u\n%s\n%s\n%s\n%s\n%s",
+        sec/60,sec%60,(unsigned)(point.elapsed%300/3),total/60,total%60,point.tick,
+        full?"BOOKMARK LIMIT REACHED.":status,note,
+        viewer->edits.drift?warning:rate!=NORMAL_RATE?"SOUND OFF UNTIL SPEED RETURNS TO NORMAL.":
+            viewer->edits.count || viewer->prior?"NEW MARKS SAVE TO ONE COPY ON RETURN.":
+                                                  "YOUR ORIGINAL RECORDING STAYS INTACT.",hint,
+        picture?"VIEW FRAME  LEFT -5S  SHIFT+LEFT -1  RIGHT +1  N NOTE":
+                "NO NEW PICTURE AT THIS BOOKMARK.");
+    fc_panel menu={"REPLAY PAUSED",body,REVIEW_CHOICES,focus,
+        {"RESUME","ADD BOOKMARK","ADD NOTE","VIEW FRAME","SPEED","BACK 5 SECONDS","NEXT BOOKMARK","STOP REPLAY"},
+        (full?(1u<<REVIEW_MARK)|(1u<<REVIEW_NOTE):0)|(picture?0:1u<<REVIEW_FRAME)|
+        (back?0:1u<<REVIEW_BACK)|(marks.next_row?0:1u<<REVIEW_NEXT)};
+    fc_panel_values values={.cells=6,.row={[REVIEW_SPEED]=rates[rate].label}};
+    return fc_panel_settings(&menu,&values,owner_check,NULL);
+}
+
+static void pause_viewer(unsigned head,int reached){
+    fprintf(stderr,"viewer paused tick=%u target=%d\n",head,reached);
+    fc_watch_point at={.tick=head,.elapsed=elapsed};
+    const fc_replay_details *d=&viewer->details;
+    int mixer=fc_watch_hold_audio(1),quit=0;
+    /* A bookmark can fall between pictures. There is no image to play
+       forward to in that case, so use a fresh seek when leaving it. */
+    if(head!=history.latest)discard_recent();
+    fc_panel_pause_begin();
+    int frame=inspecting && reached;
+    unsigned selected=reached?selected_mark:0;
+    const char *status=rewinding && reached?(head==target?"REWOUND.":"NEAREST AVAILABLE FRAME."):
+                       selected?"BOOKMARK REACHED.":"";
+    if(mark_requested && add_mark(at,0))status="BOOKMARK ADDED.";
+    mark_requested=pause_requested=rewinding=inspecting=0;
+    selected_mark=target=0;
+    target_time=0;
+    int focus=REVIEW_RESUME;
+    uint64_t playing=0;
+    while(!fc_window_close_requested() && !owner_closed()){
+        fc_watch_point back=fc_watch_back(&history,at.tick,at.elapsed);
+        unsigned want=0,mark=0;
+        int choice=REVIEW_FRAME;
+        if(!frame && !playing){
+            fc_pause_bookmarks marks=fc_watch_bookmarks_at(d,at.tick,selected);
+            int action=review_menu(at,head,focus,status,marks,back.tick);
+            if(fc_window_close_requested() || owner_closed())break;
+            choice=action<0?REVIEW_RESUME:action%FC_REVERSE;
+            if(choice==REVIEW_SPEED){
                 unsigned n=SDL_arraysize(rates);
                 rate=(rate+(action/FC_REVERSE==1?n-1:1))%n;
-                fprintf(stderr,"viewer speed=%s tick=%u\n",rates[rate].label,tick);
-                focus=SPEED;
+                fprintf(stderr,"viewer speed=%s tick=%u\n",rates[rate].label,at.tick);
+                focus=REVIEW_SPEED;
                 continue;
             }
             if(action>=FC_REVERSE){focus=choice;continue;}
-            focus=RESUME;
-            if(choice==RESUME)break;
-            if(choice==STOP){quit=1;break;}
-            if(choice==NEXT_MARK){
-                selected_mark=marks.next_row;
-                target=fc_watch_mark_tick(d,selected_mark);
-                break;
+            focus=REVIEW_RESUME;
+            if(choice==REVIEW_STOP){quit=1;break;}
+            if(choice==REVIEW_RESUME){
+                if(at.tick==head)break;
+                playing=SDL_GetTicks()*300;
+                fprintf(stderr,"viewer review play from=%u to=%u speed=%s\n",at.tick,head,rates[rate].label);
+                continue;
             }
-            if(choice==MARK || choice==NOTE){
-                if(add_mark(tick,choice==NOTE))status=choice==NOTE?"NOTE ADDED.":"BOOKMARK ADDED.";
-                else status="";
+            if(choice==REVIEW_NEXT){
+                mark=marks.next_row;
+                want=fc_watch_mark_tick(d,mark);
             }
-            if(choice!=FRAME)continue;
         }
-        int step=fc_panel_inspect_frame(owner_check);
-        if(step>0 && tick<d->ticks){
-            inspecting=1;
-            target=tick+1;
+        if(choice==REVIEW_FRAME){
+            /* The held simulation owns the mixer. Replay the cached
+               pictures at the chosen rate until they meet that clock. */
+            const fc_replay_picture *next=fc_replay_frames_next(recent,at.tick);
+            if(playing){
+                if(!next)break;
+                playing+=(next->elapsed-at.elapsed)*rates[rate].ms;
+            }
+            int step=fc_panel_inspect_frame(owner_check,playing?(playing+299)/300:0);
+            if(fc_window_close_requested() || owner_closed())break;
+            if(step!=FC_INSPECT_NEXT)playing=0;
+            frame=0;
+            if(step==FC_INSPECT_NEXT || step==FC_INSPECT_STEP){
+                frame=step==FC_INSPECT_STEP;
+                if(at.tick==head){
+                    if(head<d->ticks){target=head+1;inspecting=1;break;}
+                    status="LAST FRAME.";
+                    frame=0;
+                    continue;
+                }
+                if(playing && next && next->tick==head){
+                    fprintf(stderr,"viewer review caught up tick=%u\n",head);
+                    break;
+                }
+                if(next)want=next->tick;
+            }else if(step==FC_INSPECT_PREVIOUS){
+                const fc_replay_picture *current=fc_replay_frames_find(recent,at.tick);
+                want=current?current->previous:history.previous;
+                if(!want){status="FIRST FRAME.";continue;}
+                frame=1;
+            }else if(step==FC_INSPECT_REWIND){
+                if(!back.tick){status="FIRST FRAME.";continue;}
+                choice=REVIEW_BACK;
+                frame=1;
+            }else if(step==FC_INSPECT_NOTE)choice=REVIEW_NOTE;
+            else if(step==FC_INSPECT_MARK)choice=REVIEW_MARK;
+            else{status=step<0?"FRAME UNAVAILABLE.":"";continue;}
+        }
+        if(choice==REVIEW_NOTE || choice==REVIEW_MARK){
+            if(add_mark(at,choice==REVIEW_NOTE)){
+                status=choice==REVIEW_NOTE?"NOTE ADDED.":"BOOKMARK ADDED.";
+                selected=0;
+            }else status="";
+            continue;
+        }
+        if(choice==REVIEW_BACK)want=back.tick;
+        if(want>head){
+            selected_mark=mark;
+            target=want;
+            target_time=mark?d->marks[mark-1].elapsed:0;
             break;
         }
-        if(step<0)status="FRAME UNAVAILABLE.";
-        else if(step>0)status="LAST FRAME.";
-        else status="";
-        if(fc_window_close_requested() || owner_closed())break;
+        const fc_replay_picture *picture=fc_replay_frames_find(recent,want);
+        if(show_recent(picture)){
+            if(!playing){
+                fprintf(stderr,"viewer recent from=%u target=%u inspect=%d speed=%s bytes=%zu\n",
+                    at.tick,want,frame,rates[rate].label,fc_replay_frames_bytes(recent));
+                fprintf(stderr,"viewer paused tick=%u target=1\n",want);
+            }
+            at=(fc_watch_point){.tick=picture->tick,.elapsed=picture->elapsed};
+            selected=mark;
+            status=mark?"BOOKMARK REACHED.":choice==REVIEW_BACK?"REWOUND.":"";
+            continue;
+        }
+        /* For an older picture or a missing renderer, ask the owner
+           for one clean seek. The owner retains all edits meanwhile. */
+        if(want && want<head){
+            viewer->rate=rate;
+            viewer->inspect=frame;
+            viewer->from=head;
+            viewer->back=want;
+            viewer->back_time=mark?d->marks[mark-1].elapsed:
+                              choice==REVIEW_BACK?back.elapsed:at.elapsed;
+            viewer->selected=mark;
+            fprintf(stderr,"viewer rewind from=%u target=%u inspect=%u speed=%s\n",
+                    head,want,viewer->inspect,rates[rate].label);
+            quit=1;
+            break;
+        }
+        status="FRAME UNAVAILABLE.";
+        frame=0;
+        playing=0;
     }
     fc_panel_pause_end();
-    fc_watch_silence(target || rate!=NORMAL_RATE);
+    fc_watch_silence(quit || target || rate!=NORMAL_RATE);
     if(mixer)fc_watch_hold_audio(0);
     deadline=0;
     if(quit || fc_window_close_requested() || owner_closed())leave_viewer(FC_WATCH_STOPPED);
@@ -469,21 +653,30 @@ void fc_watch_poll(unsigned tick){
     }
     if(finished)leave_viewer(viewer->result);
     if(cancel_loading || owner_closed() || fc_window_close_requested())leave_viewer(FC_WATCH_STOPPED);
-    if(tick && pause_requested)pause_viewer(tick,0);
+    /* Input polling precedes the throttled swap. Flush the complete
+       picture, or let its unlock below satisfy the pause request. */
+    if(tick && pause_requested && tick==history.latest){
+        hle_screen_present();
+        pause_viewer(tick,0);
+    }
 }
 /* The back buffer is complete, including both cameras. The last input
    can be followed immediately by a dialog or window shutdown. Waiting
    for another input or swap could miss this picture entirely. */
 void fc_watch_picture(unsigned tick,const uint8_t *pixels){
-    if(!viewer || stopping || !target || tick!=target)return;
+    if(!viewer || stopping || !tick)return;
+    fc_watch_remember(&history,tick,elapsed);
+    remember_picture(tick,pixels);
+    if(!pause_requested && !fc_watch_picture_due(tick,target,selected_mark))return;
     if(fc_scene_active())hle_screen_present();
     else fc_panel_game_frame(pixels,640,480,1280,16);
-    pause_viewer(tick,1);
+    pause_viewer(tick,!pause_requested);
 }
 void fc_watch_step(unsigned tick,unsigned delta){
     if(!viewer || stopping)return;
-    /* A non-drawing input can leave the previous picture on screen. */
-    if(target && tick>target){
+    /* Keep an existing bookmark on its original non-drawing input.
+       Never mistake the previous picture for the result of a step. */
+    if(selected_mark && target && tick>target && !pause_requested){
         hle_screen_present();
         pause_viewer(tick-1,1);
     }
@@ -499,6 +692,7 @@ void fc_watch_step(unsigned tick,unsigned delta){
 }
 void fc_watch_finish(int completed){
     if(!viewer || stopping)return;
+    discard_recent();
     if(completed){
         /* This can run inside ExitProcess. Never open a modal window here. */
         finished=1;

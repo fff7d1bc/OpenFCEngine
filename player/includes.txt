@@ -200,6 +200,7 @@ src/ui/profile.h
 src/gameplay/missions/progress_layout.h
 src/replay/replay_library.h
 src/replay/replay_bookmarks.h
+src/replay/replay_frames.h
 src/replay/replay_menu.h
 src/replay/replay_note.h
 src/replay/replay_retention.h
