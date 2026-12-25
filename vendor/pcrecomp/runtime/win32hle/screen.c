@@ -375,26 +375,6 @@ static void present(int flip) {
         if (g_hd_n < (size_t)w * h * 4) { free(g_hd); g_hd_n = (size_t)w * h * 4; g_hd = (uint32_t *)malloc(g_hd_n * 4); }
         hd = g_hd && hle_screen_compose_hook(px, pitch, w, h, g_hd);
     }
-    int fmt = bpp == 16 && !hd ? SDL_PIXELFORMAT_RGB565 : SDL_PIXELFORMAT_XRGB8888;
-    int tw = hd ? 2 * w : w, th = hd ? 2 * h : h;
-    if (!g_tex || g_tex_w != tw || g_tex_h != th || g_tex_fmt != fmt) {
-        if (g_tex) SDL_DestroyTexture(g_tex);
-        g_tex = SDL_CreateTexture(g_ren, (Uint32)fmt, SDL_TEXTUREACCESS_STREAMING, tw, th);
-        g_tex_w = tw, g_tex_h = th, g_tex_fmt = fmt;
-    }
-    if (hd) {
-        SDL_UpdateTexture(g_tex, NULL, g_hd, tw * 4);
-    } else if (bpp == 8) {
-        if (g_conv_n < (size_t)w * h) { free(g_conv); g_conv_n = (size_t)w * h; g_conv = (uint32_t *)malloc(g_conv_n * 4); }
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) {
-                uint32_t e = pal ? pal[px[(size_t)y * pitch + x]] : 0;   /* PALETTEENTRY r, g, b */
-                g_conv[(size_t)y * w + x] = 0xFF000000u | (e & 0xFF) << 16 | (e & 0xFF00) | (e >> 16 & 0xFF);
-            }
-        SDL_UpdateTexture(g_tex, NULL, g_conv, w * 4);
-    } else {
-        SDL_UpdateTexture(g_tex, NULL, px, pitch);
-    }
     int ww, wh;
     SDL_GetCurrentRenderOutputSize(g_ren, &ww, &wh);
     if ((long long)ww * h > (long long)wh * w) g_dst.h = wh, g_dst.w = (int)((long long)wh * w / h);
@@ -416,6 +396,28 @@ static void present(int flip) {
     SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
     if (fc_screen_player.scene &&
         fc_screen_player.scene(g_menu_depth || ov || hd, bpp, w, h, ww, wh)) return;
+    /* Only the software presenter needs this upload. On the GPU renderer
+       SDL may expand each 640 x 480 RGB565 frame to 32-bit color first. */
+    int fmt = bpp == 16 && !hd ? SDL_PIXELFORMAT_RGB565 : SDL_PIXELFORMAT_XRGB8888;
+    int tw = hd ? 2 * w : w, th = hd ? 2 * h : h;
+    if (!g_tex || g_tex_w != tw || g_tex_h != th || g_tex_fmt != fmt) {
+        if (g_tex) SDL_DestroyTexture(g_tex);
+        g_tex = SDL_CreateTexture(g_ren, (Uint32)fmt, SDL_TEXTUREACCESS_STREAMING, tw, th);
+        g_tex_w = tw, g_tex_h = th, g_tex_fmt = fmt;
+    }
+    if (hd) {
+        SDL_UpdateTexture(g_tex, NULL, g_hd, tw * 4);
+    } else if (bpp == 8) {
+        if (g_conv_n < (size_t)w * h) { free(g_conv); g_conv_n = (size_t)w * h; g_conv = (uint32_t *)malloc(g_conv_n * 4); }
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                uint32_t e = pal ? pal[px[(size_t)y * pitch + x]] : 0;   /* PALETTEENTRY r, g, b */
+                g_conv[(size_t)y * w + x] = 0xFF000000u | (e & 0xFF) << 16 | (e & 0xFF00) | (e >> 16 & 0xFF);
+            }
+        SDL_UpdateTexture(g_tex, NULL, g_conv, w * 4);
+    } else {
+        SDL_UpdateTexture(g_tex, NULL, px, pitch);
+    }
     SDL_RenderClear(g_ren);
     if (g_bars && (g_dst.w < ww || g_dst.h < wh)) {     /* the bars: the picture, tiny then stretched, dark */
         if (!g_small) g_small = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, 24, 15);

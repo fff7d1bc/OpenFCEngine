@@ -99,7 +99,8 @@ def main():
                    SDL_MAC_BACKGROUND_APP="1", SDL_AUDIO_DRIVER="dummy", KEYS=KEYS,
                    WINDOW_PROBE="1", MENU_TEST="1", STOP="11200")
         if args.classic:
-            env.update(FC_HD_TEST="0")
+            # Test the SDL-only startup path even on a GL-capable desktop.
+            env.update(FC_HD_TEST="0", FC_LIVE_DISPLAY="0")
         else:
             env.update(FC_HD_TEST="21", FC_TEXTURE_TEST="3")
         if not apple:

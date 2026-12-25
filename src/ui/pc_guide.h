@@ -20,7 +20,7 @@ static const struct pc_topic pc_topics[]={
         {"CLOSEST TO THE PC LOOK",{
             "IN PREFERENCES, SET APPEARANCE TO CLASSIC.",
             "IN DISPLAY, CHOOSE 480P ORIGINAL. RETURN TO",
-            "PREFERENCES, SAVE CHANGES AND RESTART."}},
+            "PREFERENCES AND CHOOSE SAVE CHANGES."}},
         {"WHAT STILL CHANGES",{
             "EVEN IN CLASSIC YOU GET THE RESTORED MINI",
             "GUN FLASH, NEW MENUS, MODERN GAMEPAD SUPPORT",
@@ -64,8 +64,8 @@ static const struct pc_topic pc_topics[]={
         {"ORIGINAL AND HD",{
             "480P ORIGINAL USES THE PC SOFTWARE VIEW AT",
             "640 X 480. HD DRAWS THE SCENE AT 720P, 1080P",
-            "OR 4K. SAVE AND RESTART AFTER CHANGING",
-            "RESOLUTION OR ASPECT RATIO."}},
+            "OR 4K. SAVE IN PREFERENCES AND RESTART",
+            "IF PROMPTED."}},
         {"WIDESCREEN",{
             "KEEP 4:3 OR CHOOSE 16:9 OR 16:10 IN HD.",
             "BOTH SPLIT-SCREEN PLAYERS SEE MORE TO THE",

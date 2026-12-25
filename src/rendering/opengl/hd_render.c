@@ -829,14 +829,23 @@ void hd_render_reset(hd_render *r){
  hd_scene_reset(r->scene);
 }
 
-void hd_render_shutdown(hd_render *r){
- if(!r)return;
- hd_render_reset(r);free_samples(r);
+void hd_render_drop_targets(hd_render *r){
+ free_samples(r);
+ r->ms_disabled=0;
  struct hd_gl *g=&r->gl;
  for(int i=0;i<TARGET_COUNT;i++){
   if(r->targets[i])g->DeleteTextures(1,&r->targets[i]);
   if(r->fbos[i])g->DeleteFramebuffers(1,&r->fbos[i]);
+  r->targets[i]=r->fbos[i]=0;
+  r->target_w[i]=r->target_h[i]=0;
  }
+}
+
+void hd_render_shutdown(hd_render *r){
+ if(!r)return;
+ hd_render_reset(r);
+ hd_render_drop_targets(r);
+ struct hd_gl *g=&r->gl;
  if(r->vbo)g->DeleteBuffers(1,&r->vbo);
  if(r->vao)g->DeleteVertexArrays(1,&r->vao);
  for(int i=0;i<PROGRAM_COUNT;i++)if(r->programs[i].id)g->DeleteProgram(r->programs[i].id);

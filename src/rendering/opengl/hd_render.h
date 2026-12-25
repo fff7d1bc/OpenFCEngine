@@ -34,6 +34,8 @@ void hd_render_prepare(hd_render *renderer,int mode,
    Pause. Returns draw count, zero when cached, or -1 on failure. */
 int hd_render_prepare_effects(hd_render *renderer,int mode,int look);
 void hd_render_reset(hd_render *renderer); /* resource epochs/context still alive */
+/* Between visits only, after resetting the retained camera pair. */
+void hd_render_drop_targets(hd_render *renderer);
 void hd_render_shutdown(hd_render *renderer);
 #ifdef __cplusplus
 }

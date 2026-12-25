@@ -137,6 +137,16 @@ static void apply_mode(int mode,SDL_DisplayID monitor,int restore,int opening){
     fprintf(stderr,"window mode=%s screen=%u\n",fc_window_name(current),monitor);
 }
 
+/* The software picture fits the existing client. Record its new requested
+   size without resizing the client or losing a manual window placement. */
+void fc_window_keep_for_original(void){
+    resolution=FC_RES_ORIGINAL;
+    ratio=FC_RATIO_4_3;
+    FcDisplayPixels request=fc_window_target(resolution,ratio);
+    normal.requested_w=request.w;
+    normal.requested_h=request.h;
+}
+
 void fc_window_set(int mode,int height,int aspect){
     aspect=fc_display_aspect(height,aspect);
     int changed=height!=resolution || aspect!=ratio;

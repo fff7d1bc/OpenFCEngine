@@ -263,9 +263,9 @@ const char *fc_district_label(int campaign,unsigned slot){
     return slot<FC_ASSAULT_SLOTS?pa_maps[slot]:"PRECINCT ASSAULT";
 }
 static int appearance=FC_LOOK_CLASSIC,pad_requested;
-/* Saved display settings and the renderer used by this launch can differ.
+/* Saved display settings and the current renderer can differ.
    The aspect ratio alone says nothing about HD availability. */
-static int scene_height,scene_aspect,boot_height,boot_aspect;
+static int scene_height,scene_aspect,applied_height,applied_aspect;
 static const char *const resolution[]={
     [FC_RES_ORIGINAL]="480P ORIGINAL",[FC_RES_720]="720P",
     [FC_RES_1080]="1080P",[FC_RES_2160]="2160P 4K"
@@ -280,8 +280,8 @@ static const char *aspect_name(int height,int aspect){
 }
 static int display_pending(int height,int aspect){
     /* Selecting Original after a failed HD launch keeps the running view. */
-    if(!height)return boot_height && fc_scene_active();
-    return height!=boot_height || aspect!=boot_aspect;
+    if(!height)return applied_height && fc_scene_active();
+    return height!=applied_height || aspect!=applied_aspect;
 }
 static fc_profile_status controller_status,upscaling_status;
 static const char *const pad_buttons[]={
@@ -410,9 +410,12 @@ static void compare_appearance(void){
              "RETURN TO GAMEPLAY AND PAUSE WITH THE MAP CLOSED.";
     }else if(!scene_height){
         reason="original";
-        body=FC_PANEL_HEADING "480P ORIGINAL USES CLASSIC SHADOWS.\n"
-             "TO COMPARE IN HD, CHOOSE 720P OR HIGHER IN\n"
-             "PREFERENCES > DISPLAY, THEN SAVE AND RESTART.";
+        snprintf(pending,sizeof pending,
+            FC_PANEL_HEADING "480P ORIGINAL USES CLASSIC SHADOWS.\n"
+            "TO COMPARE IN HD, CHOOSE 720P OR HIGHER IN\n"
+            "PREFERENCES > DISPLAY, THEN %s.",
+            fc_scene_can_switch()?"SAVE CHANGES":"SAVE AND RESTART");
+        body=pending;
     }else if(display_pending(scene_height,scene_aspect)){
         reason="restart";
         snprintf(pending,sizeof pending,
@@ -525,9 +528,9 @@ int fc_leave_mission(void) {
             fc_record_policy()==FC_RECORD_ALWAYS?"RECORDING STARTS NEXT MISSION.":"RECORDING OFF. ENABLE IN DEVELOPER TOOLS.";
         char title[304],display[64]="",texture[64]="";
         if(display_pending(scene_height,scene_aspect)){
-            int current=fc_scene_active()?boot_height:0;
+            int current=fc_scene_active()?applied_height:0;
             snprintf(display,sizeof display,"\n" FC_PANEL_HEADING "NOW  %s %s    RESTART FOR  %s %s",
-                     current?resolution[current]:"480P",aspect_name(current,boot_aspect),
+                     current?resolution[current]:"480P",aspect_name(current,applied_aspect),
                      resolution[scene_height],aspect_name(scene_height,scene_aspect));
         }else if(scene_height && !fc_scene_active())
             snprintf(display,sizeof display,"\n" FC_PANEL_HEADING "HD UNAVAILABLE. RUNNING AT 480P.");
@@ -612,7 +615,7 @@ void fc_display_restore(void) {
         fprintf(stderr,"display restored fullscreen=%d scaling=%s bars=%d mode=%s\n",
                 fs==FC_FULLSCREEN,scales[s],bars,fc_window_name(fs));
     }
-    fc_window_init(writable && !video_probe?&profile:NULL,fs,boot_height,boot_aspect);
+    fc_window_init(writable && !video_probe?&profile:NULL,fs,applied_height,applied_aspect);
     if(fc_watching())fc_window_read_only();
     fc_window_toggle=toggle_display;
     hle_screen_settings_hook=remember;
@@ -670,8 +673,8 @@ void fc_video_start(int probe,const char *logs){
     else if(pad_requested || controller_override())
         fprintf(stderr,"controller input=keyboard device=auto deadzone=25 buttons=FIXED-KEYS\n");
     fc_pad_request(pad_requested);
-    boot_height=scene_height;
-    boot_aspect=scene_aspect;
+    applied_height=scene_height;
+    applied_aspect=scene_aspect;
     fc_scene_request(scene_height,scene_aspect,probe,logs);
 }
 /* Pages share a draft. Only the Preferences screen can commit it. */
@@ -697,10 +700,12 @@ static int changed(const options *a,const options *b){
            a->effects!=b->effects || a->music!=b->music;
 }
 static int restart(const options *o){
+    /* A draft can apply live. A saved but refused target still needs a restart. */
+    if((o->height!=scene_height || o->aspect!=scene_aspect) && fc_scene_can_switch())return 0;
     return display_pending(o->height,o->aspect);
 }
 static void display_restart_notice(const options *o){
-    int current=fc_scene_active()?boot_height:0;
+    int current=fc_scene_active()?applied_height:0;
     char details[168],stay[40];
     snprintf(details,sizeof details,
         "SAVED FOR NEXT LAUNCH    %s  %s\n"
@@ -709,7 +714,7 @@ static void display_restart_notice(const options *o){
         !o->height?"480P USES CLASSIC SHADOWS AND ORIGINAL TEXTURES.":
         !current?"480P KEEPS CLASSIC SHADOWS UNTIL YOU RESTART.":
         "STARTING A MISSION WILL KEEP THE CURRENT VIEW.");
-    snprintf(stay,sizeof stay,"CONTINUE AT %s  %s",current?resolution[current]:"480P",aspect_name(current,boot_aspect));
+    snprintf(stay,sizeof stay,"CONTINUE AT %s  %s",current?resolution[current]:"480P",aspect_name(current,applied_aspect));
     fprintf(stderr,"display restart required active=%d saved=%d aspect=%d\n",current,o->height,o->aspect);
     choose((fc_panel){"RESTART REQUIRED",details,1,0,{stay},0});
 }
@@ -741,6 +746,11 @@ static int save_options(const options *o,int reset){
     if(edits.save_scene){
         scene_height=o->height;scene_aspect=o->aspect;
         fprintf(stderr,"scene saved height=%d aspect=%d\n",scene_height,scene_aspect);
+        if(fc_scene_change(scene_height,scene_aspect)){
+            applied_height=scene_height;
+            applied_aspect=scene_aspect;
+            if(!scene_height)fc_window_keep_for_original();
+        }
     }
     if(edits.save_recording)fc_record_configure(o->record);
     if(edits.save_audio)audio_apply(o->effects,o->music);
@@ -763,7 +773,9 @@ static int save_options(const options *o,int reset){
     hle_screen_settings_hook=remember;
     if(restart(o))display_restart_notice(o);
     else if(!o->height && enabling_aa)
-        notice("MSAA NEEDS HD","480P DOES NOT SUPPORT MSAA.\nCHOOSE 720P OR HIGHER IN DISPLAY AND RESTART.");
+        notice("MSAA NEEDS HD",fc_scene_can_switch()?
+            "480P DOES NOT SUPPORT MSAA.\nCHOOSE 720P OR HIGHER IN DISPLAY AND SAVE.":
+            "480P DOES NOT SUPPORT MSAA.\nCHOOSE 720P OR HIGHER IN DISPLAY AND RESTART.");
     else if(enabling_aa && !fc_scene_active())
         notice("MSAA UNAVAILABLE","HD UNAVAILABLE. RUNNING AT 480P.\nMSAA AND HD EFFECTS ARE INACTIVE.");
     return 1;
@@ -1126,7 +1138,7 @@ static void edit_preferences(void){
             fc_scene_sizes(actual,sizeof actual);
             snprintf(details,sizeof details,"%s\n%s\n%s",actual,
                 restart(&o)?"RESTART REQUIRED AFTER SAVING IN PREFERENCES.":
-                o.height && !fc_scene_active()?"HD UNAVAILABLE. USING ORIGINAL GRAPHICS.":
+                o.height && !fc_scene_active() && !fc_scene_can_switch()?"HD UNAVAILABLE. USING ORIGINAL GRAPHICS.":
                 !o.height?"SURFACE SHADOWS AND WIDESCREEN NEED 720P OR HIGHER.":
                 o.mode==FC_BORDERLESS?"BORDERLESS FILLS THE CURRENT MONITOR.":
                 o.mode==FC_FULLSCREEN?"F11 SWITCHES BETWEEN FULLSCREEN AND WINDOWED.":
@@ -1144,7 +1156,7 @@ static void edit_preferences(void){
                 restart(&o) && !fc_scene_active()?"RESTART REQUIRED FOR HD EFFECTS.\n480P USES CLASSIC SHADOWS AND ORIGINAL TEXTURES.":
                 restart(&o)?"RESTART REQUIRED FOR THE NEW DISPLAY SETTINGS.\nSAVE IN PREFERENCES THEN QUIT AND REOPEN.":
                 !o.height?FC_PANEL_HEADING "480P USES CLASSIC GAMEPLAY GRAPHICS.\nFOR THESE SETTINGS CHOOSE 720P OR HIGHER IN DISPLAY.":
-                !fc_scene_active()?FC_PANEL_HEADING "HD UNAVAILABLE. RUNNING AT 480P.\nTHESE SETTINGS WILL APPLY WHEN HD IS ACTIVE.":
+                !fc_scene_active() && !fc_scene_can_switch()?FC_PANEL_HEADING "HD UNAVAILABLE. RUNNING AT 480P.\nTHESE SETTINGS WILL APPLY WHEN HD IS ACTIVE.":
                 !o.aspect?"HD EFFECTS WORK IN 4:3. EDGE HUD NEEDS WIDESCREEN.":
                 "4X MSAA SMOOTHS THE EDGES OF OBJECTS.";
             /* Reserve two lines for the active display warning. */

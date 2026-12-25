@@ -14,8 +14,11 @@ enum fc_texture_status { FC_TEXTURE_READY, FC_TEXTURE_PARTIAL, FC_TEXTURE_UNAVAI
 struct SDL_Surface *fc_scene_texture_preview(int look,int mode,int *unavailable,
                                              enum fc_texture_status *coverage);
 void fc_scene_sizes(char *text,size_t size);
-/* Use the saved IDs from display_mode.h. Changes take effect after restart. */
+/* Use the saved IDs from display_mode.h. */
 void fc_scene_request(int height,int aspect,int probe,const char *logs);
+/* Only commit a new target after a successful Preferences save. */
+int fc_scene_can_switch(void);
+int fc_scene_change(int height,int aspect);
 void fc_scene_open(const char *binary);
 void fc_scene_close(void);
 void fc_scene_report(unsigned visit);

@@ -30,6 +30,7 @@ static struct {
     SDL_GLContext context,previous;
     SDL_ThreadID thread;
     hd_render *renderer;
+    int allow_switch;
     PFNGLGENFRAMEBUFFERSPROC Gen;
     PFNGLDELETEFRAMEBUFFERSPROC Delete;
     PFNGLBINDFRAMEBUFFERPROC Bind;
@@ -39,7 +40,7 @@ static struct {
     GLuint read_fbo,display_texture;
     unsigned submitted,shown,skipped,images,displayed;
     unsigned prev_submitted,prev_shown,prev_skipped,expanded;
-    int w,h,expand,ready,disabled,frame_wide,frame_msaa;
+    int w,h,expand,ready,frame_wide,frame_msaa;
     int pending,first_wide,first_map,frame_maps;
     unsigned pairs,left_wide,right_wide;
     hd_stats first;
@@ -76,10 +77,13 @@ void fc_scene_request(int height,int aspect,int probe,const char *logs) {
         }
     }
     FcDisplayPixels target=fc_hd_target(height,aspect);
-    if(!target.h)return;
+    /* A switch needs a GL-capable SDL window from the start. In Original
+       the HD renderer stays idle until a change is saved in Preferences. */
+    scene.allow_switch=SDL_GetHintBoolean("FC_LIVE_DISPLAY",true);
+    if(!target.h && !scene.allow_switch)return;
     scene.h=target.h;
     scene.w=target.w;
-    scene.expand=aspect!=FC_RATIO_4_3;
+    scene.expand=target.h && aspect!=FC_RATIO_4_3;
     SDL_SetHint(SDL_HINT_RENDER_DRIVER,"opengl");
     fprintf(stderr,"scene request=%dx%d aspect=%d\n",scene.w,scene.h,aspect);
 }
@@ -174,6 +178,17 @@ static void map_label(int split){
     glBindTexture(GL_TEXTURE_2D,0);
     SDL_DestroySurface(s);
 }
+/* The HD context is current. Release the attachment as well as the
+   renderer so a permanent software fallback immediately gives back the
+   large color and MSAA targets. The SDL window keeps its own context. */
+static void release_renderer(void){
+    if(scene.read_fbo)scene.Delete(1,&scene.read_fbo);
+    scene.read_fbo=scene.display_texture=0;
+    scene.ready=scene.pending=0;
+    hd_render_shutdown(scene.renderer);
+    scene.renderer=NULL;
+    fc_texture_enable(0);
+}
 int fc_scene_present(int w,int h) {
     SDL_Window *window=fc_game_window();
     if(window!=scene.window || w<1 || h<1 || hle_screen_overlay_hook)return 0;
@@ -198,7 +213,7 @@ int fc_scene_present(int w,int h) {
     int ok=0;
     if(glGetError()!=GL_NO_ERROR){
         fprintf(stderr,"scene blit failed, reverting to software\n");
-        scene.disabled=1;scene.ready=0;
+        release_renderer();
     }else if(!SDL_GL_SwapWindow(window)){
         /* A surface can be briefly unavailable during a display change.
            Retry HD on the next frame and keep Pause on the last good one. */
@@ -220,9 +235,10 @@ void fc_scene_open(const char *binary) {
     SDL_AddEventWatch(video_event,NULL);
     scene.window=fc_game_window();
     measure(scene.window);
-    if(!scene.h)return;
+    if(!scene.h && !scene.allow_switch)return;
+    const char *failure=scene.h?"scene fallback":"live display unavailable";
     if(!scene.window || !(SDL_GetWindowFlags(scene.window)&SDL_WINDOW_OPENGL)){
-        fprintf(stderr,"scene fallback: window has no OpenGL surface\n");return;
+        fprintf(stderr,"%s: window has no OpenGL surface\n",failure);return;
     }
     scene.thread=SDL_GetCurrentThreadID();
     scene.previous=SDL_GL_GetCurrentContext();
@@ -235,10 +251,10 @@ void fc_scene_open(const char *binary) {
 #endif
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_CORE);
     scene.context=SDL_GL_CreateContext(scene.window);
-    if(!scene.context){fprintf(stderr,"scene fallback: %s\n",SDL_GetError());return;}
+    if(!scene.context){fprintf(stderr,"%s: %s\n",failure,SDL_GetError());return;}
     SDL_GL_SetSwapInterval(0);
 #define PROC(field,name) if(!(scene.field=(void*)SDL_GL_GetProcAddress("gl" #name))) { \
-    fprintf(stderr,"scene fallback: missing gl%s\n",#name);leave();return; }
+    fprintf(stderr,"%s: missing gl%s\n",failure,#name);leave();return; }
     PROC(Gen,GenFramebuffers)
     PROC(Delete,DeleteFramebuffers)
     PROC(Bind,BindFramebuffer)
@@ -250,13 +266,13 @@ void fc_scene_open(const char *binary) {
     char err[512]={0};
     scene.renderer=hd_render_create(load_gl,err,sizeof err);
     if(scene.renderer){
-        fc_texture_enable(1);
+        fc_texture_enable(scene.h!=0);
         if(binary){
             fc_texture_cache_begin(binary);
             hd_render_set_enlarger(scene.renderer,fc_texture_cache_enlarge);
         }
         fprintf(stderr,"scene OpenGL=%s device=%s target=%dx%d\n",glGetString(GL_VERSION),glGetString(GL_RENDERER),scene.w,scene.h);
-    }else fprintf(stderr,"scene fallback: %s\n",err);
+    }else fprintf(stderr,"%s: %s\n",failure,err);
     leave();
 }
 /* Called exactly at mission entry and after Pause comparisons. Preparing
@@ -282,11 +298,15 @@ void fc_scene_prepare_textures(void) {
     fprintf(stderr,"texture ready mode=%d sheets=%u uploads=%u bytes=%u failures=%u ms=%u\n",
             scene.texture_mode,loaded,s.art_uploads,s.art_bytes,s.art_failures,(Uint32)SDL_GetTicks()-start);
 }
-void fc_scene_clear(void) {
+static void discard_image(void){
     map_pass=0;
     scene.pending=scene.frame_maps=0;
     scene.ready=0;
     scene.display_texture=0;
+    scene.frame_wide=scene.frame_msaa=0;
+}
+void fc_scene_clear(void) {
+    discard_image();
     if(scene.renderer && enter()){hd_render_reset(scene.renderer);leave();}
 }
 /* Count only successfully attached HD pictures as expanded/fitted. The
@@ -322,8 +342,7 @@ void fc_scene_close(void) {
     if(scene.context){
         fprintf(stderr,"scene totals submitted=%u shown=%u skipped=%u images=%u\n",scene.submitted,scene.shown,scene.skipped,scene.images);
         if(enter()){
-            if(scene.renderer)hd_render_shutdown(scene.renderer);
-            if(scene.read_fbo)scene.Delete(1,&scene.read_fbo);
+            release_renderer();
             leave();
         }
         SDL_GL_DestroyContext(scene.context);
@@ -332,7 +351,40 @@ void fc_scene_close(void) {
     SDL_zero(last);
     SDL_SetAtomicInt(&dirty,1);
 }
-int fc_scene_active(void){return scene.renderer && !scene.disabled;}
+int fc_scene_active(void){return scene.h && scene.renderer;}
+/* Preferences runs between missions. The SDL window, device, menu textures
+   and input focus all outlive a choice of software or high resolution. */
+int fc_scene_can_switch(void){
+    return scene.allow_switch && scene.renderer &&
+           scene.thread==SDL_GetCurrentThreadID() && scene.window==fc_game_window();
+}
+int fc_scene_change(int height,int aspect){
+    if(!fc_display_valid(height,aspect) || !fc_scene_can_switch() || scene.pending)return 0;
+    unsigned phase=MEM32(0x511fb8);
+    if(phase==4 || phase==8)return 0; /* no live play or retained Pause view */
+    FcDisplayPixels target=fc_hd_target(height,aspect);
+    if(!enter())return 0;
+    hd_render_reset(scene.renderer);
+    /* A pair of 4K images and their four-sample surface can occupy
+       190 MiB. Keep them across visits only if they will be reused. */
+    if(target.w!=scene.w || target.h!=scene.h){
+        scene.Bind(GL_READ_FRAMEBUFFER,scene.read_fbo);
+        scene.Attach(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
+        scene.Bind(GL_READ_FRAMEBUFFER,0);
+        hd_render_drop_targets(scene.renderer);
+    }
+    leave();
+    discard_image();
+    scene.w=target.w;
+    scene.h=target.h;
+    fc_texture_enable(scene.h!=0);
+    scene.expand=target.h && aspect!=FC_RATIO_4_3;
+    SDL_SetAtomicInt(&dirty,1);
+    fprintf(stderr,"scene changed window=%u phase=%u height=%d aspect=%d active=%d render=%dx%d\n",
+            SDL_GetWindowID(scene.window),phase,height,aspect,fc_scene_active(),
+            scene.h?scene.w:640,scene.h?scene.h:480);
+    return 1;
+}
 int fc_scene_wide(void){
     if(!fc_scene_active() || !scene.expand || MEM32(0x511fb8)!=4)return 0;
     int margin=scene.w*9==scene.h*16?427:256;
@@ -517,7 +569,7 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
         scene.Bind(GL_READ_FRAMEBUFFER,0);
     }
     if(rc<=0){
-        if(rc<0)scene.disabled=1;
+        if(rc<0)release_renderer();
         if(scene.skipped++<5 || rc<0){
             fprintf(stderr,"scene fallback tick=%u packet=%x reason=%s\n",tick,s.refused_address,s.reason);
             const uint8_t *p=scene.logs?read_guest(NULL,s.refused_address,56):NULL;
