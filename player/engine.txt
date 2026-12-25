@@ -4,6 +4,7 @@ src/audio/audio_device.c
 src/audio/audio_snapshot.c
 src/video/movie.c
 src/ui/panel.c
+src/ui/screenshot.c
 src/input/pad.c
 src/ui/frontend.c
 src/platform/game_window.c

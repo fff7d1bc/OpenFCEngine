@@ -198,6 +198,7 @@ src/input/pad.h
 src/input/pad_layout.h
 src/input/pad_policy.h
 src/ui/panel.h
+src/ui/screenshot.h
 src/ui/pc_guide.h
 vendor/pl_mpeg/pl_mpeg.h
 src/platform/platform.h
