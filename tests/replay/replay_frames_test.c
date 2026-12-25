@@ -109,10 +109,11 @@ static void geometry(void){
     vertices[5].shadow.ids[3]=37;
     uint16_t order[]={1,0};
     float casters[1][8]={{1}},lamps[1][8]={{2}};
+    hd_light_walls walls={.panels={{16,32,8,64}},.masks={{1}}};
     hd_camera v={.vertices=vertices,.vertex_count=6,.draws=draws,.draw_count=2,.order=order,
                  .textures=&t,.texture_count=1,
                  .casters=(const float (*)[8])casters,.caster_count=1,
-                 .lamps=(const float (*)[8])lamps,.lamp_count=1};
+                 .lamps=(const float (*)[8])lamps,.lamp_count=1,.walls=&walls};
     fc_replay_picture p={.tick=1,.main=&v};
     fc_replay_frames *frames=fc_replay_frames_create(BUDGET);
     assert(fc_replay_frames_push(frames,&p));
@@ -125,6 +126,9 @@ static void geometry(void){
     vertices[5].shadow.ids[3]=0;
     draws[1].alpha=1;
     casters[0][0]=lamps[0][0]=0;
+    walls.panels[0][0]=0;
+    walls.masks[0][0]=0;
+    v.walls=NULL;
     assert(fc_replay_frames_push(frames,&p));
     size_t two=fc_replay_frames_bytes(frames);
     assert(two-one<FC_PAGE_PIXELS);
@@ -132,6 +136,8 @@ static void geometry(void){
     const hd_camera *b=fc_replay_frames_find(frames,2)->main;
     assert(a->vertices[5].shadow.ids[3]==37 && !b->vertices[5].shadow.ids[3]);
     assert(a->casters[0][0]==1 && a->lamps[0][0]==2);
+    assert(a->walls && a->walls!=&walls && !b->walls);
+    assert(a->walls->panels[0][0]==16 && a->walls->masks[0][0]==1);
     assert(hd_camera_draw(a,0)->first==3 && !a->draws[1].alpha && b->draws[1].alpha==1);
     assert(a->textures!=b->textures && a->textures->indices==b->textures->indices);
     assert(a->textures->palette==b->textures->palette && a->textures->serial==9);
@@ -151,6 +157,7 @@ static void geometry(void){
 
     /* With room for only one picture, a shared page must survive the
        eviction of its previous owner. A new revision takes its place. */
+    v.walls=&walls; /* Restore the exact layout measured for picture one. */
     frames=fc_replay_frames_create(one);
     assert(fc_replay_frames_push(frames,&p));
     const uint8_t *shared=fc_replay_frames_find(frames,3)->main->textures->indices;

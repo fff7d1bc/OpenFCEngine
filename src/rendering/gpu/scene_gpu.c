@@ -64,9 +64,11 @@ typedef struct {
 } draw_params;
 typedef struct {
     float casters[FC_SHADOW_MAX][8],lamps[FC_LIGHT_LIMIT][8];
+    hd_light_walls walls;
 } light_params;
 _Static_assert(sizeof(draw_params)==32 && sizeof(view_params)==16,"GPU uniforms");
-_Static_assert(FC_SHADOW_MAX==96 && FC_LIGHT_LIMIT==12,"GPU lighting block");
+_Static_assert(FC_SHADOW_MAX==96 && FC_LIGHT_LIMIT==12 && sizeof(light_params)==239*16,
+               "GPU lighting block");
 _Static_assert(offsetof(hd_vertex,lights)+4<=sizeof(hd_vertex),"USHORT2 needs tail padding");
 
 static SDL_GPUGraphicsPipeline *make_pipeline(SDL_GPUDevice *d,SDL_GPUShader *vs,
@@ -393,11 +395,12 @@ static void draw_view(fc_gpu_scene *r,SDL_GPUCommandBuffer *cmd,SDL_GPURenderPas
     light_params effects={0};
     if(v->caster_count)memcpy(effects.casters,v->casters,v->caster_count*sizeof *v->casters);
     if(v->lamp_count)memcpy(effects.lamps,v->lamps,v->lamp_count*sizeof *v->lamps);
+    if(v->walls && (f->details&FC_LOOK_BARRIERS))effects.walls=*v->walls;
     SDL_PushGPUFragmentUniformData(cmd,1,&effects,sizeof effects);
     float margin=fmaxf(0,(3*f->width-4*h)/(f->view?12.0f:6.0f));
     draw_params params={
         .filter_world=!!f->smooth_textures,.shadows=f->surface_shadows && v->caster_count,
-        .lights=v->lamp_count?fc_light_receivers(f->details):0,.glow=!!(f->details&FC_LOOK_GLOW)
+        .lights=v->lamp_count?fc_light_options(f->details,v->walls!=NULL):0,.glow=!!(f->details&FC_LOOK_GLOW)
     };
     /* Integer pages use samplerless loads. Binding a filtering sampler to an
        integer texture violates SDL's portable GPU contract. */

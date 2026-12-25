@@ -110,6 +110,15 @@ typedef struct hd_presentation {
 /* No pointers into the packet arena or temporary effect passes survive
    decoding. Draws are stored in packet order. Use hd_camera_draw for
    the final painting order after occlusion correction. */
+/* One four-vector per wall. The sign of the first component selects
+   the fixed axis (X or Z). The other three hold the start of a tile
+   on the other axis, then the lower and upper height. Lamp masks fit
+   exactly in floats and occupy three vec4s on every backend. */
+enum { HD_WALL_LIMIT=20 };
+typedef struct hd_light_walls {
+    float panels[HD_WALL_LIMIT][4],masks[3][4];
+} hd_light_walls;
+
 typedef struct hd_camera {
     hd_presentation presentation;
     int source_width,source_height;
@@ -121,6 +130,7 @@ typedef struct hd_camera {
     unsigned vertex_count,draw_count,texture_count;
     const float (*casters)[8];
     const float (*lamps)[8];          /* XYZ, inverse reach squared, RGB, unit response */
+    const hd_light_walls *walls;
     unsigned caster_count,lamp_count,lit_faces,soft_glows;
 } hd_camera;
 

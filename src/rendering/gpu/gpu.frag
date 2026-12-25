@@ -28,6 +28,8 @@ layout(std140, set = 3, binding = 0) uniform Draw {
 layout(std140, set = 3, binding = 1) uniform Lighting {
     vec4 casters[192];  // center and strength, then the two inverse basis vectors
     vec4 lamps[24];     // center and inverse reach squared, then color and unit response
+    vec4 panels[20];
+    vec4 cover[3];      // per-lamp wall masks, four lamps per vector
 };
 
 // Match enum hd_shade in scene_data.h. HD_INDEXED (1) takes the plain RGB565 path.
@@ -86,6 +88,35 @@ vec3 tap(ivec2 p, int y, uint v, vec3 center, int n) {
     return resolve(p, tc, y, w);
 }
 
+// Intersect the actual light-to-surface segment, including height.
+// Soften contact as the source passes a wall. A panel cannot shadow
+// itself. A covered patch keeps the underlying baked lighting.
+float transmission(vec3 src, vec3 ray, int lamp) {
+    int bits = int(cover[lamp / 4][lamp % 4]);
+    float blocked = 0.0;
+    for (int i = 0; bits != 0 && i < 20; ++i, bits >>= 1) {
+        if ((bits & 1) == 0) continue;
+        vec4 wall = panels[i];
+        bool fixedX = wall.x > 0.0;
+        float distanceToWall = abs(wall.x) - 1.0 - (fixedX ? src.x : src.z);
+        float travel = fixedX ? ray.x : ray.z;
+        if (abs(travel) < 1.0) continue;
+        float t = distanceToWall / travel;
+        if (t <= 0.0 || t >= 1.0 || abs(travel - distanceToWall) < 0.5) continue;
+        vec3 hit = src + t * ray;
+        float along = (fixedX ? hit.z : hit.x) - wall.y;
+        // Shrink the penumbra to zero at a contact edge. The two
+        // halves of a shared tile edge must add to full coverage.
+        float width = max(0.5, (1.0 - t) * 1024.0);
+        float u = min(along, 8192.0 - along);
+        float v = min(hit.y - wall.z, wall.w - hit.y);
+        float area = smoothstep(-width, width, u) * smoothstep(-width, width, v);
+        blocked += smoothstep(32.0, 384.0, abs(distanceToWall)) * area;
+        if (blocked >= 1.0) return 0.0;
+    }
+    return 1.0 - blocked;
+}
+
 void main() {
     vec3 c = rgb;
     float a = draw.alpha;
@@ -128,7 +159,10 @@ void main() {
             vec4 src = lamps[k];
             vec3 d = world - src.xyz;
             float v = max(0.0, 1.0 - dot(d, d) * src.w);
-            light += lamps[k + 1].rgb * (v * v) * (unit ? lamps[k + 1].w : 1.0);
+            float gain = unit ? lamps[k + 1].w : 1.0;
+            if ((draw.local_lights & 4) != 0 && v > 0.0)
+                gain *= transmission(src.xyz, d, k / 2);
+            light += lamps[k + 1].rgb * (v * v) * gain;
         }
         vec3 gain = light * c;
         c += max(vec3(0.0), 1.0 - c) * (gain / (1.0 + gain));

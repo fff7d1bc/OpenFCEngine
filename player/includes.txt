@@ -19,6 +19,7 @@ src/rendering/gpu/scene_gpu.h
 src/rendering/gpu/gpu_program.h
 src/rendering/scene_backend.h
 src/rendering/scene_data.h
+src/rendering/light_walls.h
 src/rendering/impact_depth.h
 src/rendering/impact_overlay.h
 src/core/play_session.h

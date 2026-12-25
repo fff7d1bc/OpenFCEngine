@@ -150,6 +150,9 @@ static const hd_camera *copy_view(struct storage *s,const hd_camera *v,const str
     copy.order=append(s,v->order,v->order?v->draw_count*sizeof *v->order:0);
     copy.casters=append(s,v->casters,v->caster_count*sizeof *v->casters);
     copy.lamps=append(s,v->lamps,v->lamp_count*sizeof *v->lamps);
+    /* Each mask addresses this picture's lamps. The decoder recycles
+       its wall list as soon as the next camera is submitted. */
+    copy.walls=append(s,v->walls,v->walls?sizeof *v->walls:0);
     hd_texture *textures=append(s,v->textures,v->texture_count*sizeof *textures);
     if(textures)for(unsigned i=0;i<v->texture_count;i++){
         textures[i].indices=pages[i].hit->indices;

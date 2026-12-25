@@ -6,6 +6,7 @@
 #include "opengl/occlusion_order.h"
 #include "opengl/glow_fade.h"
 #include "impact_overlay.h"
+#include "light_walls.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -47,6 +48,7 @@ struct camera_storage {
     float casters[FC_SHADOW_MAX][8];
     float lamps[FC_LIGHT_LIMIT][8],lamp_rise[FC_LIGHT_LIMIT],reach2[FC_LIGHT_LIMIT];
     unsigned lamp_count,lit_faces,wedges;
+    struct light_walls walls;
     struct cached_texture cache[HD_MAX_TEXTURES];
     struct original_sheet art[FC_TEXTURE_SHEETS];
     unsigned cached_count,frame_id;
@@ -304,6 +306,7 @@ static void map_xy(const hd_presentation *f,float *x,float *y){
 static void snapshot_lights(struct camera_storage *v,const hd_frame *f){
  const struct fc_light_pass *pass=f->lights;
  v->lamp_count=v->lit_faces=0;
+ v->walls=(struct light_walls){0};
  if(!pass || !f->terrain || !f->terrain->faces || pass->count>FC_LIGHT_LIMIT)return;
  for(unsigned i=0;i<pass->count;i++){
   const struct fc_light_source *s=pass->sources+i;
@@ -327,7 +330,7 @@ static float outside(float p,int a,int b,int c){
 }
 /* A ramp can have a different normal on each half. Restrict illumination
    to the camera side of that triangle, with one height step of tolerance
-   for effects placed on a floor. A separate intervening wall is not tested. */
+   for effects placed on a floor. Test intervening walls per fragment. */
 static unsigned light_mask(const struct camera_storage *v,struct fc_light_position eye,
                            const struct fc_terrain_corner *a,const struct fc_terrain_corner *b,
                            const struct fc_terrain_corner *c){
@@ -391,6 +394,10 @@ static void light_surface(struct camera_storage *v,const hd_frame *f,uint32_t va
   const struct fc_terrain_polygon *face=terrain->faces+off/FC_DRAW_PACKET_BYTES;
   if(face->count!=n)return;
   p=face->p;
+  if(n==4){
+   const hd_draw *d=v->draws+v->draw_count-1;
+   light_wall_add(&v->walls,v->lamps,v->lamp_count,p,dst->bounds,v->textures[d->tex].indices);
+  }
  }else{
   if(!unit_points(f,va,packet,unit,n))return;
   p=unit;
@@ -685,6 +692,7 @@ static int decode_view(hd_scene *scene,struct camera_storage *r,const hd_frame *
     .serial=f->serial,.vertices=r->vertices,.draws=r->draws,.order=order,.textures=r->textures,
     .vertex_count=r->vertex_count,.draw_count=r->draw_count,.texture_count=r->texture_count,
     .casters=r->casters,.caster_count=casters,.lamps=r->lamps,.lamp_count=r->lamp_count,
+    .walls=r->walls.count?&r->walls.data:NULL,
     .lit_faces=r->lit_faces,.soft_glows=glows
  };
  return 1;

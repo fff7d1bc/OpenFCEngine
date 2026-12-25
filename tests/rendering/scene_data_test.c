@@ -10,6 +10,7 @@
 #include "rendering/rewrite_draw_layout.h"
 #include "rendering/opengl/occlusion.h"
 #include "rendering/opengl/local_lights.h"
+#include "rendering/light_walls.h"
 
 enum {
     WALL=0x10000, DECK=WALL+FC_DRAW_PACKET_BYTES, GLASS=DECK+FC_DRAW_PACKET_BYTES,
@@ -462,6 +463,44 @@ static void unit_lighting(hd_scene *scene){
     free(in);
 }
 
+static void solid_cover(void){
+    struct fc_terrain_corner panel[4]={
+        {0,-T,T,256},{0,-T,0,512},{0,T,0,512},{0,T,T,256}
+    };
+    const uint8_t bounds[4]={14,20,16,24};
+    uint8_t page[65536];
+    memset(page,1,sizeof page);
+    float lamps[FC_LIGHT_LIMIT][8]={{T/2,0,0,1.f/(T*T),1,0,0,0.5f}};
+    for(unsigned i=1;i<FC_LIGHT_LIMIT;i++)lamps[i][3]=1;
+    struct light_walls list={0};
+    page[24*256+16]=0;
+    light_wall_add(&list,lamps,FC_LIGHT_LIMIT,panel,bounds,page);
+    assert(!list.count); /* last texel is a cutout */
+    page[24*256+16]=1;
+    light_wall_add(&list,lamps,FC_LIGHT_LIMIT,panel,bounds,page);
+    assert(list.count==1 && list.data.masks[0][0]==1 && !list.data.masks[0][1]);
+    assert(list.data.panels[0][0]==1 && list.data.panels[0][1]==0);
+    assert(list.data.panels[0][2]==-T && list.data.panels[0][3]==T);
+    float out[4];
+    panel[0].y=0;
+    assert(!light_wall_panel(panel,out)); /* sloping upper edge */
+    panel[0]=panel[1];
+    assert(!light_wall_panel(panel,out)); /* degenerate */
+    panel[0]=(struct fc_terrain_corner){T,-T,0,256};
+    panel[3]=(struct fc_terrain_corner){T,T,0,256};
+    assert(light_wall_panel(panel,out) && out[0]==-1);
+    /* A nearer source replaces a weak candidate at capacity. The old
+       source must lose the slot before the new one can use it. */
+    for(unsigned i=1;i<HD_WALL_LIMIT;i++)
+        light_wall_add(&list,lamps,FC_LIGHT_LIMIT,
+            (struct fc_terrain_corner[]){{0,-T,T,256},{0,-T,0,512},{0,T,0,512},{0,T,T,256}},
+            bounds,page);
+    lamps[11][2]=T/4;lamps[11][3]=1.f/(T*T);lamps[11][4]=2;
+    light_wall_add(&list,lamps,FC_LIGHT_LIMIT,panel,bounds,page);
+    assert(list.count==HD_WALL_LIMIT && list.data.masks[2][3]==1);
+    assert((unsigned)list.data.masks[0][0]==(1u<<HD_WALL_LIMIT)-2);
+}
+
 int main(void){
     hd_scene *scene=hd_scene_create(4096);
     assert(scene);
@@ -469,6 +508,7 @@ int main(void){
     cache_and_refusal(scene);
     split_impact(scene);
     unit_lighting(scene);
+    solid_cover();
     hd_scene_destroy(scene);
     return 0;
 }

@@ -84,7 +84,7 @@ enum { PAGE_DETAIL=1, SOFT_FILTER=2, MATERIAL_DETAILS=4, PROGRAM_COUNT=8 };
 struct hd_program {
  GLuint id;
  GLint shadow_u,casters_u,detail_u,art_u,viewport_u,shade_u,alpha_u,hud_u;
- GLint glow_u,lighting_u,lamps_u;
+ GLint glow_u,lighting_u,lamps_u,panels_u,cover_u;
  unsigned primed;
  int failed;
 };
@@ -177,6 +177,19 @@ static const char *fragment_shader=
  "uint i=texelFetch(indices,tc,0).r;if(i==0u)return center;"
  "uint w=texelFetch(palette,ivec2(int(i),y),0).r;"
  "if(shade>=4&&((v^w)&32u)!=0u)return center;return resolve(p,tc,y,w);}"
+ "\n#ifdef MATERIAL_DETAILS\n"
+ "float transmission(vec3 src,vec3 ray,int lamp){"
+ "int bits=int(cover[lamp/4][lamp%4]);float blocked=0.0;"
+ "for(int i=0;bits!=0&&i<20;++i,bits>>=1){"
+ "if((bits&1)==0)continue;vec4 wall=panels[i];bool fixedX=wall.x>0.0;"
+ "float dist=abs(wall.x)-1.0-(fixedX?src.x:src.z);"
+ "float travel=fixedX?ray.x:ray.z;if(abs(travel)<1.0)continue;"
+ "float t=dist/travel;if(t<=0.0||t>=1.0||abs(travel-dist)<0.5)continue;vec3 hit=src+t*ray;"
+ "float along=(fixedX?hit.z:hit.x)-wall.y;float width=max(0.5,(1.0-t)*1024.0);"
+ "float u=min(along,8192.0-along);float v=min(hit.y-wall.z,wall.w-hit.y);"
+ "float area=smoothstep(-width,width,u)*smoothstep(-width,width,v);"
+ "blocked+=smoothstep(32.0,384.0,abs(dist))*area;if(blocked>=1.0)return 0.0;}"
+ "return 1.0-blocked;}\n#endif\n"
  "void main(){vec3 c=rgb;float a=alpha;"
  "if(shade!=0){ivec2 tc=ivec2(floor(uv))&ivec2(255);uint ix=texelFetch(indices,tc,0).r;if(ix==0u)discard;"
  /* HD_MASKED_ADD shares the receiver's cutouts, never its color. */
@@ -199,7 +212,9 @@ static const char *fragment_shader=
  "vec3 world=pos.xyz/pos.w;vec3 light=vec3(0);"
  "for(int k=0;mask!=0 && k<24;k+=2,mask>>=1){"
  "if((mask&1)==0)continue;vec4 src=lamps[k];vec3 d=world-src.xyz;"
- "float v=max(0.0,1.0-dot(d,d)*src.w);light+=lamps[k+1].rgb*(v*v)*(unit?lamps[k+1].w:1.0);}"
+ "float v=max(0.0,1.0-dot(d,d)*src.w);float gain=unit?lamps[k+1].w:1.0;"
+ "if((local_lights&4)!=0&&v>0.0)gain*=transmission(src.xyz,d,k/2);"
+ "light+=lamps[k+1].rgb*(v*v)*gain;}"
  "vec3 gain=light*c;c+=max(vec3(0.0),1.0-c)*(gain/(1.0+gain));}\n"
  "#endif\n"
  /* Preserve the octagonal support and the fade to each receiver. A large
@@ -269,7 +284,7 @@ static struct hd_program *program_for(hd_render *r,unsigned flags,char *error,si
   flags&PAGE_DETAIL?"uniform int detail;":"const int detail=0;",
   flags&SOFT_FILTER?"const bool filter_world=true;":"const bool filter_world=false;",
   flags&MATERIAL_DETAILS?"\n#define MATERIAL_DETAILS\nuniform bool soft_glow;uniform int local_lights;"
-                         "uniform vec4 lamps[24];flat in int light_mask;\n":"",
+                         "uniform vec4 lamps[24],panels[20],cover[3];flat in int light_mask;\n":"",
   fragment_shader};
  p->id=link_program(g,vertex_shader,fragment,sizeof fragment/sizeof *fragment,error,n);
  if(!p->id){
@@ -286,6 +301,8 @@ static struct hd_program *program_for(hd_render *r,unsigned flags,char *error,si
  p->glow_u=g->GetUniformLocation(p->id,"soft_glow");
  p->lighting_u=g->GetUniformLocation(p->id,"local_lights");
  p->lamps_u=g->GetUniformLocation(p->id,"lamps[0]");
+ p->panels_u=g->GetUniformLocation(p->id,"panels[0]");
+ p->cover_u=g->GetUniformLocation(p->id,"cover[0]");
  p->shadow_u=g->GetUniformLocation(p->id,"cast_shadows");
  p->casters_u=g->GetUniformLocation(p->id,"casters[0]");
  p->hud_u=g->GetUniformLocation(p->id,"hud_offset");
@@ -645,10 +662,14 @@ static void draw_view(hd_render *r,const hd_camera *v,const hd_presentation *f,h
   if(glow)s->soft_glows+=v->soft_glows;
  }
  if(p->lighting_u>=0){
-  int lighting=v->lamp_count?fc_light_receivers(f->details):0;
+  int lighting=v->lamp_count?fc_light_options(f->details,v->walls!=NULL):0;
   g->Uniform1i(p->lighting_u,lighting);
   if(lighting){
    g->Uniform4fv(p->lamps_u,2*v->lamp_count,v->lamps[0]);
+   if(lighting&4){
+    g->Uniform4fv(p->panels_u,HD_WALL_LIMIT,v->walls->panels[0]);
+    g->Uniform4fv(p->cover_u,3,v->walls->masks[0]);
+   }
    s->light_sources+=v->lamp_count;
    s->lit_faces+=v->lit_faces;
   }
