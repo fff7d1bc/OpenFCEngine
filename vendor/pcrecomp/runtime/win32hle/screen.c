@@ -1008,15 +1008,8 @@ static void pc_window_message(SDL_Event e) {
 }
 
 void hle_screen_pump(void) {
-    if (g_win) {
-        update_cursor();
-        if (fc_screen_player.events) fc_screen_player.events(pc_window_message, fc_opening_input);
-        else {
-            SDL_Event e;
-            while (SDL_PollEvent(&e)) pc_window_message(e);
-        }
-    }
-    if (hle_screen_poll_hook) hle_screen_poll_hook();
+    if (g_win) update_cursor();
+    fc_screen_pump_input(g_win, pc_window_message, fc_opening_input, hle_screen_poll_hook);
     if (!held()) present(0);
     confine_update();
 }

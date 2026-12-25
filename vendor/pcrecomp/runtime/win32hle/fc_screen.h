@@ -13,6 +13,9 @@ typedef struct {
        player can reject a device which cannot draw its HD scene. */
     int (*accept_renderer)(SDL_Renderer *);
     void (*events)(void (*deliver)(SDL_Event),int (*consume)(const SDL_Event *));
+    /* Once per pump, after queued events and before presentation. The
+       headless player also polls to advance scripts and playback. */
+    void (*poll)(void);
     int (*defer)(int flip,int unchanged,Uint32 elapsed);
     int (*scene)(int covered,int bpp,int w,int h,int output_w,int output_h);
     /* Only the Original gameplay picture uses the saved scaling filter. */
@@ -23,5 +26,20 @@ typedef struct {
 } FcScreenPlayer;
 
 extern FcScreenPlayer fc_screen_player;
+
+/* A host without the desktop player can supply its own polling hook.
+   Never run both routes, even during startup without an SDL window. */
+static inline void fc_screen_pump_input(SDL_Window *window,void (*deliver)(SDL_Event),
+                                        int (*consume)(const SDL_Event *),void (*fallback)(void)){
+    if(window){
+        if(fc_screen_player.events)fc_screen_player.events(deliver,consume);
+        else{
+            SDL_Event event;
+            while(SDL_PollEvent(&event))deliver(event);
+        }
+    }
+    if(fc_screen_player.poll)fc_screen_player.poll();
+    else if(fallback)fallback();
+}
 
 #endif

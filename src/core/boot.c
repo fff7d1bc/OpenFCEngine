@@ -36,7 +36,6 @@ int fc_compiled_boot(void);
 #include "core/play_session_impl.h"
 #include "core/diagnostics/inspect.h"
 #include "ui/dialog.h"
-static int cursor(void) { return !updates || MEM32(0x511fb8)!=4; }
 #ifdef FC_DESKTOP_PLAYER
 #include "fc_screen.h"
 #include "ui/mainmenu.h"
@@ -109,27 +108,7 @@ static void finished(int code) {
 static void poll(void){
     polls++;
 #ifdef FC_DESKTOP_PLAYER
-    release_unfocused();
-    if(!reader.file)fc_watch_library_poll();
-    if(fc_pad_enabled()) {
-        static unsigned last_pad;
-        unsigned now=SDL_GetTicks();
-        if(now-last_pad>=4) {
-            last_pad=now;
-            fc_pad_mode mode=cursor()?FC_PAD_MENU:FC_PAD_PLAY;
-            if(reader.file)mode=FC_PAD_OFF;
-            /* Once Start is accepted, a D-pad press belongs to the coming
-               map. Do not synthesize menu arrows into the keyboard sample.
-               The global update count is already nonzero on later maps. */
-            else if(fc_pad_direct() && !visit.active && MEM8(0x499a9c) && MEM32(0x499a7c))
-                mode=FC_PAD_LOADING;
-            else if(direct_player_input() && !visit.live)
-                mode=visit.play_input?FC_PAD_PLAY:FC_PAD_LOADING;
-            else if(mode==FC_PAD_MENU && fc_frontend_setup())mode=FC_PAD_SETUP;
-            else if(pa_results_input())mode=FC_PAD_RESULTS;
-            fc_pad_pump(mode);
-        }
-    }
+    session_poll_input();
     if(fc_watching()){
         /* FC_PAD_OFF services hotplug but cannot feed the recorded game.
            Only the viewer handles physical keys and controller presses. */
@@ -247,7 +226,11 @@ int main(int argc, char **argv){
     hle_dialog_hook=dialog;
     hle_screen_cursor_hook=cursor;
     hle_screen_confine(0);
+#ifdef FC_DESKTOP_PLAYER
+    fc_screen_player.poll=poll;
+#else
     hle_screen_poll_hook=poll;
+#endif
     hle_screen_frame_hook=frame;
 #ifdef FC_DESKTOP_PLAYER
     if(probe) fc_audio_instrument();
@@ -273,9 +256,12 @@ int main(int argc, char **argv){
     if (hle_screen_open(FC_PC_APP_BUILD_TITLE,0,probe && !window_probe)!=0) return 65;
 #ifdef FC_DESKTOP_PLAYER
     fc_bind_game_window(probe && !window_probe?NULL:hle_screen_sdl_window());
-    fc_screen_player=(FcScreenPlayer){.events=fc_pump_game_events,.defer=defer_refresh,
-                                     .original_play=original_play,.modal=fc_mainmenu_modal,
-                                     .scene=present_game,.show=present_pixels};
+    fc_screen_player.events=fc_pump_game_events;
+    fc_screen_player.defer=defer_refresh;
+    fc_screen_player.original_play=original_play;
+    fc_screen_player.modal=fc_mainmenu_modal;
+    fc_screen_player.scene=present_game;
+    fc_screen_player.show=present_pixels;
     /* Automated captures must not inherit or publish a player's cache. */
     fc_scene_open(probe?NULL:tape_exe);
     fc_display_restore();

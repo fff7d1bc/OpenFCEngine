@@ -10,7 +10,7 @@ static unsigned long long nentry;
 #include "input/escape.h"
 #include "diagnostics/observe.h"
 #include "diagnostics/measure.h"
-#include "input/rewrite_input_layout.h"
+#include "session_input.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/missions/rewrite_region_layout.h"
 #ifdef FC_DESKTOP_PLAYER
@@ -31,19 +31,6 @@ static int replay_window_close(int in_pause){
     reader.close_posted=1;
     hle_post_message(hle_first_hwnd(),WM_CLOSE,0,0);
     return 1;
-}
-static int local_player_input(void){
-    /* Local missions always publish the pad to player one. The save
-       count and split flag can still describe the last visit on load. */
-    return !reader.file && visit.active && !visit.leaving &&
-           (int32_t)MEM32(0x511fa0)<0;
-}
-static int direct_player_input(void){
-    return fc_pad_direct() && local_player_input();
-}
-static int pa_results_input(void){
-    return visit.live && local_player_input() &&
-           MEM32(PC_PHASE)==FC_PHASE_BOARD && MEM8(PC_SAVE_MODE)==FC_MENU_ASSAULT;
 }
 #endif
 
@@ -94,28 +81,6 @@ void fc_session_sample_input(void){
     before_input_sample();
     tape_clock=0;
     tape_command_input();
-}
-
-void fc_session_publish_input(void){
-    if(fc_wide_running())return;
-    /* Keyboard bindings have resolved. Merge physical input once before
-       recording, including when the map has suspended world updates.
-       Never substitute live input for a recorded action. */
-    if(direct_player_input()){
-        unsigned actions=0;
-        if(MEM32(PC_PHASE)==FC_PHASE_PLAY){
-            /* The first publication precedes visit_update(). Sample the
-               controller here even if the 4 ms menu poll is still fresh.
-               Pause and the tactical map stay within the same visit. */
-            if(!visit.play_input){
-                visit.play_input=1;
-                if(!visit.live)fc_pad_begin_play();
-            }
-            actions=fc_pad_actions_for(FC_PAD_PLAY);
-        }else if(pa_results_input())actions=fc_pad_actions_for(FC_PAD_RESULTS);
-        if(actions)MEM32(pc_input_word(0))|=actions;
-    }
-    tape_publish();
 }
 
 /* This is after the actor update, at the beginning of contact preparation.
