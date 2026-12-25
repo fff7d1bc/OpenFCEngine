@@ -52,6 +52,40 @@ static struct {
     winport_read_cache reads;
 } scene;
 
+/* A comparison is a pair of views of one completed submission. The
+   decoder already owns the HD geometry. Copy the software pixels at the
+   matching unlock, before either the pause dialog or a replay can clear
+   the primary. Do not retain any pointer into the live packet arena. */
+static struct {
+    int armed,pending,ready;
+    unsigned tick,serial;
+    uint16_t classic[480][640];
+} held;
+
+void fc_scene_compare_arm(int on){
+    held.armed=on && output.state;
+    held.pending=held.ready=0;
+}
+int fc_scene_capturing(void){
+    return output.state && (scene.h || held.armed);
+}
+int fc_scene_compare_pending(void){return held.pending;}
+static void await_software_frame(unsigned tick,unsigned serial){
+    held.pending=1;
+    held.tick=tick;
+    held.serial=serial;
+}
+void fc_scene_compare_hold(const uint8_t *pixels){
+    if(!held.pending)return;
+    held.pending=0;
+    if(!pixels || held.serial!=MEM32(0x511f40))return;
+    memcpy(held.classic,pixels,sizeof held.classic);
+    held.ready=1;
+}
+int fc_scene_compare_ready(unsigned tick){
+    return held.ready && output.decoded && scene.viewer_tick==tick && (!tick || held.tick==tick);
+}
+
 static unsigned current_image(void){
     return output.image(output.state);
 }
@@ -220,6 +254,7 @@ static void map_label(int split){
 /* Release all HD targets on permanent failure. The SDL surface and
    software path stay available for the rest of the session. */
 static void release_renderer(void){
+    fc_scene_compare_arm(0);
     if(output.state)output.close(output.state);
     SDL_zero(output);
     scene.ready=scene.pending=0;
@@ -276,7 +311,9 @@ void fc_scene_open(const char *binary) {
         fc_gl_backend(&output,scene.window,scene.w,scene.h,binary!=NULL);
     measure(scene.window);
     if(!output.state)return;
-    fc_texture_enable(scene.h!=0);
+    /* Retain the source sheets for a paused comparison even when booting
+       at 480p. This does not upscale or upload them in Classic play. */
+    fc_texture_enable(1);
     if(binary)fc_texture_cache_begin(binary);
 }
 /* Called at mission entry and after appearance edits in Pause. Preparing
@@ -303,6 +340,7 @@ void fc_scene_prepare_textures(void) {
             scene.texture_mode,loaded,s.art_uploads,s.art_bytes,s.art_failures,(Uint32)SDL_GetTicks()-start);
 }
 static void discard_image(void){
+    fc_scene_compare_arm(0);
     scene.generation++;
     map_pass=0;
     scene.viewer_tick=scene.omit=0;
@@ -379,7 +417,7 @@ int fc_scene_change(int height,int aspect){
     discard_image();
     scene.w=target.w;
     scene.h=target.h;
-    fc_texture_enable(scene.h!=0);
+    fc_texture_enable(1);
     scene.expand=target.h && aspect!=FC_RATIO_4_3;
     SDL_SetAtomicInt(&dirty,1);
     fprintf(stderr,"scene changed window=%u phase=%u height=%d aspect=%d active=%d render=%dx%d\n",
@@ -391,6 +429,7 @@ void fc_scene_viewer_step(unsigned tick,int omit){
     scene.viewer_tick=tick;
     scene.omit=omit;
     if(omit){
+        fc_scene_compare_arm(0);
         /* Hold the window's front buffer. No past image or camera may
            be offered for inspection at this input. */
         scene.ready=scene.pending=0;
@@ -398,8 +437,8 @@ void fc_scene_viewer_step(unsigned tick,int omit){
     }
 }
 int fc_scene_wide(void){
-    if(scene.omit || !fc_scene_active() || !scene.expand || MEM32(0x511fb8)!=4)return 0;
-    int margin=scene.w*9==scene.h*16?427:256;
+    if(scene.omit || !output.state || !(scene.expand || held.armed) || MEM32(0x511fb8)!=4)return 0;
+    int margin=held.armed || scene.w*9==scene.h*16?427:256;
     if(!MEM8(0x511f54))return margin;
     return MEM32(0x511f50)==2?(margin+1)/2:0;
 }
@@ -488,7 +527,8 @@ static void capture(unsigned tick) {
 void fc_scene_draw(uint32_t head,unsigned tick) {
     int pending=scene.pending;
     scene.ready=scene.pending=0;
-    if(!fc_scene_active() || MEM32(0x511fb8)!=4 ||
+    held.pending=held.ready=0;
+    if(!fc_scene_capturing() || MEM32(0x511fb8)!=4 ||
        MEM32(0x511f98)!=1280 || !MEM8(0x511ee0))return;
     scene.reads.count=0;
     int split=!!MEM8(0x511f54);
@@ -513,11 +553,13 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
     uint32_t gpu_head=fc_wide_head(head);
     /* If a map cannot safely supply the wider grid, keep a complete fitted
        picture using the stock list. Never display partial side triangles. */
-    hd_frame frame={.read=read_guest,.head=gpu_head,.width=scene.w,.height=scene.h,
+    int capture_only=!scene.h;
+    hd_frame frame={.read=read_guest,.head=gpu_head,
+                    .width=capture_only?1920:scene.w,.height=capture_only?1080:scene.h,
                     .source_width=640,.source_height=480,
                     .view=split?(view?HD_VIEW_RIGHT:HD_VIEW_LEFT):HD_VIEW_SINGLE,
                     .serial=MEM32(0x511f40),
-                    .aspect=(scene.expand && gpu_head!=head)?HD_ASPECT_EXPAND:HD_ASPECT_FIT,
+                    .aspect=gpu_head!=head?HD_ASPECT_EXPAND:HD_ASPECT_FIT,
                     .edge_hud=!!(fc_appearance()&FC_LOOK_HUD),.hud_side=fc_wide_hud_side,
                     .clear_rgba={0,0,0,255}};
     frame.antialias=!tactical() && (fc_appearance()&FC_LOOK_AA);
@@ -538,6 +580,19 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
     }
     frame.shadows=fc_shadow_prepare(frame.aspect==HD_ASPECT_EXPAND,tick);
     frame.surface_shadows=!!(fc_appearance()&FC_LOOK_SHADOW);
+    /* The only extra work on the Classic pause tick is CPU-side capture.
+       Do not publish an HD frame, change present mode or advance time. */
+    int compare=held.armed || (scene.viewer_tick && scene.h && scene.w*9==scene.h*16);
+    int can_pair=compare && !tactical() && frame.aspect==HD_ASPECT_EXPAND &&
+                 (!view || (scene.first_wide && !scene.first_map));
+    if(capture_only){
+        int rc=can_pair?hd_scene_decode(output.decoded,&frame,NULL):0;
+        if(rc==HD_BUFFERED){
+            scene.pending=scene.first_wide=1;
+            scene.first_map=0;
+        }else if(rc==1)await_software_frame(tick,frame.serial);
+        return;
+    }
     int picked=shot_requested(tick);
     light_probe(tick,&frame,picked);
     hd_stats s={0};
@@ -560,6 +615,7 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
         return;
     }
     if(rc>0){
+        if(can_pair)await_software_frame(tick,frame.serial);
         scene.art_uploads+=s.art_uploads;
         scene.art_draws+=s.art_draws;
         scene.art_failures+=s.art_failures;
@@ -646,15 +702,17 @@ SDL_Surface *fc_scene_redraw(const hd_camera *main,const hd_camera *left){
     return frame;
 }
 
+static SDL_Surface *classic_picture(int look);
 SDL_Surface *fc_scene_pause_frame(void){
-    /* Live Pause keeps the displayed picture. A viewer needs the exact
-       finished submission, even if a hidden window missed its swap. */
-    if(!fc_scene_active())return NULL;
-    if(scene.viewer_tick){
-        if(!scene.ready || scene.frame_tick!=scene.viewer_tick)return NULL;
+    /* A swap can trail the submission by one frame. Use the same finished
+       picture in Pause and Compare, even if the user missed that swap. */
+    int pair=fc_scene_compare_ready(scene.viewer_tick);
+    if(!fc_scene_active())return pair?classic_picture(fc_appearance()):NULL;
+    if(scene.viewer_tick || pair){
+        if(!scene.ready || scene.frame_tick!=(pair?held.tick:scene.viewer_tick))return NULL;
     }else if(!scene.display_texture || scene.submitted-scene.displayed>1)return NULL;
     if(!enter())return NULL;
-    SDL_Surface *bmp=read_frame(scene.viewer_tick?current_image():scene.display_texture);
+    SDL_Surface *bmp=read_frame(scene.viewer_tick || pair?current_image():scene.display_texture);
     leave();
     if(bmp)fprintf(stderr,"pause backdrop displayed=%u submitted=%u size=%dx%d\n",
                    scene.displayed,scene.submitted,scene.w,scene.h);
@@ -664,34 +722,81 @@ SDL_Surface *fc_scene_pause_frame(void){
     return bmp;
 }
 
-SDL_Surface *fc_scene_texture_preview(int look,int mode,int *unavailable,
-                                      enum fc_texture_status *coverage){
-    /* Use the same completed draw list for BOTH views. */
-    if(!fc_scene_active() || scene.frame_maps || !scene.submitted || !enter())return NULL;
-    fprintf(stderr,"appearance freeze submitted=%u displayed=%u ready=%d\n",
-            scene.submitted,scene.displayed,scene.ready);
-    hd_stats s;
-    unsigned preview=preview_image(look,mode,&s);
-    if(unavailable)*unavailable=(s.msaa?0:look&FC_LOOK_AA) | (int)s.missing_details;
-    if(coverage){
-        *coverage=FC_TEXTURE_READY;
-        if(mode && !s.art_draws)*coverage=FC_TEXTURE_UNAVAILABLE;
-        else if(mode && (s.art_deferred || s.art_failures))*coverage=FC_TEXTURE_PARTIAL;
+int fc_scene_compare_start(int *height,int *aspect){
+    if(!fc_scene_compare_ready(scene.viewer_tick))return 0;
+    *height=!scene.h?FC_RES_ORIGINAL:scene.h==2160?FC_RES_2160:
+            scene.h==1080?FC_RES_1080:FC_RES_720;
+    *aspect=!scene.expand?FC_RATIO_4_3:scene.w*9==scene.h*16?FC_RATIO_16_9:FC_RATIO_16_10;
+    fprintf(stderr,"appearance freeze submitted=%u displayed=%u ready=%d tick=%u serial=%u\n",
+            scene.submitted,scene.displayed,scene.ready,held.tick,held.serial);
+    return 1;
+}
+
+static SDL_Surface *classic_picture(int look){
+    SDL_Surface *frame=SDL_CreateSurface(640,480,SDL_PIXELFORMAT_RGB565);
+    if(!frame)return NULL;
+    int level=fc_brightness(look);
+    for(int y=0;y<480;y++){
+        uint16_t *row=(uint16_t *)((uint8_t *)frame->pixels+y*frame->pitch);
+        if(!level)memcpy(row,held.classic[y],sizeof held.classic[y]);
+        else for(int x=0;x<640;x++)row[x]=fc_midtone_565(held.classic[y][x],level);
     }
-    if(mode || s.art_failures)
-        fprintf(stderr,"texture freeze=%u mode=%d uploads=%u bytes=%u draws=%u failures=%u\n",
-                scene.submitted,mode,s.art_uploads,s.art_bytes,s.art_draws,s.art_failures);
+    return frame;
+}
+
+/* Repaint a retained view at a different resolution and aspect. Each
+   change starts with the original camera, never the previous preview. */
+static unsigned compare_hd(fc_picture pic,hd_stats *stats){
+    const hd_camera *left=hd_scene_camera(output.decoded,HD_VIEW_LEFT);
+    const hd_camera *main=hd_scene_camera(output.decoded,left?HD_VIEW_RIGHT:HD_VIEW_SINGLE);
+    if(!main || main->serial!=held.serial || (left && left->serial!=held.serial))return 0;
+    FcDisplayPixels size=fc_hd_target(pic.height,pic.aspect);
+    hd_camera a,b;
+    hd_vertex *scratch=NULL;
+    if(size.w!=main->presentation.width || size.h!=main->presentation.height){
+        unsigned count=main->vertex_count+(left?left->vertex_count:0);
+        scratch=malloc((count?count:1)*sizeof *scratch);
+        if(!scratch)return 0;
+    }
+    hd_reframe(&a,scratch,main,size.w,size.h,pic.look,pic.texture);
+    if(left)hd_reframe(&b,scratch?scratch+main->vertex_count:NULL,left,
+                       size.w,size.h,pic.look,pic.texture);
+    unsigned image=output.redraw(output.state,&a,left?&b:NULL,stats);
+    free(scratch);
+    return image;
+}
+
+SDL_Surface *fc_scene_compare_frame(fc_picture pic,int *unavailable,enum fc_texture_status *coverage){
+    if(!fc_scene_compare_ready(scene.viewer_tick) || !fc_display_valid(pic.height,pic.aspect) ||
+       (unsigned)pic.texture>=FC_TEXTURE_COUNT)return NULL;
+    *unavailable=0;
+    *coverage=FC_TEXTURE_READY;
+    if(pic.height==FC_RES_ORIGINAL)return classic_picture(pic.look);
+    if(!enter())return NULL;
+    int look=pic.look,mode=pic.texture;
+    hd_stats s={0};
+    unsigned preview=compare_hd(pic,&s);
     if(preview==scene.display_texture)scene.display_texture=0;
     SDL_Surface *bmp=read_frame(preview);
     leave();
-    if(bmp)fprintf(stderr,"appearance preview frame=%u look=%d size=%dx%d\n",
-                   scene.submitted,look,scene.w,scene.h);
+    if(!bmp)return NULL;
+    /* The render target's alpha belongs to the blending pass. It must
+       never make windows or explosions transparent in the saved PNG. */
+    if(bmp->format!=SDL_PIXELFORMAT_RGBA32 || !SDL_FlipSurface(bmp,SDL_FLIP_VERTICAL)){
+        SDL_DestroySurface(bmp);
+        return NULL;
+    }
+    for(int y=0;y<bmp->h;y++){
+        uint8_t *row=(uint8_t *)bmp->pixels+y*bmp->pitch;
+        for(int x=0;x<bmp->w;x++)row[x*4+3]=255;
+    }
+    *unavailable=(s.msaa?0:look&FC_LOOK_AA) | (int)s.missing_details;
+    if(mode && !s.art_draws)*coverage=FC_TEXTURE_UNAVAILABLE;
+    else if(mode && (s.art_deferred || s.art_failures))*coverage=FC_TEXTURE_PARTIAL;
+    if(mode || s.art_failures)
+        fprintf(stderr,"texture freeze=%u mode=%d uploads=%u bytes=%u draws=%u failures=%u\n",
+                scene.submitted,mode,s.art_uploads,s.art_bytes,s.art_draws,s.art_failures);
+    fprintf(stderr,"appearance preview frame=%u look=%d size=%dx%d serial=%u msaa=%d\n",
+            scene.submitted,look,bmp->w,bmp->h,held.serial,s.msaa);
     return bmp;
-}
-
-SDL_Surface *fc_scene_preview(int look,int *msaa_unavailable){
-    int unavailable=0;
-    SDL_Surface *image=fc_scene_texture_preview(look,scene.texture_mode,&unavailable,NULL);
-    if(msaa_unavailable)*msaa_unavailable=!!(unavailable&FC_LOOK_AA);
-    return image;
 }

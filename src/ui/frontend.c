@@ -26,6 +26,7 @@
 #include "mainmenu.h"
 #include "input/pad.h"
 #include "key_guide.h"
+#include "picture_choices.h"
 
 static int automatic;
 static int writable;
@@ -267,18 +268,6 @@ static int appearance=FC_LOOK_CLASSIC,pad_requested;
 /* Saved display settings and the current renderer can differ.
    The aspect ratio alone says nothing about HD availability. */
 static int scene_height,scene_aspect,applied_height,applied_aspect;
-static const char *const resolution[]={
-    [FC_RES_ORIGINAL]="480P ORIGINAL",[FC_RES_720]="720P",
-    [FC_RES_1080]="1080P",[FC_RES_2160]="2160P"
-};
-static const char *const ratios[]={
-    [FC_RATIO_4_3]="4:3",[FC_RATIO_16_9]="16:9",[FC_RATIO_16_10]="16:10"
-};
-_Static_assert(SDL_arraysize(resolution)==FC_RES_COUNT,"missing resolution label");
-_Static_assert(SDL_arraysize(ratios)==FC_RATIO_COUNT,"missing aspect label");
-static const char *aspect_name(int height,int aspect){
-    return ratios[fc_display_aspect(height,aspect)];
-}
 static FcDisplayPixels game_view(int height,int aspect){
     return height?fc_hd_target(height,aspect):(FcDisplayPixels){640,480};
 }
@@ -405,12 +394,12 @@ static void compare_appearance(void){
        could discard the player's custom choices before the first HD frame. */
     const char *body,*reason;
     char pending[168];
-    if(fc_scene_active()){
+    if(fc_scene_active() || fc_scene_can_switch()){
         int target=appearance,texture=fc_scene_texture();
         int keep=fc_panel_compare(&target,&texture);
         if(keep>0)save_comparison(target,texture);
-        /* A cached comparison or a failed save can leave the other mode
-           resident. Restore every page before the game resumes. */
+        /* Preparing a different texture size for a picture may have
+           replaced sheets. Restore the live set before resuming. */
         fc_scene_prepare_textures();
         if(keep>=0)return;
         reason="frame";
@@ -418,12 +407,8 @@ static void compare_appearance(void){
              "RETURN TO GAMEPLAY AND PAUSE WITH THE MAP CLOSED.";
     }else if(!scene_height){
         reason="original";
-        snprintf(pending,sizeof pending,
-            FC_PANEL_HEADING "480P ORIGINAL USES CLASSIC SHADOWS.\n"
-            "TO COMPARE IN HD, CHOOSE 720P OR HIGHER IN\n"
-            "MAIN MENU > PREFERENCES > DISPLAY, THEN %s.",
-            fc_scene_can_switch()?"SAVE CHANGES":"SAVE AND RESTART");
-        body=pending;
+        body="HD COMPARISON UNAVAILABLE AT THIS SETTING.\n"
+             "SELECT 720P OR HIGHER IN DISPLAY AND RESTART.";
     }else if(display_pending(scene_height,scene_aspect)){
         reason="restart";
         snprintf(pending,sizeof pending,
@@ -1155,23 +1140,6 @@ static void controller_settings(options *o){
         else if(choice==5)gamepad_options(o);
     }
 }
-static const char *look_value(const options *o,enum fc_look_action action){
-    switch(action){
-    case FC_EDIT_PRESET:return fc_look_preset(o->look,o->texture);
-    case FC_EDIT_HUD:return o->look&FC_LOOK_HUD?"EDGES":"CENTER";
-    case FC_EDIT_SHADOWS:return o->look&FC_LOOK_SHADOW?"SURFACE":"CLASSIC";
-    case FC_EDIT_FILTER:return o->look&FC_LOOK_SMOOTH?"SOFT":"ORIGINAL";
-    case FC_EDIT_UPSCALING:return fc_panel_texture_name(o->texture);
-    case FC_EDIT_MSAA:return o->look&FC_LOOK_AA?"4X MSAA":"ORIGINAL";
-    case FC_EDIT_GLOWS:return o->look&FC_LOOK_GLOW?"ON":"OFF";
-    case FC_EDIT_LIGHTS:return o->look&FC_LOOK_DYNAMIC?"ON":"OFF";
-    case FC_EDIT_ACTORS:return o->look&FC_LOOK_ACTORS?"ON":"OFF";
-    case FC_EDIT_BARRIERS:return o->look&FC_LOOK_BARRIERS?"ON":"OFF";
-    case FC_EDIT_FIRE:return o->look&FC_LOOK_FIRE?"ON":"OFF";
-    case FC_EDIT_NONE:break;
-    }
-    return NULL;
-}
 /* Both display pages share one draft. Evaluate availability from
    its resolution and aspect, never from the renderer still on screen.
    A disabled row retains the user's HD choice, including the edge HUD. */
@@ -1238,7 +1206,7 @@ static void display_settings(const options *o,int focus,int paused,display_info 
     if(!o->height)menu->inactive|=1u<<VIDEO_RATIO;
     else menu->inactive|=1u<<VIDEO_SCALING;
     for(int row=VIDEO_PRESET;row<VIDEO_PICTURE;row++){
-        values->row[row]=look_value(o,display_actions[row]);
+        values->row[row]=look_value(o->look,o->texture,display_actions[row]);
         if(!o->height || (row==VIDEO_HUD && !o->aspect))
             menu->inactive|=1u<<row;
     }
@@ -1304,7 +1272,7 @@ static void picture_options(options *o){
         fc_panel_values values={.page=FC_SETTINGS_DISPLAY,.display=&view,.hints=tips,
             .row={levels[level+FC_BRIGHT_STEPS],o->look&FC_LOOK_DIM_FLASH?"REDUCED":"NORMAL"}};
         for(int i=GLOWS;i<BACK;i++){
-            values.row[i]=look_value(o,effect[i]);
+            values.row[i]=look_value(o->look,o->texture,effect[i]);
             if(!o->height || (i==WALLS && !fc_light_receivers(o->look)))menu.inactive|=1u<<i;
         }
         int choice=fc_panel_settings(&menu,&values,NULL,NULL);

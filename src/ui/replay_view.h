@@ -34,13 +34,14 @@ static SDL_Rect replay_box(const fc_panel *p,const fc_replay_view *v,int row){
     case FC_REVIEW:
         if(row==REVIEW_RESUME)return (SDL_Rect){126,190,388,30};
         if(row==REVIEW_STOP)return back;
+        if(row>=REVIEW_BACK)return (SDL_Rect){54+182*(row-REVIEW_BACK),298,168,30};
         return replay_pair(!(row&1),228+35*((row-1)/2));
     }
     return back;
 }
 
-/* Left and Right still turn pages in both lists. A sideways press on
- * ordinary paired actions can move focus but can never execute them. */
+/* Left and Right still turn pages in both lists. On an action row
+ * move to the nearest enabled neighbour without executing it. */
 static int replay_paged(const fc_panel *p,const fc_replay_view *v){
     if(v->screen==FC_LIBRARY)return p->rows>v->list.count+3;
     if(v->screen==FC_BOOKMARKS)return p->rows>v->list.count+1;
@@ -49,10 +50,15 @@ static int replay_paged(const fc_panel *p,const fc_replay_view *v){
 static int replay_across(fc_panel *p,const fc_replay_view *v,int right){
     if(replay_paged(p,v) || setting_value(p->focus))return 0;
     SDL_Rect current=replay_box(p,v,p->focus);
+    int nearest=640;
     for(int row=0;row<p->rows;row++){
         if(p->inactive&(1u<<row))continue;
         SDL_Rect b=replay_box(p,v,row);
-        if(b.y==current.y && (right?b.x>current.x:b.x<current.x))p->focus=row;
+        int step=right?b.x-current.x:current.x-b.x;
+        if(b.y==current.y && step>0 && step<nearest){
+            p->focus=row;
+            nearest=step;
+        }
     }
     return 1;
 }

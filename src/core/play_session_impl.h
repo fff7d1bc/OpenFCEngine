@@ -122,11 +122,14 @@ void fc_session_draw(uint32_t head){
 void fc_session_unlock(void){
     if(fc_wide_running())return;
     /* The first split unlock still has the previous right camera. */
-    if((writer.thread || fc_watching()) && pending && (!MEM8(0x511f54) || MEM32(0x511d20)==1) &&
+    if(pending && (writer.thread || fc_watching() || fc_scene_compare_pending()) &&
+       (!MEM8(0x511f54) || MEM32(0x511d20)==1) &&
        MEM32(0x511f64) && MEM32(0x511f98)==1280){
         const uint8_t *pixels=hle_ptr(MEM32(0x511f64));
+        /* fc_watch_picture can enter the pause menu before returning. */
+        if(fc_scene_compare_pending())fc_scene_compare_hold(pixels);
         if(writer.thread)tape_video(pixels,640,480,1280,16,micros()-update_us);
-        else fc_watch_picture(tape_tick,pixels);
+        else if(fc_watching())fc_watch_picture(tape_tick,pixels);
     }
 }
 

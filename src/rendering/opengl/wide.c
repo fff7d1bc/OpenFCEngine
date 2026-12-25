@@ -90,7 +90,7 @@ _Static_assert((unsigned)MAX_PACKETS<=FC_IMPACT_PACKETS,
 static void begin_impacts(uint32_t base){
     impact.model=impact.next=impact.extra_end=0;
     impact.unit=impact.has_units=0;
-    impact.stock.base=fc_scene_active()?base:0;
+    impact.stock.base=fc_scene_capturing()?base:0;
     impact.stock.count=impact.extra.count=impact.merged.count=0;
     if(!impact.stock.base)return;
     memset(impact.stock.face,0,sizeof impact.stock.face);
@@ -518,7 +518,7 @@ static int model_kind(uint32_t instance,uint32_t flags,unsigned *vertex_count,un
    the standalone class 11 purchase sign. Its six quads and one triangle
    are shared across levels, with different resources and artwork. */
 static int occlusion_model(uint32_t instance,uint32_t flags,unsigned *nv){
-    if(!fc_scene_active() || instance<PC_ACTOR_MODEL)return OCC_OTHER;
+    if(!fc_scene_capturing() || instance<PC_ACTOR_MODEL)return OCC_OTHER;
     uint32_t actor=instance-PC_ACTOR_MODEL;
     if(flags!=actor+PC_ACTOR_FLAGS || !readable(actor,PC_ACTOR_MODEL+INSTANCE_BYTES))return OCC_OTHER;
     if(MEM8(actor+PC_ACTOR_CLASS)==FC_CLASS_MOVING_SUPPORT &&

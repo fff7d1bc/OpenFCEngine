@@ -150,10 +150,7 @@ static void display_across(fc_panel *p,const fc_display_view *v,int right){
 
 /* A fixed anchor at either end keeps the labels still as the value changes.
  * The small drop-down marker distinguishes lists from one-press toggles. */
-static void display_button(const fc_panel *p,const fc_display_view *v,int row){
-    SDL_Rect b=display_box(p,v,row);
-    int disabled=(p->inactive>>row)&1,focus=p->focus==row;
-    const char *name=p->labels[row],*value=setting_value(row);
+static void picture_button(SDL_Rect b,const char *name,const char *value,int focus,int disabled,int picker){
     control_button(b,value?"":name,focus,disabled);
     if(!value)return;
     int y=2*b.y+b.h,step=18;
@@ -162,10 +159,15 @@ static void display_button(const fc_panel *p,const fc_display_view *v,int row){
     uint32_t accent=disabled?0xff65789e:focus?CV_GOLD:CV_WATER;
     text_at(left+((int)strlen(name)*step-3)/2,y,name,3,step,17,ink);
     text_at(right-((int)strlen(value)*step-3)/2,y,value,3,step,13,accent);
-    if(v->pickers&(1u<<row)){
+    if(picker){
         int x=2*(b.x+b.w-11);
         for(int i=0;i<4;i++)rect(x-7+i*2,y-3+i*2,14-4*i,2,accent);
     }
+}
+
+static void display_button(const fc_panel *p,const fc_display_view *v,int row){
+    picture_button(display_box(p,v,row),p->labels[row],setting_value(row),p->focus==row,
+                   (p->inactive>>row)&1,v->pickers&(1u<<row));
 }
 
 static void display_diagram(const fc_display_view *v){

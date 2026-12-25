@@ -10,6 +10,8 @@
 static int cursor(void){return !updates || MEM32(PC_PHASE)!=FC_PHASE_PLAY;}
 
 #ifdef FC_DESKTOP_PLAYER
+#include "input/native_action.h"
+#include "rendering/scene.h"
 static int local_player_input(void){
     /* Local missions always publish the pad to player one. The save
        count and split flag can still describe the last visit on load. */
@@ -66,6 +68,14 @@ void fc_session_publish_input(void){
         if(actions)MEM32(pc_input_word(0))|=actions;
     }
     tape_publish();
+    /* A Classic or narrow camera needs the auxiliary side packets only
+       on the input that may open Pause. The replay viewer arms its own
+       selected tick, independently of any recorded button presses. */
+    if(!reader.file){
+        uint32_t buttons=MEM32(pc_input_word(0));
+        if(MEM8(0x511f54))buttons|=MEM32(pc_input_word(1));
+        fc_scene_compare_arm(MEM32(PC_PHASE)==FC_PHASE_PLAY && (buttons&FC_INPUT_ESCAPE));
+    }
 }
 #endif
 #endif

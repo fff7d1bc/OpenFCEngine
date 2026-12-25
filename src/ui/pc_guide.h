@@ -54,11 +54,11 @@ static const struct pc_topic pc_topics[]={
             "IN HD, THIS PRESET ENABLES SURFACE SHADOWS,",
             "SOFT GLOWS AND DYNAMIC LIGHTS.",
             "WORLD TEXTURES USE 4X UPSCALING IN HD."}},
-        {"YOUR OWN MIX",{
-            "IN HD, PAUSE > COMPARE APPEARANCE LETS YOU",
-            "TRY TEXTURE FILTERING AND UPSCALING ON THE",
-            "SAME FRAME. UNDO EDITS RESTORES YOUR MIX.",
-            "LEAVING THE COMPARISON SAVES WHAT YOU SEE."}}
+        {"SCREENSHOTS",{
+            "PAUSE > COMPARE APPEARANCE FREEZES THE GAME.",
+            "TAB SWAPS THE ORIGINAL AND HD VIEWS.",
+            "CHOOSE THE HD SIZE AND EFFECTS IN SETTINGS.",
+            "P SAVES ONE PNG. SHIFT+P SAVES BOTH VIEWS."}}
     }},
     {"DISPLAY",{
         {"ORIGINAL AND HD",{
@@ -149,7 +149,7 @@ static const struct pc_topic pc_topics[]={
             "SPACE, ESC OR START PAUSES A REPLAY.",
             "IN VIEW FRAME, LEFT GOES BACK FIVE SECONDS.",
             "STEP WITH SHIFT+LEFT OR RIGHT. N ADDS A NOTE.",
-            "NEW NOTES AND MARKS SAVE TO A COPY."}},
+            "C OPENS COMPARE. NOTES SAVE TO A COPY."}},
         {"FRAME REPORTS",{
             "F8 SAVES A REPORT IN OPENFCENGINE-LOGS AND",
             "MARKS AN ACTIVE RECORDING. USE F9 IF F8 IS",

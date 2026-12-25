@@ -49,7 +49,7 @@ typedef struct {
 } fc_replay_caption;
 enum fc_review_choice {
     REVIEW_RESUME, REVIEW_MARK, REVIEW_NOTE, REVIEW_FRAME, REVIEW_SPEED,
-    REVIEW_BACK, REVIEW_NEXT, REVIEW_STOP, REVIEW_CHOICES,
+    REVIEW_BACK, REVIEW_COMPARE, REVIEW_NEXT, REVIEW_STOP, REVIEW_CHOICES,
     REVIEW_SEEK=REVIEW_CHOICES /* The timeline is separate from row navigation. */
 };
 typedef struct {
@@ -136,12 +136,12 @@ void fc_panel_pause_end(void);
  * -1 for an unavailable frame. A nonzero deadline in SDL ticks also
  * lets recent pictures play up to the paused simulation. */
 enum { FC_INSPECT_STEP=1, FC_INSPECT_NOTE, FC_INSPECT_REWIND, FC_INSPECT_NEXT,
-       FC_INSPECT_MARK, FC_INSPECT_PREVIOUS };
+       FC_INSPECT_MARK, FC_INSPECT_PREVIOUS, FC_INSPECT_COMPARE };
 int fc_panel_inspect_frame(int (*abort_check)(void *),Uint64 until);
 /* Normal returns update both drafts. Interrupted (0) and unavailable (-1)
    comparisons leave them alone. */
 int fc_panel_compare(int *look,int *texture);
-const char *fc_panel_texture_name(int mode);
+int fc_panel_compare_replay(int look,int texture,int (*abort_check)(void *));
 int fc_panel_show(fc_panel *panel);
 /* Returns 1 for an explicitly saved note. Cancel leaves an empty string.
    Optional owner check receives NULL and can return -1 to dismiss. */

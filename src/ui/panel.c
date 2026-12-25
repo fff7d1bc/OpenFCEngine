@@ -15,6 +15,8 @@
 #include "rendering/opengl/texture_mode.h"
 #include "rendering/opengl/appearance.h"
 #include "replay/replay_note.h"
+#include "picture_choices.h"
+#include "screenshot.h"
 
 /* A small fixed-width display face. No installed fonts, font server,
    resource extraction or new dependencies on the gaming PC. */
@@ -295,11 +297,7 @@ static void panel_capture(SDL_Renderer *r,const SDL_Rect *fit){
     if(s){SDL_SaveBMP(s,path);SDL_DestroySurface(s);}
     SDL_DestroySurface(frame);
 }
-/* Never change the guest framebuffer. Dialogs and Pause draw the same
-   controls above different pictures, each with a single veil. */
-static int draw(SDL_Renderer *r,const SDL_Rect *fit,const SDL_FRect *shade,Uint32 tint){
-    painted=0;
-    if(!active || !r || fit->w<1 || fit->h<1)return 0;
+static int panel_canvas(SDL_Renderer *r,const SDL_Rect *fit){
     if(ui.renderer!=r){
         fc_panel_close();
         ui.renderer=r;
@@ -311,6 +309,14 @@ static int draw(SDL_Renderer *r,const SDL_Rect *fit,const SDL_FRect *shade,Uint3
         ui.art=NULL;
     }
     ui.fit=*fit;
+    return 1;
+}
+/* Never change the guest framebuffer. Dialogs and Pause draw the same
+   controls above different pictures, each with a single veil. */
+static int draw(SDL_Renderer *r,const SDL_Rect *fit,const SDL_FRect *shade,Uint32 tint){
+    painted=0;
+    if(!active || !r || fit->w<1 || fit->h<1)return 0;
+    if(!panel_canvas(r,fit))return 0;
     Uint8 red,green,blue,alpha;
     SDL_BlendMode blend;
     if(!SDL_GetRenderDrawBlendMode(r,&blend) || !SDL_GetRenderDrawColor(r,&red,&green,&blue,&alpha))return 0;
@@ -471,12 +477,12 @@ int fc_panel_pause_image(SDL_Surface *frame,int hd){
 }
 void fc_panel_pause_begin(void){
     SDL_Surface *frame=fc_scene_pause_frame();
-    int hd=frame!=NULL;
     if(!frame && software_ready && !fc_scene_active()){
         frame=fc_panel_classic_frame(NULL);
-        if(frame)fprintf(stderr,"pause backdrop software 640x480\n");
     }
     if(!frame)return;
+    int hd=frame->format!=SDL_PIXELFORMAT_RGB565;
+    if(!hd)fprintf(stderr,"pause backdrop software 640x480\n");
     fc_panel_pause_image(frame,hd);
     SDL_DestroySurface(frame);
 }
@@ -547,6 +553,7 @@ int fc_panel_inspect_frame(int (*abort_check)(void *),Uint64 until){
             break;
         }
         if(key==SDL_SCANCODE_N){result=FC_INSPECT_NOTE;break;}
+        if(key==SDL_SCANCODE_C){result=FC_INSPECT_COMPARE;break;}
         if(key==SDL_SCANCODE_F8){result=FC_INSPECT_MARK;break;}
         if(key==SDL_SCANCODE_ESCAPE || key==SDL_SCANCODE_RETURN ||
            key==SDL_SCANCODE_KP_ENTER || key==SDL_SCANCODE_SPACE)break;
@@ -971,293 +978,4 @@ SDL_Surface *fc_ribbon(const char *text,int scale,int flip){
     return ribbon(text,scale,flip,0);
 }
 
-/* Redraw a retained HD submission only when a setting changes. Cache the
-   previous pair so alternating at 4K doesn't repeatedly read back the GPU. */
-/* The visible order also drives mouse targets and pad navigation. */
-enum { PRESET,SHADOWS,FILTER,MSAA, GLOWS,LIGHTS,ZOOM,HIDE,UNDO,
-       UNITS,WALLS,FIRE, TEXTURE_LABEL,MODE,SWAP,KEEP, TOOLS };
-static const enum fc_look_action compare_action[TOOLS]={
-    [PRESET]=FC_EDIT_PRESET,[SHADOWS]=FC_EDIT_SHADOWS,[FILTER]=FC_EDIT_FILTER,
-    [MSAA]=FC_EDIT_MSAA,[GLOWS]=FC_EDIT_GLOWS,[LIGHTS]=FC_EDIT_LIGHTS,
-    [UNITS]=FC_EDIT_ACTORS,[WALLS]=FC_EDIT_BARRIERS,[FIRE]=FC_EDIT_FIRE,
-    [MODE]=FC_EDIT_UPSCALING
-};
-typedef struct {
-    SDL_Texture *image;
-    int look,mode,w,h,unavailable;
-    enum fc_texture_status coverage;
-} comparison;
-static int matches(const comparison *view,int look,int mode){
-    return view->image && view->look==look && view->mode==mode;
-}
-static int compare_image(SDL_Renderer *ren,comparison views[2],int look,int mode){
-    if(matches(views,look,mode))return 1;
-    comparison tmp=views[0];views[0]=views[1];views[1]=tmp;
-    if(matches(views,look,mode))return 1;
-    SDL_DestroyTexture(views[0].image);
-    views[0]=(comparison){.look=look,.mode=mode};
-    SDL_Surface *bmp=fc_scene_texture_preview(look,mode,&views[0].unavailable,&views[0].coverage);
-    if(!bmp)return 0;
-    views[0].w=bmp->w;views[0].h=bmp->h;
-    SDL_Texture *image=views[0].image=SDL_CreateTextureFromSurface(ren,bmp);
-    SDL_DestroySurface(bmp);
-    if(!image)return 0;
-    SDL_SetTextureBlendMode(image,SDL_BLENDMODE_NONE);
-    return 1;
-}
-const char *fc_panel_texture_name(int mode){
-    switch(mode){
-    case FC_TEXTURE_DIRECT:return "PC 16-BIT";
-    case FC_TEXTURE_2X:return "2X";
-    case FC_TEXTURE_4X:return "4X";
-    case FC_TEXTURE_4X_SHARP:return "4X SHARPENED";
-    default:return "OFF";
-    }
-}
-/* A pad changes the highlighted control with left/right. Keyboard
-   labels start with the actual shortcut, including the word SPACE. */
-static const char *shortcut_label(const char *text,int pad){
-    const char *space=pad?strchr(text,' '):NULL;
-    return space?space+1:text;
-}
-static int draw_compare_label(SDL_Renderer *ren,const char *text,int selected,
-                              int warn,SDL_Rect dst){
-    SDL_Surface *s=ribbon(text,4,0,selected);
-    if(!s)return 0;
-    SDL_Texture *t=SDL_CreateTextureFromSurface(ren,s);
-    SDL_DestroySurface(s);
-    if(!t)return 0;
-    SDL_SetTextureScaleMode(t,SDL_SCALEMODE_LINEAR);
-    if(warn)SDL_SetTextureColorMod(t,255,177,76);
-    SDL_FRect box;
-    SDL_RectToFRect(&dst,&box);
-    int ok=SDL_RenderTexture(ren,t,NULL,&box);
-    SDL_DestroyTexture(t);
-    return ok;
-}
-static int compare_tools(SDL_Renderer *ren,SDL_Rect area,SDL_Rect boxes[TOOLS],
-                         const comparison *view,int focus,int zoom,int alternate){
-    int look=view->look,pad=panel_pad_hints && fc_pad_connected();
-    char preset[16],swap[16];
-    snprintf(preset,sizeof preset,"TAB %s",fc_look_preset(look,view->mode));
-    snprintf(swap,sizeof swap,"%sTO %s",pad?"":"V ",
-             !alternate?"ORIGINAL":alternate==FC_TEXTURE_4X_SHARP?"4X SHARP":fc_panel_texture_name(alternate));
-    const char *names[TOOLS]={
-        [PRESET]=preset,
-        [SHADOWS]=look&FC_LOOK_SHADOW?"S SHADOWS SURFACE":"S SHADOWS CLASSIC",
-        [FILTER]=look&FC_LOOK_SMOOTH?"T FILTER SOFT":"T FILTER ORIGINAL",
-        [MSAA]=view->unavailable&FC_LOOK_AA?"M MSAA N/A":look&FC_LOOK_AA?"M MSAA 4X":"M MSAA OFF",
-        [GLOWS]=view->unavailable&FC_LOOK_GLOW?"G GLOWS N/A":look&FC_LOOK_GLOW?"G GLOWS ON":"G GLOWS OFF",
-        [LIGHTS]=view->unavailable&FC_LOOK_DYNAMIC?"L LIGHTS N/A":look&FC_LOOK_DYNAMIC?"L LIGHTS ON":"L LIGHTS OFF",
-        [ZOOM]=zoom?"Z ZOOM 3X":"Z ZOOM 1X",[HIDE]="SPACE HIDE",[UNDO]="R UNDO EDITS",
-        [UNITS]=view->unavailable&FC_LOOK_ACTORS?"U UNIT LIGHT N/A":
-                look&FC_LOOK_ACTORS?"U UNIT LIGHT ON":"U UNIT LIGHT OFF",
-        [WALLS]=!fc_light_receivers(look)?"B NEEDS LIGHTS":view->unavailable&FC_LOOK_BARRIERS?
-                "B WALL BLOCK N/A":look&FC_LOOK_BARRIERS?"B WALL BLOCK ON":"B WALL BLOCK OFF",
-        [FIRE]=view->unavailable&FC_LOOK_FIRE?"F SOFT FIRE N/A":
-               look&FC_LOOK_FIRE?"F SOFT FIRE ON":"F SOFT FIRE OFF",
-        [TEXTURE_LABEL]=view->coverage==FC_TEXTURE_UNAVAILABLE?"NO MATCH HERE":
-                        view->coverage==FC_TEXTURE_PARTIAL?"PARTIAL HERE":pad?"UPSCALING":"X UPSCALING",
-        [MODE]=fc_panel_texture_name(view->mode),[SWAP]=swap,[KEEP]=pad?"A/B SAVE":"ENTER/ESC SAVE"
-    };
-    for(int i=PRESET;i<=FIRE;i++)names[i]=shortcut_label(names[i],pad);
-    int cell=SDL_min(area.w/4,area.h*28/100);
-    int h=cell*13/89,gap=SDL_max(1,h/10);
-    if(h<=2*gap)return 0;
-    for(int i=0;i<TOOLS;i++){
-        /* Keep the texture list under its label. Each row has stable
-           targets across both short and long state names. */
-        int row=i<GLOWS?0:i<UNITS?1:i<TEXTURE_LABEL?2:3;
-        static const int first[]={PRESET,GLOWS,UNITS,TEXTURE_LABEL,TOOLS};
-        int col=i-first[row],columns=first[row+1]-first[row];
-        int cells=row==1?12:row==3?14:17;
-        int selected=i==focus,len=(int)strlen(names[i]);
-        if(len>cells)return 0;
-        char text[18]="                 ";
-        text[cells]=0;
-        memcpy(text+(cells-len)/2,names[i],len);
-        if(i==MODE)text[cells-1]='>';
-        else if(selected && len<=cells-2){text[0]='<';text[cells-1]='>';}
-        int x=area.x+area.w/2-2*cell+col*4*cell/columns+gap;
-        int y=area.y+area.h/40+row*(h+gap)+(row==3?gap:0);
-        boxes[i]=(SDL_Rect){x,y,4*cell/columns-gap*2,h};
-        int warn=(i==TEXTURE_LABEL && view->coverage) || (i==WALLS && !fc_light_receivers(look));
-        if(!draw_compare_label(ren,text,selected,warn,boxes[i]))return 0;
-    }
-    return 1;
-}
-/* The picker stays in the scene. The four choices use the same columns
- * as the ribbon above them and never trigger a new preview on hover. */
-static int compare_choices(SDL_Renderer *ren,const SDL_Rect boxes[TOOLS],
-                           SDL_Rect choices[FC_TEXTURE_CHOICES],int selected,int focus){
-    _Static_assert(FC_TEXTURE_CHOICES==4,"one additional four-button row");
-    for(int i=0;i<FC_TEXTURE_CHOICES;i++){
-        choices[i]=boxes[TEXTURE_LABEL+i];
-        choices[i].y+=choices[i].h+SDL_max(1,choices[i].h/10);
-        char text[15]="              ";
-        const char *name=fc_panel_texture_name(fc_texture_choices[i]);
-        size_t len=strlen(name);
-        if(len>12)return 0;
-        memcpy(text+(14-len)/2,name,len);
-        if(fc_texture_choices[i]==selected)text[0]='>';
-        if(!draw_compare_label(ren,text,i==focus,0,choices[i]))return 0;
-    }
-    return 1;
-}
-static int compare_hit(SDL_Window *win,const SDL_Rect *boxes,int n,float x,float y,int rw,int rh){
-    int lw,lh;
-    SDL_GetWindowSize(win,&lw,&lh);
-    if(lw<=0 || lh<=0)return -1;
-    SDL_Point p={(int)(x*rw/lw),(int)(y*rh/lh)};
-    for(int i=0;i<n;i++)if(SDL_PointInRect(&p,boxes+i))return i;
-    return -1;
-}
-int fc_panel_compare(int *appearance,int *texture){
-    SDL_Window *win=fc_game_window();
-    SDL_Renderer *ren=win?SDL_GetRenderer(win):NULL;
-    if(active || backdrop.inspecting || !ren)return -1;
-    /* Every ordinary exit keeps the displayed result. Undo returns to the
-       initial settings for comparison without leaving the screen. */
-    comparison views[2]={0};
-    int look=*appearance,mode=*texture,trial=mode?mode:FC_TEXTURE_4X;
-    int changed=1,hidden=0,zoom=0,cursor=0,result=0,pad=fc_pad_connected();
-    int picker=-1;
-    SDL_Rect boxes[TOOLS]={0},choices[FC_TEXTURE_CHOICES]={0};
-    int old=SDL_CursorVisible(),rw=0,rh=0;
-    Uint8 red,green,blue,alpha;
-    SDL_GetRenderDrawColor(ren,&red,&green,&blue,&alpha);
-    for(;;){
-        int alternate=mode?FC_TEXTURE_ORIGINAL:trial;
-        if(changed){
-            if(hidden)SDL_HideCursor();else SDL_ShowCursor();
-            if(!SDL_GetCurrentRenderOutputSize(ren,&rw,&rh) || rw<=0 || rh<=0 ||
-               !compare_image(ren,views,look,mode)){result=-1;break;}
-            int w=views[0].w,h=views[0].h;
-            int ww=SDL_min(rw,(int)((int64_t)rh*w/h)),hh=SDL_min(rh,(int)((int64_t)rw*h/w));
-            SDL_Rect dst={(rw-ww)/2,(rh-hh)/2,ww,hh};
-            SDL_FRect crop={w/3,h/3,w/3,h/3},box;
-            SDL_RectToFRect(&dst,&box);
-            SDL_SetTextureScaleMode(views[0].image,zoom?SDL_SCALEMODE_NEAREST:SDL_SCALEMODE_LINEAR);
-            SDL_SetRenderDrawColor(ren,0,0,0,255);SDL_RenderClear(ren);
-            if(!SDL_RenderTextureRotated(ren,views[0].image,zoom?&crop:NULL,&box,0,NULL,SDL_FLIP_VERTICAL) ||
-               (!hidden && !compare_tools(ren,dst,boxes,views,cursor,zoom,alternate)) ||
-               (picker>=0 && !compare_choices(ren,boxes,choices,mode,picker))){result=-1;break;}
-            SDL_RenderPresent(ren);
-            fprintf(stderr,"appearance inspect=%d hidden=%d zoom=%d focus=%d texture=%d\n",
-                    look,hidden,zoom,cursor,mode);
-            changed=0;
-        }
-        fc_pad_pump(FC_PAD_PANEL);
-        if(pad!=fc_pad_connected()){
-            pad=fc_pad_connected();
-            if(!pad)panel_pad_hints=0;
-            changed=1;
-        }
-        if(drive_panel && !drive_panel())break;
-        SDL_Event e;
-        if(!panel_wait(&e))continue;
-        if(panel_hint_change(&e))changed=1;
-        if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
-            hle_post_message(hle_first_hwnd(),0x10,0,0);break;
-        }
-        if(e.type==SDL_EVENT_WINDOW_RESIZED || e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
-            e.type==SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || e.type==SDL_EVENT_WINDOW_EXPOSED)changed=1;
-        if(picker>=0){
-            int choice=-1;
-            if(e.type==SDL_EVENT_MOUSE_MOTION){
-                int i=compare_hit(win,choices,FC_TEXTURE_CHOICES,e.motion.x,e.motion.y,rw,rh);
-                if(i>=0 && i!=picker){picker=i;changed=1;}
-                continue;
-            }
-            if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_LEFT){
-                choice=compare_hit(win,choices,FC_TEXTURE_CHOICES,e.button.x,e.button.y,rw,rh);
-            }else if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat){
-                SDL_Scancode key=e.key.scancode;
-                if(panel_alt_shortcut(&e.key))continue;
-                if(key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_UP ||
-                   key==SDL_SCANCODE_RIGHT || key==SDL_SCANCODE_DOWN){
-                    int next=key==SDL_SCANCODE_RIGHT || key==SDL_SCANCODE_DOWN;
-                    picker=(picker+(next?1:FC_TEXTURE_CHOICES-1))%FC_TEXTURE_CHOICES;
-                    changed=1;
-                    continue;
-                }
-                if(key==SDL_SCANCODE_RETURN || key==SDL_SCANCODE_KP_ENTER)choice=picker;
-                else if(key!=SDL_SCANCODE_ESCAPE)continue;
-            }else if(e.type!=SDL_EVENT_MOUSE_BUTTON_DOWN || e.button.button!=SDL_BUTTON_RIGHT)continue;
-            if(choice>=0){
-                mode=fc_texture_choices[choice];
-                if(mode!=FC_TEXTURE_ORIGINAL)trial=mode;
-            }
-            picker=-1;
-            changed=1;
-            fc_panel_click();
-            continue;
-        }
-        int action=-1,direction=1;
-        if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_RIGHT)action=KEEP;
-        if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_LEFT){
-            action=hidden?-1:compare_hit(win,boxes,TOOLS,e.button.x,e.button.y,rw,rh);
-            if(action<0)action=HIDE;
-            if(action==TEXTURE_LABEL || action==MODE){
-                picker=SDL_max(0,fc_texture_choice_index(mode));
-                cursor=MODE;
-                changed=1;
-                fc_panel_click();
-                continue;
-            }
-        }
-        if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat){
-            SDL_Scancode k=e.key.scancode;
-            if(panel_alt_shortcut(&e.key))continue;
-            switch(k){
-            case SDL_SCANCODE_ESCAPE:case SDL_SCANCODE_RETURN:case SDL_SCANCODE_KP_ENTER:
-                action=KEEP;break;
-            case SDL_SCANCODE_G:action=GLOWS;break;
-            case SDL_SCANCODE_L:action=LIGHTS;break;
-            case SDL_SCANCODE_U:action=UNITS;break;
-            case SDL_SCANCODE_B:action=WALLS;break;
-            case SDL_SCANCODE_F:action=FIRE;break;
-            case SDL_SCANCODE_R:action=UNDO;break;
-            case SDL_SCANCODE_SPACE:action=HIDE;break;
-            case SDL_SCANCODE_S:action=SHADOWS;break;
-            case SDL_SCANCODE_T:action=FILTER;break;
-            case SDL_SCANCODE_X:action=MODE;direction=(e.key.mod&SDL_KMOD_SHIFT)?-1:1;break;
-            case SDL_SCANCODE_V:action=SWAP;break;
-            case SDL_SCANCODE_M:action=MSAA;break;
-            case SDL_SCANCODE_Z:action=ZOOM;break;
-            case SDL_SCANCODE_TAB:action=PRESET;break;
-            case SDL_SCANCODE_UP:case SDL_SCANCODE_DOWN:
-                do cursor=(cursor+(k==SDL_SCANCODE_DOWN?1:TOOLS-1))%TOOLS;
-                while(cursor==TEXTURE_LABEL || cursor==KEEP);
-                hidden=0;changed=1;break;
-            case SDL_SCANCODE_LEFT:case SDL_SCANCODE_RIGHT:
-                action=cursor;direction=k==SDL_SCANCODE_LEFT?-1:1;break;
-            default:break;
-            }
-        }
-        if(action<0)continue;
-        if(action==WALLS && !fc_light_receivers(look))continue;
-        if(action==KEEP){fc_panel_click();*appearance=look;*texture=mode;result=1;break;}
-        fc_look_adjust(compare_action[action],direction,views[0].unavailable,&look,&mode);
-        if(action==UNDO){
-            look=*appearance;
-            mode=*texture;
-            trial=mode?mode:FC_TEXTURE_4X;
-        }
-        if(action==MODE || action==SWAP)cursor=action;
-        if(action==SWAP)mode=alternate;
-        if(mode!=FC_TEXTURE_ORIGINAL)trial=mode;
-        if(action==ZOOM)zoom=!zoom;
-        if(action==HIDE)hidden=!hidden;
-        /* An unavailable MSAA target can be switched off but not on. */
-        if(action!=MSAA || look!=views[0].look)fc_panel_click();
-        changed=1;
-    }
-    if(old)SDL_ShowCursor();else SDL_HideCursor();
-    SDL_SetRenderDrawColor(ren,red,green,blue,alpha);
-    for(int i=0;i<2;i++)SDL_DestroyTexture(views[i].image);
-    fc_pad_pump(FC_PAD_OFF);
-    fprintf(stderr,"appearance comparison %s look=%d texture=%d\n",
-            result<0?"failed":result?"keep":"cancel",look,mode);
-    return result;
-}
+#include "compare_view.h"

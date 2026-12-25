@@ -1,6 +1,8 @@
 src/core/app_title.h
 src/rendering/opengl/appearance.h
 src/ui/controls_view.h
+src/ui/compare_view.h
+src/ui/picture_choices.h
 src/maps/custom.h
 src/maps/custom_validate.h
 src/ui/developer.h

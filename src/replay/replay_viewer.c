@@ -33,6 +33,7 @@
 #include "maps/custom.h"
 #include "ui/frontend.h"
 #include "platform/window_mode.h"
+#include "rendering/opengl/appearance.h"
 #include "rendering/scene.h"
 #include "input/pad.h"
 
@@ -41,6 +42,7 @@ extern int (*fc_opening_input)(const SDL_Event *);
 
 /* Shared memory only. FVW3 widens the note arrays in both directions. */
 enum { SIGNATURE=0x46565733 };
+enum { WATCH_INSPECT=1, WATCH_COMPARE=2 };
 _Static_assert(FC_WATCH_HISTORY>FC_REPLAY_RECENT_UNITS+FC_WATCH_BACK_UNITS,
                "Keep time for a full rewind from the oldest retained picture");
 typedef struct {
@@ -54,8 +56,8 @@ typedef struct {
 #endif
     fc_replay_entry entry;
     unsigned selected,prior,rate;
-    /* A clean stop may ask the owner to play to an earlier picture.
-       The child consumes this once, before opening the recording. */
+    /* A clean stop may ask the owner for a specific picture. The next
+       child consumes the destination and inspection flags just once. */
     unsigned back,from,inspect;
     uint64_t back_time;
     fc_replay_details details;
@@ -63,8 +65,8 @@ typedef struct {
 } watch_session;
 
 static watch_session *viewer;
-static int stopping,finished,inspecting,rewinding;
-static unsigned target,selected_mark,last_tick;
+static int stopping,finished,inspecting,rewinding,comparing;
+static unsigned target,selected_mark,last_tick,armed_tick;
 static uint64_t elapsed,target_time;
 static fc_watch_history history;
 static fc_watch_timeline timeline;
@@ -262,6 +264,15 @@ static watch_session *receive_session(const char *token){
 }
 #endif
 
+/* A late pause can arrive after the current picture was drawn in 4:3.
+   Only an explicit comparison may restart at that very same input. */
+static int valid_destination(const watch_session *s,unsigned ticks){
+    if(s->rate>=SDL_arraysize(rates) || (s->inspect&~(WATCH_INSPECT|WATCH_COMPARE)))return 0;
+    if(!s->back)return !s->inspect;
+    return s->from<=ticks &&
+           (s->back<s->from || (s->back==s->from && (s->inspect&WATCH_COMPARE)));
+}
+
 int fc_watch_launch(const fc_replay_entry *entry,const fc_replay_details *details,
                     unsigned selected,fc_watch_edits *edits){
     edits->count=edits->drift=0;
@@ -296,8 +307,7 @@ int fc_watch_launch(const fc_replay_entry *entry,const fc_replay_details *detail
         if(status!=FC_WATCH_STOPPED || !s->back)break;
         poll_owner(s);
         if(s->cancel || fc_window_close_requested())break;
-        if(s->back>=s->from || s->from>details->ticks || s->rate>=SDL_arraysize(rates) ||
-           s->inspect>1){status=FC_WATCH_FAILED;break;}
+        if(!valid_destination(s,details->ticks)){status=FC_WATCH_FAILED;break;}
         seek=s->back;
     }
     SDL_ShowWindow(window);
@@ -308,12 +318,21 @@ int fc_watch_launch(const fc_replay_entry *entry,const fc_replay_details *detail
     close_channel(channel);
     return status;
 }
+static void take_destination(watch_session *s){
+    selected_mark=s->selected;
+    rewinding=!!s->back;
+    target=rewinding?s->back:fc_watch_mark_tick(&s->details,selected_mark);
+    target_time=rewinding?s->back_time:selected_mark?s->details.marks[selected_mark-1].elapsed:0;
+    rate=s->rate;
+    inspecting=!!(s->inspect&WATCH_INSPECT);
+    comparing=!!(s->inspect&WATCH_COMPARE);
+    s->inspect=s->back=0;
+}
 FILE *fc_watch_open(const char *token){
     watch_session *s=receive_session(token);
     if(!s)return NULL;
     if(s->signature!=SIGNATURE || s->edits.count || s->prior>s->details.count ||
-       s->rate>=SDL_arraysize(rates) || s->inspect>1 ||
-       (s->back && (s->back>=s->from || s->from>s->details.ticks)) ||
+       !valid_destination(s,s->details.ticks) ||
        s->details.count>FC_REPLAY_MARK_LIMIT || s->details.count>s->details.total ||
        s->selected>s->details.count || fc_watch_mark_tick(&s->details,s->selected)>s->details.ticks ||
        (s->back && s->selected && fc_watch_mark_tick(&s->details,s->selected)!=s->back) ||
@@ -338,13 +357,7 @@ FILE *fc_watch_open(const char *token){
     timeline=(fc_watch_timeline){.duration=s->details.elapsed,.ticks=s->details.ticks};
     const char *cache=SDL_getenv("OPENFC_REPLAY_CACHE");
     cache_enabled=!cache || strcmp(cache,"0");
-    selected_mark=s->selected;
-    rewinding=!!s->back;
-    target=rewinding?s->back:fc_watch_mark_tick(&s->details,selected_mark);
-    target_time=rewinding?s->back_time:selected_mark?s->details.marks[selected_mark-1].elapsed:0;
-    rate=s->rate;
-    inspecting=rewinding && s->inspect;
-    s->back=0;
+    take_destination(s);
     fc_watch_silence(target!=0);
     fprintf(stderr,"viewer visit archive=%s target=%u\n",s->entry.archive,target);
     return f;
@@ -535,22 +548,26 @@ static int review_menu(fc_watch_point point,unsigned head,int focus,const char *
                         "CLICK THE TIMELINE OR USE LEFT / RIGHT TO JUMP.",
         [REVIEW_MARK]="MARK THIS MOMENT. F8 DURING PLAY ALSO MARKS IT.",
         [REVIEW_NOTE]="TYPE A NOTE FOR THIS MOMENT.",
-        [REVIEW_FRAME]="LEFT -5S    SHIFT+LEFT -1 FRAME    RIGHT +1    N NOTE",
+        [REVIEW_FRAME]="LEFT -5S   SHIFT+LEFT -1   RIGHT +1   N NOTE   C COMPARE",
         [REVIEW_SPEED]="CHOOSE A SPEED OR STEP WITH LEFT / RIGHT.",
         [REVIEW_BACK]=back && !fc_replay_frames_find(recent,back)?
             "REWIND PLAYS FROM THE START AND CAN TAKE TIME.":"PAUSE ON AN EARLIER FRAME.",
+        [REVIEW_COMPARE]=!fc_scene_active() && !fc_scene_can_switch()?"AN HD RENDERER IS REQUIRED.":
+            browsing || (point.tick!=armed_tick && !fc_scene_compare_ready(point.tick))?
+            "THE REPLAY WILL RESTART AND SEEK TO THIS FRAME.":
+            "COMPARE APPEARANCE AND SAVE CLEAN SCREENSHOTS.",
         [REVIEW_NEXT]="PAUSE AT THE NEXT BOOKMARK.",
         [REVIEW_STOP]=edited?"RETURN TO REPLAYS AND SAVE A COPY.":"RETURN TO REPLAYS."
     };
     fc_replay_view view={.screen=FC_REVIEW,
-        .status=full?"BOOKMARK LIMIT REACHED.":*status || marks.note?status:next,
+        .status=*status?status:full?"BOOKMARK LIMIT REACHED.":marks.note?status:next,
         .moment={.note=marks.note,.clock=clock,.marks=positions,.count=d->count,.track=&track,
             .warning=viewer->edits.drift?warning:rate!=NORMAL_RATE?"SOUND OFF UNTIL NORMAL SPEED.":
                      edited?"NEW MARKS SAVE TO ONE COPY ON RETURN.":NULL,
             .progress=review_position(d,point.elapsed,point.tick)}};
     fc_panel menu={"REPLAY PAUSED",body,REVIEW_CHOICES,focus,
-        {"RESUME","ADD BOOKMARK","ADD NOTE","VIEW FRAME","SPEED","BACK 5 SECONDS","NEXT BOOKMARK","STOP REPLAY"},
-        (full?(1u<<REVIEW_MARK)|(1u<<REVIEW_NOTE):0)|(picture?0:1u<<REVIEW_FRAME)|
+        {"RESUME","ADD BOOKMARK","ADD NOTE","VIEW FRAME","SPEED","BACK 5 SECONDS","COMPARE","NEXT BOOKMARK","STOP REPLAY"},
+        (full?(1u<<REVIEW_MARK)|(1u<<REVIEW_NOTE):0)|(picture?0:(1u<<REVIEW_FRAME)|(1u<<REVIEW_COMPARE))|
         (back?0:1u<<REVIEW_BACK)|(marks.next_row?0:1u<<REVIEW_NEXT)};
     fc_panel_values values={.page=FC_SETTINGS_REPLAY,.replay=&view,.hints=hints,
                             .row={[REVIEW_SPEED]=rates[rate].label}};
@@ -559,9 +576,9 @@ static int review_menu(fc_watch_point point,unsigned head,int focus,const char *
     return action;
 }
 
-static void request_rewind(unsigned head,fc_watch_point destination,unsigned mark,int frame){
+static void request_rewind(unsigned head,fc_watch_point destination,unsigned mark,unsigned flags){
     viewer->rate=rate;
-    viewer->inspect=frame;
+    viewer->inspect=flags;
     viewer->from=head;
     viewer->back=destination.tick;
     viewer->back_time=destination.elapsed;
@@ -580,12 +597,17 @@ static void pause_viewer(unsigned head,int reached){
     if(head!=history.latest)discard_recent();
     fc_panel_pause_begin();
     int frame=inspecting && reached;
+    int compare=comparing && reached;
     unsigned selected=reached?selected_mark:0;
     const char *status=reached && head>target && !selected?"NEXT AVAILABLE FRAME.":
                        rewinding && reached?"REWOUND.":
                        selected?"BOOKMARK REACHED.":"";
+    if(compare && (head!=target || at.elapsed!=target_time || head!=history.latest)){
+        status="NO MATCHING PICTURE AT THE REQUESTED TICK.";
+        frame=compare=0;
+    }
     if(mark_requested && add_mark(at,0))status="BOOKMARK ADDED.";
-    mark_requested=pause_requested=rewinding=inspecting=0;
+    mark_requested=pause_requested=rewinding=inspecting=comparing=0;
     selected_mark=target=0;
     target_time=0;
     int focus=REVIEW_RESUME;
@@ -595,7 +617,10 @@ static void pause_viewer(unsigned head,int reached){
         unsigned want=0,mark=0;
         uint64_t when=at.elapsed;
         int choice=REVIEW_FRAME;
-        if(!frame && !playing){
+        if(compare){
+            choice=REVIEW_COMPARE;
+            compare=0;
+        }else if(!frame && !playing){
             fc_pause_bookmarks marks=fc_watch_bookmarks_at(d,at.tick,selected);
             unsigned position=0;
             int action=review_menu(at,head,focus,status,marks,back.tick,&position);
@@ -668,9 +693,30 @@ static void pause_viewer(unsigned head,int reached){
                 if(!back.tick){status="FIRST FRAME.";continue;}
                 choice=REVIEW_BACK;
                 frame=1;
+            }else if(step==FC_INSPECT_COMPARE){
+                frame=1;
+                choice=REVIEW_COMPARE;
             }else if(step==FC_INSPECT_NOTE)choice=REVIEW_NOTE;
             else if(step==FC_INSPECT_MARK)choice=REVIEW_MARK;
             else{status=step<0?"FRAME UNAVAILABLE.":"";continue;}
+        }
+        if(choice==REVIEW_COMPARE){
+            /* Cached pictures hold just one renderer's view. Restart at
+               the cursor, keeping pending notes and speed with the owner.
+               An armed miss already tried this input. Never loop on it. */
+            if(at.tick && at.tick==head && fc_scene_compare_ready(at.tick)){
+                int result=fc_panel_compare_replay(fc_appearance(),fc_scene_texture(),owner_check);
+                if(!result){quit=1;break;}
+                if(result>0){status="";continue;}
+            }else if(at.tick && (at.tick!=head || at.tick!=armed_tick) &&
+                     (fc_scene_active() || fc_scene_can_switch())){
+                request_rewind(head,at,selected,WATCH_COMPARE|(frame?WATCH_INSPECT:0));
+                quit=1;
+                break;
+            }
+            status="THIS FRAME CANNOT BE COMPARED.";
+            frame=0;
+            continue;
         }
         if(choice==REVIEW_NOTE || choice==REVIEW_MARK){
             if(add_mark(at,choice==REVIEW_NOTE)){
@@ -746,7 +792,7 @@ void fc_watch_picture(unsigned tick,const uint8_t *pixels){
         if(fc_scene_active())hle_screen_present();
         next_preview=SDL_GetTicks()+PREVIEW_MS;
     }
-    if(!pause_requested && !fc_watch_picture_due(tick,target,selected_mark))return;
+    if(!pause_requested && !fc_watch_picture_due(tick,target,selected_mark || comparing))return;
     if(fc_scene_active())hle_screen_present();
     else fc_panel_game_frame(pixels,640,480,1280,16);
     pause_viewer(tick,!pause_requested);
@@ -755,8 +801,8 @@ void fc_watch_step(unsigned tick,unsigned delta){
     if(!viewer || stopping)return;
     /* A pause during a skipped presentation forces the next input to draw.
        If that input has no picture, pause before consuming another one.
-       Bookmarks still stop on their exact input, including a map step. */
-    if(target && tick>1 && ((pause_requested && !omitted) || (selected_mark && tick>target))){
+       Bookmarks and comparisons must stop on their exact input. */
+    if(target && tick>1 && ((pause_requested && !omitted) || ((selected_mark || comparing) && tick>target))){
         hle_screen_present();
         pause_viewer(tick-1,!pause_requested);
     }
@@ -764,6 +810,8 @@ void fc_watch_step(unsigned tick,unsigned delta){
     last_tick=tick;
     omitted=!pause_requested && preview_only(tick) && SDL_GetTicks()<next_preview;
     fc_scene_viewer_step(tick,omitted);
+    armed_tick=!omitted && (pause_requested || tick==target)?tick:0;
+    fc_scene_compare_arm(armed_tick!=0);
     if(target)return;
     /* 300 clock units per second. Accumulate sub-millisecond fractions
        and abandon accumulated lag, never catch up by dropping inputs. */

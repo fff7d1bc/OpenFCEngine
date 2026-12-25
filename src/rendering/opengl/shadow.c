@@ -57,7 +57,7 @@ void fc_shadow_begin(uint32_t stack){
     if(!auxiliary){
         /* Each local camera consumes these tags before the next stock
            terrain call resets them, even though they reuse the same arena. */
-        capture.active=fc_scene_active() && MEM32(0x511fb8)==4;
+        capture.active=fc_scene_capturing() && MEM32(0x511fb8)==4;
         capture.n=0;
         capture.lights.count=capture.fire.count=capture.tips=0;
         capture.weapons.shots.count=capture.weapons.count=0;

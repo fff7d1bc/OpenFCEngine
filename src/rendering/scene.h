@@ -4,20 +4,32 @@
 #include <stddef.h>
 struct SDL_Surface;
 struct hd_camera;
+/* A finished pause image is top-down RGB565 or bottom-up RGBA32. */
 struct SDL_Surface *fc_scene_pause_frame(void);
+/* Keep a Classic frame and the matching HD cameras when a pause is
+   possible. Never present that extra camera during software play. */
+void fc_scene_compare_arm(int on);
+int fc_scene_capturing(void);
+int fc_scene_compare_pending(void);
+void fc_scene_compare_hold(const uint8_t *pixels);
+int fc_scene_compare_ready(unsigned tick); /* zero for a live pause */
 /* Replay inspection borrows only fully decoded cameras. Invalidate
    copies when the level changes, along with its prepared textures. */
 const struct hd_camera *fc_scene_cameras(unsigned tick,const struct hd_camera **left,unsigned *generation);
 struct SDL_Surface *fc_scene_redraw(const struct hd_camera *main,const struct hd_camera *left);
-struct SDL_Surface *fc_scene_preview(int look,int *msaa_unavailable);
 /* Active HD upscaling choice, loaded from Preferences before mission entry. */
 int fc_scene_texture(void);
 void fc_scene_set_texture(int mode);
 void fc_scene_prepare_textures(void);
 enum fc_texture_status { FC_TEXTURE_READY, FC_TEXTURE_PARTIAL, FC_TEXTURE_UNAVAILABLE };
-/* Unavailable holds the appearance bits the GPU could not apply. */
-struct SDL_Surface *fc_scene_texture_preview(int look,int mode,int *unavailable,
-                                             enum fc_texture_status *coverage);
+/* Original is the software frame, HD uses the selected viewport. The
+   returned surface is top down, opaque and owned by the caller. */
+typedef struct fc_picture {
+    int height,aspect,look,texture;
+} fc_picture;
+int fc_scene_compare_start(int *height,int *aspect);
+struct SDL_Surface *fc_scene_compare_frame(fc_picture picture,int *unavailable,
+                                            enum fc_texture_status *coverage);
 void fc_scene_sizes(char *text,size_t size);
 /* Use the saved IDs from display_mode.h. */
 void fc_scene_request(int height,int aspect,int probe,const char *logs);
