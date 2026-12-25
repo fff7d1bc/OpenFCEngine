@@ -25,6 +25,7 @@ void fc_session_present(void);
 void fc_session_help(uint32_t event);
 void fc_session_loading_bar(uint32_t value);
 void fc_session_effects(int value);
+void fc_session_speech_buffer(uint32_t buffer);
 void fc_session_pa_result(void);
 void fc_session_phase(void);
 void fc_session_mission_result(void);

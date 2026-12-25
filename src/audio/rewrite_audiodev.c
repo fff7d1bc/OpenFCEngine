@@ -1193,6 +1193,11 @@ static int ad_prepare_speech(uint32_t sp,uint32_t top) {
     g_ecx=MEM32(sp-4);
     g_eax=sp-8;
     ad_store(g_esi+24,g_ecx);
+#ifdef FC_DESKTOP_PLAYER
+    /* Radio and positional lines both pass here before the first Play.
+       The original speech master also controls movies. Leave it intact. */
+    fc_session_speech_buffer(g_ecx);
+#endif
     AD_CALL(top,0x4323ca,FC_ENTRY(fc_guest_pcmfill),g_eax,g_edx);
     fc_frame_cmp8(g_eax,1);
     return (uint8_t)g_eax==1;

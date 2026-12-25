@@ -12,6 +12,10 @@ typedef struct {
 
 int fc_audio_device_open(int rate,FcAudioMixer mixer,int measure);
 void fc_audio_device_close(void);
+void fc_audio_peak_control(int enabled);
+void fc_audio_speech_level(int percent);
+void fc_audio_speech_buffer(uint32_t buffer);
+void fc_audio_pack(const float *mix,float gain,int16_t *pcm,int frames);
 FcAudioStats fc_audio_device_stats(void);
 int fc_audio_begin_movie(int rate);
 

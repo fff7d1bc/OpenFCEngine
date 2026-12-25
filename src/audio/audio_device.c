@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <SDL3/SDL.h>
 #include "audio_device.h"
+#include "final_mix.h"
 #include "video/movie.h"
 #include "replay/replay_session.h"
 
@@ -16,6 +17,22 @@ static unsigned movie_frames;
 static int movie_ready;
 static SDL_AtomicInt muted,frames,longest_ms,late_calls;
 static Uint64 previous_callback;
+
+/* Only the callback touches the envelope while the device is open. */
+static SDL_AtomicInt peak_control;
+static FcPeakLimiter limiter;
+static int limiting;
+
+void fc_audio_peak_control(int enabled){
+    SDL_SetAtomicInt(&peak_control,!!enabled);
+}
+
+void fc_audio_pack(const float *mix,float gain,int16_t *pcm,int count){
+    int active=SDL_GetAtomicInt(&peak_control);
+    if(active && !limiting)fc_peak_reset(&limiter);
+    limiting=active;
+    fc_stereo_output(active?&limiter:NULL,mix,gain,pcm,count);
+}
 
 void fc_watch_silence(int silent){
     SDL_SetAtomicInt(&muted,!!silent);
@@ -51,13 +68,17 @@ static void SDLCALL fill(void *user,SDL_AudioStream *output,int needed,int total
         mix_samples(first_frame,(Uint8 *)pcm,bytes);
         first_frame+=bytes/FRAME_BYTES;
         if(instrument)SDL_AddAtomicInt(&frames,bytes/FRAME_BYTES);
-        if(movie && movie_ready){
+        int playing_movie=movie && movie_ready;
+        if(playing_movie){
             int n=SDL_GetAudioStreamData(movie,pcm,bytes);
             if(n<0)n=0;
             movie_frames+=n/FRAME_BYTES;
             SDL_memset((Uint8 *)pcm+n,0,bytes-n);
         }
-        if(SDL_GetAtomicInt(&muted))SDL_memset(pcm,0,bytes);
+        int silent=SDL_GetAtomicInt(&muted);
+        if(silent)SDL_memset(pcm,0,bytes);
+        /* Samples hidden by a cutscene or seek must never resurface. */
+        if(silent || playing_movie)limiting=0;
         if(!SDL_PutAudioStreamData(output,pcm,bytes))return;
         needed-=bytes;
     }
@@ -92,6 +113,7 @@ int fc_audio_device_open(int rate,FcAudioMixer mixer,int measure){
         }
     }
     mix_samples=mixer;
+    limiting=0;
     output_rate=rate;
     instrument=measure;
     previous_callback=0;

@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "platform/game_window.h"
+#include "audio/audio_device.h"
 #include <SDL3/SDL.h>
 #include "win32hle.h"
 #include "frontend.h"
@@ -600,9 +601,23 @@ static void toggle_display(void){
     remember(scale,bars,0);
 }
 void fc_display_close(void){fc_window_close();}
+static int speech_level=100,peak_limiter;
+static void apply_mix(int speech,int limiter){
+    speech_level=speech;
+    peak_limiter=limiter;
+    fc_audio_speech_level(speech);
+    fc_audio_peak_control(limiter);
+    fprintf(stderr,"mix settings speech=%d limiter=%d\n",speech,limiter);
+}
+static void restore_mix(void){
+    int speech=100,limiter=0;
+    if(writable)fc_profile_mix(&profile,&speech,&limiter,0);
+    apply_mix(speech,limiter);
+}
 void fc_display_restore(void) {
     int fs=0,s=0,bars=1;
     int effects,music;
+    restore_mix();
     if(writable && fc_profile_read_audio(&profile,&effects,&music)==FC_PROFILE_OK) {
         const char *path="SOFTWARE\\Electronic Arts\\Future Cop\\Settings";
         hle_reg_set_dword(0x80000002,path,"SfxVolume",effects);
@@ -684,20 +699,22 @@ typedef struct {
     int direct;
     SDL_JoystickID device;
     fc_pad_layout layout;
+    int speech,limiter;
 } options;
 /* Restore only the editable draft. Window placement, keyboard files,
    save slots and existing recordings do not belong to Preferences. */
 static options preference_defaults(void){
     return (options){.mode=FC_WINDOWED,.bars=1,.look=FC_LOOK_CLASSIC,
                      .texture=FC_TEXTURE_ORIGINAL,.pad=1,.direct=1,.device=FC_PAD_AUTO,
-                     .layout=FC_PAD_LAYOUT_DEFAULT,.record=FC_RECORD_OFF,.effects=63,.music=63};
+                     .layout=FC_PAD_LAYOUT_DEFAULT,.record=FC_RECORD_OFF,.effects=63,.music=63,.speech=100};
 }
 static int changed(const options *a,const options *b){
     return a->mode!=b->mode || a->scale!=b->scale || a->bars!=b->bars ||
            a->height!=b->height || a->aspect!=b->aspect || a->look!=b->look || a->texture!=b->texture ||
            a->pad!=b->pad || a->direct!=b->direct || !fc_pad_same_layout(&a->layout,&b->layout) ||
            (a->device!=b->device && (b->pad || controller_override())) || a->record!=b->record ||
-           a->effects!=b->effects || a->music!=b->music;
+           a->effects!=b->effects || a->music!=b->music ||
+           a->speech!=b->speech || a->limiter!=b->limiter;
 }
 static int restart(const options *o){
     /* A draft can apply live. A saved but refused target still needs a restart. */
@@ -728,6 +745,8 @@ static int save_options(const options *o,int reset){
         .save_recording=o->record!=fc_record_policy(),.record=o->record,
         .save_audio=o->effects!=MEM8(PC_SAVE_EFFECTS) || o->music!=MEM8(PC_SAVE_MUSIC),
         .effects=o->effects,.music=o->music,
+        .save_mix=o->speech!=speech_level || o->limiter!=peak_limiter,
+        .speech=o->speech,.limiter=o->limiter,
         .save_controller=o->direct!=fc_pad_direct() || !fc_pad_same_layout(&saved,&o->layout),
         .direct=o->direct,.layout=o->layout,
         .save_upscaling=o->texture!=fc_scene_texture(),.texture=o->texture,
@@ -738,7 +757,7 @@ static int save_options(const options *o,int reset){
     if(reset){
         /* Replace even values which fell back to defaults on read.
            A failed or discarded draft leaves all live settings alone. */
-        writes.save_scene=writes.save_recording=writes.save_audio=1;
+        writes.save_scene=writes.save_recording=writes.save_audio=writes.save_mix=1;
         writes.save_presentation=writes.save_controller=writes.save_upscaling=writes.save_details=1;
     }
     fc_profile_retry_preferences(&profile,&writes);
@@ -754,6 +773,7 @@ static int save_options(const options *o,int reset){
     }
     if(edits.save_recording)fc_record_configure(o->record);
     if(edits.save_audio)audio_apply(o->effects,o->music);
+    if(edits.save_mix)apply_mix(o->speech,o->limiter);
     if(edits.save_presentation || edits.save_details)apply_appearance(o->look,o->pad);
     if(edits.save_upscaling)fc_scene_set_texture(o->texture);
     /* With input disabled the last SDL reference can expire at panel exit. */
@@ -1180,13 +1200,13 @@ static void edit_preferences(void){
     int scale=scale_index(hle_screen_settings(&bars,NULL));
     options o={fc_window_mode(),scale,bars,scene_height,scene_aspect,
                appearance,fc_scene_texture(),pad_requested,fc_record_policy(),MEM8(PC_SAVE_EFFECTS),MEM8(PC_SAVE_MUSIC),
-               fc_pad_direct(),fc_pad_choice(),FC_PAD_LAYOUT_DEFAULT};
+               fc_pad_direct(),fc_pad_choice(),FC_PAD_LAYOUT_DEFAULT,speech_level,peak_limiter};
     fc_pad_get_layout(&o.layout);
     const options initial=o;
     fprintf(stderr,"audio current effects=%d music=%d\n",o.effects,o.music);
     int page=PREF_ROOT,focus=0,reset=0;
     for(;;){
-        char effect[16],music[16],details[320];
+        char effect[16],music[16],speech[16],details[320];
         display_info display;
         fc_panel menu;
         fc_panel_values values;
@@ -1203,8 +1223,11 @@ static void edit_preferences(void){
         case PREF_AUDIO:
             snprintf(effect,sizeof effect,"%d%%",(o.effects*100+63)/127);
             snprintf(music,sizeof music,"%d%%",(o.music*100+63)/127);
-            menu=(fc_panel){"AUDIO","LEFT AND RIGHT ADJUST VOLUME.",3,focus,{"SOUND FX","MUSIC"},0};
-            values=(fc_panel_values){.cells=sizeof "100%"-1,.row={effect,music}};
+            snprintf(speech,sizeof speech,"%d%%",o.speech);
+            menu=(fc_panel){"AUDIO","100% SPEECH IS THE ORIGINAL LEVEL.\n"
+                "PEAK LIMITER REDUCES DISTORTION IN LOUD FIGHTS.",5,focus,
+                {"SOUND FX","MUSIC","SPEECH","PEAK LIMITER"},0};
+            values=(fc_panel_values){.cells=sizeof "100%"-1,.row={effect,music,speech,o.limiter?"ON":"OFF"}};
             break;
         default:
             snprintf(details,sizeof details,"%s    %s    %s\n%s",fc_window_name(o.mode),
@@ -1272,7 +1295,9 @@ static void edit_preferences(void){
             break;
         case PREF_AUDIO:
             if(!row)o.effects=adjust_volume(o.effects,dir);
-            else o.music=adjust_volume(o.music,dir);
+            else if(row==1)o.music=adjust_volume(o.music,dir);
+            else if(row==2)o.speech=SDL_clamp(o.speech+10*dir,0,200);
+            else if(row==3)o.limiter=!o.limiter;
             break;
         }
     }

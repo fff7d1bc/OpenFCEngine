@@ -1,4 +1,5 @@
 tests/core/compiled_boot_test.c
+tests/audio/final_mix_test.c
 tests/maps/custom_validate_test.c src/maps/custom_validate.c
 tests/rendering/opengl/glow_fade_test.c
 tests/rendering/scene_data_test.c src/rendering/scene_data.c

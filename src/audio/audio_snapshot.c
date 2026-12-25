@@ -19,11 +19,32 @@ void fc_effects_level(int value){
     SDL_SetAtomicInt(&effects_muted,value<=0);
     if(instrument) fprintf(stderr,"effects level=%d\n",value);
 }
-#define FC_MUTE_BUFFER(b) ((b)->channels==1 && (b)->bits==16 && SDL_GetAtomicInt(&effects_muted))
+/* Speech gain follows spatial attenuation, ducking and pan. The offset
+   starts at zero even if a player has no saved audio preferences. */
+static SDL_AtomicInt speech_offset;
+void fc_audio_speech_level(int percent){
+    SDL_SetAtomicInt(&speech_offset,SDL_clamp(percent,0,200)-100);
+}
+static float buffer_gain(int speech,int channels,int bits){
+    if(speech)return (100+SDL_GetAtomicInt(&speech_offset))*0.01f;
+    if(channels==1 && bits==16 && SDL_GetAtomicInt(&effects_muted))return 0.0f;
+    return 1.0f;
+}
+#define FC_BUFFER_GAIN(b) buffer_gain((b)->speech,(b)->channels,(b)->bits)
 #define FC_OPEN_OUTPUT open_output
+#define FC_PACK_STEREO fc_audio_pack
 #include "dsound.c"
+#undef FC_PACK_STEREO
 #undef FC_OPEN_OUTPUT
-#undef FC_MUTE_BUFFER
+#undef FC_BUFFER_GAIN
+
+void fc_audio_speech_buffer(uint32_t buffer){
+    if(!buffer)return;
+    pthread_mutex_lock(&g_mix);
+    dsbuf *b=buf_of(buffer);
+    if(b)b->speech=1;
+    pthread_mutex_unlock(&g_mix);
+}
 
 void fc_audio_shutdown(void){
     g_audio_ok=0;
@@ -61,7 +82,7 @@ void fc_audio_mark(const char *point,unsigned tick,unsigned visit_id){
         if(!b || !b->playing || b->primary) continue;
         if(b->channels==2 && b->bits==8 && b->rate==14260){
             music++; if(b->volume>music_max) music_max=b->volume;
-        }else if(b->channels==1 && b->bits==8 && b->rate==22050){
+        }else if(b->speech){
             voice++; if(b->volume>voice_max) voice_max=b->volume;
         }else if(b->channels==1 && b->bits==16){
             fx++; if(b->volume>fx_max) fx_max=b->volume;

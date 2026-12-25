@@ -221,6 +221,12 @@ void fc_session_effects(int value){
     fc_effects_level(value);
 }
 
+void fc_session_speech_buffer(uint32_t buffer){
+    if(fc_wide_running())return;
+    extern void fc_audio_speech_buffer(uint32_t);
+    fc_audio_speech_buffer(buffer);
+}
+
 void fc_session_pa_result(void){
     if(fc_wide_running())return;
     /* PA Camera dismisses either result with raw=3, just like Leave.

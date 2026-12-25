@@ -42,7 +42,7 @@ typedef struct {
     int *data_refs;             /* shared with duplicates */
     uint32_t bytes, flags;
     int channels, bits, rate, block;
-    int playing, looping, primary;
+    int playing, looping, primary, speech;
     double pos;                 /* where the mixer has read to, in frames */
     double pos0;                /* ...and where its last mix began */
     int first_frame;            /* starts or seeks partway through a device request */
@@ -167,8 +167,10 @@ static void mix(int first_frame, Uint8 *stream, int len) {
         dsbuf *b = g_buf[i];
         if (!b || !b->playing || b->primary || !b->block) continue;
         float mix_l = b->gl, mix_r = b->gr;
-#ifdef FC_MUTE_BUFFER
-        if (FC_MUTE_BUFFER(b)) mix_l = mix_r = 0.0f;
+#ifdef FC_BUFFER_GAIN
+        float gain = FC_BUFFER_GAIN(b);
+        mix_l *= gain;
+        mix_r *= gain;
 #endif
         uint32_t nframes = b->bytes / (uint32_t)b->block;
         if (!nframes || b->channels < 1 || b->channels > 2 ||
@@ -216,10 +218,14 @@ static void mix(int first_frame, Uint8 *stream, int len) {
     }
     pthread_mutex_unlock(&g_mix);
     int16_t *out = (int16_t *)stream;
+#ifdef FC_PACK_STEREO
+    FC_PACK_STEREO(acc, g_master, out, frames);
+#else
     for (int k = 0; k < 2 * frames; k++) {
         float v = acc[k] * g_master * 32767.0f;
         out[k] = (int16_t)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : v);
     }
+#endif
 }
 
 #ifdef __EMSCRIPTEN__

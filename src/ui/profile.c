@@ -49,6 +49,7 @@
 #define KIND_CONTROLLER 8u
 #define KIND_UPSCALING 9u
 #define KIND_DETAILS 10u
+#define KIND_MIX 11u
 static const uint8_t magic[8]={'O','F','C','P','R','E','V',0};
 
 /* Compile-time-only fault seam used by the standalone synthetic tests. */
@@ -323,7 +324,7 @@ typedef struct {
 } preference_file;
 struct fc_pending_preferences {
     unsigned count;
-    preference_file files[8];
+    preference_file files[9];
 };
 static fc_profile_status write_preference(const fc_profile_store *s,const char *name,const uint8_t *data) {
     struct fc_pending_preferences *pending=s->pending;
@@ -370,6 +371,7 @@ void fc_profile_retry_preferences(const fc_profile_store *s,fc_profile_preferenc
     if(s->unrecovered&(1u<<KIND_PRESENTATION))e->save_presentation=1;
     if(s->unrecovered&(1u<<KIND_UPSCALING))e->save_upscaling=1;
     if(s->unrecovered&(1u<<KIND_DETAILS))e->save_details=1;
+    if(s->unrecovered&(1u<<KIND_MIX))e->save_mix=1;
     if(s->unrecovered&(1u<<KIND_DISPLAY))e->save_display=1;
 }
 
@@ -386,6 +388,7 @@ fc_profile_status fc_profile_write_preferences(fc_profile_store *s,fc_profile_pr
        (e.save_presentation && (status=fc_profile_presentation(&draft,&e.look,&e.pad,1))!=FC_PROFILE_OK) ||
        (e.save_upscaling && (status=fc_profile_upscaling(&draft,&e.texture,1))!=FC_PROFILE_OK) ||
        (e.save_details && (status=fc_profile_details(&draft,&e.details,1))!=FC_PROFILE_OK) ||
+       (e.save_mix && (status=fc_profile_mix(&draft,&e.speech,&e.limiter,1))!=FC_PROFILE_OK) ||
        (e.save_display && (status=fc_profile_write_display(&draft,e.mode,e.scale,e.bars))!=FC_PROFILE_OK))
         return status;
     unsigned changed=0;
@@ -466,6 +469,25 @@ fc_profile_status fc_profile_read_audio(const fc_profile_store *s,int *effects,i
     if(data[PAYLOAD_AT]>127 || data[PAYLOAD_AT+1]>127) return FC_PROFILE_UNSUPPORTED;
     for(unsigned i=PAYLOAD_AT+2;i<RECORD_BYTES;i++) if(data[i]) return FC_PROFILE_UNSUPPORTED;
     *effects=data[PAYLOAD_AT]; *music=data[PAYLOAD_AT+1];
+    return FC_PROFILE_OK;
+}
+fc_profile_status fc_profile_mix(const fc_profile_store *s,int *speech,int *limiter,int save) {
+    if(!valid_store(s) || !speech || !limiter)return FC_PROFILE_INVALID;
+    uint8_t data[RECORD_BYTES];
+    if(save){
+        if((unsigned)*speech>200 || (unsigned)*limiter>1)return FC_PROFILE_INVALID;
+        uint8_t payload[2]={(uint8_t)*speech,(uint8_t)*limiter};
+        pack(data,KIND_MIX,0,payload,sizeof payload);
+        return write_preference(s,"mix.fcp",data);
+    }
+    fc_profile_status result=read_record(s,"mix.fcp",data);
+    if(result!=FC_PROFILE_OK)return result;
+    result=unpack(data,KIND_MIX,0,2);
+    if(result!=FC_PROFILE_OK)return result;
+    if(data[PAYLOAD_AT]>200 || data[PAYLOAD_AT+1]>1)return FC_PROFILE_UNSUPPORTED;
+    for(unsigned i=PAYLOAD_AT+2;i<RECORD_BYTES;i++)if(data[i])return FC_PROFILE_UNSUPPORTED;
+    *speech=data[PAYLOAD_AT];
+    *limiter=data[PAYLOAD_AT+1];
     return FC_PROFILE_OK;
 }
 fc_profile_status fc_profile_recording(const fc_profile_store *s,int *policy,int save) {
