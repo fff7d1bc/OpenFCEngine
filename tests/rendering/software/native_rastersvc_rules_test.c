@@ -4,6 +4,42 @@
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
+
+/* Compare the complete buffer, including both guards, with the scalar
+   span. Each destination replaces the low word of the red accumulator. */
+static void check_add_row(unsigned offset,uint32_t count,uint32_t gb,uint32_t red,
+                          uint32_t gb_step,uint32_t red_step) {
+    _Alignas(uint16_t) uint8_t actual[16+1+2*640+16];
+    uint8_t expected[sizeof actual];
+    for (unsigned i=0;i<sizeof actual;i++) actual[i]=(uint8_t)(67*i+32);
+    memcpy(expected,actual,sizeof actual);
+    fc_raster_add_rgb565(actual+offset,count,gb,red,gb_step,red_step);
+    for (uint32_t i=0;i<count;i++) {
+        uint8_t *p=expected+offset+2*i;
+        uint16_t old;
+        memcpy(&old,p,sizeof old);
+        FcRasterChannels gain={(gb>>10)&63u,gb>>26,red>>26};
+        uint16_t color=(uint16_t)fc_raster_combine(old,gain,1,0);
+        memcpy(p,&color,sizeof color);
+        gb+=gb_step;
+        red=((red&0xffff0000u)|old)+red_step;
+    }
+    assert(!memcmp(actual,expected,sizeof actual));
+}
+
+static void test_add_rows(void) {
+    for (unsigned offset=16;offset<=17;offset++) {
+        for (unsigned n=0;n<=33;n++) {
+            check_add_row(offset,n,0,0,0,0);
+            /* The first blue carry raises green. Red falls through zero. */
+            check_add_row(offset,n,0x03ffffffu,0x04000000u,1,0xfc000000u);
+            check_add_row(offset,n,0x010003ffu,0x12340000u,0x0b830769u,0x04a70000u);
+        }
+        check_add_row(offset,639,0,0,0xfc00f800u,0x03450000u);
+        check_add_row(offset,640,UINT32_MAX,0xffff0000u,0,0);
+    }
+}
 
 /* Raster boundaries are rounded under the guest's x87 control word.
    Test either side of a tie as well as the exact half. */
@@ -67,6 +103,7 @@ int main(void) {
             assert(fc_raster_combine(p,(FcRasterChannels){63,32,31},w,0)==mask);
         }
     }
+    test_add_rows();
     test_coordinates();
     assert(fc_raster_precision(16777217.,0x7f)==16777216.);
     assert(fc_raster_precision(16777217.,0x27f)==16777217.);

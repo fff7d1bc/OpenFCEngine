@@ -26,6 +26,7 @@ src/rendering/fire_edges.h
 src/rendering/impact_depth.h
 src/rendering/impact_overlay.h
 src/core/play_session.h
+src/core/play_refresh.h
 src/core/play_session_impl.h
 src/core/session_input.h
 src/core/window_close.h
@@ -41,6 +42,7 @@ src/audio/menu_audio.h
 src/gameplay/missions/mission_slots.h
 src/gameplay/player/camera_options.h
 src/core/diagnostics/missions.h
+src/core/diagnostics/presentation.h
 src/audio/audio_device.h
 src/audio/final_mix.h
 src/video/movie.h

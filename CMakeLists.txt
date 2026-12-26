@@ -106,6 +106,10 @@ else()
     message(STATUS "HD renderer: OpenGL")
 endif()
 set_source_files_properties(src/rendering/opengl/wide.c PROPERTIES COMPILE_DEFINITIONS FC_NATIVE_MODEL_PASS)
+# Vectorize the CPU light blend during overlapping explosions. The software
+# picture is also drawn when the HD renderer supplies the displayed scene.
+set_source_files_properties(src/rendering/software/native_rastersvc.c PROPERTIES
+    COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>")
 target_compile_definitions(OpenFCEngine PRIVATE FC_COMPILED_BOOT FC_INSTALLED_DATA FC_HAS_BUILD_TITLE)
 target_link_libraries(OpenFCEngine PRIVATE openfc_runtime)
 foreach(target openfc_callbacks openfc_runtime OpenFCEngine)

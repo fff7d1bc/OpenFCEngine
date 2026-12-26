@@ -47,6 +47,10 @@ static inline int fc_raster_mixed(uint32_t source,unsigned wide) {
     return (source&(wide?32u:0x8000u))!=0;
 }
 
+/* Add the interpolated light to a contiguous row of RGB565 pixels.
+   The red step occupies the high word. The low word must be zero. */
+void fc_raster_add_rgb565(uint8_t *pixels,uint32_t count,uint32_t gb,uint32_t red,
+                          uint32_t gb_step,uint32_t red_step);
 uint32_t fc_raster_half(uint32_t source,uint32_t destination,unsigned wide);
 double fc_raster_precision(double value,uint16_t control);
 uint32_t fc_raster_integer(double value,uint16_t control);

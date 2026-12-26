@@ -2,6 +2,7 @@
    frontend selection. Global update numbers stay monotonic across missions. */
 #include "gameplay/missions/mission_slots.h"
 #include "gameplay/rewrite_session_layout.h"
+#include "core/diagnostics/presentation.h"
 #ifdef FC_DESKTOP_PLAYER
 int fc_file_identity(const char *,char [65]);
 uint32_t fc_read_handle(int);
@@ -15,6 +16,7 @@ static struct {
     unsigned intervals, over33, over50, over100, slow_update, slow_tape;
     unsigned update_sample,has_update,update_intervals,frame_update_draw_us;
     uint64_t elapsed_us,update_draw_us,draw_submit_us;
+    FcOutputTiming output;
     const char *archive,*outcome;
 } visit;
 
@@ -57,6 +59,7 @@ static void visit_close(const char *reason) {
     if(visit.intervals)fprintf(stderr,"visit-stages id=%u intervals=%u mean_update_draw_us=%u mean_draw_submit_us=%u update_intervals=%u\n",
         visit.id,visit.intervals,visit_mean_update_draw_us(),
         (unsigned)(visit.draw_submit_us/visit.intervals),visit.update_intervals);
+    fc_output_report(&visit.output,visit.id);
     fc_scene_report(visit.id);
 #endif
     fprintf(stderr,"visit-end id=%u archive=%s reason=%s phase=%u updates=%u frames=%u worst_us=%u\n",

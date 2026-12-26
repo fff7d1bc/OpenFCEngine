@@ -1,6 +1,21 @@
 /* Independent software span rules. The format is selected before drawing. */
 #include "native_rastersvc.h"
 #include <math.h>
+#include <string.h>
+
+void fc_raster_add_rgb565(uint8_t *pixels,uint32_t count,uint32_t gb,uint32_t red,
+                          uint32_t gb_step,uint32_t red_step) {
+    /* Blue advances in the low half. Its carry contributes to green.
+       Independent pixel coordinates let the compiler blend several at once. */
+    for (uint32_t i=0;i<count;i++) {
+        uint32_t shade=gb+i*gb_step;
+        FcRasterChannels gain={(shade>>10)&63u,shade>>26,(red+i*red_step)>>26};
+        uint16_t color;
+        memcpy(&color,pixels+2*i,sizeof color);
+        color=(uint16_t)fc_raster_combine(color,gain,1,0);
+        memcpy(pixels+2*i,&color,sizeof color);
+    }
+}
 
 uint32_t fc_raster_half(uint32_t source,uint32_t destination,unsigned wide) {
     unsigned red=wide?11:10;

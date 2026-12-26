@@ -275,7 +275,8 @@ static void release_renderer(void){
 int fc_scene_setup(int active){
     return output.setup && output.setup(output.state,active);
 }
-int fc_scene_present(int w,int h) {
+int fc_scene_present(int w,int h,unsigned *image) {
+    *image=0;
     SDL_Window *window=fc_game_window();
     if(window!=scene.window || w<1 || h<1 || hle_screen_overlay_hook)return 0;
     unsigned phase=MEM32(0x511fb8);
@@ -305,6 +306,7 @@ int fc_scene_present(int w,int h) {
         if(changed || !scene.shown)fprintf(stderr,"scene display=%dx%d viewport=%d,%d %dx%d fullscreen=%d\n",
             w,h,x,y,dw,dh,(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN)!=0);
         scene.shown++;scene.displayed=scene.submitted;
+        *image=scene.displayed;
         scene.display_texture=current_image();
     }
     leave();
@@ -408,6 +410,10 @@ void fc_scene_close(void) {
     SDL_SetAtomicInt(&dirty,1);
 }
 int fc_scene_active(void){return scene.h && output.state;}
+int fc_scene_play_ready(unsigned tick){
+    return !fc_scene_active() || (scene.ready && !scene.pending && !scene.omit &&
+                                !scene.frame_maps && scene.frame_tick==tick);
+}
 /* Preferences runs between missions. The SDL window, device, menu textures
    and input focus all outlive a choice of software or high resolution. */
 int fc_scene_can_switch(void){

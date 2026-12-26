@@ -57,7 +57,12 @@ void fc_scene_clear(void);
 void fc_scene_viewer_step(unsigned tick,int omit);
 void fc_scene_draw(uint32_t head,unsigned tick);
 int fc_scene_active(void);
+/* Original needs only the finished software picture. HD also needs the
+   complete scene for the same world update. */
+int fc_scene_play_ready(unsigned tick);
 int fc_scene_setup(int active);
-int fc_scene_present(int w,int h);
+/* A consumed refresh may deliberately hold the previous picture.
+   The serial is nonzero only when the presenter accepted an HD image. */
+int fc_scene_present(int w,int h,unsigned *image);
 int fc_scene_wide(void);
 #endif

@@ -86,6 +86,9 @@ static bool SDLCALL watch_focus(void *opaque,SDL_Event *event){
 }
 static void release_unfocused(void){
     if(!SDL_SetAtomicInt(&release_required,0)) return;
+    /* A whole focus loss and return can fit between two frames. Break
+       the timing pair even if the next frame already sees focus again. */
+    visit.last=0;
     pause_edge=temporary_escape=0;
     fc_frontend_blur();
     fc_report_cancel();

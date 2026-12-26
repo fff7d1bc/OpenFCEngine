@@ -47,13 +47,23 @@ static int original_play(void){
 }
 static int present_game(int covered,int bpp,int w,int h,int output_w,int output_h){
     quick_setup=0;
-    if(covered || bpp!=16 || w!=640 || h!=480 || fc_panel_active())return 0;
+    if(covered || bpp!=16 || w!=640 || h!=480 || fc_panel_active()){
+        fc_output_break(&visit.output);
+        return 0;
+    }
     quick_setup=fc_scene_setup(fc_mainmenu_active()) && fc_mainmenu_fits(output_w,output_h);
-    return fc_scene_present(output_w,output_h);
+    FcOutputTiming *t=&visit.output;
+    unsigned image,begin=t->armed && t->frame.hd?micros():0;
+    int handled=fc_scene_present(output_w,output_h,&image);
+    if(t->armed && t->frame.hd)fc_output_return(t,image,begin,micros());
+    return handled;
 }
 
 static void present_pixels(SDL_Renderer *renderer){
-    SDL_RenderPresent(renderer);
+    FcOutputTiming *t=&visit.output;
+    unsigned begin=t->armed?micros():0;
+    int shown=SDL_RenderPresent(renderer);
+    if(t->armed)fc_output_return(t,shown?t->frame.update:0,begin,micros());
 }
 
 /* Both checks use time since the last presentation, including wraparound.
@@ -61,6 +71,9 @@ static void present_pixels(SDL_Renderer *renderer){
 static int defer_refresh(int flip,int unchanged,Uint32 elapsed){
     unsigned limit=unchanged?250:15;
     if(flip || elapsed>=limit)return 0;
+    /* The primary write and the following pump can both consult this
+       rule before frame() consumes pending. Leave idle repaints alone. */
+    if(pending && fc_play_refresh_due(play_refresh,unchanged))return 0;
     if(quick_setup && fc_mainmenu_refresh_due(fc_game_window(),elapsed))return 0;
     if(run && pending && !pending_gate){
         pending_gate=limit;
@@ -145,10 +158,12 @@ static void frame(const uint8_t *px,int w,int h,int pitch,int bpp){
     int playable=pending && !reader.file && visit.active && visit.live && !visit.leaving &&
                  MEM32(0x511fb8)==4 && px && w==640 && h==480 && bpp==16 && pitch>=1280;
     unsigned previous=visit.last;
+    int world=playable && visit.has_update && visit.update_sample==samples;
 #endif
     timing();
 #ifdef FC_DESKTOP_PLAYER
     int classic=!fc_scene_active();
+    measure_output(playable,world,classic,previous);
     if(classic)fc_panel_game_frame(px,w,h,pitch,bpp);
     if(playable){
         const char *recording=fc_record_status()==1 && tape_tick?writer.path:NULL;

@@ -6,6 +6,8 @@ static unsigned ticks, rendered, updates, samples, rng_calls;
 static unsigned pending_update, pending_gate, pending_age;
 static unsigned long long nentry;
 #include "play_session.h"
+#include "play_refresh.h"
+static FcPlayRefresh play_refresh;
 #include "diagnostics/missions.h"
 #include "input/escape.h"
 #include "diagnostics/observe.h"
@@ -97,6 +99,7 @@ void fc_session_sample_input(void){
     if(fc_wide_running())return;
     samples++;
     sample_us=micros();
+    play_refresh=(FcPlayRefresh){0};
     if(run)replay(samples);
     before_input_sample();
     tape_clock=0;
@@ -120,6 +123,7 @@ void fc_session_world_update(void){
 
 void fc_session_map(int active){
     if(fc_wide_running())return;
+    if(active)play_refresh.tactical=1;
     fc_scene_map(active);
 }
 
@@ -135,16 +139,21 @@ void fc_session_draw(uint32_t head){
         pending_gate=pending_age=0;
     }
     pending=1;
+    play_refresh.requested=0;
     /* Bookmarks count published inputs even while the map suspends the world. */
     fc_scene_draw(head,reader.file && tape_running()?tape_tick:updates);
+    scene_us=micros();
 }
 
 void fc_session_unlock(void){
-    if(fc_wide_running())return;
+    if(fc_wide_running() || !pending)return;
+    unlock_us=micros();
+    if(!MEM32(0x511f64) || MEM32(0x511f98)!=1280)return;
+    int split=MEM8(0x511f54);
+    unsigned view=MEM32(0x511d20);
+    fc_play_unlock(&play_refresh,split,view);
     /* The first split unlock still has the previous right camera. */
-    if(pending && (writer.thread || fc_watching() || fc_scene_compare_pending()) &&
-       (!MEM8(0x511f54) || MEM32(0x511d20)==1) &&
-       MEM32(0x511f64) && MEM32(0x511f98)==1280){
+    if((!split || view==1) && (writer.thread || fc_watching() || fc_scene_compare_pending())){
         const uint8_t *pixels=hle_ptr(MEM32(0x511f64));
         /* fc_watch_picture can enter the pause menu before returning. */
         if(fc_scene_compare_pending())fc_scene_compare_hold(pixels);
@@ -155,6 +164,11 @@ void fc_session_unlock(void){
 
 void fc_session_present(void){
     if(fc_wide_running())return;
+    /* A camera draw can be followed by Pause instead of a display copy.
+       Only the game's explicit present request releases a completed pair. */
+    play_refresh.requested=pending && !probe && !reader.file && visit.active &&
+        visit.live && !visit.leaving && visit.has_update && visit.update_sample==samples &&
+        MEM32(PC_PHASE)==FC_PHASE_PLAY && !fc_panel_active() && fc_scene_play_ready(updates);
     if(++ticks<=4 || ticks%500==0)summary();
 }
 

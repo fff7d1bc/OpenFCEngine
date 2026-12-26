@@ -503,6 +503,22 @@ static void raster_flat(const RasterStyle *s,RasterPoint from) {
         gb=fc_raster_pair(raster_word(RASTER_SPAN_LIGHT+12),green);
         red=raster_word(RASTER_SPAN_LIGHT+4)<<16;
     }
+#if FC_RASTERSVC_RGB565
+    /* In an additive span the red step has no fractional low word. Each
+       destination replaces that word without affecting the next gain.
+       Leave the last pixel here to produce the exact EBP and stack scratch.
+       Keep the scalar path for mid-pixel resumes and short, wrapping or
+       aliased spans. */
+    if (!subtract && from==RASTER_SPAN && g_ecx>=8 && g_ecx<=UINT32_MAX/2 &&
+        !(red_step&65535u) && end>=g_edi && g_esp>=8 &&
+        (end<=g_esp-8 || g_edi>=g_esp)) {
+        uint32_t n=g_ecx-1;
+        fc_raster_add_rgb565((uint8_t *)ADDR(g_edi),n,gb,red,gb_step,red_step);
+        remaining+=n;
+        gb+=n*gb_step;
+        red+=n*red_step;
+    }
+#endif
     for (;remaining;remaining++) {
         uint32_t dest=end+2*remaining;
         uint32_t previous=raster_half(dest);

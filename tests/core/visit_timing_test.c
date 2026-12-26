@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "gameplay/rewrite_session_layout.h"
+#include "core/play_refresh.h"
 
 typedef uint32_t Uint32;
 static unsigned updates,samples,start,g_eax;
@@ -86,7 +87,84 @@ static void pause_and_wrap(void){
     visit_close("leave");
 }
 
+static void present(FcOutputTiming *t,unsigned image,unsigned sample,unsigned work,unsigned output){
+    t->armed=1;
+    t->frame.update++;
+    t->frame.sample=sample;
+    t->frame.unlock=sample+work;
+    t->frame.hook=t->frame.unlock+500;
+    fc_output_return(t,image,t->frame.hook+100,t->frame.hook+output);
+    assert(!t->armed);
+}
+
+static void presentation_pacing(void){
+    FcOutputTiming t={0};
+    unsigned base=UINT_MAX-39999;
+    /* Samples stay 27 ms apart. The late return crosses the clock wrap,
+       then an early return restores the average. */
+    present(&t,1,base,4500,1000);
+    present(&t,2,base+27000,4500,1000);
+    present(&t,3,base+54000,6500,9000);
+    assert(t.before==27000 && t.longest==37000 && !t.after);
+    present(&t,4,base+81000,4500,1000);
+    assert(t.intervals==3 && t.shortest==17000 && t.after==17000);
+    assert(t.under23==1 && t.over30==1 && t.over33==1 && !t.over50);
+    assert(t.sample_gap==27000 && t.hook_gap==29000);
+    assert(t.worst.update==3 && t.worst.image==3 && t.worst.end==30000);
+    assert(t.max_work==6500 && t.work_update==3 && t.max_output==9000 && t.output_update==3);
+}
+
+static void presentation_breaks(void){
+    FcOutputTiming t={0};
+    t.frame.hd=1;
+    present(&t,10,0,4500,1000);
+    present(&t,10,27000,4500,1000);
+    present(&t,12,54000,4500,1000);
+    assert(t.intervals==1 && t.repeats==1 && t.missed==1 && t.over50==1 && t.longest==54000);
+
+    /* A pause cancels an armed return. A mode change restarts image IDs. */
+    t.armed=1;
+    fc_output_break(&t);
+    fc_output_return(&t,0,0,0);
+    assert(!t.linked && !t.unavailable);
+    present(&t,90,6000000,4500,1000);
+    t.frame.hd=0;
+    present(&t,1,6100000,4500,1000);
+    present(&t,0,6127000,4500,1000);
+    present(&t,4,6200000,4500,1000);
+    present(&t,5,6227000,4500,1000);
+    assert(t.intervals==2 && t.unavailable==1 && t.missed==1 && t.shortest==27000);
+    assert(t.longest==54000 && !t.before && !t.after);
+}
+
+static void completed_picture(void){
+    FcPlayRefresh r={0};
+    fc_play_unlock(&r,0,0);
+    assert(!fc_play_refresh_due(r,0));
+    r.requested=1;
+    assert(fc_play_refresh_due(r,0));
+    assert(!fc_play_refresh_due(r,1));
+    /* Repeated checks before the frame hook see the same decision. */
+    assert(fc_play_refresh_due(r,0));
+    r=(FcPlayRefresh){.requested=1};
+    fc_play_unlock(&r,1,1);
+    assert(!fc_play_refresh_due(r,0));
+    fc_play_unlock(&r,1,0);
+    assert(!fc_play_refresh_due(r,0));
+    fc_play_unlock(&r,1,1);
+    assert(fc_play_refresh_due(r,0));
+    r.tactical=1;
+    assert(!fc_play_refresh_due(r,0));
+    r=(FcPlayRefresh){.requested=1};
+    assert(!fc_play_refresh_due(r,0));
+    fc_play_unlock(&r,1,2);
+    assert(!fc_play_refresh_due(r,0));
+}
+
 int main(void){
+    completed_picture();
     tactical_map();
     pause_and_wrap();
+    presentation_pacing();
+    presentation_breaks();
 }

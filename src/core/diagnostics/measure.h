@@ -1,6 +1,8 @@
-/* Frame hook precedes SDL output. This observes submission, never display scanout. */
+/* The existing frame hook measures submission. The live output observer
+   below it follows that frame through the presenter on the same clock. */
 static Uint64 frequency, epoch;
 static unsigned sample_us, update_us, draw_us, last_present, pending, prev_phase;
+static unsigned scene_us,unlock_us;
 static unsigned micros(void) {
     if (!frequency) {
         frequency=SDL_GetPerformanceFrequency();
@@ -51,3 +53,26 @@ static void timing(void) {
     last_present=submitted;
     pending=0;
 }
+
+#ifdef FC_DESKTOP_PLAYER
+/* A map can draw without advancing the world. Exclude idle repaints
+   and start a fresh pair after focus changes, pauses or map visits. */
+static void measure_output(int playable,int world,int classic,unsigned previous){
+    FcOutputTiming *t=&visit.output;
+    t->armed=0;
+    if(!previous || (playable && !world))fc_output_break(t);
+    if(!world)return;
+    SDL_Window *window=fc_game_window();
+    SDL_WindowFlags flags=window?SDL_GetWindowFlags(window):0;
+    if(!(flags&SDL_WINDOW_INPUT_FOCUS) || flags&(SDL_WINDOW_HIDDEN|SDL_WINDOW_MINIMIZED) ||
+       draw_us-sample_us>scene_us-sample_us || scene_us-sample_us>unlock_us-sample_us ||
+       unlock_us-sample_us>visit.last-sample_us){
+        fc_output_break(t);
+        return;
+    }
+    t->frame=(FcOutputFrame){.update=updates,.tape=writer.thread?tape_tick:0,
+        .delta=MEM32(0x511f58),.hd=!classic,.sample=sample_us,.draw=draw_us,
+        .scene=scene_us,.unlock=unlock_us,.hook=visit.last};
+    t->armed=1;
+}
+#endif
