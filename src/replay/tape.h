@@ -23,6 +23,7 @@ static uint32_t tape_actor_health(int debris,unsigned kind,uint32_t method,uint3
 static int tape_policy,tape_enabled,tape_pending,tape_clock,tape_input;
 static unsigned tape_visual,tape_tick,tape_max_uid,tape_player,tape_return_at;
 static unsigned tape_dialog_tick;
+static int tape_camera_edits;
 static int tape_closed_paused;
 static unsigned tape_seeds[8],tape_seed_count;
 static char tape_exe[65];
@@ -31,6 +32,22 @@ _Static_assert(FC_CARRY_COUNT==sizeof reader.carry/sizeof *reader.carry,"replay 
 static char tape_carry[sizeof " carry="+8*FC_CARRY_COUNT];
 static int tape_pads,tape_spawns,tape_debris;
 #include "tape_observations.h"
+/* Write an extension only for non-default starts or explicit changes in
+   Pause. Manual choices follow directly from the recorded button edges. */
+static void tape_camera_suffix(char *suffix,int resume){
+    fc_camera_options pair[]={fc_camera_get(0),fc_camera_get(1)};
+    int include;
+    if(reader.file)include=resume?strstr(tape_fields(&reader)," cameras=")!=NULL:reader.has_cameras;
+    else if(resume)include=tape_camera_edits;
+    else include=!fc_camera_equal(pair[0],fc_camera_defaults()) ||
+                 !fc_camera_equal(pair[1],fc_camera_defaults());
+    *suffix=0;
+    if(include){
+        memcpy(suffix," cameras=",9);
+        tape_encode_cameras(suffix+9,pair);
+    }
+    tape_camera_edits=0;
+}
 int fc_record_policy(void){return tape_policy;}
 void fc_record_configure(int policy){
     tape_policy=reader.file?FC_RECORD_OFF:policy;
@@ -144,10 +161,12 @@ static void tape_open(const char *archive,const char *sha,unsigned id){
     /* Keep historical playback evidence exact, including old omissions. */
     tape_spawns=reader.file?reader.spawns:1;
     tape_debris=reader.file?reader.debris:1;
-    tape_row('H',"version=1 exe=%s archive=%s sha=%s progress=%s%s%s%s%s%s%s",tape_exe,archive,sha,progress,
+    char cameras[sizeof " cameras="+TAPE_CAMERA_DIGITS];
+    tape_camera_suffix(cameras,0);
+    tape_row('H',"version=1 exe=%s archive=%s sha=%s progress=%s%s%s%s%s%s%s%s",tape_exe,archive,sha,progress,
              (reader.file?reader.assisted:fc_assisted_progress())?" assisted=1":"",
              tape_carry,tape_pads?" pads=1":"",fc_custom_active()?" custom=1":"",
-             tape_spawns?" spawns=1":"",tape_debris?" debris=1":"");
+             tape_spawns?" spawns=1":"",tape_debris?" debris=1":"",cameras);
     for(unsigned i=0;i<tape_seed_count;i++)tape_row('S',"seed=%u",tape_seeds[i]);
     tape_seed_count=0;tape_pending=0;
     if(reader.file)reader.started=1;

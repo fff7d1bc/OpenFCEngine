@@ -51,6 +51,7 @@
 #define KIND_DETAILS 10u
 #define KIND_MIX 11u
 #define KIND_VISUALS 12u
+#define KIND_CAMERA 13u
 static const uint8_t magic[8]={'O','F','C','P','R','E','V',0};
 
 /* Compile-time-only fault seam used by the standalone synthetic tests. */
@@ -332,7 +333,7 @@ typedef struct {
 } preference_file;
 struct fc_pending_preferences {
     unsigned count;
-    preference_file files[10];
+    preference_file files[11];
 };
 static fc_profile_status write_preference(const fc_profile_store *s,const char *name,const uint8_t *data) {
     struct fc_pending_preferences *pending=s->pending;
@@ -381,6 +382,7 @@ void fc_profile_retry_preferences(const fc_profile_store *s,fc_profile_preferenc
     if(s->unrecovered&(1u<<KIND_DETAILS))e->save_details=1;
     if(s->unrecovered&(1u<<KIND_MIX))e->save_mix=1;
     if(s->unrecovered&(1u<<KIND_VISUALS))e->save_visuals=1;
+    if(s->unrecovered&(1u<<KIND_CAMERA))e->save_camera=1;
     if(s->unrecovered&(1u<<KIND_DISPLAY))e->save_display=1;
 }
 
@@ -399,6 +401,7 @@ fc_profile_status fc_profile_write_preferences(fc_profile_store *s,fc_profile_pr
        (e.save_details && (status=fc_profile_details(&draft,&e.details,1))!=FC_PROFILE_OK) ||
        (e.save_mix && (status=fc_profile_mix(&draft,&e.speech,&e.limiter,1))!=FC_PROFILE_OK) ||
        (e.save_visuals && (status=fc_profile_visuals(&draft,&e.visuals,1))!=FC_PROFILE_OK) ||
+       (e.save_camera && (status=fc_profile_camera(&draft,e.camera,1))!=FC_PROFILE_OK) ||
        (e.save_display && (status=fc_profile_write_display(&draft,e.mode,e.scale,e.bars))!=FC_PROFILE_OK))
         return status;
     unsigned changed=0;
@@ -515,6 +518,33 @@ fc_profile_status fc_profile_recording(const fc_profile_store *s,int *policy,int
     if(result!=FC_PROFILE_OK)return result;
     if(data[PAYLOAD_AT]>FC_RECORD_ASK)return FC_PROFILE_UNSUPPORTED;
     *policy=data[PAYLOAD_AT];
+    return FC_PROFILE_OK;
+}
+fc_profile_status fc_profile_camera(const fc_profile_store *s,fc_camera_options players[2],int save){
+    if(!valid_store(s) || !players)return FC_PROFILE_INVALID;
+    uint8_t data[RECORD_BYTES],payload[8];
+    if(save){
+        for(unsigned i=0;i<2;i++){
+            fc_camera_options o=players[i];
+            if(!fc_camera_valid(o))return FC_PROFILE_INVALID;
+            uint8_t *p=payload+4*i;
+            p[0]=o.start;p[1]=o.cycle;p[2]=o.allow_mission;p[3]=o.last;
+        }
+        pack(data,KIND_CAMERA,0,payload,sizeof payload);
+        return write_preference(s,"camera.fcp",data);
+    }
+    fc_profile_status status=read_record(s,"camera.fcp",data);
+    if(status!=FC_PROFILE_OK)return status;
+    status=unpack(data,KIND_CAMERA,0,sizeof payload);
+    if(status!=FC_PROFILE_OK)return status;
+    for(unsigned i=PAYLOAD_AT+sizeof payload;i<RECORD_BYTES;i++)if(data[i])return FC_PROFILE_UNSUPPORTED;
+    fc_camera_options loaded[2];
+    for(unsigned i=0;i<2;i++){
+        const uint8_t *p=data+PAYLOAD_AT+4*i;
+        loaded[i]=(fc_camera_options){p[0],p[1],p[2],p[3]};
+        if(!fc_camera_valid(loaded[i]))return FC_PROFILE_UNSUPPORTED;
+    }
+    memcpy(players,loaded,sizeof loaded);
     return FC_PROFILE_OK;
 }
 fc_profile_status fc_profile_controller(const fc_profile_store *s,int *direct,fc_pad_layout *layout,int save) {

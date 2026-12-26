@@ -10,6 +10,7 @@
 #include "replay_bookmarks.h"
 #include "ui/developer.h"
 #include "gameplay/missions/progress_layout.h"
+#include "gameplay/player/camera_options.h"
 enum { TAPE_LINE=1024, TAPE_QUEUE=2048, TAPE_LIMIT=256*1024*1024 };
 #if defined(FC_DESKTOP_PLAYER) && !defined(FC_TAPE_VALIDATE_ONLY)
 #include <stdarg.h>
@@ -181,9 +182,49 @@ static int tape_open_writer(const char *root,unsigned visit_id){
  * frontend. Playback accepts initial progress and pre-load mission words,
  * typed input, time, resource batches, seed and modal commands. Observations
  * after initialization never drive playback. */
+/* A camera change can affect what the engine simulates, including debris.
+   The header holds both players' choices before the mission loads. A Save
+   in Pause takes effect on Resume. Older recordings always start with the
+   original rules, independent of the settings on the playback machine. */
+enum { TAPE_CAMERA_DIGITS=16 };
+static inline void tape_encode_cameras(char text[TAPE_CAMERA_DIGITS+1],
+                                       const fc_camera_options players[2]){
+    for(unsigned i=0;i<2;i++){
+        fc_camera_options a=players[i];
+        snprintf(text+8*i,9,"%02x%02x%02x%02x",a.start,a.cycle,a.allow_mission,a.last);
+    }
+}
+static int tape_decode_cameras(const char *text,fc_camera_options out[2]){
+    if(strspn(text,"0123456789abcdef")!=TAPE_CAMERA_DIGITS)return 0;
+    fc_camera_options pair[2];
+    for(unsigned i=0;i<2;i++){
+        unsigned start,cycle,allow,last;
+        if(sscanf(text+8*i,"%2x%2x%2x%2x",&start,&cycle,&allow,&last)!=4)return 0;
+        pair[i]=(fc_camera_options){start,cycle,allow,last};
+        if(!fc_camera_valid(pair[i]))return 0;
+    }
+    if(out)memcpy(out,pair,sizeof pair);
+    return 1;
+}
+
+static int tape_decode_dialog(const char *fields,unsigned tick,fc_camera_options out[2]){
+    /* Earlier dialog rows allow zero-padded ticks. */
+    unsigned at;
+    if(sscanf(fields,"tick=%u",&at)!=1 || at!=tick)return 0;
+    const char *action=fields+5+strspn(fields+5,"0123456789");
+    if(!strcmp(action," action=leave"))return 1;
+    if(strncmp(action," action=resume",14))return 0;
+    const char *suffix=action+14;
+    if(!*suffix)return 1;
+    return !strncmp(suffix," cameras=",9) && strlen(suffix+9)==TAPE_CAMERA_DIGITS &&
+           tape_decode_cameras(suffix+9,out);
+}
+
 typedef struct {
     FILE *file;
     unsigned rows,tick,clock,delta,a,b,other,samples,map_clocks;
+    fc_camera_options cameras[2];
+    int has_cameras;
     uint8_t batches[2048];
     unsigned batch_count,batch_index,held,batch_wait;
     char archive[16],sha[65],exe[65],buffer[TAPE_LINE];
@@ -261,6 +302,7 @@ static int tape_scan_header(tape_reader *r,FILE *file){
     const char *progress=strstr(tape_fields(r)," progress=");
     if(!progress || strncmp(progress+10,hex,136))return 0;
     const char *suffix=progress+10+136;
+    r->cameras[0]=r->cameras[1]=fc_camera_defaults();
     while(*suffix) {
         if(!r->assisted && !strncmp(suffix," assisted=1",11)){
             r->assisted=1;suffix+=11;
@@ -272,6 +314,10 @@ static int tape_scan_header(tape_reader *r,FILE *file){
             r->spawns=1;suffix+=9;
         }else if(!r->debris && !strncmp(suffix," debris=1",9)){
             r->debris=1;suffix+=9;
+        }else if(!r->has_cameras && !strncmp(suffix," cameras=",9)){
+            if(!tape_decode_cameras(suffix+9,r->cameras))return 0;
+            r->has_cameras=1;
+            suffix+=9+TAPE_CAMERA_DIGITS;
         }else if(!r->has_carry && !strncmp(suffix," carry=",7)){
             suffix+=7;
             if(strspn(suffix,"0123456789abcdef")!=64)return 0;
@@ -353,7 +399,7 @@ static int tape_scan(tape_reader *r,FILE *file,fc_replay_details *details,fc_wat
         if(c=='D' || c=='A' || c=='Z'){
             if(sscanf(fields,"tick=%u",&tick)!=1 || tick!=expected-1)return 0;
             const char *action=strstr(fields," action=");
-            if(c=='D' && (!action || (strcmp(action," action=leave") && strcmp(action," action=resume"))))return 0;
+            if(c=='D' && !tape_decode_dialog(fields,tick,NULL))return 0;
             if(c=='D'){dialog=tick;leaving|=!strcmp(action," action=leave");}
             if(c=='A' && (!action || !fc_dev_recorded_action(action+8)))return 0;
             if(c=='Z' && !tape_decode_end(r,fields,tick,leaving,dialog))return 0;
@@ -472,6 +518,8 @@ static const char *tape_next(char wanted){
         break;
     }
     if(c!=wanted) hle_fatal("replay order mismatch at %u expected %c got %d",reader.rows,wanted,c);
+    if(c=='D' && !tape_decode_dialog(tape_fields(&reader),reader.tick,reader.cameras))
+        hle_fatal("invalid replay dialog at %u",reader.tick);
     return tape_fields(&reader);
 }
 static const char *tape_expect_end(unsigned tick,const char *reason,int pause){

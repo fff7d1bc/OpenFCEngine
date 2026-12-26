@@ -286,7 +286,25 @@ static void check_late_error(void){
     fclose(source);
 }
 
+static void check_camera_inputs(void){
+    fc_camera_options players[2]={{FC_CAMERA_REMEMBER,17,0,4},fc_camera_defaults()};
+    char text[TAPE_CAMERA_DIGITS+1];
+    tape_encode_cameras(text,players);
+    assert(!strcmp(text,"07110004007f0100"));
+    const char *bad[]={"0011010008000100","01000100007f0100","0711000400800100",
+                       "00110100007f0200","07110004007f0107","07110004007F0100"};
+    for(unsigned i=0;i<sizeof bad/sizeof *bad;i++){
+        assert(!tape_decode_cameras(bad[i],players));
+        assert(players[0].start==FC_CAMERA_REMEMBER && players[0].last==4);
+    }
+    assert(!tape_decode_dialog("tick=4 action=resume cameras=007f010007110004",5,players));
+    assert(!tape_decode_dialog("tick=4 action=leave cameras=007f010007110004",4,players));
+    assert(tape_decode_dialog("tick=4 action=resume cameras=007f010007110004",4,players));
+    assert(players[0].allow_mission && players[0].cycle==FC_CAMERA_ALL);
+    assert(players[1].start==FC_CAMERA_REMEMBER && fc_camera_start(players[1])==4);
+}
 int main(void){
+    check_camera_inputs();
     check_bookmarks();
     check_next_bookmark();
     check_timeline();

@@ -544,12 +544,43 @@ static void hd_details(const fc_profile_store *store){
     assert(fc_profile_visuals(&s,&value,0)==FC_PROFILE_CORRUPT && value==0);
     puts("PASS independent lighting, active and bypassed legacy glows, invalid flags");
 }
+static void cameras(const fc_profile_store *store){
+    char file[8192];path(file,store,"camera.fcp");
+    fc_camera_options players[2]={{FC_CAMERA_REMEMBER,1,0,6},{6,127,1,3}};
+    fc_camera_options defaults[2]={fc_camera_defaults(),fc_camera_defaults()},readback[2];
+    memcpy(readback,defaults,sizeof readback);
+    assert(fc_profile_camera(store,readback,0)==FC_PROFILE_EMPTY && !memcmp(readback,defaults,sizeof readback));
+    assert(fc_profile_camera(store,players,1)==FC_PROFILE_OK);
+    assert(fc_profile_camera(store,readback,0)==FC_PROFILE_OK && !memcmp(readback,players,sizeof readback));
+    uint8_t raw[104],bad[104];
+    raw_read(file,raw);
+    assert(raw[12]==13 && raw[16]==8 && !memcmp(raw+36,(uint8_t[]){7,1,0,6,6,127,1,3},8));
+    fc_camera_options invalid[]={{8,1,0,0},{0,0,1,0},{0,128,0,0},{0,1,2,0},{0,1,0,7}};
+    for(unsigned i=0;i<sizeof invalid/sizeof invalid[0];i++){
+        readback[i%2]=invalid[i];
+        assert(fc_profile_camera(store,readback,1)==FC_PROFILE_INVALID);
+        memcpy(readback,defaults,sizeof readback);
+    }
+    raw_read(file,bad);assert(!memcmp(raw,bad,sizeof raw));
+    const uint8_t unsupported[][2]={{12,12},{16,7},{36,8},{37,0},{38,2},{39,7},
+                                    {40,8},{41,128},{42,2},{43,7},{44,1}};
+    for(unsigned i=0;i<sizeof unsupported/sizeof unsupported[0];i++){
+        memcpy(bad,raw,sizeof raw);
+        bad[unsupported[i][0]]=unsupported[i][1];
+        checksum(bad);raw_write(file,bad,sizeof bad);
+        assert(fc_profile_camera(store,readback,0)==FC_PROFILE_UNSUPPORTED);
+        assert(!memcmp(readback,defaults,sizeof readback));
+    }
+    raw[43]^=1;raw_write(file,raw,sizeof raw);
+    assert(fc_profile_camera(store,readback,0)==FC_PROFILE_CORRUPT && !memcmp(readback,defaults,sizeof readback));
+    puts("PASS independent camera choices, missing record, malformed fields and failed reads preserve both players");
+}
 static void preferences(const fc_profile_store *store){
     fc_profile_store s=*store;
     int n=snprintf(s.directory,sizeof s.directory,"%s/preferences-test",store->directory);
     assert(n>0 && (size_t)n<sizeof s.directory);
     const char *names[]={"scene.fcp","recording.fcp","audio.fcp","controller.fcp","presentation.fcp",
-                         "upscaling.fcp","details.fcp","mix.fcp","visuals.fcp","display.fcp"};
+                         "upscaling.fcp","details.fcp","mix.fcp","visuals.fcp","camera.fcp","display.fcp"};
     const char *phases[]={"after-write","after-flush","before-replace","after-replace"};
     enum { count=sizeof names/sizeof names[0], display=count-1 };
     uint8_t prior[count][104],current[104];
@@ -561,6 +592,7 @@ static void preferences(const fc_profile_store *store){
         .save_details=1,.details=FC_LOOK_GLOW,
         .save_mix=1,.speech=60,.limiter=1,
         .save_visuals=1,.visuals=FC_LOOK_ACTORS,
+        .save_camera=1,.camera={{7,1,1,6},{3,127,0,0}},
         .save_display=1,.mode=1,.scale=1,.bars=1
     };
     fc_profile_preferences original=e;
@@ -586,7 +618,7 @@ static void preferences(const fc_profile_store *store){
             fc_profile_preferences revised=original;
             revised.save_scene=revised.save_recording=revised.save_audio=0;
             revised.save_controller=revised.save_presentation=revised.save_upscaling=0;
-            revised.save_details=revised.save_mix=revised.save_visuals=0;
+            revised.save_details=revised.save_mix=revised.save_visuals=revised.save_camera=0;
             revised.mode=e.mode;
             fc_profile_retry_preferences(&s,&revised);
             unsigned still_pending=s.unrecovered;
@@ -594,6 +626,7 @@ static void preferences(const fc_profile_store *store){
             assert(revised.save_details && (still_pending&(1u<<10)));
             assert(revised.save_mix && (still_pending&(1u<<11)));
             assert(revised.save_visuals && (still_pending&(1u<<12)));
+            assert(revised.save_camera && (still_pending&(1u<<13)));
             fault_once=1;fault_phase="after-flush";
             assert(fc_profile_write_preferences(&s,revised)==FC_PROFILE_IO);
             assert(!fault_phase && s.unrecovered==still_pending);
@@ -613,6 +646,10 @@ static void preferences(const fc_profile_store *store){
                prior[7][37]==e.limiter && prior[display][36]==e.mode);
         int saved=-1;
         assert(fc_profile_visuals(&s,&saved,0)==FC_PROFILE_OK && saved==e.visuals);
+        fc_camera_options camera[2];
+        assert(fc_profile_camera(&s,camera,0)==FC_PROFILE_OK && !memcmp(camera,e.camera,sizeof camera));
+        e.camera[0]=fc_camera_defaults();
+        e.camera[1].cycle=2;
         e.visuals=0;
         e.height=2;e.record=0;e.effects=0;e.direct=0;e.look=0;e.texture=FC_TEXTURE_4X_SHARP;e.mode=0;
         e.details=FC_LOOK_DYNAMIC;
@@ -931,6 +968,7 @@ int main(int argc,char **argv) {
     puts("PASS both legacy profiles remain usable, new folders never mix with old slots");
     upscaling(&store);
     hd_details(&store);
+    cameras(&store);
     preferences(&store);
     competing_create(&store);
     puts("PASS all 30 display combinations, invalid settings, corrupt display output isolation and progress/preferences separation");

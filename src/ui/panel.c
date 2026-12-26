@@ -258,6 +258,7 @@ static void paint(void){
     if(columns.values)switch(columns.values->page){
     case FC_SETTINGS_HOME:paint_preferences(active,columns.values);return;
     case FC_SETTINGS_DISPLAY:paint_display(active,columns.values->display);return;
+    case FC_SETTINGS_CAMERA:paint_camera(active,columns.values);return;
     case FC_SETTINGS_REPLAY:paint_replay(active,columns.values->replay);return;
     case FC_SETTINGS_AUDIO:paint_audio(active,columns.values->audio);return;
     default:break;
@@ -868,13 +869,13 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
             if(values && (key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_RIGHT)){
                 int right=key==SDL_SCANCODE_RIGHT;
                 if(replay && replay_across(p,replay,right)){painted=0;continue;}
-                if(values->page==FC_SETTINGS_DISPLAY){
-                    display_across(p,values->display,right);
+                if(values->page==FC_SETTINGS_DISPLAY || values->page==FC_SETTINGS_CAMERA){
+                    settings_across(p,values,right);
                     painted=0;
                     continue;
                 }
                 if(values->page==FC_SETTINGS_PICKER){move(right?1:-1);continue;}
-                if(values->page==FC_SETTINGS_HOME && p->focus!=3){
+                if(values->page==FC_SETTINGS_HOME && p->focus!=PREF_RECORD){
                     if(p->focus>=p->rows-2){
                         p->focus=p->rows-2+right;
                         painted=0;

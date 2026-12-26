@@ -607,6 +607,52 @@ static void restore_mix(void){
     if(writable)fc_profile_mix(&profile,&speech,&limiter,0);
     apply_mix(speech,limiter);
 }
+static fc_camera_options saved_camera[2];
+static int same_cameras(const fc_camera_options a[2],const fc_camera_options b[2]){
+    return fc_camera_equal(a[0],b[0]) && fc_camera_equal(a[1],b[1]);
+}
+static void apply_camera(const fc_camera_options players[2]){
+    for(unsigned i=0;i<2;i++){
+        saved_camera[i]=players[i];
+        fc_camera_set(i,players[i]);
+    }
+}
+static void restore_camera(void){
+    fc_camera_options players[2]={fc_camera_defaults(),fc_camera_defaults()};
+    fc_profile_status status=writable?fc_profile_camera(&profile,players,0):FC_PROFILE_EMPTY;
+    if(status!=FC_PROFILE_OK && status!=FC_PROFILE_EMPTY)
+        fprintf(stderr,"camera settings unreadable status=%d\n",status);
+    apply_camera(players);
+}
+/* A camera button press only updates live state. At visit close write
+   changed remembered views together, preserving every other saved choice.
+   Never turn this automatic write into a repair of missing, damaged or
+   externally changed preferences. An unsuccessful write stays pending. */
+void fc_frontend_flush_camera(void){
+    if(!writable || fc_watching())return;
+    fc_profile_preferences edits={.camera={saved_camera[0],saved_camera[1]}};
+    for(unsigned i=0;i<2;i++){
+        fc_camera_options live=fc_camera_get(i);
+        if(saved_camera[i].start==FC_CAMERA_REMEMBER && live.start==FC_CAMERA_REMEMBER &&
+           live.last!=saved_camera[i].last){
+            edits.camera[i].last=live.last;
+            edits.save_camera=1;
+        }
+    }
+    if(!edits.save_camera)return;
+    fc_camera_options disk[2];
+    if(fc_profile_camera(&profile,disk,0)!=FC_PROFILE_OK || !same_cameras(saved_camera,disk)){
+        fprintf(stderr,"camera memory skipped, profile unavailable or changed\n");
+        return;
+    }
+    fc_profile_status status=fc_profile_write_preferences(&profile,edits);
+    if(status!=FC_PROFILE_OK){
+        fprintf(stderr,"camera memory save failed reason=%s\n",fc_profile_status_string(status));
+        return;
+    }
+    memcpy(saved_camera,edits.camera,sizeof saved_camera);
+    fprintf(stderr,"camera memory saved p1=%u p2=%u\n",saved_camera[0].last,saved_camera[1].last);
+}
 void fc_display_restore(void) {
     int fs=0,s=0,bars=1;
     int effects,music;
@@ -710,13 +756,15 @@ typedef struct {
     SDL_JoystickID device;
     fc_pad_layout layout;
     int speech,limiter;
+    fc_camera_options camera[2];
 } options;
 /* Restore only the editable draft. Window placement, keyboard files,
    save slots and existing recordings do not belong to Preferences. */
 static options preference_defaults(void){
     return (options){.mode=FC_WINDOWED,.bars=1,.look=FC_LOOK_CLASSIC,
                      .texture=FC_TEXTURE_ORIGINAL,.pad=1,.direct=1,.device=FC_PAD_AUTO,
-                     .layout=FC_PAD_LAYOUT_DEFAULT,.record=FC_RECORD_OFF,.effects=63,.music=63,.speech=100};
+                     .layout=FC_PAD_LAYOUT_DEFAULT,.record=FC_RECORD_OFF,.effects=63,.music=63,.speech=100,
+                     .camera={fc_camera_defaults(),fc_camera_defaults()}};
 }
 static int changed(const options *a,const options *b){
     return a->mode!=b->mode || a->scale!=b->scale || a->bars!=b->bars ||
@@ -724,7 +772,7 @@ static int changed(const options *a,const options *b){
            a->pad!=b->pad || a->direct!=b->direct || !fc_pad_same_layout(&a->layout,&b->layout) ||
            (a->device!=b->device && (b->pad || controller_override())) || a->record!=b->record ||
            a->effects!=b->effects || a->music!=b->music ||
-           a->speech!=b->speech || a->limiter!=b->limiter;
+           a->speech!=b->speech || a->limiter!=b->limiter || !same_cameras(a->camera,b->camera);
 }
 static int restart(const options *o){
     /* A draft can apply live. A saved but refused target still needs a restart. */
@@ -757,6 +805,7 @@ static int save_options(const options *o,const options *initial,int reset,int pa
         .effects=o->effects,.music=o->music,
         .save_mix=o->speech!=speech_level || o->limiter!=peak_limiter,
         .speech=o->speech,.limiter=o->limiter,
+        .save_camera=!same_cameras(initial->camera,o->camera),.camera={o->camera[0],o->camera[1]},
         .save_controller=o->direct!=fc_pad_direct() || !fc_pad_same_layout(&saved,&o->layout),
         .direct=o->direct,.layout=o->layout,
         .save_upscaling=o->texture!=fc_scene_texture(),.texture=o->texture,
@@ -770,7 +819,7 @@ static int save_options(const options *o,const options *initial,int reset,int pa
            A failed or discarded draft leaves all live settings alone. */
         writes.save_scene=writes.save_recording=writes.save_audio=writes.save_mix=1;
         writes.save_presentation=writes.save_controller=writes.save_upscaling=writes.save_details=1;
-        writes.save_visuals=1;
+        writes.save_visuals=writes.save_camera=1;
     }
     fc_profile_retry_preferences(&profile,&writes);
     if(paused){
@@ -780,6 +829,7 @@ static int save_options(const options *o,const options *initial,int reset,int pa
         writes.save_display=edits.save_display;
     }
     if(!save_preferences(writes))return 0;
+    if(writes.save_camera)apply_camera(o->camera);
     if(edits.save_scene){
         scene_height=o->height;scene_aspect=o->aspect;
         fprintf(stderr,"scene saved height=%d aspect=%d\n",scene_height,scene_aspect);
@@ -823,7 +873,6 @@ static int save_options(const options *o,const options *initial,int reset,int pa
     return 1;
 }
 
-enum { PREF_ROOT=-1, PREF_DISPLAY, PREF_CONTROLS, PREF_AUDIO, PREF_RECORD, PREF_DEFAULTS };
 typedef struct {
     SDL_JoystickID id;
     int available,enabled,direct,testing,start_held,deadzone;
@@ -1357,6 +1406,59 @@ static void display_choice(options *o,int row,const char *title,const char *curr
     }
 }
 
+/* Same order and names as the seven camera notices during play. */
+static const char *const camera_names[]={
+    "STANDARD CAMERA","CLOSE-UP CAMERA","STANDARD SIDE CAMERA","CLOSE-UP SIDE CAMERA",
+    "SKY CAMERA","CROWD CONTROL CAMERA","CROWD CONTROL SIDE CAMERA","REMEMBER LAST"
+};
+_Static_assert(SDL_arraysize(camera_names)==FC_CAMERA_REMEMBER+1,"camera picker choices");
+static void camera_settings(options *o,int *player){
+    int focus=CAM_PLAYER;
+    while(!fc_window_close_requested()){
+        fc_camera_options *c=&o->camera[*player];
+        char last[64];
+        snprintf(last,sizeof last,"REMEMBERED VIEW    %s",camera_names[c->last]);
+        const char *hints[CAM_ROWS]={
+            [CAM_PLAYER]="SELECT TO SWITCH BETWEEN PLAYER 1 AND PLAYER 2.",
+            [CAM_START]=c->start==FC_CAMERA_REMEMBER?last:
+                "YOUR STARTING VIEW CAN BE OUTSIDE THE CYCLE.",
+            [CAM_MISSION]=c->allow_mission?"MISSIONS CAN SWITCH YOUR CAMERA DURING PLAY.":
+                "IGNORE CAMERA SWITCHES REQUESTED BY MISSIONS.",
+            [CAM_RESET]="RESTORE CAMERA DEFAULTS FOR THIS PLAYER ONLY.",
+            [CAM_BACK]="CHOOSE SAVE CHANGES IN PREFERENCES TO APPLY."
+        };
+        fc_panel menu={"CAMERA","SAVE IN PREFERENCES. THE STARTING CAMERA APPLIES NEXT MISSION.",
+            CAM_ROWS,focus,{"EDIT PLAYER","STARTING CAMERA","ALLOW MISSION CHANGES",
+                [CAM_RESET]=*player?"RESET PLAYER 2":"RESET PLAYER 1",
+                [CAM_BACK]="BACK TO PREFERENCES"},0};
+        for(unsigned i=0;i<FC_CAMERA_COUNT;i++){
+            menu.labels[CAM_CYCLE+i]=camera_names[i];
+            hints[CAM_CYCLE+i]=c->cycle==(1u<<i)?"CHECK ANOTHER CAMERA BEFORE REMOVING THIS ONE.":
+                c->cycle&(1u<<i)?"SELECT TO REMOVE THIS VIEW FROM THE CYCLE.":
+                                  "SELECT TO ADD THIS VIEW TO THE CYCLE.";
+        }
+        fc_panel_values values={.page=FC_SETTINGS_CAMERA,.camera_cycle=c->cycle,.hints=hints,
+            .row={*player?"PLAYER 2":"PLAYER 1",camera_names[c->start],c->allow_mission?"ON":"OFF"}};
+        int choice=fc_panel_settings(&menu,&values,NULL,NULL);
+        if(choice<0 || choice>=CAM_BACK || fc_window_close_requested())break;
+        focus=choice;
+        if(choice==CAM_PLAYER)*player=!*player;
+        else if(choice==CAM_START){
+            int n=pick_option("STARTING CAMERA",values.row[CAM_START],
+                              "REMEMBER LAST USES YOUR LAST MANUAL CHOICE.",
+                              camera_names,SDL_arraysize(camera_names),c->start);
+            if(n>=0)c->start=n;
+        }else if(choice==CAM_MISSION)c->allow_mission=!c->allow_mission;
+        else if(choice==CAM_RESET){
+            if(choose((fc_panel){"RESET CAMERA?",*player?"RESTORE PLAYER 2 CAMERA DEFAULTS?":
+                       "RESTORE PLAYER 1 CAMERA DEFAULTS?",2,1,{"RESET CAMERA","CANCEL"},0})==0)
+                *c=fc_camera_defaults();
+        }else if(choice>=CAM_CYCLE && choice<CAM_RESET){
+            unsigned mask=c->cycle^(1u<<(choice-CAM_CYCLE));
+            if(mask)c->cycle=mask;
+        }
+    }
+}
 static int recording_choice(int policy){
     const int choices[]={FC_RECORD_OFF,FC_RECORD_ASK,FC_RECORD_ALWAYS};
     const char *names[SDL_arraysize(choices)];
@@ -1370,7 +1472,7 @@ static int recording_choice(int policy){
     return i<0?policy:choices[i];
 }
 static void home_settings(const options *o,int focus,int dirty,int paused,display_info *display,
-                          char details[4][64],fc_panel *menu,fc_panel_values *values){
+                          char details[PREF_DEFAULTS][64],fc_panel *menu,fc_panel_values *values){
     FcDisplayPixels pixels=game_view(o->height,o->aspect);
     snprintf(details[PREF_DISPLAY],64,"%s    %dX%d    %s    %s",fc_window_name(o->mode),
              pixels.w,pixels.h,aspect_name(o->height,o->aspect),
@@ -1382,24 +1484,27 @@ static void home_settings(const options *o,int focus,int dirty,int paused,displa
     snprintf(details[PREF_RECORD],64,"%s    %s",record_label(o->record),
              paused?"CHANGE IN THE MAIN MENU":o->record==FC_RECORD_ASK?"ASK BEFORE EACH MATCH":
              o->record==FC_RECORD_ALWAYS?"SAVE EACH MATCH SEPARATELY":"NO AUTOMATIC REPLAYS");
+    snprintf(details[PREF_CAMERA],64,"P1  %s    P2  %s",camera_names[o->camera[0].start],
+             camera_names[o->camera[1].start]);
     const char *status=profile.unrecovered?FC_PANEL_HEADING "SOME FILES MAY HAVE CHANGED. RETRY SAVE IN MAIN MENU.":
         !paused && restart(o)?(dirty?FC_PANEL_HEADING "RESTART REQUIRED AFTER SAVING CHANGES.":
                                FC_PANEL_HEADING "RESTART REQUIRED. QUIT AND REOPEN THE GAME."):
         dirty?FC_PANEL_HEADING "UNSAVED CHANGES":
-        paused?"SAVED SETTINGS APPLY WHEN YOU RESUME.":"CHANGES APPLY WHEN YOU SAVE.";
+        paused?"SAVE CHANGES BEFORE YOU RESUME.":"CHANGES APPLY WHEN YOU SAVE.";
     display_size(display);
-    *menu=(fc_panel){"PREFERENCES",display->text,7,focus,
-        {"DISPLAY","CONTROLS","AUDIO","RECORD MATCHES","RESTORE DEFAULTS","SAVE CHANGES",
+    *menu=(fc_panel){"PREFERENCES",display->text,PREF_ROWS,focus,
+        {"DISPLAY","CONTROLS","AUDIO","RECORD MATCHES","CAMERA","RESTORE DEFAULTS","SAVE CHANGES",
          paused?"BACK TO PAUSE":"BACK"},paused?(1u<<PREF_RECORD)|(1u<<PREF_DEFAULTS):0};
-    *values=(fc_panel_values){.page=FC_SETTINGS_HOME,.status=status,.resized=display_size,
-        .row={details[0],details[1],details[2],details[3]}};
+    *values=(fc_panel_values){.page=FC_SETTINGS_HOME,.status=status,.resized=display_size};
+    for(int row=0;row<PREF_DEFAULTS;row++)values->row[row]=details[row];
 }
 static void edit_preferences(int paused){
     int bars;
     int scale=scale_index(hle_screen_settings(&bars,NULL));
     options o={fc_window_mode(),scale,bars,scene_height,scene_aspect,
                appearance,fc_scene_texture(),pad_requested,fc_record_policy(),MEM8(PC_SAVE_EFFECTS),MEM8(PC_SAVE_MUSIC),
-               fc_pad_direct(),fc_pad_choice(),FC_PAD_LAYOUT_DEFAULT,speech_level,peak_limiter};
+               fc_pad_direct(),fc_pad_choice(),FC_PAD_LAYOUT_DEFAULT,speech_level,peak_limiter,
+               {fc_camera_get(0),fc_camera_get(1)}};
     if(paused){
         o.height=fc_scene_active()?applied_height:0;
         o.aspect=applied_aspect;
@@ -1411,9 +1516,9 @@ static void edit_preferences(int paused){
     fc_pad_get_layout(&o.layout);
     const options initial=o;
     fprintf(stderr,"audio current effects=%d music=%d\n",o.effects,o.music);
-    int page=PREF_ROOT,focus=0,reset=0;
+    int page=PREF_ROOT,focus=0,reset=0,player=0;
     for(;;){
-        char effect[16],music[16],speech[16],details[4][64];
+        char effect[16],music[16],speech[16],details[PREF_DEFAULTS][64];
         fc_audio_view audio;
         display_info display;
         fc_panel menu;
@@ -1426,9 +1531,11 @@ static void edit_preferences(int paused){
         case PREF_DISPLAY:
             display_settings(&o,focus,paused,&display,&menu,&values);
             break;
+        case PREF_CAMERA:
         case PREF_CONTROLS:
-            controller_settings(&o);
-            focus=PREF_CONTROLS;
+            if(page==PREF_CAMERA)camera_settings(&o,&player);
+            else controller_settings(&o);
+            focus=page;
             page=PREF_ROOT;
             continue;
         case PREF_AUDIO:
@@ -1474,7 +1581,7 @@ static void edit_preferences(int paused){
             if(row==PREF_RECORD)o.record=choice<FC_REVERSE?recording_choice(o.record):record_step(o.record,dir);
             else if(row==PREF_DEFAULTS){
                 if(choice<FC_REVERSE && choose((fc_panel){"RESTORE DEFAULTS?",
-                    "RESET DISPLAY, APPEARANCE, CONTROLS, AUDIO\nAND RECORDING? SAVED GAMES AND REPLAYS STAY.\nCHOOSE SAVE CHANGES TO APPLY.",
+                    "RESET DISPLAY, APPEARANCE, CONTROLS, AUDIO,\nCAMERA AND RECORDING? SAVES AND REPLAYS STAY.\nCHOOSE SAVE CHANGES TO APPLY.",
                     2,1,{"RESTORE DEFAULTS","CANCEL"},0})==0){
                     o=preference_defaults();
                     reset=1;
@@ -1556,6 +1663,7 @@ void fc_register_ui(int automated,int (*input)(void),const char *logs) {
     int enabled=0;
     if(writable && fc_profile_recording(&profile,&enabled,0)==FC_PROFILE_OK)
         fc_record_configure(enabled);
+    restore_camera();
     fc_mainmenu_init(logs);
     fc_panel_init(logs!=NULL,input,logs);
     /* The compiled import must resolve to this host before the guest starts.

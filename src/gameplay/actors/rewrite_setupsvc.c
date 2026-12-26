@@ -1,5 +1,6 @@
 /* Actor initialization and interaction with the original PC records. */
 #include "native_setupsvc.h"
+#include "gameplay/player/camera_options.h"
 #include "actor_dispatch_rules.h"
 #include "gameplay/ai/sky_captain_mode.h"
 #include "rewrite_hinge_frame.h"
@@ -1373,6 +1374,12 @@ static void setup_end_player(uint32_t f) {
 }
 
 static void setup_camera_request(uint32_t state,uint32_t mode) {
+#ifdef FC_DESKTOP_PLAYER
+    /* Only suppress the requested view. The inbox still consumes the
+       command, including when a later message shifts into its slot. */
+    if (fc_camera_custom_controls() &&
+        !fc_camera_for_player(MEM8(state+PC_PLAYER_INDEX)).allow_mission) return;
+#endif
     setupsvc_store8(state+164,mode);
     setupsvc_store8(state+167,1);
     setupsvc_store8(state+166,1);

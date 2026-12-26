@@ -39,6 +39,7 @@ src/ui/mainmenu.h
 src/core/diagnostics/measure.h
 src/audio/menu_audio.h
 src/gameplay/missions/mission_slots.h
+src/gameplay/player/camera_options.h
 src/core/diagnostics/missions.h
 src/audio/audio_device.h
 src/audio/final_mix.h

@@ -2,6 +2,7 @@
 #define FC_PROFILE_H
 #include <stddef.h>
 #include <stdint.h>
+#include "gameplay/player/camera_options.h"
 #include "input/pad_layout.h"
 
 #define FC_PROFILE_SLOTS 20u
@@ -53,6 +54,8 @@ fc_profile_status fc_profile_recording(const fc_profile_store *store,int *policy
  * move/turn and no right movement. A failed read leaves the input method
  * and layout untouched. */
 fc_profile_status fc_profile_controller(const fc_profile_store *store,int *direct,fc_pad_layout *layout,int save);
+/* Keep the two players together. Bad or missing data leaves both intact. */
+fc_profile_status fc_profile_camera(const fc_profile_store *store,fc_camera_options players[2],int save);
 
 /* Original 68-byte block, with new admission bounds for known frontend indices,
  * player count, weapon IDs and ammo option selectors. Opaque bytes stay exact.
@@ -113,6 +116,8 @@ typedef struct {
     int save_details,details;
     int save_mix,speech,limiter;
     int save_visuals,visuals;
+    int save_camera;
+    fc_camera_options camera[2];
 } fc_profile_preferences;
 /* Include failed restores even if the player reverted a choice to its
  * current live value. Only a complete Preferences draft has all values. */

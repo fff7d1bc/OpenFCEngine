@@ -8,6 +8,7 @@ tests/rendering/scene_data_test.c src/rendering/scene_data.c
 tests/rendering/opengl/local_lights_test.c
 tests/rendering/opengl/picture_options_test.c
 tests/gameplay/actors/native_actor_routes_rules_test.c
+tests/gameplay/player/camera_options_test.c
 tests/gameplay/actors/native_actor_selection_rules_test.c src/rendering/effects/native_generation.c
 tests/gameplay/actors/native_actorsvc_rules_test.c src/gameplay/actors/native_actorsvc.c
 tests/rendering/models/native_anim_rules_test.c src/rendering/models/native_anim.c src/math/native_vector.c

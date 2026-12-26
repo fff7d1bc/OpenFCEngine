@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "gameplay/player/camera_options.h"
 #include "input/pad.h"
 SDL_Surface *fc_ribbon(const char *text,int scale,int flip);
 /* Prefix a body line with this marker for an amber section heading. */
@@ -79,7 +80,15 @@ typedef struct {
 } fc_replay_view;
 enum fc_settings_page {
     FC_SETTINGS_ROWS, FC_SETTINGS_PICKER, FC_SETTINGS_HOME, FC_SETTINGS_DISPLAY, FC_SETTINGS_AUDIO,
-    FC_SETTINGS_REPLAY
+    FC_SETTINGS_REPLAY, FC_SETTINGS_CAMERA
+};
+enum {
+    PREF_ROOT=-1, PREF_DISPLAY, PREF_CONTROLS, PREF_AUDIO, PREF_RECORD, PREF_CAMERA,
+    PREF_DEFAULTS, PREF_SAVE, PREF_BACK, PREF_ROWS
+};
+enum {
+    CAM_PLAYER, CAM_START, CAM_MISSION, CAM_CYCLE, CAM_RESET=CAM_CYCLE+FC_CAMERA_COUNT,
+    CAM_BACK, CAM_ROWS
 };
 /* Ordinary settings reserve enough cells for the longest choice. A NULL
  * value leaves the row as a centred button. Display groups the same rows
@@ -94,6 +103,7 @@ typedef struct {
     enum fc_settings_page page;
     union {
         int selected;
+        unsigned camera_cycle;
         const char *status;
         const fc_display_view *display;
         fc_audio_view *audio;

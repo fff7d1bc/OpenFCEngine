@@ -1,6 +1,7 @@
 /* Player actor, status records, proxy drawing and recovery.
    Guest calls still run through the same script and sampling boundaries. */
 #include "native_playerbody.h"
+#include "camera_options.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/combat/native_health.h"
 #include "native_recovery.h"
@@ -355,7 +356,7 @@ static void body_camera_heights(uint32_t f) {
     }
 }
 
-static void body_spawn_state(uint32_t f,uint32_t source,uint32_t actor) {
+static unsigned body_spawn_state(uint32_t f,uint32_t source,uint32_t actor) {
     uint32_t heading=playerbody_half(source+0x24);
     g_edi=actor;
     g_esi=playerbody_word(actor+PC_ACTOR_PLAYER);
@@ -383,7 +384,12 @@ static void body_spawn_state(uint32_t f,uint32_t source,uint32_t actor) {
     playerbody_store(g_esi+PC_PLAYER_FORM_BLEND,0);
     playerbody_store(g_esi+0x44,FC_INPUT_CAMERA);
     playerbody_store(g_esi+0x48,2);
-    playerbody_store8(g_esi+0xa4,0);
+    fc_camera_options camera=fc_camera_defaults();
+#ifdef FC_DESKTOP_PLAYER
+    camera=fc_camera_for_player(slot);
+#endif
+    unsigned mode=fc_camera_start(camera);
+    playerbody_store8(g_esi+0xa4,mode);
     playerbody_store16(g_esi+0xa8,0);
     playerbody_store16(g_esi+PC_PLAYER_EFFECT_TIME,0);
     playerbody_store(g_esi+PC_PLAYER_TARGET,0);
@@ -419,9 +425,12 @@ static void body_spawn_state(uint32_t f,uint32_t source,uint32_t actor) {
     playerbody_call(0x4463d2,FC_ENTRY(fc_guest_meterattach),f-8,1);
     playerbody_store16(g_edi+0xbe,0);
     playerbody_store16(g_edi+0xc0,0);
+    /* Regions can load after the player. Keep a restricted request for
+       the first ordinary view update, but seed an unrestricted pose. */
+    return mode<FC_CAMERA_CROWD ? mode : fc_camera_outside(camera);
 }
 
-static void body_spawn_camera(uint32_t f) {
+static void body_spawn_camera(uint32_t f,unsigned mode) {
     playerbody_call(0x4463e8,FC_ENTRY(fc_guest_cameracreate),f-4,0);
     g_edx=(uint32_t)(int8_t)g_eax;
     MEM32(f-4)=g_edx;
@@ -432,11 +441,14 @@ static void body_spawn_camera(uint32_t f) {
     playerbody_store8(g_esi+0xa6,1);
     playerbody_store8(g_esi+0xa7,1);
     playerbody_store16(g_esi+0xaa,0);
-    uint32_t selector=playerbody_word(BODY_CAMERA_CHOICE);
+    uint32_t choice=BODY_CAMERA_CHOICE+8*mode;
+    uint32_t selector=playerbody_word(choice);
+    int fixed=mode && (playerbody_word(choice+4)&2);
     g_ebp=BODY_CAMERA_TABLE+20*playerbody_i8(selector+1);
     MEM32(f-4)=blend;
     MEM32(f-8)=playerbody_i16(g_esi+0xa8);
     uint32_t heading=playerbody_i16(g_edi+PC_ACTOR_HEADING);
+    if (fixed) heading=0u-1024;
     MEM32(f-12)=f+16;
     g_edx=playerbody_i16(g_ebp+2);
     /* The original call reuses its second argument for the camera offset. */
@@ -458,6 +470,7 @@ static void body_spawn_camera(uint32_t f) {
     MEM32(f-8)=g_edx;
     yaw=playerbody_i16(g_ebp);
     g_ecx=playerbody_i16(g_edi+PC_ACTOR_HEADING);
+    if (fixed) g_ecx=0u-1024;
     player_add(yaw,g_ecx);
     g_eax=yaw+g_ecx;
     MEM32(f-12)=g_eax;
@@ -484,8 +497,8 @@ void fc_guest_playerinitialize(void) {
     fc_frame_save(sp-12);
     g_ebx=0;
     body_camera_heights(f);
-    body_spawn_state(f,MEM32(sp+4),MEM32(sp+8));
-    body_spawn_camera(f);
+    unsigned mode=body_spawn_state(f,MEM32(sp+4),MEM32(sp+8));
+    body_spawn_camera(f,mode);
     fc_frame_return(sp-12);
     player_add(sp-12,12);
     g_esp=sp+4;

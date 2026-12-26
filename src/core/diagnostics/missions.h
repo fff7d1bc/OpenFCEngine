@@ -66,6 +66,7 @@ static void visit_close(const char *reason) {
     if(!fc_watching())fc_scene_clear();
     fc_report_finish();
     tape_close(reason,visit.outcome);
+    if(!reader.file)fc_frontend_flush_camera();
     if(fc_watching())fc_scene_clear();
     if(strcmp(reason,"retry"))fc_custom_release();
     fc_dev_reset();

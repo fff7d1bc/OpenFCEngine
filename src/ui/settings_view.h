@@ -2,21 +2,21 @@
  * The screen column leaves room for a drawing of the pending game view.
  * Sizes here are logical pixels. The drawing primitives use half pixels. */
 static SDL_Rect preferences_box(int row){
-    if(row<4)return (SDL_Rect){66,82+52*row,508,44};
-    if(row==4)return (SDL_Rect){182,300,276,28};
-    return (SDL_Rect){row==5?98:328,391,214,28};
+    if(row<PREF_DEFAULTS)return (SDL_Rect){66,84+46*row,508,40};
+    if(row==PREF_DEFAULTS)return (SDL_Rect){182,314,276,28};
+    return (SDL_Rect){row==PREF_SAVE?98:328,391,214,28};
 }
 
-/* Pixel icons for the four sections, in the same palette as Controls. */
+/* Pixel icons in the same palette as Controls. */
 static void preferences_symbol(int row,int x,int y,uint32_t ink){
     switch(row){
-    case 0:
+    case PREF_DISPLAY:
         rect(x-25,y-19,50,33,ink);
         rect(x-21,y-15,42,25,CV_INK);
         rect(x-4,y+14,8,4,ink);
         rect(x-15,y+18,30,4,ink);
         break;
-    case 1:
+    case PREF_CONTROLS:
         rounded(x,y-3,54,30,9,ink);
         for(int i=0;i<2;i++)rounded(x+(i?20:-20),y+9,14,18,5,ink);
         rect(x-20,y-5,16,5,CV_INK);
@@ -24,7 +24,7 @@ static void preferences_symbol(int row,int x,int y,uint32_t ink){
         disk(x+10,y-1,4,CV_INK);
         disk(x+18,y-8,4,CV_INK);
         break;
-    case 2:
+    case PREF_AUDIO:
         rect(x-23,y-8,14,16,ink);
         for(int i=0;i<6;i++)rect(x-9+i*2,y-9-i*2,2,18+i*4,ink);
         for(int i=0;i<2;i++){
@@ -34,10 +34,18 @@ static void preferences_symbol(int row,int x,int y,uint32_t ink){
             rect(x+w-3,y+h-1,4,5,ink);
         }
         break;
-    case 3:
+    case PREF_RECORD:
         disk(x,y,21,ink);
         disk(x,y,17,CV_INK);
         disk(x,y,10,ink);
+        break;
+    case PREF_CAMERA:
+        rounded(x,y+3,54,34,6,ink);
+        rounded(x,y-14,24,12,4,ink);
+        disk(x,y+2,14,CV_INK);
+        disk(x,y+2,9,ink);
+        disk(x,y+2,5,CV_INK);
+        rect(x+17,y-8,6,5,CV_INK);
         break;
     }
 }
@@ -46,8 +54,8 @@ static void paint_preferences(const fc_panel *p,const fc_panel_values *values){
     for(int row=0;row<p->rows;row++){
         int disabled=(p->inactive>>row)&1,focus=p->focus==row;
         SDL_Rect b=preferences_box(row);
-        control_button(b,row<4?"":p->labels[row],focus,disabled);
-        if(row>=4)continue;
+        control_button(b,row<PREF_DEFAULTS?"":p->labels[row],focus,disabled);
+        if(row>=PREF_DEFAULTS)continue;
         int x=2*b.x,y=2*b.y+b.h;
         uint32_t ink=disabled?0xff65789e:focus?CV_CREAM:CV_ICE;
         uint32_t accent=disabled?0xff65789e:focus?CV_GOLD:CV_WATER;
@@ -55,13 +63,14 @@ static void paint_preferences(const fc_panel *p,const fc_panel_values *values){
         rect(x+124,y-27,2,54,disabled?0xff263759:focus?CV_LIT:CV_LINE);
         const char *name=p->labels[row],*detail=values->row[row];
         text_at(x+154+((int)strlen(name)*20-3)/2,y-15,name,3,20,20,ink);
-        text_at(x+154+((int)strlen(detail)*14-2)/2,y+16,detail,2,14,55,accent);
+        int step=strlen(detail)>55?12:14;
+        text_at(x+154+((int)strlen(detail)*step-2)/2,y+16,detail,2,step,63,accent);
         if(!disabled)text_at(x+b.w*2-40,y,">",4,24,1,accent);
     }
-    rect(96,692,1088,2,CV_LINE);
+    rect(96,702,1088,2,CV_LINE);
     const char *status=values->status;
     int warn=status[0]==FC_PANEL_HEADING[0];
-    control_text(640,736,1076,status+warn,3,warn?CV_GOLD:CV_ICE);
+    control_text(640,741,1076,status+warn,3,warn?CV_GOLD:CV_ICE);
     control_text(640,886,1076,fc_pad_connected()?
         "D-PAD   MOVE      A   SELECT      B   BACK":"ARROWS   MOVE      ENTER   SELECT      ESC   BACK",2,CV_BLUE);
 }
@@ -124,28 +133,86 @@ static SDL_Rect display_box(const fc_panel *p,const fc_display_view *v,int row){
     if(row<v->first_hd)return (SDL_Rect){44,110+spacing*row,242,28};
     return (SDL_Rect){296,110+spacing*(row-v->first_hd),300,28};
 }
+static SDL_Rect camera_box(int row){
+    if(row==CAM_PLAYER)return (SDL_Rect){44,110,258,36};
+    if(row==CAM_START)return (SDL_Rect){44,154,258,48};
+    if(row==CAM_MISSION)return (SDL_Rect){44,210,258,36};
+    if(row<CAM_RESET)return (SDL_Rect){312,110+34*(row-CAM_CYCLE),284,28};
+    return (SDL_Rect){row==CAM_RESET?44:326,403,270,28};
+}
 static SDL_Rect settings_box(const fc_panel *p,const fc_panel_values *v,int row){
     if(v->page==FC_SETTINGS_HOME)return preferences_box(row);
     if(v->page==FC_SETTINGS_AUDIO)return audio_box(row);
+    if(v->page==FC_SETTINGS_CAMERA)return camera_box(row);
     return display_box(p,v->display,row);
 }
 
 /* Up and Down visit a whole column before wrapping into the next one.
  * Across the gap, land on the nearest enabled row in the other column.
  * With 480p selected the entire right column can be unavailable. */
-static void display_across(fc_panel *p,const fc_display_view *v,int right){
-    int end_hd=p->rows-(v->descriptions?1:2);
-    if(!v->descriptions && p->focus>=end_hd){
-        p->focus=end_hd+right;
+static void settings_across(fc_panel *p,const fc_panel_values *v,int right){
+    int camera=v->page==FC_SETTINGS_CAMERA;
+    int single=!camera && v->display->descriptions;
+    int middle=camera?CAM_CYCLE:v->display->first_hd;
+    int bottom=p->rows-(single?1:2);
+    if(!single && p->focus>=bottom){
+        p->focus=bottom+right;
         return;
     }
-    int from=display_box(p,v,p->focus).y,best=INT_MAX;
-    int first=right?v->first_hd:0,end=right?end_hd:v->first_hd;
+    SDL_Rect from=settings_box(p,v,p->focus);
+    int best=INT_MAX;
+    int first=right?middle:0,end=right?bottom:middle;
     for(int row=first;row<end;row++){
         if(p->inactive&(1u<<row))continue;
-        int d=abs(display_box(p,v,row).y-from);
+        SDL_Rect to=settings_box(p,v,row);
+        int d=abs(to.y+to.h/2-(from.y+from.h/2));
         if(d<best){best=d;p->focus=row;}
     }
+}
+
+static void paint_camera(const fc_panel *p,const fc_panel_values *v){
+    panel_frame(p,2,0);
+    control_text(346,183,516,"PLAYER OPTIONS",3,CV_WATER);
+    control_text(908,183,568,"CAMERA CYCLE",3,CV_WATER);
+    int total=0;
+    for(int row=0;row<p->rows;row++){
+        SDL_Rect b=camera_box(row);
+        int focus=p->focus==row,x=2*b.x,y=2*b.y+b.h;
+        uint32_t ink=focus?CV_CREAM:CV_ICE,accent=focus?CV_GOLD:CV_WATER;
+        const char *name=p->labels[row];
+        control_button(b,row<CAM_RESET?"":name,focus,0);
+        if(row>=CAM_RESET)continue;
+        if(row>=CAM_CYCLE){
+            int checked=v->camera_cycle&(1u<<(row-CAM_CYCLE));
+            rounded(x+36,y,40,36,6,focus || checked?accent:CV_LINE);
+            rounded(x+36,y,36,32,4,CV_INK);
+            if(checked){choice_check(x+21,y+1);total++;}
+            text_at(x+74+((int)strlen(name)*18-3)/2,y,name,3,18,25,ink);
+        }else if(row==CAM_START){
+            control_text(x+b.w,y-19,464,name,2,ink);
+            control_text(x+b.w,y+15,478,setting_value(row),3,accent);
+            for(int i=0;i<4;i++)rect(x+b.w+112+i*2,y-22+i*2,14-4*i,2,accent);
+        }else{
+            const char *value=setting_value(row);
+            text_at(x+20+((int)strlen(name)*18-3)/2,y,name,3,18,21,ink);
+            text_at(x+2*b.w-20-((int)strlen(value)*18-3)/2,y,value,3,18,8,accent);
+        }
+    }
+    char count[32];
+    snprintf(count,sizeof count,"CAMERA BUTTON    %d / %d",total,FC_CAMERA_COUNT);
+    preferences_symbol(PREF_CAMERA,143,553,CV_WATER);
+    control_text(388,553,412,count,3,CV_ICE);
+    for(unsigned i=0;i<FC_CAMERA_COUNT;i++)
+        rect(111+i*68,594,62,12,v->camera_cycle&(1u<<i)?CV_GOLD:CV_LINE);
+    control_text(346,647,506,total==1?"SWITCH TO THE CHECKED VIEW.":
+                                      "CYCLE THROUGH THE CHECKED VIEWS.",2,CV_BLUE);
+    int crowd_only=!(v->camera_cycle&((1u<<FC_CAMERA_CROWD)-1));
+    control_text(640,722,1088,crowd_only?
+        "CROWD CONTROL ONLY WORKS IN CERTAIN AREAS. THE BUTTON USES STANDARD ELSEWHERE.":
+        "CROWD CONTROL CAMERAS ARE ONLY AVAILABLE IN CERTAIN AREAS.",2,crowd_only?CV_GOLD:CV_BLUE);
+    rect(96,758,1088,2,CV_LINE);
+    control_text(640,781,1088,v->hints[p->focus],3,CV_WATER);
+    control_text(640,890,1088,"ARROWS / D-PAD   MOVE     ENTER / A   SELECT     ESC / B   BACK",2,CV_BLUE);
 }
 
 /* A fixed anchor at either end keeps the labels still as the value changes.

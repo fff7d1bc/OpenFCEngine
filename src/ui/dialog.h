@@ -37,7 +37,9 @@ static void dialog(uint32_t h, uint32_t id) {
     }
 #ifdef FC_DESKTOP_PLAYER
     tape_dialog_tick=tape_tick;
-    tape_row('D',"tick=%u action=%s",tape_tick,cmd==0x471?"leave":"resume");
+    char cameras[sizeof " cameras="+TAPE_CAMERA_DIGITS]="";
+    if(cmd!=0x471)tape_camera_suffix(cameras,1);
+    tape_row('D',"tick=%u action=%s%s",tape_tick,cmd==0x471?"leave":"resume",cameras);
 #endif
     audio_point(cmd==0x471?"leave":"resume");
     visit.last=0; /* The modal interval is outside play. */

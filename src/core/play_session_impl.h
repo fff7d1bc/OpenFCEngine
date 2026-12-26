@@ -44,6 +44,26 @@ static void summary(void) {
 }
 
 #ifdef FC_DESKTOP_PLAYER
+/* The viewer runs its own recorded camera choices. In particular a viewer
+   launched with Remember Last must neither inherit nor save those choices. */
+static fc_camera_options live_cameras[2];
+fc_camera_options fc_camera_get(unsigned player){
+    if(player>=2)return fc_camera_defaults();
+    if(reader.file)return reader.cameras[player];
+    return live_cameras[player].cycle?live_cameras[player]:fc_camera_defaults();
+}
+void fc_camera_set(unsigned player,fc_camera_options options){
+    if(reader.file || player>=2 || !fc_camera_valid(options))return;
+    if(writer.thread && !fc_camera_equal(fc_camera_get(player),options))
+        tape_camera_edits=1;
+    live_cameras[player]=options;
+}
+void fc_camera_remember(unsigned player,unsigned mode){
+    if(player>=2 || mode>=FC_CAMERA_COUNT || fc_wide_running())return;
+    fc_camera_options *options=reader.file?&reader.cameras[player]:&live_cameras[player];
+    if(options->start==FC_CAMERA_REMEMBER)options->last=(uint8_t)mode;
+}
+
 void fc_session_pump(void){
     if(fc_wide_running())return;
     replay_window_close(0);

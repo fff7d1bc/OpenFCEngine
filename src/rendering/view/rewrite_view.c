@@ -1,9 +1,12 @@
 /* Camera states use the original fixed-point coordinates and PC
  * update interval. Keep the lookups, writes and child calls ordered. */
 #include "native_view.h"
+#include "gameplay/missions/native_progression.h"
 #include "gameplay/missions/native_region.h"
 #include "gameplay/missions/rewrite_region_layout.h"
+#include "gameplay/rewrite_session_layout.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
+#include "gameplay/player/camera_options.h"
 #include "rewrite_view_layout.h"
 #include "math/native_vector.h"
 #include "core/abi/rewrite_simulation_frame.h"
@@ -348,10 +351,18 @@ static void view_mode(uint32_t s) {
     MEM32(s-8)=g_edx;
     sim_call(0x4456b9,FC_ENTRY(fc_guest_action_sample),s-12,2);
     g_esi=sim_word(g_edi+0xac);
-    if (!sim_word(g_esi+0x48) && !sim_read(g_esi+0x310,1)) {
-        uint32_t next=(uint8_t)(sim_read(g_esi+0xa4,1)+1);
+    int manual=!sim_word(g_esi+0x48) && !sim_read(g_esi+0x310,1);
+    fc_camera_options options=fc_camera_defaults();
+    if (manual) {
+        uint32_t previous=sim_read(g_esi+0xa4,1);
+#ifdef FC_DESKTOP_PLAYER
+        if (fc_camera_custom_controls()) options=fc_camera_for_player(MEM8(g_esi+PC_PLAYER_INDEX));
+#endif
+        /* Preserve the original wrap through 7 for the complete list. */
+        uint32_t next=options.cycle==FC_CAMERA_ALL ? (uint8_t)(previous+1)
+                                                 : fc_camera_next(options,previous);
         view_byte(g_esi+0xa4,next);
-        if (next==7) view_byte(g_esi+0xa4,0);
+        if (next==FC_CAMERA_COUNT) view_byte(g_esi+0xa4,0);
         view_byte(g_esi+0xa7,1);
         view_byte(g_esi+0xa6,1);
         view_half(g_esi+0xaa,0);
@@ -364,9 +375,23 @@ static void view_mode(uint32_t s) {
         MEM32(s-4)=g_eax=sim_word(g_edi+0x68);
         MEM32(s-8)=g_ecx=g_edi+0x50;
         sim_call(0x445729,FC_ENTRY(fc_guest_viewregion),s-12,2);
-        if (!g_eax) view_byte(g_esi+0xa4,0);
+        if (!g_eax) {
+#ifdef FC_DESKTOP_PLAYER
+            if (!manual && fc_camera_custom_controls())
+                options=fc_camera_for_player(MEM8(g_esi+PC_PLAYER_INDEX));
+#endif
+            view_byte(g_esi+0xa4,fc_camera_outside(options));
+        }
     }
     g_ebp=sim_read(g_esi+0xa4,1);
+#ifdef FC_DESKTOP_PLAYER
+    /* A press can confirm a view that a script already selected. Ignore
+       the results board's dismissal input and the Standard fallback when
+       the list contains only unavailable Crowd Control cameras. */
+    if (manual && options.start==FC_CAMERA_REMEMBER && g_ebp!=options.last &&
+        g_ebp<FC_CAMERA_COUNT && (options.cycle&(1u<<g_ebp)) && MEM32(PC_PHASE)==FC_PHASE_PLAY)
+        fc_camera_remember(MEM8(g_esi+PC_PLAYER_INDEX),g_ebp);
+#endif
 }
 
 static void view_anchor(uint32_t s) {
