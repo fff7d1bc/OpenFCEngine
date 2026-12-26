@@ -1,11 +1,9 @@
 # OpenFCEngine
 
 OpenFCEngine is an open-source reimplementation of the *Future Cop: L.A.P.D.*
-engine. The goal is a faithful reconstruction that follows the original
-1998 Windows release tick for tick, so your muscle memory still works and
-even speedrunners won't feel any difference. It keeps the original game's
-structural, load-bearing bugs intact while addressing some of the
-shortcomings and bugs that don't affect gameplay.
+engine. It keeps the original game's structural, load-bearing bugs intact
+while addressing some of the shortcomings and bugs that don't affect
+gameplay.
 
 The project began with reverse engineering using
 [PCRecomp](https://github.com/sp00nznet/pcrecomp), which translated the
@@ -19,3 +17,62 @@ OpenFCEngine still uses [modified parts of the PCRecomp runtime](vendor/pcrecomp
 
 The original game files aren't included. You'll need **your own copy of
 the English Windows release** to play.
+
+## Project status
+
+**Crime War and Precinct Assault are fully playable**, including local
+split-screen. The engine follows the timing of the original 1998 Windows
+release tick for tick at 37.5 updates per second. Longtime players and
+speedrunners have finished all eight Crime War missions and found they
+could still play from muscle memory. Thanks to everyone who tested the
+game, shared their replays and helped get the controls and timing right.
+Network play is planned but isn't available yet.
+
+## Modernization
+
+Even with all the visual enhancements turned on, *Future Cop* plays by
+the same rules it did in 1998.
+Widescreen lets you see more of the map, but the game still uses the
+same 28-tile activation range as in 4:3. Switching to 16:9 or 16:10
+won't wake enemies sooner or change which targets you can lock on to.
+
+In **Preferences > Display**, choose **480p Original** for the 640×480
+software renderer. HD uses the GPU at 720p, 1080p or 2160p in 4:3, 16:9
+or 16:10. The **Classic** HD preset keeps the original textures, shadows
+and centered HUD. **Enhanced** upscales world textures 4×, adds dynamic
+lighting and shadows that follow the terrain, and moves the HUD to the
+screen edges in widescreen.
+
+The new menus and remappable gamepad controls work at every resolution.
+The Mini Gun's muzzle flash was visible on PlayStation, but a bug in
+the 1998 Windows release could hide it even in the middle of the screen.
+It's back in 480p Original, Classic and Enhanced. Both HD presets also
+fix cases where walls showed through moving lifts or parts of a target
+obscured its own explosion. Open **Pause > Compare Appearance** to see
+the same frame in Original and HD.
+
+Keeping the original activation range means some distant objects can
+still pop into view. Burning debris can still sink into the ground, too.
+In one replay, moving the debris back to ground level changed the
+sequence of random numbers and left the player with less health later
+in the fight, even with identical inputs.
+
+## Build from source
+
+- A 64-bit C and C++ toolchain (GCC or Clang, MinGW-w64 on Windows)
+- CMake 3.21+ (3.24+ on macOS)
+- Ninja
+- Python 3.10+ (build-time code generation, standard library only)
+- `glslc` for Vulkan on Linux and Windows (optional)
+
+On Linux, you'll also need `pkg-config` and development files for OpenSSL,
+OpenGL, X11/GLX or Wayland/EGL, and your audio backend (ALSA, PulseAudio
+or PipeWire). Clang typically links against GCC's `libgcc` and `libstdc++`.
+
+SDL3, SDL3_ttf, FreeType and HarfBuzz are bundled in [`vendor/`](vendor/).
+You can build offline without the original game files.
+
+```sh
+cmake --preset native
+cmake --build --preset native
+```
