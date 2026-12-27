@@ -238,7 +238,7 @@ void fc_wait_live_frame(void);
 #endif
 /* Playback can revise the play clock between these two samples. Re-sample
    both after a short frame, even when the host missed its requested wake. */
-static void tick_mission(void) {
+static void begin_mission_tick(void) {
     fc_session_tick();
     uint32_t elapsed;
     for (;;) {
@@ -399,9 +399,8 @@ static void play_mission(void) {
         fc_set_u32(PC_FRAME_SERIAL,fc_get_u32(PC_FRAME_SERIAL)+1);
         fc_begin_wreckage_tick();
         fc_process_events();
-        tick_mission();
-        if (fc_get_u32(PC_PLAYER_COUNT)==1) fc_single_view();
-        else fc_split_view();
+        begin_mission_tick();
+        fc_run_world_tick();
         update_audio();
         if (fc_get_u32(PC_PHASE)==FC_PHASE_BOARD) {
             fc_set_u32(MS_SCORE,fc_get_u32(FC_LOCAL_ROLE)&15);

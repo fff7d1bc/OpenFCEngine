@@ -197,8 +197,7 @@ static void update(unsigned maps,int held) {
     view_mask=(split?3u:1u)^maps;
     for (unsigned slot=0;slot<=split;++slot) BYTE(STATE+1024*slot+0x310)=(maps>>slot)&1;
     prepared=contacts=submitted=drawn=dividers=0;
-    if (split) fc_split_view();
-    else fc_single_view();
+    fc_run_world_tick();
     assert(submitted==1+split && prepared==view_mask && contacts==!held);
     assert(dividers==(split && (maps&1)));
     assert(BYTE(PC_MISSION_FROZEN)==held && WORD(PC_MISSION_PAUSED)==(unsigned)held);

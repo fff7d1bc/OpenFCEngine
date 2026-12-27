@@ -145,13 +145,10 @@ static void hold_world(int split,unsigned maps) {
     fc_set_u32(PC_MISSION_PAUSED,1);
 }
 
-void fc_single_view(void) {
-    toggle_map(0,0);
-    int map=tactical(0);
+static void submit_solo(int map) {
     if (map) pan_map(0);
     else {
         uint32_t basis[9];
-        update_world(0);
         fc_transform_lamp();
         fc_prepare_view(0,player_actor(0),basis);
         fc_prepare_contacts();
@@ -161,8 +158,6 @@ void fc_single_view(void) {
         if (!guide || !fc_get_u8(guide+PC_CENTER_HIDE_HUD)) fc_draw_hud(player_actor(0));
     }
     fc_submit_view(0);
-    if (map) hold_world(0,1);
-    else after_views();
 }
 
 /* Test the parent bit before masking the pair. For a pre-masked parent,
@@ -224,12 +219,7 @@ static void submit_split(unsigned slot,int map,const uint32_t basis[9]) {
     fc_submit_view(slot);
 }
 
-void fc_split_view(void) {
-    toggle_map(0,1);
-    toggle_map(1,1);
-    unsigned maps=tactical(0)|(tactical(1)<<1);
-    int hold=maps && vl_freeze_local(fc_get_u32(fc_get_u32(PC_SESSION)+PC_SESSION_MODE),fc_get_u32(FC_LOCAL_ROLE));
-    if (!hold) update_world(1);
+static void submit_pair(unsigned maps,int hold) {
     uint32_t basis[2][9]={{0}};
     for (unsigned slot=0;slot<2;slot++) {
         uint32_t actor=player_actor(slot);
@@ -241,6 +231,28 @@ void fc_split_view(void) {
         submit_split(1,maps&2,basis[1]);
     }
     select_camera(0);
-    if (hold) hold_world(1,maps);
+}
+
+/* Both players inhabit the same world. Building a view is part of the
+   tick because effects such as muzzle flashes consume gameplay randomness.
+   A host redraw must reuse the completed picture, never repeat this work. */
+void fc_run_world_tick(void) {
+    int split=fc_get_u32(PC_PLAYER_COUNT)!=1;
+    toggle_map(0,split);
+    if (split) toggle_map(1,1);
+    unsigned maps=tactical(0);
+    if (split) maps|=tactical(1)<<1;
+
+    int hold=maps!=0;
+    if (hold && split) {
+        uint32_t session=fc_get_u32(PC_SESSION);
+        hold=vl_freeze_local(fc_get_u32(session+PC_SESSION_MODE),fc_get_u32(FC_LOCAL_ROLE));
+    }
+    if (!hold) update_world(split);
+
+    if (split) submit_pair(maps,hold);
+    else submit_solo(maps);
+
+    if (hold) hold_world(split,maps);
     else after_views();
 }
