@@ -20,6 +20,8 @@ void fc_remove_sprite(uint32_t node);
 uint32_t fc_create_sprite_effect(uint32_t definition);
 void fc_update_sprites(uint32_t owner,uint32_t ticks);
 void fc_draw_sprites(uint32_t column,uint32_t row,uint32_t visibility);
+/* One visible cell in the wider terrain pass, using its private output. */
+void fc_draw_margin_decals(uint32_t column,uint32_t row,uint32_t mask);
 void fc_spawn_ribbon_sprite(uint32_t leaf);
 void fc_update_ribbon_sprite(uint32_t leaf);
 void fc_release_ribbon_sprite(uint32_t leaf);

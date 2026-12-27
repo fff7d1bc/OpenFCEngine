@@ -10,6 +10,7 @@
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "rendering/opengl/local_lights.h"
+#include "rendering/opengl/wide.h"
 #include "math/rewrite_angles.h"
 
 enum {
@@ -114,7 +115,19 @@ static uint32_t xy(const int16_t *point) {
     return (uint16_t)point[0]|((uint32_t)(uint16_t)point[1]<<16);
 }
 
-static void draw(uint32_t node,uint32_t row,uint32_t column) {
+/* Leave straddling quads to the original pass. Drawing them twice would
+   change the brightness of translucent decals at the edge. */
+static int in_margin(const int16_t *corner) {
+    int right=2*fc_projection_center(fc_get_u8(PC_SPLIT));
+    int left_only=1,right_only=1;
+    for (unsigned i=0;i<4;i++) {
+        left_only&=corner[4*i]<0;
+        right_only&=corner[4*i]>=right;
+    }
+    return left_only || right_only;
+}
+
+static void draw(uint32_t node,uint32_t row,uint32_t column,int margin_only) {
     uint32_t view=fc_get_u32(PC_VIEW);
     FcSpriteOrigin origin=fc_sprite_origin(row,column,fc_get_u32(view),fc_get_u32(view+4),fc_get_u32(view+8));
     unsigned flags=fc_get_u8(node+PC_SPRITE_FLAGS);
@@ -151,12 +164,34 @@ static void draw(uint32_t node,uint32_t row,uint32_t column) {
         if (!fc_model_visible(FC_MODEL_QUAD,clip)) return;
         if (!(flags&FC_SPRITE_TWO_SIDED) &&
             fc_model_cross(xy(corner),xy(corner+4),xy(corner+8)).backface) return;
+        if (margin_only && (!in_margin(corner) || !fc_wide_packet_room())) return;
         image=material(node);
         /* Depth averages the center and first three corners. */
         packet=reserve(fc_model_quad_depth(projected[2],corner[2],corner[6],corner[10]));
         for (unsigned i=0;i<4;i++) fc_set_u32(fc_draw_x(packet,i),xy(corner+4*i));
     }
     bind(packet,node,image);
+}
+
+static void draw_cell(uint32_t column,uint32_t row,uint32_t mask,int margin_only) {
+    uint32_t cell=fc_get_u32(PC_SPRITE_STRIDE)*row+column;
+    uint32_t head=fc_get_u32(fc_get_u32(PC_SPRITE_GRID)+4*cell);
+    for (uint32_t node=head;node;node=fc_get_u32(node+PC_SPRITE_NEXT)) {
+        int32_t expiry=fc_get_u32(node+PC_SPRITE_EXPIRY);
+        if (margin_only) {
+            /* Leave temporary sprites, managed effects and billboard
+               light callbacks entirely to the original sprite walk. */
+            if (!fc_sprite_permanent(expiry)) continue;
+            if (fc_get_u8(node+PC_SPRITE_FLAGS)&(FC_SPRITE_BILLBOARD|FC_SPRITE_PROTECTED)) continue;
+        } else if (!fc_sprite_live(expiry,clock_now)) continue;
+        if (mask&(uint32_t)(int16_t)fc_get_u16(node+PC_SPRITE_MASK)) draw(node,row,column,margin_only);
+    }
+}
+
+void fc_draw_margin_decals(uint32_t column,uint32_t row,uint32_t mask) {
+    if (!fc_get_u32(PC_SPRITE_GRID) || column>=fc_get_u32(PC_SPRITE_STRIDE) ||
+        row>=fc_get_u32(PC_SPRITE_ROWS)) return;
+    draw_cell(column,row,mask,1);
 }
 
 void fc_draw_sprites(uint32_t column,uint32_t row,uint32_t visibility) {
@@ -169,13 +204,7 @@ void fc_draw_sprites(uint32_t column,uint32_t row,uint32_t visibility) {
     for (unsigned i=0;i<FC_VIEW_TILES;i++) {
         for (unsigned j=0;j<FC_VIEW_TILES;j++,visibility+=PC_VIEW_TILE_BYTES) {
             uint32_t mask=fc_get_u32(visibility);
-            if (!mask) continue;
-            uint32_t cell=fc_get_u32(PC_SPRITE_STRIDE)*(row+i)+column+j;
-            uint32_t head=fc_get_u32(fc_get_u32(PC_SPRITE_GRID)+4*cell);
-            for (uint32_t node=head;node;node=fc_get_u32(node+PC_SPRITE_NEXT)) {
-                if (!fc_sprite_live(fc_get_u32(node+PC_SPRITE_EXPIRY),clock_now)) continue;
-                if (mask&(uint32_t)(int16_t)fc_get_u16(node+PC_SPRITE_MASK)) draw(node,row+i,column+j);
-            }
+            if (mask) draw_cell(column+j,row+i,mask,0);
         }
     }
 }

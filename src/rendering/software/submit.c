@@ -16,7 +16,7 @@
 #include "rendering/opengl/wide.h"
 #endif
 
-enum { PACKET_CAPACITY=0x13a0, BUCKET_COUNT=0x400, BUCKET_SIZE=8 };
+enum { BUCKET_COUNT=0x400, BUCKET_SIZE=8 };
 
 static void reset_buckets(void) {
     uint32_t first=fc_get_u32(DP_BUCKETS);
@@ -58,7 +58,7 @@ void fc_packet_setup(void) {
     fc_set_u32(DP_RECIP,table);
     fc_set_u32(table,0);
     for (unsigned i=1;i<FC_LINE_RECIPROCALS;i++) fc_set_u32(table+4*i,0x40000000u/i);
-    uint32_t records=fc_game_allocate(FC_DRAW_PACKET_BYTES*PACKET_CAPACITY);
+    uint32_t records=fc_game_allocate(FC_DRAW_PACKET_BYTES*FC_DRAW_CAPACITY);
     fc_set_u32(FC_DRAW_RECORDS,records);
     fc_set_u32(FC_DRAW_CURSOR,records);
     fc_set_u32(FC_DRAW_VIEW_INDEX,0);

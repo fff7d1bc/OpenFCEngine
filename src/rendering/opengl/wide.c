@@ -10,11 +10,13 @@
 #include "rendering/view/native_projection.h"
 #include "rendering/view/terrain.h"
 #include "rendering/effects/native_cloud.h"
+#include "rendering/effects/sprites.h"
 #include "rendering/models/native_modelsvc.h"
 #include "gameplay/actors/native_moving_platform.h"
 #include "gameplay/missions/native_progression.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "rendering/effects/rewrite_cloud_layout.h"
+#include "rendering/effects/rewrite_sprite_layout.h"
 #include "rendering/effects/rewrite_effect_layout.h"
 #include "gameplay/actors/rewrite_component_layout.h"
 #include "platform/rewrite_display_layout.h"
@@ -338,8 +340,10 @@ static void auxiliary(int z,int x,int z_count,int x_count) {
        Clamping can only shorten a one-cell shift. Relative to (z-1,x-1)
        every cell fits in seven X rows with seven Z bits per row. */
     static const int offsets[5][2]={{0,0},{-1,-1},{1,-1},{-1,1},{1,1}};
-    _Static_assert(FC_VIEW_TILES+2<=8,"One bit per column, including both margins");
-    uint8_t visited[FC_VIEW_TILES+2]={0};
+    enum { SPAN=FC_VIEW_TILES+2 };
+    _Static_assert(SPAN<=8,"One bit per column, including both margins");
+    uint8_t visited[SPAN]={0};
+    uint32_t masks[SPAN][SPAN]={0};
     wide.sections=wide.extra_sections=0;
     for(unsigned window=0;window<5 && !wide.failed;window++){
         int window_z=clamp(z+offsets[window][0],0,z_count-FC_VIEW_TILES);
@@ -360,12 +364,23 @@ static void auxiliary(int z,int x,int z_count,int x_count) {
                 *row|=bit;
                 if(fc_get_u32(entry)){
                     if(!readable(fc_get_u32(entry+4),PC_TERRAIN_SECTION_HEADER)){fail("prepared section unreadable");return;}
+                    masks[first_row+ix][first_column+iz]=fc_get_u32(entry);
                     wide.sections++;if(window)wide.extra_sections++;
                 }
             }
         }
         fc_draw_terrain(window_z,window_x,table,fc_game_pointer(basis));
     }
+    /* Each sprite belongs to one cell and emits at most one packet.
+       Keep the terrain boundary so a full frame can omit just the decals. */
+    uint32_t bytes=fc_get_u32(FC_DRAW_CURSOR)-(wide.base+TERRAIN_OFF);
+    wide.terrain_count=bytes/PACKET;
+    if(!bytes || bytes>(MAX_PACKETS-PC_SPRITE_CAPACITY)*PACKET)return;
+    /* Keep decals after all terrain, including the shifted windows. Only
+       these private masks see the sides of the display. */
+    for(int row=0;row<SPAN && !wide.failed;row++)
+        for(int col=0;col<SPAN;col++)
+            if(masks[row][col])fc_draw_margin_decals(z-1+col,x-1+row,masks[row][col]);
 }
 void fc_wide_terrain(uint32_t z,uint32_t x,uint32_t table,const uint32_t basis[9]) {
     uint32_t begin=fc_get_u32(FC_DRAW_CURSOR),old_base=fc_get_u32(FC_DRAW_RECORDS);
@@ -379,7 +394,7 @@ void fc_wide_terrain(uint32_t z,uint32_t x,uint32_t table,const uint32_t basis[9
     int margin=policy(),z_count=0,x_count=0;
     if(!margin)return;
     if(begin<old_base || end<=begin || (begin-old_base)%PACKET || (end-begin)%PACKET ||
-       end-old_base>5024*PACKET){fail("stock terrain arena range");report_refusal();return;}
+       end-old_base>FC_DRAW_CAPACITY*PACKET){fail("stock terrain arena range");report_refusal();return;}
     if(!readable(table,PC_VIEW_STRIDE)){fail("stock prepared table unreadable");report_refusal();return;}
     if(!readable(fc_get_u32(PC_TERRAIN_POINTS),POINT_N)){fail("stock point scratch unreadable");report_refusal();return;}
     if(!validate_grid((int32_t)z,(int32_t)x,&z_count,&x_count)){report_refusal();return;}
@@ -402,13 +417,12 @@ void fc_wide_terrain(uint32_t z,uint32_t x,uint32_t table,const uint32_t basis[9
     auxiliary((int32_t)z,(int32_t)x,z_count,x_count);
     uint32_t cursor=fc_get_u32(FC_DRAW_CURSOR),lo=wide.base+TERRAIN_OFF;
     if(cursor<lo || cursor-lo>ARENA_N || (cursor-lo)%PACKET)fail("terrain output cursor");
-    wide.terrain_count=wide.failed?0:(cursor-lo)/PACKET;
     restore_draw(pass);
     if(wide.failed || !wide.terrain_count){if(!wide.failed)fail("empty wider terrain");report_refusal();return;}
     wide.old_base=old_base;wide.old_begin=begin;wide.old_end=end;wide.terrain_ready=1;
-    wide.aux_count=wide.terrain_count;
+    wide.aux_count=(cursor-lo)/PACKET;
     wide.slices[0].begin=begin;wide.slices[0].end=end;
-    wide.slices[0].first=0;wide.slices[0].count=wide.terrain_count;wide.slice_count=1;
+    wide.slices[0].first=0;wide.slices[0].count=wide.aux_count;wide.slice_count=1;
     if(!(wide.frames++%500))fprintf(stderr,"wide terrain sections=%u extra=%u packets=%u stock=%u margin=%d restored=1\n",
         wide.sections,wide.extra_sections,wide.terrain_count,(end-begin)/PACKET,margin);
 }
@@ -743,7 +757,7 @@ int fc_wide_model(uint32_t source,const void *attributes,uint32_t groups) {
     if(role)tag_faces(&wide.stock_occluders,begin,end,fc_get_u32(MODEL_POINTS),nv,role,height);
     if(!wide.terrain_ready || !policy() || wide.model_attempts++>=128)return visible;
     if(begin<wide.old_end || end<begin || (begin-wide.old_base)%PACKET ||
-       (end-begin)%PACKET || end-wide.old_base>5024*PACKET ||
+       (end-begin)%PACKET || end-wide.old_base>FC_DRAW_CAPACITY*PACKET ||
        wide.slice_count>=MAX_SLICES){wide.model_skips++;return visible;}
     unsigned capacity=0;
     int kind=role?RIGID:model_kind(source,attributes,&nv,&capacity);
@@ -839,26 +853,32 @@ void fc_wide_cloud(uint32_t cloud,uint32_t cell,const FcProjectedPoint *projecte
     if(!n)wide.point_slot=wide.slice_count;
     if(wide.point_slot!=wide.slice_count ||
        cursor<(n?wide.points[n-1].cursor:wide.slices[wide.point_slot-1].end) ||
-       cursor-wide.old_base>5024*PACKET || (cursor-wide.old_base)%PACKET)return;
+       cursor-wide.old_base>FC_DRAW_CAPACITY*PACKET || (cursor-wide.old_base)%PACKET)return;
     wide.points[n]=(struct cloud_point){cursor,px,y/4,z-256,size,0x35|(flag&8),
         fc_cloud_blend(fc_get_u8(cloud+PC_CLOUD_DRAW)),fc_get_u8(cell+PC_CELL_RED),
         fc_get_u8(cell+PC_CELL_GREEN),fc_get_u8(cell+PC_CELL_BLUE)};
     wide.point_count=n+1;
 }
 
-/* Cloud draws precede glow draws. Reserve no packets or splices until the
-   other producers finish, so a busy frame keeps all its existing geometry.
-   Consecutive misses at a single stock cursor share one insertion. */
-static void insert_clouds(uint32_t end) {
+/* Count the stock packets left after replacement. Extra decals follow the
+   terrain in the first slice, so trimming its tail preserves later draws. */
+static void fit_margin_effects(uint32_t end) {
     unsigned n=wide.point_count,at=wide.point_slot;
+    if(!n && wide.slices[0].count==wide.terrain_count)return;
+    unsigned retained=(end-wide.old_base)/PACKET;
+    for(unsigned i=0;i<wide.slice_count;i++)
+        retained-=(wide.slices[i].end-wide.slices[i].begin)/PACKET;
+    if(retained>MAX_PACKETS-wide.aux_count){
+        wide.slices[0].count=wide.terrain_count;
+        return;
+    }
+    /* Cloud draws precede glow draws. Consecutive misses at a single
+       stock cursor share one insertion. */
     if(!n)return;
     uint32_t limit=at<wide.slice_count?wide.slices[at].begin:end;
     if(wide.points[n-1].cursor>limit)return;
     unsigned groups=1;
     for(unsigned i=1;i<n;i++)groups+=wide.points[i].cursor!=wide.points[i-1].cursor;
-    unsigned retained=(end-wide.old_base)/PACKET;
-    for(unsigned i=0;i<wide.slice_count;i++)
-        retained-=(wide.slices[i].end-wide.slices[i].begin)/PACKET;
     if(wide.slice_count+groups>MAX_SLICES || wide.aux_count+n>MAX_PACKETS ||
        retained>MAX_PACKETS-(wide.aux_count+n))return;
     memmove(wide.slices+at+groups,wide.slices+at,(wide.slice_count-at)*sizeof *wide.slices);
@@ -922,9 +942,9 @@ uint32_t fc_wide_glow(uint32_t instance,const FcProjectedPoint *view) {
     if((flags&6)==4 || !glow_cap(cap))return 0; /* star producer is different */
     uint32_t source=fc_get_u32(FC_DRAW_CURSOR);
     if(source<wide.slices[wide.slice_count-1].end || (source-wide.old_base)%PACKET ||
-       source-wide.old_base>5024*PACKET || !inside_depth_range(z-512,source))return 0;
+       source-wide.old_base>FC_DRAW_CAPACITY*PACKET || !inside_depth_range(z-512,source))return 0;
     /* Leave space for every possible later source packet. */
-    if(wide.aux_count+cap+5024-(wide.old_end-wide.old_begin)/PACKET>MAX_PACKETS)return 0;
+    if(wide.aux_count+cap+FC_DRAW_CAPACITY-(wide.old_end-wide.old_begin)/PACKET>MAX_PACKETS)return 0;
     uint32_t phase=(flags&2)?((uint32_t)(int32_t)(int16_t)fc_get_u16(instance+0x90)<<8) |
         fc_get_u8(instance+0x8f):0;
     uint32_t lo=wide.base+wide.aux_count*PACKET;
@@ -1088,7 +1108,7 @@ void fc_wide_capture(int full_width) {
        with no terrain pass, where radio strips still join at the seam. */
     if((!wide.terrain_ready || !policy()) && groups && groups<=MAX_HUD_GROUPS){
         uint32_t first=fc_get_u32(FC_DRAW_RECORDS),prev=first,end=fc_get_u32(FC_DRAW_CURSOR);
-        if(first<=end && end-first<=5024*PACKET){
+        if(first<=end && end-first<=FC_DRAW_CAPACITY*PACKET){
             for(unsigned i=0;i<groups;i++){
                 struct hud_group g=wide.pending[i];
                 if(g.first<prev || g.end<g.first || g.end>end ||
@@ -1103,9 +1123,9 @@ void fc_wide_capture(int full_width) {
     wide.terrain_ready=0;
     uint32_t base=fc_get_u32(FC_DRAW_RECORDS),end=fc_get_u32(FC_DRAW_CURSOR);
     if(!policy() || full_width || base!=wide.old_base || wide.old_begin<base ||
-       wide.old_end<wide.old_begin || end<wide.old_end || end-base>5024*PACKET ||
+       wide.old_end<wide.old_begin || end<wide.old_end || end-base>FC_DRAW_CAPACITY*PACKET ||
        (end-base)%PACKET || !readable(base,end-base))return;
-    insert_clouds(end);
+    fit_margin_effects(end);
     unsigned count=0;uint32_t dest=wide.base+MERGE_OFF,source=base;
     for(unsigned i=0;i<wide.slice_count;i++){
         uint32_t begin=wide.slices[i].begin,finish=wide.slices[i].end;

@@ -9,6 +9,7 @@
 #include "gameplay/actors/actor_catalog.h"
 #include "gameplay/actors/rewrite_moving_platform_layout.h"
 #include "rendering/view/terrain.h"
+#include "rendering/effects/sprites.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/view/rewrite_terrain_packet.h"
 #include "rendering/opengl/wide.h"
@@ -26,7 +27,8 @@ enum { CAMERA=0x500000, GRID=0x500100, DIRECTORY=0x500300, SECTION=0x500400,
        TABLE=0x501000, BASIS=0x501200, POINTS=0x502000, SHEET=0x504000,
        MATERIAL=0x504100, UV=0x504200, PACKETS=0x505000 };
 static unsigned begin,sections,faces;
-static int margin,reject;
+static uint32_t decal_cells;
+static int margin,reject,emit_decal;
 int fc_scene_wide(void) { return margin; }
 int fc_scene_capturing(void) { return 1; }
 
@@ -35,6 +37,23 @@ void fc_shadow_begin(uint32_t z,uint32_t x,uint32_t table) {
     assert(!z && !x && table==TABLE);
     begin++;
     sections=faces=0;
+    decal_cells=0;
+}
+
+void fc_draw_margin_decals(uint32_t column,uint32_t row,uint32_t mask) {
+    /* All shifted windows overlap on this small map. Visit each cell once. */
+    assert(fc_wide_running() && fc_wide_margin()==margin && mask);
+    assert(row<FC_VIEW_TILES && column<FC_VIEW_TILES);
+    uint32_t bit=1u<<(row*FC_VIEW_TILES+column);
+    assert(!(decal_cells&bit));
+    if (emit_decal && !decal_cells) {
+        uint32_t packet=fc_get_u32(FC_DRAW_CURSOR);
+        assert(fc_wide_packet_room());
+        fc_set_u32(packet,1000);
+        fc_set_u8(packet+FC_DRAW_COMMAND,0x55);
+        fc_set_u32(FC_DRAW_CURSOR,packet+FC_DRAW_PACKET_BYTES);
+    }
+    decal_cells|=bit;
 }
 
 void fc_shadow_section(uint32_t samples,uint32_t points,uint32_t origin) {
@@ -48,7 +67,7 @@ void fc_shadow_face(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_t d)
         if (reject) assert(!fc_wide_fan_room(3));
         return;
     }
-    assert(packet==PACKETS+faces*FC_DRAW_PACKET_BYTES);
+    assert(packet==fc_get_u32(FC_DRAW_RECORDS)+faces*FC_DRAW_PACKET_BYTES);
     assert(a>=POINTS && b==a+24 && c==a+432 && d==a+408);
     faces++;
 }
@@ -278,6 +297,7 @@ static void draw(uint32_t instance,int extra,int full) {
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
     fc_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
     assert(sections==1 && faces==16);
+    assert(!!decal_cells==!!extra);
     uint32_t packet=fc_get_u32(FC_DRAW_CURSOR);
     uint32_t attributes=0;
     for (unsigned i=0;i<4;i++) {
@@ -307,6 +327,38 @@ static void draw(uint32_t instance,int extra,int full) {
     assert(fc_get_u32(FC_DRAW_CURSOR)==packet+FC_DRAW_PACKET_BYTES);
     assert(fc_get_u32(PC_TERRAIN_POINTS)==POINTS);
     assert(fc_get_u32(MODEL_CLIP)==instance+384 && fc_get_u32(MODEL_POINTS)==instance+400);
+}
+
+/* Fill the merged list exactly, then add a stock packet. Only the extra
+   decal should drop out, leaving the full terrain and stock tail. */
+static void decal_capacity(void) {
+    enum { LIMIT=8192, STRIDE=FC_DRAW_PACKET_BYTES };
+    uint32_t base=fc_game_allocate(FC_DRAW_CAPACITY*STRIDE);
+    assert(base);
+    memset(fc_game_pointer(base),0,FC_DRAW_CAPACITY*STRIDE);
+    fc_set_u32(FC_DRAW_RECORDS,base);
+    margin=427;
+    emit_decal=1;
+    unsigned terrain_packets=0;
+    for (unsigned pass=0;pass<3;pass++) {
+        fc_set_u32(FC_DRAW_CURSOR,base);
+        fc_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
+        uint32_t tail=fc_get_u32(FC_DRAW_CURSOR);
+        unsigned kept=pass?LIMIT-terrain_packets-(pass==1):0;
+        uint32_t end=tail+kept*STRIDE;
+        assert(end-base<=FC_DRAW_CAPACITY*STRIDE);
+        fc_set_u32(FC_DRAW_CURSOR,end);
+        fc_wide_capture(0);
+        uint32_t first=fc_wide_address(base),after=fc_wide_address(tail);
+        assert(first>=FC_DRAW_SCRATCH && after>first);
+        if (!pass) terrain_packets=(after-first)/STRIDE-1;
+        assert(after-first==(terrain_packets+(pass!=2))*STRIDE);
+        if (pass!=2) assert(fc_get_u8(after-STRIDE+FC_DRAW_COMMAND)==0x55);
+        if (pass) assert(fc_wide_address(end)-first==LIMIT*STRIDE);
+    }
+    emit_decal=0;
+    fc_set_u32(FC_DRAW_RECORDS,PACKETS);
+    fc_game_release(base);
 }
 
 /* Both effects can be recycled before capture. The expanded view must
@@ -388,6 +440,7 @@ int main(void) {
     assert(!memcmp(actor,fc_game_pointer(instance),sizeof actor));
     draw(instance,427,1);
     assert(begin==3);
+    decal_capacity();
     terrain_changes();
     outside_model(PLAIN);
     outside_model(SHARED_FLAGS);

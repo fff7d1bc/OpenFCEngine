@@ -15,8 +15,14 @@
 
 enum { GRID=0x500000, VIS=0x500100, CAMERA=0x500400, PACKETS=0x500500, CELL=7 };
 static unsigned lights;
-int fc_wide_margin(void) { return 0; }
-uint32_t fc_wide_horizontal(uint32_t value) { return value; }
+static int display_margin,full;
+int fc_wide_margin(void) { return display_margin; }
+int fc_wide_packet_room(void) { return !full; }
+uint32_t fc_wide_horizontal(uint32_t value) {
+    if (!display_margin) return value;
+    unsigned center=fc_projection_center(fc_get_u8(PC_SPLIT));
+    return (uint32_t)((uint64_t)value*center/(center+display_margin));
+}
 uint8_t *fc_wide_model_columns(const uint8_t *clips,unsigned count,unsigned *margin) {
     (void)clips; (void)count; (void)margin;
     return NULL;
@@ -72,6 +78,85 @@ static FcSpriteTemplate sprite(int16_t interval,uint8_t flags) {
     };
 }
 
+/* Move the camera across a fixed quad at packed depth 8192. Its center
+   and first three corners contribute 8192, 8256, 8256 and 8128. */
+static void check_decal(int x,int extra,uint32_t mask,unsigned expected) {
+    uint32_t packet=extra?PACKETS+4*FC_DRAW_PACKET_BYTES:PACKETS;
+    fc_set_u32(CAMERA,0x38000-16*x);
+    fc_set_u32(FC_DRAW_CURSOR,packet);
+    display_margin=extra;
+    if (extra) fc_draw_margin_decals(2,1,mask);
+    else fc_draw_sprites(0,0,VIS);
+    display_margin=0;
+    assert(fc_get_u32(FC_DRAW_CURSOR)==packet+expected*FC_DRAW_PACKET_BYTES);
+    if (!expected) return;
+    assert(fc_get_u32(packet)==7952 && fc_get_u8(packet+FC_DRAW_SLOT)==2);
+    assert(fc_get_u32(packet+FC_DRAW_PIXELS)==fc_get_u32(PC_PYR_PAGE));
+    assert(fc_get_u16(fc_draw_uv(packet,2))==0x0f1f);
+    int right=2*fc_projection_center(fc_get_u8(PC_SPLIT));
+    unsigned inside=0;
+    for (unsigned i=0;i<4;i++) {
+        int sx=(int16_t)fc_get_u16(fc_draw_x(packet,i));
+        if (extra) assert(x<0?sx<0:sx>=right);
+        inside+=sx>=-extra && sx<right+extra;
+    }
+    assert(inside && (extra || inside<4));
+}
+
+static void decals(void) {
+    enum { TEMPLATE=0x500700, BITMAP=0x500800, SHEET=0x500900 };
+    fc_set_u32(PC_SPRITE_BITMAPS,BITMAP);
+    fc_set_u32(BITMAP,1);
+    fc_set_u8(BITMAP+PC_SPRITE_BITMAP_HEADER+PC_SPRITE_BITMAP_BANK,2);
+    fc_set_u8(BITMAP+PC_SPRITE_BITMAP_HEADER+PC_SPRITE_BITMAP_WIDTH,32);
+    fc_set_u8(BITMAP+PC_SPRITE_BITMAP_HEADER+PC_SPRITE_BITMAP_HEIGHT,16);
+    fc_set_u32(fc_draw_sheet_slot(2),SHEET);
+    fc_set_u32(SHEET+PC_SPRITE_SHEET_PIXELS,fc_get_u32(PC_PYR_PAGE));
+    fc_set_u32(TEMPLATE+PC_SPRITE_TEMPLATE_X,0x38000);
+    fc_set_u32(TEMPLATE+PC_SPRITE_TEMPLATE_Z,0x48000);
+    fc_set_u8(TEMPLATE+PC_SPRITE_TEMPLATE_FLOOR,-3);
+    fc_set_u16(TEMPLATE+PC_SPRITE_TEMPLATE_ELEVATION,-256);
+    fc_set_u16(TEMPLATE+PC_SPRITE_TEMPLATE_WIDTH,128);
+    fc_set_u16(TEMPLATE+PC_SPRITE_TEMPLATE_HEIGHT,128);
+    fc_insert_permanent_sprite(TEMPLATE);
+    uint32_t sign=fc_get_u32(GRID+4*CELL);
+    assert(sign);
+    uint16_t mask=fc_get_u16(sign+PC_SPRITE_MASK);
+    for (int side=-1;side<=1;side+=2) {
+        check_decal(side*2560,0,mask,1); /* Crossing the old edge. */
+        check_decal(side*2560,427,mask,0);
+        check_decal(side*2688,0,mask,0); /* Only the corners miss. */
+        check_decal(side*2688,256,mask,1);
+        check_decal(side*2816,0,mask,0); /* The stock volume misses too. */
+        check_decal(side*2816,427,mask,1);
+        check_decal(side*2816,427,(uint16_t)~mask,0);
+        check_decal(side*3328,256,mask,0); /* Visible only at 16:9. */
+        check_decal(side*3328,427,mask,1);
+        check_decal(side*3584,427,mask,0);
+        fc_set_u8(PC_SPLIT,1);
+        check_decal(side*1536,214,mask,1);
+        fc_set_u8(PC_SPLIT,0);
+    }
+    full=1;
+    check_decal(2816,427,mask,0);
+    full=0;
+    fc_set_u8(sign+PC_SPRITE_FLAGS,FC_SPRITE_PROTECTED);
+    check_decal(2816,427,mask,0);
+    fc_set_u8(sign+PC_SPRITE_FLAGS,0);
+    /* A live temporary quad and a permanent billboard share the cell. */
+    FcSpriteTemplate effect=sprite(30,0);
+    effect.width=effect.height=128;
+    effect.elevation=-256;
+    FcSpriteSpawn flash=fc_spawn_sprite(7,effect);
+    FcSpriteSpawn board=fc_spawn_sprite(7,sprite(-1,FC_SPRITE_BILLBOARD));
+    assert(flash.node && board.node);
+    check_decal(2816,427,mask,1);
+    fc_remove_sprite(sign);
+    check_decal(2816,427,mask,0);
+    fc_remove_sprite(flash.node);
+    fc_remove_sprite(board.node);
+}
+
 int main(void) {
     unsigned char *world=fc_game_storage_begin();
     assert(world && fc_arena_begin());
@@ -120,6 +205,7 @@ int main(void) {
     assert(!fc_get_u32(GRID+4*CELL) && fc_get_u32(GRID+4*(CELL+1))==tail.node);
     assert(fc_get_u8(tail.node+PC_SPRITE_FLAGS)&FC_SPRITE_ROTATED);
     fc_remove_sprite(tail.node);
+    decals();
     assert(fc_get_u32(pool+12)==4);
     fc_arena_end();
     fc_game_storage_end();
