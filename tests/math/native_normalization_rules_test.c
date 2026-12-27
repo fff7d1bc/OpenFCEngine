@@ -5,15 +5,20 @@
 #include <stddef.h>
 #include "math/native_math.h"
 #include "math/native_vector.h"
-#include "resources/native_lifetime.h"
 
 static uint16_t roots[FC_ROOT_COUNT];
 
 static void table(void) {
+    fc_build_norm_table(roots);
+    /* Each packed interval must contain the exact square root. Check
+       both ends by squaring, independently of the builder's rounding. */
     for (unsigned i=0;i<FC_ROOT_COUNT;i++) {
-        uint32_t root=fc_root_q16(fc_reciprocal(i));
-        int scale=(int)fc_bit_index(root)-10;
-        roots[i]=(uint16_t)fc_norm_table_entry(root,scale);
+        uint64_t area=(uint64_t)(UINT32_MAX/(i?i:1))<<16;
+        uint64_t mantissa=roots[i]>>5;
+        unsigned shift=roots[i]&31;
+        assert(mantissa>=1024 && shift>=9 && shift<=13);
+        uint64_t low=mantissa<<shift,high=(mantissa+1)<<shift;
+        assert(low*low<=area && high*high>area);
     }
     assert(roots[0]==0xffed && roots[1]==0xffed && roots[2]==0xb50d);
     assert(roots[511]==0xb529 && roots[512]==0xb509 && roots[1023]==0x8009);

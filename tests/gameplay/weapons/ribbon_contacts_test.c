@@ -9,14 +9,12 @@
 #include "gameplay/weapons/rewrite_dispatch_layout.h"
 #include "gameplay/weapons/weapon_effects.h"
 #include "math/native_math.h"
-#include "math/native_vector.h"
 #include "math/normal_table.h"
 #include "platform/records.h"
 #include "rendering/effects/effect_callbacks.h"
 #include "rendering/effects/effect_request.h"
 #include "rendering/effects/record_pool.h"
 #include "rendering/models/model_draw.h"
-#include "resources/native_lifetime.h"
 
 enum {
     NODE=TEST_RECORD(0),SOURCE=TEST_RECORD(0x1000),OTHER=TEST_RECORD(0x2000),TARGET=TEST_RECORD(0x3000),MODEL=TEST_RECORD(0x4000),
@@ -114,11 +112,7 @@ uint32_t fc_cast_ray(const void *start,const void *end,void *hit,void *height,ui
 
 static void roots(void) {
     fc_set_u32(PC_NORM_TABLE,ROOTS);
-    for (unsigned i=0;i<FC_ROOT_COUNT;i++) {
-        uint32_t root=fc_root_q16(fc_reciprocal(i));
-        int scale=(int)fc_bit_index(root)-10;
-        fc_set_u16(ROOTS+2*i,fc_norm_table_entry(root,scale));
-    }
+    fc_build_norm_table(fc_game_pointer(ROOTS));
 }
 static uint32_t leaf(unsigned i) { return LEAF+i*64; }
 static uint32_t actor(unsigned i) { return TARGET+i*256; }

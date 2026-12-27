@@ -12,10 +12,8 @@
 #include "gameplay/combat/damage.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "input/native_action.h"
-#include "resources/native_lifetime.h"
 #include "math/normal_table.h"
 #include "math/native_math.h"
-#include "math/native_vector.h"
 #include "rendering/models/animation.h"
 #include "audio/game_audio.h"
 #include "platform/records.h"
@@ -180,10 +178,7 @@ int main(void) {
     fc_set_u32(0x4a3af4,500000);
     uint32_t table=fc_game_allocate(FC_ROOT_COUNT*2);
     fc_set_u32(PC_NORM_TABLE,table);
-    for (unsigned i=0;i<FC_ROOT_COUNT;i++) {
-        uint32_t root=fc_root_q16(fc_reciprocal(i));
-        fc_set_u16(table+2*i,fc_norm_table_entry(root,(int)fc_bit_index(root)-10));
-    }
+    fc_build_norm_table(fc_game_pointer(table));
     for (unsigned i=0;i<1025;i++) fc_set_u16(0x48b8c8+2*i,i*16);
     check_hover();
     check_walk();

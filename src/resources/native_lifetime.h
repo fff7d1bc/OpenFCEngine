@@ -9,7 +9,6 @@ typedef struct {
 FcAreaMeshLayout fc_area_mesh_layout(int16_t requested);
 uint32_t fc_region_layer(int8_t selector);
 int fc_cloud_bands(int8_t value);
-uint32_t fc_norm_table_entry(uint32_t root,int scale);
 
 typedef uint32_t (*FcHeightByte)(uint32_t address);
 typedef struct {

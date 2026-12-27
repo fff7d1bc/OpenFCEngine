@@ -9,7 +9,6 @@
 #include "game_pool.h"
 #include "game_stream.h"
 #include "level_terrain.h"
-#include "native_lifetime.h"
 #include "platform/records.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/actors/active_roster.h"
@@ -30,7 +29,6 @@
 #include "rendering/view/rewrite_view_layout.h"
 #include "math/native_math.h"
 #include "math/native_rng.h"
-#include "math/native_vector.h"
 #include "math/normal_table.h"
 #ifdef FC_DESKTOP_PLAYER
 #include "core/play_session.h"
@@ -45,11 +43,7 @@ void fc_reset_level_catalogues(void) {
 void fc_begin_level_math(void) {
     uint32_t table=fc_pool_alloc(2*FC_ROOT_COUNT,2);
     fc_set_u32(PC_NORM_TABLE,table);
-    for (unsigned i=0;i<FC_ROOT_COUNT;i++) {
-        uint32_t root=fc_root_q16(fc_reciprocal(i));
-        int scale=(int)fc_bit_index(root)-10;
-        fc_set_u16(table+2*i,fc_norm_table_entry(root,scale));
-    }
+    fc_build_norm_table(fc_game_pointer(table));
     /* The fixed seed precedes the mission seed in the tape. */
 #ifdef FC_DESKTOP_PLAYER
     fc_random_seed(fc_session_seed(1111));

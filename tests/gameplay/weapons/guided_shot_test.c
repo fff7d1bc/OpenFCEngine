@@ -17,8 +17,6 @@
 #include "gameplay/weapons/projectile_launch.h"
 #include "math/normal_table.h"
 #include "math/native_math.h"
-#include "math/native_vector.h"
-#include "resources/native_lifetime.h"
 #include "platform/records.h"
 #include "gameplay/actors/native_linkstate.h"
 #include "rendering/effects/effect_request.h"
@@ -239,10 +237,7 @@ static void guidance(void) {
    releases a close lock, but the shot still turns on this tick. */
 static void blinking_target(void) {
     enum { OTHER_PLAYER=TEST_RECORD(0xa000), BLINK=804 };
-    for (unsigned i=0;i<FC_ROOT_COUNT;i++) {
-        uint32_t root=fc_root_q16(fc_reciprocal(i));
-        fc_set_u16(ROOTS+2*i,fc_norm_table_entry(root,(int)fc_bit_index(root)-10));
-    }
+    fc_build_norm_table(fc_game_pointer(ROOTS));
     for (unsigned proxy=0;proxy<=1;proxy++)
     for (int timer=-1;timer<=1;timer++)
     for (unsigned near_target=0;near_target<=1;near_target++) {

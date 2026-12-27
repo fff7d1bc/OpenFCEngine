@@ -21,11 +21,6 @@ int fc_cloud_bands(int8_t value) {
     return value?value:1;
 }
 
-uint32_t fc_norm_table_entry(uint32_t root,int scale) {
-    uint32_t mantissa=scale>0 ? root>>((unsigned)scale&31) : root;
-    return (mantissa<<5)|(uint32_t)scale;
-}
-
 /* A section holds 17 columns of three signed heights per row. Each
    field cell covers two columns by two rows, across all three layers. */
 int32_t fc_section_peak(FcHeightByte read,uint32_t source) {

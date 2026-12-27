@@ -27,7 +27,6 @@
 #include "math/native_bank.h"
 #include "math/native_geometry.h"
 #include "math/normal_table.h"
-#include "resources/native_lifetime.h"
 
 FcRecordPage fc_record_pages[FC_RECORD_PAGES];
 enum {
@@ -70,10 +69,7 @@ static void check_vector(uint32_t p,FcVector v) {
 /* Generate the integer normalization table independently of installed data. */
 static void normalization_table(void) {
     fc_set_u32(PC_NORM_TABLE,TABLE);
-    for (unsigned i=0;i<FC_ROOT_COUNT;i++) {
-        uint32_t root=fc_root_q16(fc_reciprocal(i));
-        fc_set_u16(TABLE+2*i,fc_norm_table_entry(root,(int)fc_bit_index(root)-10));
-    }
+    fc_build_norm_table(fc_game_pointer(TABLE));
 }
 static void setup(unsigned kind) {
     memset(memory+PLANE/4,0,TABLE-PLANE);

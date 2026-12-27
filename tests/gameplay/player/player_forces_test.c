@@ -4,9 +4,7 @@
 #include "gameplay/player/rewrite_form_layout.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "math/native_math.h"
-#include "math/native_vector.h"
 #include "math/normal_table.h"
-#include "resources/native_lifetime.h"
 #include "platform/records.h"
 #include <assert.h>
 
@@ -42,10 +40,7 @@ static void plane(void) {
 
 static void traffic(void) {
     fc_set_u32(PC_NORM_TABLE,ROOTS);
-    for (unsigned i=0;i<FC_ROOT_COUNT;i++) {
-        uint32_t root=fc_root_q16(fc_reciprocal(i));
-        fc_set_u16(ROOTS+2*i,fc_norm_table_entry(root,(int)fc_bit_index(root)-10));
-    }
+    fc_build_norm_table(fc_game_pointer(ROOTS));
     uint32_t force[3]={0};
     assert(!fc_apply_player_push(ACTOR,force));
     fc_set_u8(PILOT+PC_PLAYER_SURFACE_FACTOR,0);

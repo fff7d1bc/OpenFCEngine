@@ -2,6 +2,7 @@
 #define FC_NATIVE_VECTOR_H
 #include <stdint.h>
 #include "native_integer.h"
+#include "native_math.h"
 /* Bit patterns of signed two's-complement components. The rounding rules
    for distance, products and normalization are intentionally different. */
 typedef struct { uint32_t x, y, z; } FcVector;
@@ -26,7 +27,6 @@ uint32_t fc_unpack_root(uint16_t packed, unsigned shift);
 
 /* The packed lookup consumes nonnegative squared lengths. A zero or
    negative scaled sum skips both the table read and the destination write. */
-enum { FC_ROOT_COUNT=1024 };
 uint32_t fc_inverse_root(uint32_t square, const volatile uint16_t *table);
 int fc_normalize(FcVector *direction, const volatile uint16_t *table);
 

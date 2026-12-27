@@ -20,3 +20,17 @@ uint32_t fc_root_q16(uint32_t value) {
 uint32_t fc_reciprocal(uint32_t divisor) {
     return divisor ? UINT32_MAX / divisor : UINT32_MAX;
 }
+
+void fc_build_norm_table(uint16_t table[FC_ROOT_COUNT]) {
+    for (unsigned i = 0; i < FC_ROOT_COUNT; ++i) {
+        /* Keep the leading 11 bits. The low five bits of the packed
+           word count how many places to shift the mantissa back. */
+        uint32_t mantissa = fc_root_q16(fc_reciprocal(i));
+        unsigned shift = 0;
+        while (mantissa > 0x7ff) {
+            mantissa >>= 1;
+            ++shift;
+        }
+        table[i] = (uint16_t)((mantissa << 5) | shift);
+    }
+}
