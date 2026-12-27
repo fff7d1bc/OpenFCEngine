@@ -1,4 +1,5 @@
 /* Vehicle navigation and route publication on the game clock. */
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/combat/actor_search.h"
 #include "gameplay/physics/floor.h"
 #include "math/native_rng.h"
@@ -120,7 +121,7 @@ static unsigned resolve_mode(uint32_t route,uint32_t actor) {
     unsigned selector=fc_route_selector(mode);
     if (selector==FC_ROUTE_NODE_SELECTOR) return mode;
     uint32_t target=fc_get_u32(route+PC_ROUTE_TARGET);
-    if (target && fc_get_u32(route+PC_ROUTE_TARGET_ID)==fc_get_u32(target+PC_ACTOR_ID)) {
+    if (fc_actor_link(target,route+PC_ROUTE_TARGET_ID)==FC_ACTOR_LINK_MATCH) {
         /* Both possible range outcomes clear a matching cache. A reused
            slot with a mismatched identity survives unchanged. */
         fc_set_u32(route+PC_ROUTE_TARGET,0);
@@ -129,9 +130,8 @@ static unsigned resolve_mode(uint32_t route,uint32_t actor) {
         uint32_t radius=route_value(route+PC_ROUTE_RANGE)<<4;
         uint32_t value=route_value(route+PC_ROUTE_SELECTOR);
         target=fc_find_target(actor,(FcTargetQuery){selector,value,FC_SEARCH_RANGE,radius,0xffff0000u,0});
-        fc_set_u32(route+PC_ROUTE_TARGET,target);
+        fc_store_actor_link(route+PC_ROUTE_TARGET,route+PC_ROUTE_TARGET_ID,target);
         if (!target) return 0;
-        fc_set_u32(route+PC_ROUTE_TARGET_ID,fc_get_u32(target+PC_ACTOR_ID));
     }
     return mode;
 }

@@ -5,6 +5,7 @@
 #include "rewrite_area_layout.h"
 #include "rewrite_dispatch_layout.h"
 #include "rewrite_pulse_layout.h"
+#include "gameplay/actors/actor_identity.h"
 #include "math/native_geometry.h"
 #include "math/normal_table.h"
 #include "platform/records.h"
@@ -146,6 +147,5 @@ void fc_shot_chain(uint32_t actor,uint32_t target,uint32_t model,uint8_t socket,
     if (!chain) chain=start_chain(actor,target,model,socket,amount);
     if (!chain) return;
     fc_set_u32(chain+PC_AREA_REMAINING,150);
-    fc_set_u32(chain+PC_AREA_RECIPIENT,target);
-    if (target) fc_set_u32(chain+PC_AREA_RECIPIENT_ID,fc_get_u32(target+PC_ACTOR_ID));
+    fc_store_actor_link(chain+PC_AREA_RECIPIENT,chain+PC_AREA_RECIPIENT_ID,target);
 }

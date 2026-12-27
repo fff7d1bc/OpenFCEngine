@@ -1,4 +1,4 @@
-/* PC address boundary for the menu, mission and result adapters.
+/* Shared session records for the menu, mission and scoreboard.
    Do not cache the session pointer across callbacks. */
 #ifndef FC_REWRITE_SESSION_LAYOUT_H
 #define FC_REWRITE_SESSION_LAYOUT_H
@@ -11,6 +11,14 @@ enum {
     PC_MISSION_ACCOUNTED=0x511e4c, PC_MISSION_CLOCK=0x511ee4,
     PC_FRAME_SERIAL=0x511f40,
     PC_MISSION_DELTA=0x511f58, PC_MISSION_COUNTDOWN=0x511fc0
+};
+
+/* Opening the tactical map can stop the world clock. The pause flag
+   also covers the pause menu and gates streamed audio. A notice counts
+   down per camera submission, including the two halves of split play. */
+enum {
+    PC_MISSION_NOTICE=0x4996cc, PC_MISSION_FROZEN=0x4996d0, /* u8 */
+    PC_MISSION_PAUSED=0x511f68
 };
 
 /* Bank pointers. Scripts access globals and references through PC_SESSION.

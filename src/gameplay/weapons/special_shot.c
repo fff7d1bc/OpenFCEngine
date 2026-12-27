@@ -8,6 +8,7 @@
 #include "audio/game_audio.h"
 #include "gameplay/combat/damage.h"
 #include "gameplay/physics/terrain_ray.h"
+#include "gameplay/player/player_state.h"
 #include "math/native_rng.h"
 #include "platform/records.h"
 #include "rendering/effects/bolt.h"
@@ -104,7 +105,7 @@ static void visual(SpecialShot *shot) {
         if (shot->boosted && !shot->blocked) chain_strike(actor,shot->target,amount,beam->custom);
         break;
     case 10:
-        fc_set_u8(fc_get_u32(actor+PC_ACTOR_PLAYER)+764,shot->parity);
+        fc_set_u8(fc_get_u32(actor+PC_ACTOR_PLAYER)+PC_PLAYER_MUZZLE,shot->parity);
         break;
     case FC_ACTION_SEGMENT: {
         uint32_t colour=fc_get_u32(shot->boosted?0x48c854:0x48c858);

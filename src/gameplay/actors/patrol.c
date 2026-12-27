@@ -1,6 +1,7 @@
 /* Class 26 patrols share a route and weapon controller with animated
    vehicles. Their own state selects the clip, speed and reaction to hits. */
 #include "actor_callbacks.h"
+#include "actor_identity.h"
 #include "force_release.h"
 #include "actor_lifecycle.h"
 #include "interactions.h"
@@ -77,8 +78,7 @@ static int pursue(uint32_t actor,uint32_t target,uint8_t mode) {
     if (!target || mode==2 || (int16_t)fc_get_u16(actor+PC_ACTOR_HEALTH)<5) return 0;
     uint32_t previous=fc_get_u32(actor+TARGET);
     if (!previous || (previous!=target && mode!=1)) {
-        fc_set_u32(actor+TARGET,target);
-        fc_set_u32(actor+TARGET_ID,fc_get_u32(target+PC_ACTOR_ID));
+        fc_store_actor_link(actor+TARGET,actor+TARGET_ID,target);
         uint32_t flags=fc_get_u32(actor+FLAGS);
         if (fc_patrol_redirect((flags>>24)&15)) {
             fc_set_u32(actor+FLAGS,fc_patrol_command(flags,2));
@@ -195,8 +195,7 @@ static void react(uint32_t actor,uint32_t attacker) {
     case FC_RIG_ENGAGE: change_mode(actor,1,attacker); break;
     case FC_RIG_RETARGET:
         if (accept_attacker(actor,attacker,response.check)) {
-            fc_set_u32(actor+TARGET,attacker);
-            fc_set_u32(actor+TARGET_ID,fc_get_u32(attacker+PC_ACTOR_ID));
+            fc_store_actor_link(actor+TARGET,actor+TARGET_ID,attacker);
         }
         break;
     case FC_RIG_KEEP: break;
@@ -417,7 +416,7 @@ static void move_patrol(uint32_t actor,uint32_t elapsed,FcFieldRelease *release)
     if (fc_get_u8(actor+PC_PATROL_MODE)!=6 && !fc_get_u16(actor+CHARGES)) change_mode(actor,6,0);
     uint32_t target=fc_get_u32(actor+TARGET);
     int32_t distance=0;
-    if (target && fc_get_u32(target+PC_ACTOR_ID)==fc_get_u32(actor+TARGET_ID)) {
+    if (fc_actor_link(target,actor+TARGET_ID)==FC_ACTOR_LINK_MATCH) {
         uint32_t delta[3];
         for (unsigned i=0;i<3;i++) {
             uint32_t offset=PC_ACTOR_BOUND_CENTER+4*i;

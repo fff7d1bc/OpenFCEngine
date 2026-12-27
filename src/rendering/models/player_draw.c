@@ -3,7 +3,7 @@
 #include "player_draw.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/player/native_playerbody_actors.h"
-#include "gameplay/player/rewrite_form_layout.h"
+#include "gameplay/player/player_state.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "math/native_geometry.h"
 #include "math/native_rng.h"
@@ -127,7 +127,7 @@ done:
 /* A negative selector disables the effect entirely, including the RNG
    draw. Column selection stays before the renderer's visibility checks. */
 static void muzzle(uint32_t player) {
-    int selected=(int8_t)fc_get_u8(player+0x2fc);
+    int selected=(int8_t)fc_get_u8(player+PC_PLAYER_MUZZLE);
     if (selected<0) return;
     uint32_t model=player+PC_SHOT_PLAYER_MODEL+PC_SHOT_PLAYER_MODEL_BYTES*selected,start[3],end[3];
     fc_model_socket(model,0,start);

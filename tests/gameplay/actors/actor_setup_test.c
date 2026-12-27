@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #include "gameplay/actors/actor_factory.h"
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/actors/actor_lifecycle.h"
 #include "gameplay/actors/native_schedsvc.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
@@ -110,6 +111,33 @@ uint32_t fc_run_expression(uint32_t program,uint32_t event,uint32_t initial,uint
     (void)program; (void)event; (void)initial; (void)owner; abort();
 }
 
+static void retained_links(void) {
+    /* No actor or saved-ID record is mapped on page zero. */
+    assert(fc_actor_link(0,0)==FC_ACTOR_LINK_EMPTY);
+    assert(fc_actor_link_id(0,0)==FC_ACTOR_LINK_EMPTY);
+    /* The link compares identities independently of roster membership. */
+    fc_set_u32(ORDERED+PC_ACTOR_ID,0);
+    assert(fc_actor_link_id(ORDERED,0)==FC_ACTOR_LINK_MATCH);
+    uint32_t key=REFERENCES+4,id=REFERENCES;
+    const uint32_t tags[]={0xabcd0123u,0xcafe1234u};
+    for (unsigned i=0;i<sizeof tags/sizeof *tags;i++) {
+        fc_set_u32(ORDERED+PC_ACTOR_ID,tags[i]);
+        fc_store_actor_link(key,id,ORDERED);
+        assert(fc_get_u32(key)==ORDERED && fc_get_u32(id)==tags[i]);
+        assert(fc_actor_link(ORDERED,id)==FC_ACTOR_LINK_MATCH);
+        for (unsigned bit=0;bit<32;bit++) {
+            fc_set_u32(ORDERED+PC_ACTOR_ID,tags[i]^(1u<<bit));
+            assert(fc_actor_link(ORDERED,id)==FC_ACTOR_LINK_STALE);
+        }
+        fc_store_actor_link(key,id,0);
+        assert(!fc_get_u32(key) && fc_get_u32(id)==tags[i]);
+    }
+
+    /* Key publication can itself change the ID before it is sampled. */
+    fc_store_actor_link(ORDERED+PC_ACTOR_ID,id,ORDERED);
+    assert(fc_get_u32(id)==ORDERED);
+}
+
 int main(void) {
     fc_set_u8(0x4a2910,1);
     malformed=1;
@@ -129,5 +157,6 @@ int main(void) {
     assert(fc_create_ordered_actor(ORDER)==90 && allocated==4);
     assert(fc_get_u32(ORDERED+PC_ACTOR_FLAGS)&FC_ACTOR_ORDERED);
     assert(fc_get_u32(MOUNT+PC_ACTOR_NEXT)==ORDERED && fc_get_u32(PC_ACTOR_TAIL)==ORDERED);
+    retained_links();
     return 0;
 }

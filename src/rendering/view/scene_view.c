@@ -12,21 +12,23 @@
 #include "gameplay/actors/rewrite_props.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/actors/actor_callbacks.h"
+#include "gameplay/player/player_state.h"
 #include "platform/records.h"
 #include "core/play_session.h"
 
 static void select_actor_camera(uint32_t actor) {
-    fc_select_camera((int8_t)fc_get_u8(fc_get_u32(actor+PC_ACTOR_PLAYER)+0xac));
+    fc_select_camera(fc_player_camera_id(fc_get_u32(actor+PC_ACTOR_PLAYER)));
 }
 
 void fc_prepare_view(unsigned slot,uint32_t actor,uint32_t basis[9]) {
     select_actor_camera(actor);
     uint32_t camera=fc_get_u32(PC_VIEW);
-    FcViewRay ray=fc_view_ray(fc_get_u32(camera+128),fc_get_u32(actor+PC_ACTOR_Y),fc_get_u32(camera+116));
+    uint32_t eye=camera+PC_VIEW_EYE,forward=camera+PC_VIEW_FORWARD;
+    FcViewRay ray=fc_view_ray(fc_get_u32(eye+4),fc_get_u32(actor+PC_ACTOR_Y),fc_get_u32(forward+4));
     uint32_t distance=fc_fixed_product(ray.distance,ray.reciprocal);
     if (ray.negative) distance=0u-distance;
-    uint32_t z=fc_get_u32(camera+132)-fc_fixed_product(fc_get_u32(camera+120),distance);
-    uint32_t x=fc_get_u32(camera+124)-fc_fixed_product(fc_get_u32(camera+112),distance);
+    uint32_t z=fc_get_u32(eye+8)-fc_fixed_product(fc_get_u32(forward+8),distance);
+    uint32_t x=fc_get_u32(eye)-fc_fixed_product(fc_get_u32(forward),distance);
     fc_set_u32(PC_VIEW_CENTERS+8*slot,z);
     fc_set_u32(PC_VIEW_CENTERS+8*slot+4,x);
     z=fc_shift_signed(z,17)-2;

@@ -5,6 +5,7 @@
 #include "rewrite_region_layout.h"
 #include "native_progression.h"
 #include "gameplay/actors/actor_callbacks.h"
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/actors/actor_lifecycle.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/ai/native_route_policy.h"
@@ -73,7 +74,7 @@ void fc_split_explosion(uint32_t actor,uint32_t extra) {
     /* The signed distance can wrap below a nonpositive radius. Recheck
        the recipient's current handler after the query in this rare case. */
     uint32_t target=fc_get_u32(actor+PC_SPLIT_TARGET);
-    if (!target || fc_get_u32(target+PC_ACTOR_ID)!=fc_get_u32(actor+PC_SPLIT_TARGET_ID)) return;
+    if (fc_actor_link(target,actor+PC_SPLIT_TARGET_ID)!=FC_ACTOR_LINK_MATCH) return;
     uint32_t distance=fc_separation(fc_game_pointer(target+PC_ACTOR_BOUND_CENTER),position);
     if ((int32_t)distance>=(int32_t)radius) return;
     int16_t amount=(int16_t)fc_get_u16(actor+PC_ACTOR_CONTACT_DAMAGE);

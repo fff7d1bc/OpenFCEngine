@@ -214,6 +214,7 @@ src/replay/replay_note.h
 src/replay/replay_retention.h
 src/replay/replay_retention_impl.h
 src/gameplay/actors/actor_callbacks.h
+src/gameplay/actors/actor_identity.h
 src/gameplay/actors/rewrite_actor_layout.h
 src/gameplay/actors/rewrite_actor_order.h
 src/gameplay/actors/active_roster.h
@@ -391,6 +392,7 @@ src/gameplay/physics/model_contact.h
 src/gameplay/actors/actor_factory.h
 src/gameplay/player/player_ground.h
 src/gameplay/player/player_setup.h
+src/gameplay/player/player_state.h
 src/gameplay/player/player_forces.h
 src/gameplay/weapons/projectile_launch.h
 src/rendering/effects/sprites.h

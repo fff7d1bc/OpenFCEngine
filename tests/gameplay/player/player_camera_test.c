@@ -1,7 +1,7 @@
 /* Synthetic camera tables, live player actions and ordered mission commands. */
 #include "gameplay/player/player_setup.h"
 #include "gameplay/player/camera_options.h"
-#include "gameplay/player/rewrite_form_layout.h"
+#include "gameplay/player/player_state.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/missions/native_progression.h"
 #include "gameplay/missions/native_region.h"
@@ -16,9 +16,11 @@
 #include <assert.h>
 
 enum { ACTOR=0x500000, STATE=0x500200, SPAWN=0x500600, REGION=0x500800,
-       CAMERA=0x500a00, SESSION=0x500c00 };
+       CAMERA=0x500a00, SESSION=0x500c00, GUIDE=0x500e00 };
 static fc_camera_options players[2];
-static unsigned remembered[2],rays,reverse,random_draws;
+static unsigned remembered[2],rays,reverse,random_draws,blocked_rays;
+static int obstructed;
+static uint32_t camera_id=2;
 
 fc_camera_options fc_camera_get(unsigned player) {
     assert(player<2);
@@ -32,8 +34,8 @@ void fc_camera_remember(unsigned player,unsigned mode) {
 void fc_reset_meter(uint32_t meter) { assert(meter==pc_player_meter(STATE,0)); }
 uint32_t fc_create_camera(void) {
     fc_set_u32(0x4a1d44,CAMERA);
-    fc_set_u32(CAMERA+136,2);
-    return 2;
+    fc_set_u32(CAMERA+136,camera_id);
+    return camera_id;
 }
 uint32_t fc_random_primary(void) { return ++random_draws; }
 uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t normal[3],
@@ -43,6 +45,7 @@ uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t norm
 }
 uint32_t fc_cast_ray(const void *start,const void *end,void *hit,void *height,uint32_t mode) {
     assert(start && end && !height && mode==1);
+    if (obstructed) { blocked_rays++; return 1; }
     rays++;
     if (hit) memcpy(hit,end,12);
     else { reverse++; assert(!memcmp(start,end,12)); }
@@ -52,10 +55,20 @@ uint32_t fc_cast_ray(const void *start,const void *end,void *hit,void *height,ui
 static void spawn(unsigned player,unsigned expected,unsigned angle,unsigned heading) {
     memset(fc_game_pointer(STATE),0,PC_PLAYER_BYTES);
     fc_set_u8(STATE+PC_PLAYER_INDEX,player);
+    fc_set_u8(STATE+785,77); /* Map writes must leave a pending override alone. */
     fc_set_u32(ACTOR+PC_ACTOR_PLAYER,STATE);
     fc_set_u16(SPAWN+0x24,256);
     fc_set_u32(SPAWN+12,42);
     fc_player_spawn(SPAWN,ACTOR);
+    /* Pin the independent record offsets used by the weapon, map and
+       score board consumers. A latch mask is followed by a full word. */
+    assert(fc_get_u32(STATE+52)==FC_INPUT_CHANGE_TARGET && fc_get_u32(STATE+56)==2);
+    assert(fc_get_u32(STATE+60)==FC_PLAYER_USE && fc_get_u32(STATE+64)==2);
+    assert(fc_get_u32(STATE+68)==FC_INPUT_CAMERA && fc_get_u32(STATE+72)==2);
+    assert(fc_get_u32(STATE+76)==FC_PLAYER_SPECIAL && fc_get_u32(STATE+80)==2);
+    assert(fc_get_u32(STATE+796)==FC_INPUT_MAP && fc_get_u32(STATE+800)==2);
+    assert(fc_get_u8(STATE+165)==3 && fc_get_u8(STATE+172)==(uint8_t)camera_id);
+    assert(!fc_get_u8(STATE+784) && fc_get_u8(STATE+785)==77 && fc_get_u8(STATE+786)==255);
     assert(fc_get_u8(STATE+0xa4)==expected && fc_get_u16(STATE+0xae)==900);
     assert(fc_get_u32(PC_VIEW)==CAMERA && fc_get_u32(CAMERA+28)==angle);
     assert(fc_get_u32(CAMERA+32)==heading && !fc_get_u32(ACTOR+PC_ACTOR_Y));
@@ -86,11 +99,90 @@ static void mission(unsigned request,unsigned expected,int applied) {
     fc_set_u8(STATE+0xa7,2);
     fc_set_u16(STATE+0xaa,99);
     fc_set_u16(STATE+0xae,77);
+    /* A mode change resets the search and hold. It leaves the adjacent
+       weapon latch, form and rise time intact. The kick applies either way. */
+    unsigned char record[PC_PLAYER_BYTES];
+    memcpy(record,fc_game_pointer(STATE),sizeof record);
+    record[209]=1;
+    if (applied) {
+        record[164]=request;
+        record[166]=record[167]=1;
+        record[170]=record[171]=0;
+        record[174]=900&255;
+        record[175]=900>>8;
+    }
     fc_player_requests(ACTOR);
+    assert(!memcmp(record,fc_game_pointer(STATE),sizeof record));
     assert(fc_get_u16(ACTOR+12)==123 && !fc_get_u8(ACTOR+14));
     assert(fc_get_u16(STATE+0xd0)==256 && fc_get_u8(STATE+0xa4)==expected);
     assert(fc_get_u8(STATE+0xa6)==(applied?1:2) && fc_get_u8(STATE+0xa7)==(applied?1:2));
     assert(fc_get_u16(STATE+0xaa)==(applied?0:99) && fc_get_u16(STATE+0xae)==(applied?900:77));
+}
+
+/* An Assault respawn uses the original signed heading. It clears the
+   life effects without refreshing the profile, key edges or camera. */
+static void life_state(void) {
+    unsigned char record[PC_PLAYER_BYTES];
+    memset(record,0x55,sizeof record);
+    memcpy(fc_game_pointer(STATE),record,sizeof record);
+    fc_apply_spawn_pose(ACTOR,STATE,INT16_MIN);
+    assert(fc_get_u16(ACTOR+176)==0x8000);
+    record[173]=record[765]=1;
+    assert(!memcmp(record,fc_game_pointer(STATE),sizeof record));
+    fc_player_clear_transients(STATE);
+    record[222]=record[327]=record[326]=0;
+    record[804]=record[805]=record[806]=record[807]=0;
+    record[208]=record[209]=record[162]=record[163]=0;
+    assert(!memcmp(record,fc_game_pointer(STATE),sizeof record));
+    fc_apply_spawn_pose(ACTOR,STATE,23);
+    record[173]=record[765]=0;
+    assert(fc_get_u16(ACTOR+176)==23 && !memcmp(record,fc_game_pointer(STATE),sizeof record));
+}
+
+static void temporary_views(void) {
+    players[0]=fc_camera_defaults();
+    camera_id=UINT32_MAX; /* Negative byte IDs must sign-extend on selection. */
+    spawn(0,0,330,256);
+    assert(update(0)==0 && !fc_get_u8(STATE+785));
+    fc_set_u8(STATE+192,1); /* form change */
+    unsigned draws=random_draws;
+    obstructed=1;
+    update(0);
+    assert(blocked_rays==9 && fc_get_u8(STATE+785)==255 && random_draws==draws+1);
+    /* Eight failed trials plus the normal view probe. Even after the
+       path clears the search must stay latched until the form settles. */
+    obstructed=0;
+    update(0);
+    assert(fc_get_u8(STATE+785)==255 && random_draws==draws+1);
+    fc_set_u8(STATE+192,0);
+    update(0);
+    assert(!fc_get_u8(STATE+785));
+    fc_set_u8(STATE+192,255);
+    update(0);
+    assert(fc_get_u8(STATE+785)==9+(random_draws&7) && random_draws==draws+2);
+
+    /* A supply pad takes precedence even during Assault. A mission
+       camera can still take the picture without clearing the pad. */
+    fc_set_u32(SESSION+PC_SESSION_MODE,FC_SESSION_ASSAULT);
+    update(0);
+    assert(!fc_get_u8(STATE+785));
+    fc_set_u16(STATE+160,256);
+    update(0);
+    assert(fc_get_u8(STATE+785)==17 && fc_get_u32(CAMERA+28)==512);
+    fc_set_u32(PC_ACTIVATION_CENTER,GUIDE);
+    fc_set_u32(PC_PLAYER_ACTORS,ACTOR);
+    fc_set_u8(GUIDE+PC_CENTER_PRESET,1);
+    fc_set_u16(GUIDE+238,(uint16_t)-204);
+    fc_frame_players();
+    assert(fc_get_u32(PC_VIEW)==CAMERA && fc_get_u32(CAMERA+32)==0u-204);
+    update(0);
+    assert(fc_get_u8(STATE+785)==17 && fc_get_u32(CAMERA+28)==330);
+    fc_set_u32(PC_ACTIVATION_CENTER,0);
+    update(0);
+    assert(fc_get_u32(CAMERA+28)==512 && random_draws==draws+2);
+    fc_set_u16(STATE+160,0);
+    update(0);
+    assert(!fc_get_u8(STATE+785));
 }
 
 int main(void) {
@@ -164,6 +256,8 @@ int main(void) {
     spawn(255,0,330,256);
     assert(press()==1);
     assert(rays>0 && 2*reverse==rays && random_draws>0);
+    temporary_views();
+    life_state();
     fc_game_storage_end();
     return 0;
 }

@@ -32,10 +32,13 @@ FcRecordPage fc_record_pages[FC_RECORD_PAGES]={[0x48]={angles_page,sizeof angles
 static uint32_t memory[1024];
 enum {
     VEHICLE=0x100, ROUTE=VEHICLE+PC_ANIMATED_ROUTE, GRAPH=0x300,
-    MODEL=0x400, BOXES=0x500,
+    MODEL=0x400, BOXES=0x500, CACHED=0x600, FOUND=0x700,
+    SAVED_ID=0x12340037, REUSED_ID=0x56780037, FOUND_ID=0x56780038,
     JUNCTION=0, A=1, B=2, C=3, D=4, ELAPSED=8
 };
 static unsigned draws,picks,samples,poses,centers;
+static unsigned searches;
+static uint32_t search_result;
 static uint32_t tie_word;
 static int change_traffic;
 
@@ -103,6 +106,16 @@ void fc_model_point(const void *pose,const void *point,void *out) {
     ++centers;
 }
 
+uint32_t fc_find_target(uint32_t source,FcTargetQuery query) {
+    assert(source==VEHICLE && picks==1 && !searches && !draws);
+    assert(query.field==4 && query.value==2 && query.mode==FC_SEARCH_RANGE);
+    assert(query.range==0x30000 && query.cutoff==0xffff0000u && !query.prefer_priority);
+    /* A fresh search sees an empty pointer but the previous ID. */
+    assert(!fc_get_u32(ROUTE+PC_ROUTE_TARGET) && fc_get_u32(ROUTE+PC_ROUTE_TARGET_ID)==SAVED_ID);
+    ++searches;
+    return search_result;
+}
+
 /* Other policies, commands and travel modes are outside this trip. */
 void fc_test_compact(uint32_t actor,unsigned index) { (void)actor; (void)index; abort(); }
 uint32_t fc_common_actor_method(FcActorMessage message) { (void)message; abort(); }
@@ -116,9 +129,6 @@ uint32_t fc_clip_step(uint32_t actor,uint32_t state,uint32_t elapsed,uint32_t se
     (void)actor; (void)state; (void)elapsed; (void)selector; abort();
 }
 void fc_retire_actor(uint32_t actor) { (void)actor; abort(); }
-uint32_t fc_find_target(uint32_t source,FcTargetQuery query) {
-    (void)source; (void)query; abort();
-}
 void fc_rotate_axes(volatile uint32_t basis[9],FcRotationSpace space,
                     uint32_t yaw,uint32_t pitch,uint32_t roll,
                     const volatile uint16_t *quarter) {
@@ -141,7 +151,8 @@ uint32_t fc_run_expression(uint32_t program,uint32_t event,uint32_t initial,uint
 static void fork_road(unsigned traffic,unsigned tie) {
     memset(memory,0,sizeof memory);
     fc_record_pages[0]=(FcRecordPage){(uint8_t*)memory+0*65536,sizeof memory-0*65536};
-    draws=picks=samples=poses=0;
+    draws=picks=samples=poses=searches=0;
+    search_result=0;
     tie_word=tie;
     change_traffic=0;
     fc_set_u8(VEHICLE+PC_ACTOR_CLASS,FC_CLASS_ANIMATED);
@@ -253,6 +264,46 @@ static void four_exits(void) {
     assert(draws==1 && fc_get_u16(ROUTE+PC_ROUTE_NEXT)==D);
 }
 
+/* The old slot is east of the fork. A new search finds a different actor
+   west of it. Reusing the slot changes the identity, not its position. */
+static void seek_actor(uint32_t cached,uint32_t current_id,uint32_t found) {
+    fork_road(0,0);
+    fc_set_u32(ROUTE+PC_ROUTE_FLAGS,fc_route_set_mode(0,4));
+    fc_set_u16(ROUTE+PC_ROUTE_RANGE,0x3000);
+    fc_set_u16(ROUTE+PC_ROUTE_SELECTOR,2);
+    fc_set_u32(ROUTE+PC_ROUTE_TARGET,cached);
+    fc_set_u32(ROUTE+PC_ROUTE_TARGET_ID,SAVED_ID);
+    fc_set_u32(CACHED+PC_ACTOR_ID,current_id);
+    fc_set_u32(CACHED+PC_ACTOR_X,128u<<8);
+    fc_set_u32(FOUND+PC_ACTOR_ID,FOUND_ID);
+    fc_set_u32(FOUND+PC_ACTOR_X,0u-(128u<<8));
+    search_result=found;
+    tick();
+    assert(picks==1);
+}
+
+static void route_targets(void) {
+    /* Empty and matching slots both require a fresh search. */
+    for (unsigned present=0;present<2;present++) {
+        seek_actor(present?CACHED:0,SAVED_ID,FOUND);
+        assert(searches==1 && !draws && fc_get_u16(ROUTE+PC_ROUTE_NEXT)==D);
+        assert(fc_get_u32(ROUTE+PC_ROUTE_TARGET)==FOUND && fc_get_u32(ROUTE+PC_ROUTE_TARGET_ID)==FOUND_ID);
+    }
+
+    /* A mismatched ID keeps the old pointer and scores its live position.
+       Even a cleared identity still leaves this slot in use. */
+    for (unsigned reused=0;reused<2;reused++) {
+        seek_actor(CACHED,reused?REUSED_ID:0,FOUND);
+        assert(!searches && !draws && fc_get_u16(ROUTE+PC_ROUTE_NEXT)==C);
+        assert(fc_get_u32(ROUTE+PC_ROUTE_TARGET)==CACHED && fc_get_u32(ROUTE+PC_ROUTE_TARGET_ID)==SAVED_ID);
+    }
+
+    /* A miss keeps the old ID and draws once per eligible exit. */
+    seek_actor(CACHED,SAVED_ID,0);
+    assert(searches==1 && draws==2 && fc_get_u16(ROUTE+PC_ROUTE_NEXT)==C);
+    assert(!fc_get_u32(ROUTE+PC_ROUTE_TARGET) && fc_get_u32(ROUTE+PC_ROUTE_TARGET_ID)==SAVED_ID);
+}
+
 /* A cached next link reaches drive_corner_rate without a fresh ballot.
    Exercise the caller for every yaw gap checked by corner_speed in
    native_route_policy_rules_test.c, starting near the wrap point. */
@@ -312,6 +363,7 @@ static void corner_speed(void) {
 int main(void) {
     wreckage();
     four_exits();
+    route_targets();
     corner_speed();
     /* A parked vehicle with no height correction skips the bounds
        refresh. The field release rule observes that distinction. */

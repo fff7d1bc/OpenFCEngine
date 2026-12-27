@@ -152,10 +152,18 @@ int main(void) {
     assert(fc_get_u16(player+PC_PLAYER_RESPAWN)==FC_RECOVERY_BRIEF && !exits);
     assert(fc_get_u16(actor+PC_ACTOR_HEALTH)==50 && fc_get_u16(proxy+PC_ACTOR_HEALTH)==50);
     assert(fc_get_u16(brain+60)==1 && fc_get_u16(player+22)==1);
+    /* Recovery still spends effect time and clears the muzzle. Both
+       protection clocks and the held action word wait for active play. */
+    fc_set_u16(player+794,FC_RECOVERY_BRIEF+1);
+    fc_set_u16(player+804,80);
+    fc_set_u16(player+806,90);
+    fc_set_u8(player+764,1);
     fc_tick_player(actor,FC_RECOVERY_BRIEF-1);
-    assert(!respawns);
+    assert(!respawns && fc_get_u16(player+794)==2 && fc_get_u8(player+764)==255);
+    assert(fc_get_u32(player+48)==17 && fc_get_u16(player+804)==80 && fc_get_u16(player+806)==90);
     fc_tick_player(actor,1);
     assert(respawns==1 && shots==1 && cameras==2 && meters==4);
+    assert(fc_get_u16(player+794)==1 && fc_get_u16(player+804)==80 && fc_get_u16(player+806)==90);
 
     fc_set_u32(session+PC_SESSION_MODE,0);
     fc_set_u8(player+PC_PLAYER_LOSS_MARKER,1);

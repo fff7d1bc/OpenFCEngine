@@ -1,5 +1,6 @@
 /* HUD composition follows the camera. Announce every left, right and
    divider run so expanded scenes preserve the original screen anchors. */
+#include "gameplay/physics/rewrite_motion_layout.h"
 #include "hud_internal.h"
 #include "native_score.h"
 #include "native_meter.h"
@@ -183,7 +184,7 @@ void fc_draw_hud(uint32_t actor) {
         counters(actor);
         health(actor);
         if (second_view()) fc_wide_hud_next(1);
-        fc_draw_radar(actor,actor+PC_ACTOR_X,actor+160);
+        fc_draw_radar(actor,actor+PC_ACTOR_X,actor+PC_MOTION_FACING_X);
         fc_map_marks(actor);
         notice(actor);
         fc_wide_hud_next(0);

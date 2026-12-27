@@ -145,6 +145,35 @@ static void reused_slot(void) {
     printf("Movement also expires -> second home after clearing, %u draws, %u ticks\n",draws,fc_get_u16(CHANGE));
 }
 
+static void absent_or_retired(void) {
+    /* With no slot there is no target to lose. Keep the existing goal
+       and the last identity until the next search. */
+    ordinary();
+    fc_set_u32(TARGET,0);
+    fc_update_aircraft(AIRCRAFT,ELAPSED);
+    check_destination(GOAL);
+    assert(!searches && !draws && !homes && fc_get_u32(GOAL)==0x30000);
+    assert(fc_get_u8(MOVEMENT)==FC_FLIGHT_RETURNING && fc_get_u16(CHANGE)==1200);
+    assert(!fc_get_u32(TARGET) && fc_get_u32(SAVED_ID)==OLD_ID);
+
+    /* Retirement clears the ID before the slot is swept. A retained
+       pointer still triggers the home callback with that pointer set. */
+    ordinary();
+    fc_set_u32(PLAYER+PC_ACTOR_ID,0);
+    fc_update_aircraft(AIRCRAFT,ELAPSED);
+    check_destination(GOAL);
+    assert(!searches && draws==2 && homes==1);
+    assert(!fc_get_u32(TARGET) && fc_get_u32(SAVED_ID)==OLD_ID);
+
+    /* Matching tagged identities still identify the same target. */
+    ordinary();
+    fc_set_u32(PLAYER+PC_ACTOR_ID,LIVE_ID|0x80000000u);
+    fc_set_u32(SAVED_ID,LIVE_ID|0x80000000u);
+    fc_update_aircraft(AIRCRAFT,ELAPSED);
+    check_destination(PLAYER+PC_ACTOR_X);
+    assert(!searches && !draws && !homes && fc_get_u32(TARGET)==PLAYER);
+}
+
 static void malformed_movement(void) {
     const uint8_t invalid[]={2,6,255};
     for (unsigned i=0;i<sizeof invalid;i++) {
@@ -355,6 +384,7 @@ void fc_step(const volatile uint32_t base[3],const volatile uint32_t direction[3
 
 int main(void) {
     reused_slot();
+    absent_or_retired();
     search();
     malformed_movement();
     pursuit();

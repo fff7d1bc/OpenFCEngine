@@ -7,6 +7,7 @@
 #include "gameplay/actors/actor_factory.h"
 #include "gameplay/actors/native_attachment.h"
 #include "gameplay/actors/rewrite_linkstate.h"
+#include "gameplay/player/player_state.h"
 #include "math/native_geometry.h"
 #include "math/native_math.h"
 #include "math/native_rng.h"
@@ -188,7 +189,7 @@ uint32_t fc_launch_debris(uint32_t model,const volatile uint32_t point[3],uint32
        the previous camera again, including during any nested effects. */
     uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
     uint32_t previous=fc_get_u32(CAMERA);
-    fc_select_camera((int8_t)fc_get_u8(player+0xac));
+    fc_select_camera(fc_player_camera_id(player));
     uint32_t camera=fc_get_u32(CAMERA);
     uint32_t speed=224+(fc_random_primary()&15);
     fc_high_arc(speed,start.field.velocity,point,fc_game_pointer(camera),start.gravity);

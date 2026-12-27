@@ -64,8 +64,7 @@ enum {
     PC_GRANT_ITEM_MODEL=212, PC_GRANT_ITEM_CLIP=288,
     PC_GRANT_ITEM_BASIS=PC_GRANT_ITEM_MODEL+PC_SHAPE_BASIS,
     PC_GRANT_ITEM_POSITION=PC_GRANT_ITEM_MODEL+PC_SHAPE_ORIGIN,
-    PC_GRANT_ITEM_LINK=24,           /* on the resource bundle */
-    PC_PLAYER_GRANT_LATCH=160       /* i16 on the player's private record */
+    PC_GRANT_ITEM_LINK=24           /* on the resource bundle */
 };
 
 /* Class 21. Flags are accessed as a halfword or as either byte.

@@ -13,7 +13,7 @@
 #include "gameplay/actors/rewrite_props.h"
 #include "gameplay/actors/rewrite_teleport_layout.h"
 #include "gameplay/mission_view.h"
-#include "gameplay/player/rewrite_form_layout.h"
+#include "gameplay/player/player_state.h"
 #include "gameplay/player/vitals.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/scripts/rewrite_expression.h"
@@ -22,6 +22,7 @@
 #include "input/keyboard_actions.h"
 #include "math/native_rng.h"
 #include "platform/display.h"
+#include "platform/rewrite_display_layout.h"
 #include "platform/game_files.h"
 #include "platform/mission_clock.h"
 #include "platform/player_exit.h"
@@ -35,6 +36,7 @@
 #include "rendering/hud/hud.h"
 #include "rendering/software/submit.h"
 #include "rendering/view/camera.h"
+#include "rendering/view/rewrite_view_layout.h"
 #include "resources/actor_data.h"
 #include "resources/descriptor_list.h"
 #include "resources/game_pool.h"
@@ -47,13 +49,9 @@
 #include "ui/menu.h"
 
 enum {
-    MS_PATH=0x499668, MS_INPUT=0x4996c0, MS_NOTICE=0x4996cc,
-    MS_FROZEN=0x4996d0, MS_RESULTS=0x4996d4, MS_MENU_KEYS=0x4996e0,
-    MS_EXIT_AGE=0x499730, MS_DISPLAY=0x4a0060, MS_GUIDE=0x511c08,
-    MS_WIDTH=0x511d18, MS_HEIGHT=0x511d1c, MS_SCORE=0x511d20,
-    MS_SAMPLE_AUX=0x511e54, MS_SLOTS=0x511e60, MS_FORMAT=0x511ee0,
-    MS_CAMERA=0x511f48, MS_SPLIT=0x511f54, MS_PAUSED=0x511f68,
-    MS_LAYERS=0x511f90, MS_MAPPED=0x511fa8
+    MS_PATH=0x499668, MS_INPUT=0x4996c0, MS_RESULTS=0x4996d4,
+    MS_MENU_KEYS=0x4996e0, MS_EXIT_AGE=0x499730, MS_SCORE=0x511d20,
+    MS_SAMPLE_AUX=0x511e54, MS_SLOTS=0x511e60, MS_MAPPED=0x511fa8
 };
 
 static void reset_views(void) {
@@ -83,16 +81,16 @@ static void begin_mission(uint32_t archive) {
     fc_set_u32(MS_RESULTS,0);
     fc_set_u32(MS_INPUT+4,0);
     fc_set_u32(MS_INPUT,0);
-    fc_set_u8(MS_FROZEN,0);
+    fc_set_u8(PC_MISSION_FROZEN,0);
     fc_set_u32(0x511fb4,0);
     uint32_t loadout=fc_get_u32(fc_get_u32(PC_SESSION)+PC_SESSION_LOADOUT);
     fc_set_u32(MS_MAPPED,mapped_loadout(loadout));
-    fc_set_u32(MS_GUIDE,0);
+    fc_set_u32(PC_ACTIVATION_CENTER,0);
     fc_set_u32(MS_PATH,archive);
     fc_arena_reset();
     memset(fc_game_pointer(MS_SLOTS),0,32*sizeof(uint32_t));
     fc_set_u32(PC_PLAYER_ACTORS,0);
-    fc_set_u32(MS_PAUSED,0);
+    fc_set_u32(PC_MISSION_PAUSED,0);
     fc_reset_resource_queue();
     fc_set_u32(PC_PLAYER_ACTORS+4,0);
     fc_stream_colours();
@@ -101,7 +99,7 @@ static void begin_mission(uint32_t archive) {
     uint32_t seed=fc_clock_start(&fc_mission_clock,fc_monotonic_us());
     if ((int32_t)fc_get_u32(FC_LOCAL_ROLE)>=0)
         fc_player_fatal("Network missions are unavailable");
-    fc_set_u32(MS_NOTICE,UINT32_MAX);
+    fc_set_u32(PC_MISSION_NOTICE,UINT32_MAX);
     fc_begin_level_math();
     fc_random_seed(fc_session_seed(seed));
     fc_clear_player_overrides();
@@ -177,7 +175,7 @@ static int load_mission(void) {
             return 0;
         }
     }
-    if (fc_get_u32(MS_GUIDE)) fc_frame_players();
+    if (fc_get_u32(PC_ACTIVATION_CENTER)) fc_frame_players();
     fc_set_u32(fc_get_u32(PC_SESSION)+PC_SESSION_STATUS,FC_STATUS_DEFEAT);
     return 1;
 }
@@ -255,9 +253,9 @@ static void tick_mission(void) {
         if (fc_frame_early(elapsed)) fc_wait_live_frame();
 #endif
     }
-    uint32_t guide=fc_get_u32(MS_GUIDE);
-    if (guide && fc_get_u8(guide+0x11c)) {
-        uint8_t steps=fc_get_u8(guide+0x11d);
+    uint32_t guide=fc_get_u32(PC_ACTIVATION_CENTER);
+    if (guide && fc_get_u8(guide+PC_CENTER_SETTINGS)) {
+        uint8_t steps=fc_get_u8(guide+PC_CENTER_SETTINGS+1);
         if (steps) elapsed=ms_guide_ticks(steps);
     }
     fc_set_u32(PC_MISSION_DELTA,ms_at_limit(elapsed)?FC_MISSION_MAX_STEP:elapsed);
@@ -272,7 +270,7 @@ static void tick_mission(void) {
 static void sample_menu_key(unsigned index) {
     uint32_t actor=fc_get_u32(PC_PLAYER_ACTORS+4*index);
     uint32_t state=fc_get_u32(actor+PC_ACTOR_PLAYER);
-    fc_sample_latch(fc_get_u32(state+PC_PLAYER_ACTIONS),MS_MENU_KEYS+8*index);
+    fc_sample_latch(fc_player_actions(state),MS_MENU_KEYS+8*index);
 }
 
 static void pause_menu(void) {
@@ -285,34 +283,34 @@ static void pause_menu(void) {
     fc_stream_interrupt();
     uint32_t phase=fc_get_u32(PC_PHASE);
     fc_set_u32(PC_PHASE,FC_PHASE_PAUSE);
-    fc_set_u32(MS_PAUSED,1);
+    fc_set_u32(PC_MISSION_PAUSED,1);
     fc_enable_sound(0);
-    if (!fc_get_u8(MS_FROZEN)) fc_clock_pause(&fc_mission_clock,fc_monotonic_us());
-    if ((int32_t)fc_get_u32(MS_LAYERS)>0) fc_display_status();
+    if (!fc_get_u8(PC_MISSION_FROZEN)) fc_clock_pause(&fc_mission_clock,fc_monotonic_us());
+    if ((int32_t)fc_get_u32(PC_DISPLAY_RENDERER)>0) fc_display_status();
 
-    uint32_t width=fc_get_u32(MS_WIDTH),height=fc_get_u32(MS_HEIGHT);
+    uint32_t width=fc_get_u32(PC_DISPLAY_WIDTH),height=fc_get_u32(PC_DISPLAY_HEIGHT);
     int resize=width!=640 || height!=480;
-    if (resize || (int32_t)fc_get_u32(MS_LAYERS)>0)
-        fc_display_setup(640,480,fc_get_u8(MS_DISPLAY),1);
-    fc_display_fill(fc_get_u8(MS_FORMAT)?0x8410:0x1c2a);
+    if (resize || (int32_t)fc_get_u32(PC_DISPLAY_RENDERER)>0)
+        fc_display_setup(640,480,fc_get_u8(PC_DISPLAY_FULL),1);
+    fc_display_fill(fc_get_u8(PC_DISPLAY_RGB565)?0x8410:0x1c2a);
     fc_process_events();
     int quit=fc_session_pause();
-    if (!quit && resize) fc_display_setup(width,height,fc_get_u8(MS_DISPLAY),1);
+    if (!quit && resize) fc_display_setup(width,height,fc_get_u8(PC_DISPLAY_FULL),1);
     fc_process_events();
-    if (!quit && (int32_t)fc_get_u32(MS_LAYERS)>0) fc_display_status();
+    if (!quit && (int32_t)fc_get_u32(PC_DISPLAY_RENDERER)>0) fc_display_status();
     if (!quit) fc_select_hud_font();
 
     /* Resuming a modal menu resamples play time without a map override. */
-    if (!fc_get_u8(MS_FROZEN)) fc_clock_resume(&fc_mission_clock,fc_monotonic_us());
+    if (!fc_get_u8(PC_MISSION_FROZEN)) fc_clock_resume(&fc_mission_clock,fc_monotonic_us());
     uint32_t now=fc_play_ticks(&fc_mission_clock,fc_monotonic_us());
     fc_set_u32(PC_MISSION_CLOCK,now);
     fc_set_u32(PC_MISSION_ACCOUNTED,now);
     if (fc_get_u32(PC_PHASE)==FC_PHASE_ALT_RESULT) return;
     if (quit) phase=FC_PHASE_LEAVE;
     fc_set_u32(PC_PHASE,phase);
-    if (phase!=FC_PHASE_LEAVE && phase!=FC_PHASE_ALT_RESULT && !fc_get_u8(MS_FROZEN)) {
+    if (phase!=FC_PHASE_LEAVE && phase!=FC_PHASE_ALT_RESULT && !fc_get_u8(PC_MISSION_FROZEN)) {
         fc_enable_sound(1);
-        fc_set_u32(MS_PAUSED,0);
+        fc_set_u32(PC_MISSION_PAUSED,0);
     }
 }
 
@@ -321,7 +319,7 @@ static void mark_actor(uint32_t actor) {
 }
 
 static void advance_countdown(void) {
-    if (fc_get_u8(MS_FROZEN) || fc_get_u32(PC_PHASE)!=FC_PHASE_PLAY) return;
+    if (fc_get_u8(PC_MISSION_FROZEN) || fc_get_u32(PC_PHASE)!=FC_PHASE_PLAY) return;
     fc_stream_service();
     uint32_t remaining=fc_get_u32(PC_MISSION_COUNTDOWN);
     if ((int32_t)remaining<=0) return;
@@ -377,9 +375,9 @@ static void update_audio(void) {
         uint32_t actor=fc_get_u32(slot);
         if (!actor) break;
         uint32_t state=fc_get_u32(actor+PC_ACTOR_PLAYER);
-        fc_select_camera((uint32_t)(int8_t)fc_get_u8(state+0xac));
-        uint32_t guide=fc_get_u32(MS_GUIDE);
-        uint32_t heading=fc_get_u32(fc_get_u32(MS_CAMERA)+32);
+        fc_select_camera(fc_player_camera_id(state));
+        uint32_t guide=fc_get_u32(PC_ACTIVATION_CENTER);
+        uint32_t heading=fc_get_u32(fc_get_u32(PC_VIEW)+PC_VIEW_YAW);
         actor=guide?guide:fc_get_u32(slot);
         fc_set_listener(player,fc_game_pointer(actor+PC_ACTOR_X),heading);
         if ((int32_t)fc_get_u32(FC_LOCAL_ROLE)<0) shortcut(player,slot);
@@ -394,7 +392,7 @@ static void play_mission(void) {
     fc_set_u32(PC_MISSION_ACCOUNTED,0u-fc_get_u32(PC_MISSION_DELTA));
     fc_set_u32(MS_SAMPLE_AUX,0);
     fc_set_u32(PC_MISSION_CLOCK,0);
-    fc_set_u8(MS_SPLIT,fc_get_u32(PC_PLAYER_COUNT)==2);
+    fc_set_u8(PC_SPLIT,fc_get_u32(PC_PLAYER_COUNT)==2);
     for (;;) {
         uint32_t phase=fc_get_u32(PC_PHASE);
         if (phase!=FC_PHASE_PLAY && phase!=FC_PHASE_BOARD && phase!=FC_PHASE_PAUSE) return;

@@ -4,6 +4,7 @@
 #include "rewrite_area_layout.h"
 #include "rewrite_dispatch_layout.h"
 #include "gameplay/actors/actor_callbacks.h"
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/physics/terrain_ray.h"
 #include "math/native_geometry.h"
 #include "math/native_math.h"
@@ -54,11 +55,6 @@ static int point_visible(uint32_t model,uint8_t socket) {
     return visible;
 }
 
-static void set_recipient(uint32_t node,uint32_t target) {
-    fc_set_u32(node+PC_AREA_RECIPIENT,target);
-    if (target) fc_set_u32(node+PC_AREA_RECIPIENT_ID,fc_get_u32(target+PC_ACTOR_ID));
-}
-
 void fc_shot_point(uint32_t source,uint32_t parent,uint32_t target,uint32_t model,
                    uint8_t socket,uint32_t amount) {
     if (!point_visible(model,socket)) return;
@@ -67,14 +63,14 @@ void fc_shot_point(uint32_t source,uint32_t parent,uint32_t target,uint32_t mode
         if (fc_get_u32(node+PC_AREA_SOURCE)!=source ||
             (fc_get_u8(node+PC_POINT_FLAGS)&FC_AREA_ENDING)) continue;
         fc_set_u32(node+PC_AREA_REMAINING,FC_POINT_DURATION);
-        set_recipient(node,target);
+        fc_store_actor_link(node+PC_AREA_RECIPIENT,node+PC_AREA_RECIPIENT_ID,target);
         return;
     }
     node=fc_take_record(PC_AREA_POINTS);
     if (!node) return;
     fc_set_u32(node+PC_AREA_PARENT,parent);
     fc_set_u32(node+PC_AREA_SOURCE,source);
-    set_recipient(node,target);
+    fc_store_actor_link(node+PC_AREA_RECIPIENT,node+PC_AREA_RECIPIENT_ID,target);
     if (source) fc_set_u32(node+PC_AREA_SOURCE_ID,fc_get_u32(source+PC_ACTOR_ID));
 
     uint32_t placement[19]={0};

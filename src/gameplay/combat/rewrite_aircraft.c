@@ -7,11 +7,11 @@
 #include "gameplay/player/vitals.h"
 #include "rendering/models/native_packed.h"
 #include "gameplay/scripts/rewrite_expression.h"
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/actors/actor_lifecycle.h"
 #include "math/native_bank.h"
 #include "math/native_rng.h"
 #include "native_combat.h"
-#include "native_cadence.h"
 #include "gameplay/ai/native_flight.h"
 #include "gameplay/ai/rewrite_aircraft_layout.h"
 #include "gameplay/rewrite_session_layout.h"
@@ -50,8 +50,7 @@ static void search(uint32_t actor) {
     uint8_t mode=fc_get_u8(actor+PC_AIRCRAFT_SEARCH_MODE);
     uint8_t field=fc_get_u8(actor+PC_AIRCRAFT_SEARCH_FIELD);
     uint32_t target=fc_find_target(actor,(FcTargetQuery){field,value,mode,range,0xffff0000u,0});
-    fc_set_u32(actor+PC_AIRCRAFT_TARGET,target);
-    if (target) fc_set_u32(actor+PC_AIRCRAFT_TARGET_ID,fc_get_u32(target+PC_ACTOR_ID));
+    fc_store_actor_link(actor+PC_AIRCRAFT_TARGET,actor+PC_AIRCRAFT_TARGET_ID,target);
 }
 
 static void retarget(uint32_t actor,uint32_t elapsed) {
@@ -59,12 +58,9 @@ static void retarget(uint32_t actor,uint32_t elapsed) {
     /* Home selection sees the recycled slot before its pointer clears.
        Keep the full saved ID until the next successful search. */
     uint32_t target=fc_get_u32(actor+PC_AIRCRAFT_TARGET);
-    if (target) {
-        uint32_t saved=fc_get_u32(actor+PC_AIRCRAFT_TARGET_ID);
-        if (!fc_cadence_same_generation(fc_get_u32(target+PC_ACTOR_ID),saved)) {
-            fc_choose_home_goal(actor);
-            fc_set_u32(actor+PC_AIRCRAFT_TARGET,0);
-        }
+    if (fc_actor_link(target,actor+PC_AIRCRAFT_TARGET_ID)==FC_ACTOR_LINK_STALE) {
+        fc_choose_home_goal(actor);
+        fc_set_u32(actor+PC_AIRCRAFT_TARGET,0);
     }
 
     /* A lost target and expired pursuit can select two home goals. */

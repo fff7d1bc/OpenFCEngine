@@ -2,7 +2,7 @@
 #include "player_setup.h"
 #include "native_form.h"
 #include "native_recovery.h"
-#include "rewrite_form_layout.h"
+#include "player_state.h"
 #include "vitals.h"
 #include "gameplay/actors/actor_factory.h"
 #include "gameplay/actors/actor_lifecycle.h"
@@ -41,10 +41,10 @@ static void companion(uint32_t actor) {
 static void reset_motion(uint32_t actor) {
     uint32_t player=player_of(actor);
     fc_set_u8(actor+PC_MOTION_CLIP,0);
-    for (unsigned i=0;i<3;i++) fc_set_u32(player+0x150+4*i,0);
-    fc_set_u32(player+0x168,0);
-    fc_set_u32(player+0x16c,FC_FORM_UNIT);
-    fc_set_u32(player+0x170,0);
+    for (unsigned i=0;i<3;i++) fc_set_u32(player+PC_PLAYER_PUSH_X+4*i,0);
+    fc_set_u32(player+PC_PLAYER_NORMAL_X,0);
+    fc_set_u32(player+PC_PLAYER_NORMAL_Y,FC_FORM_UNIT);
+    fc_set_u32(player+PC_PLAYER_NORMAL_Z,0);
     fc_set_u8(actor+PC_MOTION_TURN_QUEUED,0);
     fc_set_u8(actor+PC_MOTION_FLAGS,1);
     fc_set_u8(actor+PC_MOTION_MODE,0);
@@ -71,13 +71,7 @@ static void reset_motion(uint32_t actor) {
 
     for (unsigned i=0;i<3;i++) fc_set_u32(player+PC_PLAYER_DISPLACEMENT_X+4*i,0);
     for (unsigned i=0;i<3;i++) fc_set_u32(player+PC_PLAYER_VELOCITY_X+4*i,0);
-    fc_set_u8(player+PC_PLAYER_LOSS_MARKER,0);
-    fc_set_u8(player+PC_PLAYER_SURFACE_FACTOR,0);
-    fc_set_u8(player+PC_PLAYER_FORM_BLOCKED,0);
-    fc_set_u16(player+PC_PLAYER_BLINK,0);
-    fc_set_u16(player+PC_PLAYER_PROTECTION,0);
-    fc_set_u16(player+PC_PLAYER_SHAKE,0);
-    fc_set_u16(player+PC_PLAYER_IMPACT,0);
+    fc_player_clear_transients(player);
 }
 
 static void publish_player(FcActorMessage message,uint32_t player) {
@@ -89,7 +83,7 @@ static void publish_player(FcActorMessage message,uint32_t player) {
     }
     fc_set_u32(PC_PLAYER_ACTORS+4*slot,actor);
     fc_set_u8(player+PC_PLAYER_INDEX,slot);
-    fc_set_u8(player+223,0);
+    fc_set_u8(player+PC_PLAYER_JUMP_FLAGS,0);
     fc_player_spawn(fc_actor_definition(message),actor);
 }
 
@@ -127,11 +121,11 @@ static void spawn_location(FcActorMessage message,uint32_t player) {
     for (unsigned i=0;i<3;i++)
         fc_set_u32(player+PC_PLAYER_SPAWN_X+4*i,fc_get_u32(actor+PC_ACTOR_X+4*i));
     uint16_t heading=fc_get_u16(fc_actor_definition(message)+36);
-    fc_set_u32(player+768,0);
+    fc_set_u32(player+PC_PLAYER_TRACKING,0);
     fc_set_u16(player+PC_PLAYER_SPAWN_HEADING,heading);
     fc_set_u16(player+766,0);
     fc_set_u8(player+787,0);
-    fc_set_u8(player+785,0);
+    fc_set_u8(player+PC_PLAYER_CAMERA_OVERRIDE,0);
 }
 
 void fc_initialize_player(FcActorMessage message) {
@@ -174,10 +168,7 @@ void fc_respawn_player(uint32_t actor) {
                    fc_game_pointer(actor+PC_ACTOR_BOUND_CENTER));
     fc_model_socket(actor+PC_ACTOR_MODEL,0,fc_game_pointer(proxy_of(actor)+PC_ACTOR_X));
 
-    FcRespawnPose pose=fc_respawn_pose((int16_t)fc_get_u16(player+PC_PLAYER_SPAWN_HEADING));
-    fc_set_u16(actor+PC_ACTOR_HEADING,pose.heading);
-    fc_set_u8(player+PC_PLAYER_REQUESTED_FORM,pose.alternate);
-    fc_set_u8(player+PC_PLAYER_FORM,pose.alternate);
+    fc_apply_spawn_pose(actor,player,(int16_t)fc_get_u16(player+PC_PLAYER_SPAWN_HEADING));
     proxy=proxy_of(actor);
     fc_set_u16(actor+0xb4,0);
     fc_set_u16(actor+0xb2,0);
@@ -194,6 +185,6 @@ void fc_respawn_player(uint32_t actor) {
        the shared weapon definitions. */
     for (unsigned slot=0;slot<FC_WEAPON_SLOTS;slot++) fc_set_u16(pc_ammo(player,slot,FC_AMMO_BOOST),0);
     reset_motion(actor);
-    uint32_t program=fc_get_u32(actor+0x98);
+    uint32_t program=fc_get_u32(actor+PC_ACTOR_RETIRE_SCRIPT);
     if (program) fc_run_expression(program,0,UINT32_MAX,actor);
 }

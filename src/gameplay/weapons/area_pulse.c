@@ -8,6 +8,7 @@
 #include "audio/game_audio.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/actor_class.h"
+#include "gameplay/actors/actor_identity.h"
 #include "math/native_geometry.h"
 #include "math/native_rng.h"
 #include "math/rewrite_angles.h"
@@ -32,7 +33,7 @@ enum { AREA_RECIPIENT=0x4a2c68, AREA_OWNER=0x4a2c6c,
 
 static uint32_t checked_actor(uint32_t slot) {
     uint32_t actor=fc_get_u32(slot);
-    if (actor && fc_get_u32(actor+PC_ACTOR_ID)!=fc_get_u32(slot+8)) {
+    if (fc_actor_link(actor,slot+8)==FC_ACTOR_LINK_STALE) {
         fc_set_u32(slot,0);
         return 0;
     }
@@ -246,7 +247,7 @@ static void scan_roster(uint32_t pulse,uint32_t radius) {
 
 static int tick_pulse(uint32_t pulse,uint32_t elapsed) {
     uint32_t owner=fc_get_u32(pulse+PC_PULSE_OWNER);
-    if (owner && fc_get_u32(owner+PC_ACTOR_ID)!=fc_get_u32(pulse+PC_PULSE_OWNER_ID)) return 0;
+    if (fc_actor_link(owner,pulse+PC_PULSE_OWNER_ID)==FC_ACTOR_LINK_STALE) return 0;
     if (!(fc_get_u8(pulse+PC_PULSE_FLAGS)&PC_PULSE_ACTIVE)) {
         fc_set_u16(pulse+PC_PULSE_RADIUS,0);
         fc_set_u16(pulse+PC_PULSE_VELOCITY,0);

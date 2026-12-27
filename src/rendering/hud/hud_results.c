@@ -4,7 +4,7 @@
 #include "native_score.h"
 #include "core/play_session.h"
 #include "gameplay/missions/native_progression.h"
-#include "gameplay/player/rewrite_form_layout.h"
+#include "gameplay/player/player_state.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "input/native_action.h"
 #include "input/rewrite_input_layout.h"
@@ -15,7 +15,7 @@ enum {
     STRINGS=0x4871c4, RESULTS=0x4996d4,
     BOARD_BYTES=200, BOARD_CURSOR=4, BOARD_LOSS=8, BOARD_HEADER_WORDS=3,
     ROW_SPACE=25, ROW_SHORT=26, ROW_END=27, ROW_STAT=64,
-    FIRST_TIME=15, PLAYER_CONTINUE=0x48
+    FIRST_TIME=15
 };
 
 static uint32_t captain_state(void) {
@@ -133,17 +133,20 @@ static void prompt(void) {
     title(key,10,600,210,8);
 }
 
+/* Camera confirms the results. Map requests another round. */
 static unsigned board_exit(uint32_t first,uint32_t second) {
-    uint32_t pressed=fc_get_u32(first+PLAYER_CONTINUE);
-    if (pressed && (!second || fc_get_u32(second+PLAYER_CONTINUE)) &&
-        fc_get_u32(first+PC_PLAYER_MAP_STATE) && (!second || fc_get_u32(second+PC_PLAYER_MAP_STATE)))
+    if (!fc_player_pressed(first,PC_PLAYER_CAMERA_LATCH) &&
+        (!second || !fc_player_pressed(second,PC_PLAYER_CAMERA_LATCH)) &&
+        !fc_player_pressed(first,PC_PLAYER_MAP_LATCH) &&
+        (!second || !fc_player_pressed(second,PC_PLAYER_MAP_LATCH)))
         return FC_PHASE_BOARD;
     uint32_t side=fc_get_u32(FC_LOCAL_ROLE);
     if ((int32_t)side>=0) {
         uint32_t owner=side&15?second:first;
-        return !owner || fc_get_u32(owner+PLAYER_CONTINUE)?FC_PHASE_BOARD:FC_PHASE_LEAVE;
+        return owner && fc_player_pressed(owner,PC_PLAYER_CAMERA_LATCH)?FC_PHASE_LEAVE:FC_PHASE_BOARD;
     }
-    if (!fc_get_u32(first+PC_PLAYER_MAP_STATE) || (second && !fc_get_u32(second+PC_PLAYER_MAP_STATE)))
+    if (fc_player_pressed(first,PC_PLAYER_MAP_LATCH) ||
+        (second && fc_player_pressed(second,PC_PLAYER_MAP_LATCH)))
         return FC_PHASE_RELOAD;
     return FC_PHASE_LEAVE;
 }
@@ -153,8 +156,8 @@ void fc_results_board(void) {
     begin_board();
     uint32_t first=fc_get_u32(fc_get_u32(PC_PLAYER_ACTORS)+PC_ACTOR_PLAYER);
     uint32_t second=fc_get_u32(PC_CAPTAIN_ACTOR)?0:fc_get_u32(fc_get_u32(PC_PLAYER_ACTORS+4)+PC_ACTOR_PLAYER);
-    fc_set_u32(first+PC_PLAYER_ACTIONS,fc_actor_actions(fc_get_u32(pc_input_word(0))));
-    if (second) fc_set_u32(second+PC_PLAYER_ACTIONS,fc_actor_actions(fc_get_u32(pc_input_word(1))));
+    fc_player_set_actions(first,fc_actor_actions(fc_get_u32(pc_input_word(0))));
+    if (second) fc_player_set_actions(second,fc_actor_actions(fc_get_u32(pc_input_word(1))));
     titles();
     columns(first,second);
     prompt();

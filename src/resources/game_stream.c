@@ -176,7 +176,7 @@ void fc_stream_watch(void) {
         stream.state=0;
         stream.key=UINT32_MAX;
     }
-    if (!fc_get_u32(0x511f68) && (!stream.phase || stream.phase==FC_STREAM_SPEECH)) {
+    if (!fc_get_u32(PC_MISSION_PAUSED) && (!stream.phase || stream.phase==FC_STREAM_SPEECH)) {
         fc_read_stream.stopped=1;
         fc_stream_resume(1);
     }
@@ -375,7 +375,7 @@ static void read_data(uint32_t source,uint32_t bytes) {
             stream.state|=FC_SPEECH_FINISHED;
             stream.replace=0;
         }
-        if (!fc_get_u32(0x511f68)) {
+        if (!fc_get_u32(PC_MISSION_PAUSED)) {
             fc_read_stream.stopped=1;
             fc_stream_resume(1);
         }

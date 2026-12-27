@@ -1,6 +1,7 @@
 /* Independently aimed parts carried by a vehicle or squad. A weapon
    can fire on its owner's clock or wait for an animation event here. */
 #include "mounted_part.h"
+#include "actor_identity.h"
 #include "native_hinge.h"
 #include "rewrite_hinge_frame.h"
 #include "gameplay/combat/cadence.h"
@@ -108,7 +109,7 @@ static void aim(uint32_t part,uint32_t parent,uint32_t elapsed,uint16_t flags) {
         break;
     case FC_HINGE_TRACK: {
         uint32_t target=fc_get_u32(part+PC_HINGE_TARGET);
-        if (!target || fc_get_u32(target+PC_ACTOR_ID)!=fc_get_u32(part+PC_HINGE_TARGET_ID)) break;
+        if (fc_actor_link(target,part+PC_HINGE_TARGET_ID)!=FC_ACTOR_LINK_MATCH) break;
         /* Aim from the cached centers. Moving the socket earlier in this
            tick changes the position but does not refresh the center. */
         uint32_t x=fc_get_u32(target+PC_ACTOR_BOUND_CENTER)-fc_get_u32(part+PC_ACTOR_BOUND_CENTER);

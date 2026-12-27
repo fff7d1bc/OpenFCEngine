@@ -213,9 +213,6 @@ static void retention(void) {
         assert(fc_cadence_retention(0,high)==((high&64)?FC_CADENCE_KEEP:FC_CADENCE_CLEAR));
         assert(fc_cadence_retention(1,high)==((high&64)?FC_CADENCE_VERIFY:FC_CADENCE_PUBLISH));
     }
-    uint32_t id=0xcafe1234u;
-    assert(fc_cadence_same_generation(id,id));
-    for (unsigned bit=0;bit<32;++bit) assert(!fc_cadence_same_generation(id,id^(1u<<bit)));
     assert((0xc026&FC_CADENCE_SCRIPT_NUMBER)==38);
 }
 

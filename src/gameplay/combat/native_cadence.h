@@ -84,12 +84,6 @@ static inline enum FcCadenceScan fc_cadence_scan(int16_t countdown,int requested
     return requested?FC_CADENCE_SEARCH:FC_CADENCE_CLAMP;
 }
 
-/* Retention and acquisition compare all 32 bits. The smaller actor
-   number used by scripts cannot identify a reused actor slot. */
-static inline int fc_cadence_same_generation(uint32_t live,uint32_t saved) {
-    return live==saved;
-}
-
 /* A persistent search can retain a target on a miss. On a hit it must
    compare both the pointer and the generation before skipping the script
    and stores. Ordinary searches always publish their result. */

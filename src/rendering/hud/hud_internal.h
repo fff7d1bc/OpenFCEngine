@@ -4,6 +4,7 @@
 #include "platform/records.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "gameplay/rewrite_session_layout.h"
+#include "gameplay/player/player_state.h"
 #include "rendering/opengl/wide.h"
 
 static inline uint32_t fc_hud_i8(uint32_t position) {
@@ -21,7 +22,7 @@ static inline uint32_t fc_hud_packet(void) {
 }
 
 enum { RADAR_COLOURS=0x50e380, RADAR_Z=0x4a2c38, RADAR_X=0x4a2c3c,
-       RADAR_COS=0x4a2c40, RADAR_SIN=0x4a2c44, PLAYER_TRACKING=768,
+       RADAR_COS=0x4a2c40, RADAR_SIN=0x4a2c44, PLAYER_TRACKING=PC_PLAYER_TRACKING,
        TRACKING_MODES=164, TRACKING_COLOURS=168, TRACKING_POSITIONS=176 };
 void fc_draw_reticle(uint32_t actor);
 void fc_map_marks(uint32_t actor);

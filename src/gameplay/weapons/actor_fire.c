@@ -7,6 +7,7 @@
 #include "weapon_beam.h"
 #include "weapon_effects.h"
 #include "audio/game_audio.h"
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/physics/terrain_ray.h"
 #include "gameplay/player/rewrite_form_layout.h"
 #include "math/native_rng.h"
@@ -214,7 +215,7 @@ static int aligned(ActorShot *shot) {
 uint8_t fc_fire_actor_weapon(uint32_t weapon,uint32_t actor,uint32_t parent,uint8_t commit) {
     ActorShot shot={.weapon=weapon,.actor=actor,.parent=parent,.commit=commit};
     uint32_t target=shot.target=fc_get_u32(weapon+PC_CADENCE_TARGET);
-    if (target && fc_get_u32(target+PC_ACTOR_ID)!=fc_get_u32(weapon+PC_CADENCE_TARGET_ID))
+    if (fc_actor_link(target,weapon+PC_CADENCE_TARGET_ID)==FC_ACTOR_LINK_STALE)
         return reject(&shot);
     int8_t socket=fc_get_u8(weapon+PC_CADENCE_SOCKET);
     fc_model_socket(actor+PC_ACTOR_MODEL,socket,shot.origin);

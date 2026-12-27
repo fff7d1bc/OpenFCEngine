@@ -3,11 +3,13 @@
 #include "native_projectile.h"
 #include "projectile_launch.h"
 #include "rewrite_dispatch_layout.h"
+#include "rewrite_field_layout.h"
 #include "weapon_effects.h"
 #include "audio/game_audio.h"
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/combat/targeting.h"
 #include "gameplay/combat/native_lock.h"
-#include "gameplay/player/rewrite_form_layout.h"
+#include "gameplay/player/player_state.h"
 #include "input/native_action.h"
 #include "math/native_vector.h"
 #include "math/normal_table.h"
@@ -18,10 +20,8 @@
 
 static void muzzle_effect(uint32_t actor,uint32_t player,uint32_t variant,uint32_t child,
                           uint32_t model,unsigned side) {
-    if (child && (fc_get_u8(variant+PC_VARIANT_FLAGS)&4)) {
-        fc_set_u32(player+PC_WEAPON_PENDING,child);
-        fc_set_u32(player+PC_WEAPON_GENERATION,fc_get_u32(child+PC_ACTOR_ID));
-    }
+    if (child && (fc_get_u8(variant+PC_VARIANT_FLAGS)&4))
+        fc_store_actor_link(player+PC_WEAPON_PENDING,player+PC_WEAPON_GENERATION,child);
     uint32_t data[19]={0};
     fc_model_socket(fc_get_u32(actor+PC_ACTOR_PROXY)+PC_ACTOR_MODEL,side,data+4);
     uint8_t effect=fc_get_u8(variant+PC_SHOT_SOURCE_EFFECT);
@@ -139,7 +139,7 @@ static void retire_group(uint32_t player,uint32_t pending) {
     for (uint32_t peer=fc_get_u32(PC_ACTOR_HEAD);peer;peer=fc_get_u32(peer+PC_ACTOR_NEXT)) {
         if (!fc_get_u32(peer+PC_ACTOR_ID) || fc_get_u16(peer+PC_ACTOR_NUMBER)!=number ||
             fc_get_u8(peer+PC_ACTOR_CLASS)!=kind) continue;
-        if (kind==FC_CLASS_MINE) fc_set_u32(peer+196,0);
+        if (kind==FC_CLASS_MINE) fc_set_u32(peer+PC_MINE_REMAINING,0);
         else fc_set_u16(peer+PC_ACTOR_HEALTH,0xffff);
     }
     fc_set_u32(player+PC_WEAPON_PENDING,0);
@@ -150,13 +150,12 @@ void fc_trigger_weapon(uint32_t actor,unsigned slot) {
     uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
     if (slot==FC_WEAPON_SPECIAL) {
         uint32_t pending=fc_get_u32(player+PC_WEAPON_PENDING);
-        if (pending) {
-            if (fc_get_u32(player+PC_WEAPON_GENERATION)==fc_get_u32(pending+PC_ACTOR_ID)) {
-                retire_group(player,pending);
-                return;
-            }
-            fc_set_u32(player+PC_WEAPON_PENDING,0);
+        enum FcActorLink link=fc_actor_link(pending,player+PC_WEAPON_GENERATION);
+        if (link==FC_ACTOR_LINK_MATCH) {
+            retire_group(player,pending);
+            return;
         }
+        if (link==FC_ACTOR_LINK_STALE) fc_set_u32(player+PC_WEAPON_PENDING,0);
     }
     uint32_t cooldown=pc_weapon_cooldown(player,slot);
     if ((int32_t)fc_get_u32(cooldown)>0) return;
@@ -199,15 +198,15 @@ void fc_trigger_weapon(uint32_t actor,unsigned slot) {
 
 void fc_fire_player_weapons(uint32_t actor) {
     uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
-    if (fc_get_u8(player+PC_PLAYER_SUPPRESS_INPUT)) return;
+    if (fc_player_map_open(player)) return;
     /* Each latch sees the current actions. Gun and heavy use the first sample. */
-    uint32_t actions=fc_get_u32(player+PC_PLAYER_ACTIONS);
-    fc_sample_latch(actions,player+0x3c);
-    fc_sample_latch(fc_get_u32(player+PC_PLAYER_ACTIONS),player+0x34);
-    fc_sample_latch(fc_get_u32(player+PC_PLAYER_ACTIONS),player+0x4c);
-    if (!fc_get_u32(player+0x38)) fc_acquire_target(actor,FC_LOCK_CYCLE);
+    uint32_t actions=fc_player_actions(player);
+    fc_sample_latch(actions,player+PC_PLAYER_USE_LATCH);
+    fc_sample_latch(fc_player_actions(player),player+PC_PLAYER_TARGET_LATCH);
+    fc_sample_latch(fc_player_actions(player),player+PC_PLAYER_SPECIAL_LATCH);
+    if (fc_player_pressed(player,PC_PLAYER_TARGET_LATCH)) fc_acquire_target(actor,FC_LOCK_CYCLE);
     if (actions&FC_PLAYER_GUN) fc_trigger_weapon(actor,FC_WEAPON_GUN);
     if (actions&FC_PLAYER_HEAVY) fc_trigger_weapon(actor,FC_WEAPON_HEAVY);
-    if (fc_get_u32(player+0x50)==fc_get_u8(player+PC_WEAPON_LATCH))
+    if (fc_player_latch_state(player,PC_PLAYER_SPECIAL_LATCH)==fc_get_u8(player+PC_WEAPON_LATCH))
         fc_trigger_weapon(actor,FC_WEAPON_SPECIAL);
 }

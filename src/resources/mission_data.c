@@ -15,6 +15,7 @@
 #include "gameplay/scripts/rewrite_schedule_layout.h"
 #include "gameplay/weapons/rewrite_weapon_layout.h"
 #include "rendering/effects/rewrite_sprite_layout.h"
+#include "rendering/view/rewrite_view_layout.h"
 #include "math/native_math.h"
 #include "math/native_rng.h"
 #include "math/native_vector.h"
@@ -23,7 +24,7 @@
 #endif
 
 enum {
-    CAMERAS=0x4a1d44, CAMERA_SERIAL=0x4a1d48, FONT_COUNT=0x4a28c0,
+    FONT_COUNT=0x4a28c0,
     FRAGMENT_BASE=0x4a2900, FRAGMENT_HEAD=0x4a2904,
     FRAGMENT_COUNT=200, FRAGMENT_BYTES=88, FRAGMENT_NEXT=0x48,
     ROOT_TABLE=0x4a2b58, SPAWN_TABLE=0x4a2fbc,
@@ -94,8 +95,8 @@ static void reset_rules(void) {
 
 void fc_begin_level_data(void) {
     fc_set_u32(0x511f48,0);
-    fc_set_u32(CAMERAS,0);
-    fc_set_u32(CAMERA_SERIAL,0);
+    fc_set_u32(PC_VIEW_HEAD,0);
+    fc_set_u32(PC_VIEW_SERIAL,0);
     actor_palette();
     fc_set_u32(0x511fc4,0);
     fc_set_u32(0x4a05a8,0);
@@ -196,7 +197,7 @@ void fc_end_level_entities(void) {
     fc_end_level_terrain();
     for (uint32_t i=0;(int32_t)i<(int32_t)fc_get_u32(FONT_COUNT);i++)
         fc_pool_free(fc_get_u32(0x4a1ff0+i*0x11c));
-    clear_chain(CAMERAS,0x8c);
+    clear_chain(PC_VIEW_HEAD,PC_VIEW_NEXT);
 }
 
 void fc_end_level_data(void) {
@@ -206,19 +207,19 @@ void fc_end_level_data(void) {
 }
 
 uint32_t fc_create_camera(void) {
-    uint32_t camera=fc_pool_alloc(0x94,2);
-    memcpy(fc_game_pointer(camera+0x28),fc_game_pointer(0x48c158),48);
-    memcpy(fc_game_pointer(camera+0x58),fc_game_pointer(0x48c158),48);
-    uint32_t serial=fc_get_u32(CAMERA_SERIAL);
-    fc_set_u32(camera+0x88,serial);
-    fc_set_u32(CAMERA_SERIAL,serial+1);
-    fc_set_u32(camera+0x8c,0);
-    uint32_t last=fc_get_u32(CAMERAS);
+    uint32_t camera=fc_pool_alloc(PC_VIEW_BYTES,2);
+    memcpy(fc_game_pointer(camera+PC_VIEW_MATRIX),fc_game_pointer(0x48c158),48);
+    memcpy(fc_game_pointer(camera+PC_VIEW_BASIS),fc_game_pointer(0x48c158),48);
+    uint32_t serial=fc_get_u32(PC_VIEW_SERIAL);
+    fc_set_u32(camera+PC_VIEW_ID,serial);
+    fc_set_u32(PC_VIEW_SERIAL,serial+1);
+    fc_set_u32(camera+PC_VIEW_NEXT,0);
+    uint32_t last=fc_get_u32(PC_VIEW_HEAD);
     if (last) {
-        while (fc_get_u32(last+0x8c)) last=fc_get_u32(last+0x8c);
-        fc_set_u32(last+0x8c,camera);
-    } else fc_set_u32(CAMERAS,camera);
-    fc_set_u32(camera+0x90,last);
+        while (fc_get_u32(last+PC_VIEW_NEXT)) last=fc_get_u32(last+PC_VIEW_NEXT);
+        fc_set_u32(last+PC_VIEW_NEXT,camera);
+    } else fc_set_u32(PC_VIEW_HEAD,camera);
+    fc_set_u32(camera+PC_VIEW_PREVIOUS,last);
     return serial;
 }
 

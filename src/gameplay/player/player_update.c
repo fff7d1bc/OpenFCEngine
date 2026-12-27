@@ -6,7 +6,7 @@
 #include "player_setup.h"
 #include "native_playerbody_actors.h"
 #include "native_recovery.h"
-#include "rewrite_form_layout.h"
+#include "player_state.h"
 #include "vitals.h"
 #include "audio/game_audio.h"
 #include "gameplay/actors/actor_callbacks.h"
@@ -27,7 +27,6 @@
 
 enum {
     PLAYER_KILLS=20, PLAYER_LOSSES=22, PLAYER_FIRST_LOSS=32, PLAYER_FIRST_SCORE=36,
-    PLAYER_SPECIAL_SLOT=764,
     BODY_DEBRIS=236, CAPTAIN_LOSS_TIMER=24, CAPTAIN_KILLS=60,
     SESSION_SCORE=132
 };
@@ -142,7 +141,7 @@ static void record_time(uint32_t player,uint32_t slot,uint32_t elapsed) {
 }
 
 static void control(uint32_t actor,uint32_t player,uint32_t slot,uint32_t elapsed,uint32_t movement) {
-    fc_set_u32(player+PC_PLAYER_ACTIONS,fc_actor_actions(fc_get_u32(pc_input_word(slot))));
+    fc_player_set_actions(player,fc_actor_actions(fc_get_u32(pc_input_word(slot))));
     FcPlayerMotion result=fc_move_player(actor,elapsed,movement);
     if (result.started_change) {
         /* Only the source model is overridden. */
@@ -167,7 +166,7 @@ static void check_fall(uint32_t actor) {
 }
 
 void fc_tick_player(uint32_t actor,uint32_t elapsed) {
-    fc_set_u8(fc_get_u32(actor+PC_ACTOR_PLAYER)+PLAYER_SPECIAL_SLOT,0xff);
+    fc_set_u8(fc_get_u32(actor+PC_ACTOR_PLAYER)+PC_PLAYER_MUZZLE,0xff);
     show_health(actor);
     if (fc_get_u8(actor+PC_ACTOR_INBOX)) fc_player_requests(actor);
     if (fc_get_u8(fc_get_u32(actor+PC_ACTOR_PLAYER)+PC_PLAYER_LOSS_MARKER)) check_fall(actor);

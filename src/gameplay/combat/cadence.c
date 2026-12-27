@@ -3,6 +3,7 @@
 #include "cadence.h"
 #include "actor_search.h"
 #include "native_cadence.h"
+#include "gameplay/actors/actor_identity.h"
 #include "native_combat.h"
 #include "rewrite_cadence_layout.h"
 #include "targeting.h"
@@ -150,14 +151,11 @@ static uint32_t reach(uint32_t weapon) {
     return (uint32_t)(int16_t)fc_get_u16(weapon+PC_CADENCE_RANGE)<<4;
 }
 
-static int matches(uint32_t weapon,uint32_t target) {
-    return fc_cadence_same_generation(fc_get_u32(target+PC_ACTOR_ID),fc_get_u32(weapon+PC_CADENCE_TARGET_ID));
-}
-
 static int validate_target(uint32_t weapon,uint32_t source) {
     uint32_t target=fc_get_u32(weapon+PC_CADENCE_TARGET);
-    if (!target) return 0;
-    if (!matches(weapon,target) ||
+    enum FcActorLink link=fc_actor_link(target,weapon+PC_CADENCE_TARGET_ID);
+    if (link==FC_ACTOR_LINK_EMPTY) return 0;
+    if (link==FC_ACTOR_LINK_STALE ||
         (int32_t)fc_target_distance(source,target,reach(weapon),fc_get_u32(weapon+PC_CADENCE_RETAIN))<0)
         fc_set_u32(weapon+PC_CADENCE_TARGET,0);
     if (!fc_get_u32(weapon+PC_CADENCE_TARGET) && (fc_get_u16(weapon+PC_CADENCE_FLAGS)&FC_CADENCE_NOTIFY_LOSS))
@@ -183,12 +181,12 @@ static int acquire_target(uint32_t weapon,uint32_t source,uint16_t elapsed) {
         if (policy==FC_CADENCE_CLEAR) fc_set_u32(weapon+PC_CADENCE_TARGET,0);
         return 0;
     }
-    if (policy!=FC_CADENCE_VERIFY || target!=fc_get_u32(weapon+PC_CADENCE_TARGET) || !matches(weapon,target)) {
+    if (policy!=FC_CADENCE_VERIFY || target!=fc_get_u32(weapon+PC_CADENCE_TARGET) ||
+        fc_actor_link(target,weapon+PC_CADENCE_TARGET_ID)!=FC_ACTOR_LINK_MATCH) {
         /* Scripts can replace the actor in a slot. Publish its generation
            after the notification, even if the lookup saw a different ID. */
         announce_target(source,target);
-        fc_set_u32(weapon+PC_CADENCE_TARGET,target);
-        fc_set_u32(weapon+PC_CADENCE_TARGET_ID,fc_get_u32(target+PC_ACTOR_ID));
+        fc_store_actor_link(weapon+PC_CADENCE_TARGET,weapon+PC_CADENCE_TARGET_ID,target);
     }
     return 1;
 }

@@ -1,4 +1,5 @@
 /* Active actor iteration, creation, retirement and contact processing. */
+#include "gameplay/rewrite_session_layout.h"
 #include "rendering/effects/actor_effects.h"
 #include "gameplay/weapons/native_projectile.h"
 #include "gameplay/actors/actor_factory.h"
@@ -39,7 +40,7 @@ static inline uint32_t actor_message(FcActorMessage message) {
 }
 
 void fc_publish_actor_palette(void) {
-    FcPalettePulse p=fc_actor_pulse(fc_get_u32(0x511ee4));
+    FcPalettePulse p=fc_actor_pulse(fc_get_u32(PC_MISSION_CLOCK));
     fc_set_u32(0x50e3c4,p.pulse);
     fc_set_u32(0x50e3c8,p.tint);
     fc_set_u32(0x50e3cc,p.full);

@@ -6,6 +6,7 @@
 #include "rewrite_area_layout.h"
 #include "rewrite_pulse_layout.h"
 #include "gameplay/actors/actor_class.h"
+#include "gameplay/actors/actor_identity.h"
 #include "rendering/effects/dome.h"
 #include "rendering/effects/record_pool.h"
 #include "resources/game_pool.h"
@@ -87,7 +88,7 @@ void fc_end_area_weapons(void) {
    retaining the original identity alongside the rest of the effect. */
 static void check_actor(uint32_t node,unsigned pointer,unsigned identity) {
     uint32_t actor=fc_get_u32(node+pointer);
-    if (actor && fc_get_u32(actor+PC_ACTOR_ID)!=fc_get_u32(node+identity))
+    if (fc_actor_link(actor,node+identity)==FC_ACTOR_LINK_STALE)
         fc_set_u32(node+pointer,0);
 }
 

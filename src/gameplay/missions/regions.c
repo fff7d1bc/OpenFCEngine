@@ -5,6 +5,7 @@
 #include "rewrite_region_layout.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/actors/actor_lifecycle.h"
 #include "gameplay/actors/native_actor_selection.h"
 #include "gameplay/physics/rewrite_contact_layout.h"
@@ -43,7 +44,7 @@ static int visit(uint32_t region,uint32_t elapsed,unsigned *index) {
         actor=fc_get_u32(PC_PLAYER_ACTORS);
     } else {
         actor=fc_get_u32(region+PC_REGION_ACTOR);
-        if (actor && fc_get_u32(region+PC_REGION_ACTOR_ID)!=fc_get_u32(actor+PC_ACTOR_ID)) {
+        if (fc_actor_link(actor,region+PC_REGION_ACTOR_ID)==FC_ACTOR_LINK_STALE) {
             fc_set_u32(region+PC_REGION_ACTOR,0);
             fc_set_u16(region+PC_REGION_DELAY,FC_REGION_RETRY_TICKS);
             return 0;
@@ -53,10 +54,7 @@ static int visit(uint32_t region,uint32_t elapsed,unsigned *index) {
             int32_t count=(int32_t)fc_get_u32(PC_ACTIVE_COUNT);
             *index=count>0?(unsigned)count:0;
             uint32_t best=nearest(region,(int16_t)filter,*index);
-            if (best!=actor) {
-                fc_set_u32(region+PC_REGION_ACTOR,best);
-                if (best) fc_set_u32(region+PC_REGION_ACTOR_ID,fc_get_u32(best+PC_ACTOR_ID));
-            }
+            if (best!=actor) fc_store_actor_link(region+PC_REGION_ACTOR,region+PC_REGION_ACTOR_ID,best);
             /* Even an empty scan consumes one draw. A winner adds a second
                interval, and only then consumes this frame's time. */
             delay+=fc_region_scan_interval(fc_random_primary());

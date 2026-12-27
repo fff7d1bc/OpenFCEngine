@@ -3,7 +3,6 @@
    fixtures cover the actual fields and order of calls. */
 #include "gameplay/combat/native_combat.h"
 #include "gameplay/actors/native_compound.h"
-#include "gameplay/combat/native_cadence.h"
 #include "gameplay/ai/native_flight.h"
 #include "gameplay/ai/rewrite_aircraft_layout.h"
 #include <assert.h>
@@ -57,11 +56,6 @@ static void rates(void) {
 }
 
 static void targets(void) {
-    const uint32_t identity=0xabcd0123u;
-    assert(fc_cadence_same_generation(identity,identity));
-    for (unsigned i=0;i<32;++i)
-        assert(!fc_cadence_same_generation(identity,identity^(1u<<i)));
-
     assert(FC_POSE_SCAN_PERIOD==1500);
     assert(fc_pose_countdown(FC_POSE_SCAN_PERIOD,1499)==1);
     assert(fc_pose_countdown(FC_POSE_SCAN_PERIOD,1500)==0);

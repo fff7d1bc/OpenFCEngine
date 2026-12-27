@@ -3,6 +3,7 @@
 #include "impact.h"
 #include "projectile_launch.h"
 #include "gameplay/actors/actor_callbacks.h"
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/actors/native_actorsvc.h"
 #include "gameplay/actors/native_linkstate.h"
 #include "gameplay/combat/actor_search.h"
@@ -91,7 +92,7 @@ static uint32_t refresh_shot(uint32_t shot,uint32_t elapsed) {
         fc_frame_bounds(shot+PC_ACTOR_MODEL,signed_half(shot+PC_FLIGHT_ANIM_FRAME));
     }
     uint32_t owner=fc_get_u32(shot+PC_FLIGHT_SOURCE);
-    if (owner && fc_get_u32(shot+PC_FLIGHT_SOURCE_ID)!=fc_get_u32(owner+PC_ACTOR_ID))
+    if (fc_actor_link(owner,shot+PC_FLIGHT_SOURCE_ID)==FC_ACTOR_LINK_STALE)
         fc_set_u32(shot+PC_FLIGHT_SOURCE,0);
     uint32_t spawn[]={signed_half(shot+PC_FLIGHT_SPAWN_X)<<8,
                       signed_half(shot+PC_FLIGHT_SPAWN_Y)<<8,
@@ -228,7 +229,7 @@ static void bank_toward(uint32_t shot,const uint32_t aim[3]) {
 static int track(uint32_t shot,uint32_t elapsed,uint32_t *step,uint32_t predicted[3]) {
     age_guidance(shot,elapsed);
     uint32_t target=fc_get_u32(shot+PC_FLIGHT_TARGET);
-    if (!target || fc_get_u32(target+PC_ACTOR_ID)!=fc_get_u32(shot+PC_FLIGHT_TARGET_ID)) {
+    if (fc_actor_link(target,shot+PC_FLIGHT_TARGET_ID)!=FC_ACTOR_LINK_MATCH) {
         fc_set_u32(shot+PC_FLIGHT_MODE,FC_GUIDANCE_STRAIGHT);
         return 0;
     }

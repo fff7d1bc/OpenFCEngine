@@ -1,12 +1,12 @@
 /* Moving guns and other components aim after the firing decision. The
    gun may use its weapon's target or search independently of the weapon. */
 #include "aiming.h"
+#include "actor_identity.h"
 #include "native_linkstate.h"
 #include "rewrite_component_layout.h"
 #include "rewrite_linkstate.h"
 #include "gameplay/combat/actor_search.h"
 #include "gameplay/combat/cadence.h"
-#include "gameplay/combat/native_cadence.h"
 #include "gameplay/combat/native_combat.h"
 #include "gameplay/scripts/actor_inbox.h"
 #include "math/native_angles.h"
@@ -93,7 +93,7 @@ static Aim target_angles(uint32_t actor,uint32_t elapsed,int independent) {
         generation=fc_get_u32(actor+PC_COMPONENT_TARGET_ID);
     }
     Aim home={(uint32_t)signed_half(actor+PC_COMPONENT_HOME),0};
-    if (!target || !fc_cadence_same_generation(fc_get_u32(target+PC_ACTOR_ID),generation)) return home;
+    if (fc_actor_link_id(target,generation)!=FC_ACTOR_LINK_MATCH) return home;
     uint32_t offset[3];
     for (unsigned i=0;i<3;i++) {
         uint32_t axis=PC_ACTOR_BOUND_CENTER+4*i;

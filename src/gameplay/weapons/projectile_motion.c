@@ -3,6 +3,7 @@
 #include "projectile_motion.h"
 #include "native_field.h"
 #include "rewrite_field_layout.h"
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/actors/actor_lifecycle.h"
 #include "gameplay/actors/native_linkstate.h"
 #include "gameplay/physics/floor.h"
@@ -55,7 +56,7 @@ static void split_children(uint32_t parent) {
 
 void fc_advance_split(uint32_t shell,uint32_t elapsed) {
     uint32_t source=fc_get_u32(shell+PC_SPLIT_SOURCE);
-    if (source && fc_get_u32(source+PC_ACTOR_ID)!=fc_get_u32(shell+PC_SPLIT_SOURCE_ID))
+    if (fc_actor_link(source,shell+PC_SPLIT_SOURCE_ID)==FC_ACTOR_LINK_STALE)
         fc_set_u32(shell+PC_SPLIT_SOURCE,0);
     FcSplitFall fall=fc_split_fall(fc_get_u32(shell+PC_FIELD_VY),
                                    fc_get_u32(shell+PC_SPLIT_GRAVITY),elapsed);
@@ -93,7 +94,7 @@ static void trigger_mine(uint32_t mine) {
 
 static void scan_mine(uint32_t mine) {
     uint32_t owner=fc_get_u32(mine+PC_MINE_OWNER);
-    if (owner && fc_get_u32(owner+PC_ACTOR_ID)!=fc_get_u32(mine+PC_MINE_OWNER_ID)) {
+    if (fc_actor_link(owner,mine+PC_MINE_OWNER_ID)==FC_ACTOR_LINK_STALE) {
         fc_set_u32(mine+PC_MINE_OWNER,0);
         owner=0;
     }

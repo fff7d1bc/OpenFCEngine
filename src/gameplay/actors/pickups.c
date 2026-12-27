@@ -12,6 +12,7 @@
 #include "gameplay/ai/rewrite_flight.h"
 #include "gameplay/ai/rewrite_travel.h"
 #include "gameplay/physics/floor.h"
+#include "gameplay/player/player_state.h"
 #include "gameplay/player/vitals.h"
 #include "gameplay/scripts/rewrite_expression.h"
 #include "gameplay/weapons/ammunition.h"

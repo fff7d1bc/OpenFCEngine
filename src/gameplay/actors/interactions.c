@@ -2,6 +2,7 @@
    on an entrant, a moving carrier, or a live mission script. */
 #include "interactions.h"
 #include "actor_dispatch_rules.h"
+#include "actor_identity.h"
 #include "actor_lifecycle.h"
 #include "native_hinge.h"
 #include "native_setupsvc.h"
@@ -11,6 +12,7 @@
 #include "core/play_session.h"
 #include "gameplay/combat/rewrite_impact_layout.h"
 #include "gameplay/physics/floor.h"
+#include "gameplay/player/player_state.h"
 #include "gameplay/scripts/actor_inbox.h"
 #include "gameplay/scripts/rewrite_expression.h"
 #include "math/native_geometry.h"
@@ -32,7 +34,7 @@ static int player_blocked(unsigned slot) {
     uint32_t actor=occupant(slot);
     if (!actor) return 0;
     uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
-    return fc_get_u32(player+64)!=0;
+    return !fc_player_pressed(player,PC_PLAYER_USE_LATCH);
 }
 
 static uint8_t shot_source_class(uint32_t shot) {
@@ -335,7 +337,7 @@ static void follow_carrier(uint32_t actor) {
     }
     uint32_t carrier=fc_get_u32(actor+PC_TRIGGER_CARRIER);
     uint32_t identity=fc_get_u32(actor+PC_TRIGGER_CARRIER_ID);
-    if (!carrier || fc_get_u32(carrier+PC_ACTOR_ID)!=identity) {
+    if (fc_actor_link_id(carrier,identity)!=FC_ACTOR_LINK_MATCH) {
         if (identity!=lost) fc_set_u32(actor+PC_TRIGGER_CARRIER_ID,lost);
         return;
     }

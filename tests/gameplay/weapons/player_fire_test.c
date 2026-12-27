@@ -5,6 +5,7 @@
 #include "gameplay/weapons/player_fire.h"
 #include "gameplay/weapons/projectile_launch.h"
 #include "gameplay/weapons/rewrite_dispatch_layout.h"
+#include "gameplay/weapons/rewrite_field_layout.h"
 #include "gameplay/weapons/weapon_effects.h"
 #include "gameplay/actors/actor_class.h"
 #include "gameplay/player/rewrite_form_layout.h"
@@ -155,11 +156,20 @@ static void controls(void) {
         fc_set_u8(peer+PC_ACTOR_CLASS,i==2?FC_CLASS_SHOT:FC_CLASS_MINE);
         fc_set_u16(peer+PC_ACTOR_NUMBER,i==3?23:22);
         fc_set_u32(peer+PC_ACTOR_ID,i==1?0:17+i);
-        fc_set_u32(peer+196,93);
+        fc_set_u32(peer+PC_MINE_REMAINING,93);
     }
+    /* A replacement can share the scripted number and low ID bits.
+       Forget the old key without retiring the new mine or its peers. */
+    fc_set_u32(TARGET+PC_ACTOR_ID,0x10000+17);
     fc_trigger_weapon(ACTOR,FC_WEAPON_SPECIAL);
-    assert(!fc_get_u32(STATE+PC_WEAPON_PENDING) && !fc_get_u32(TARGET+196));
-    for (unsigned i=1;i<4;i++) assert(fc_get_u32(peers[i]+196)==93);
+    assert(!fc_get_u32(STATE+PC_WEAPON_PENDING) && fc_get_u32(STATE+PC_WEAPON_GENERATION)==17);
+    for (unsigned i=0;i<4;i++) assert(fc_get_u32(peers[i]+PC_MINE_REMAINING)==93);
+    assert(!fc_get_u16(FINAL+PC_ACTOR_HEALTH) && empty==3);
+    fc_set_u32(STATE+PC_WEAPON_PENDING,TARGET);
+    fc_set_u32(STATE+PC_WEAPON_GENERATION,0x10000+17);
+    fc_trigger_weapon(ACTOR,FC_WEAPON_SPECIAL);
+    assert(!fc_get_u32(STATE+PC_WEAPON_PENDING) && !fc_get_u32(TARGET+PC_MINE_REMAINING));
+    for (unsigned i=1;i<4;i++) assert(fc_get_u32(peers[i]+PC_MINE_REMAINING)==93);
     assert(!fc_get_u16(FINAL+PC_ACTOR_HEALTH) && empty==3);
 }
 

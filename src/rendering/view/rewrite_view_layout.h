@@ -10,10 +10,16 @@ enum {
     PC_POINT_BYTES=8, PC_QUAD_WIDTH=8, PC_QUAD_HEIGHT=10
 };
 
+enum { PC_VIEW_HEAD=0x4a1d44, PC_VIEW_SERIAL=0x4a1d48 };
+
 /* Byte offsets in the camera selected by PC_VIEW. Placement writes
    the position at offset zero and again at PC_VIEW_EYE. */
 enum {
-    PC_VIEW_MATRIX=40, PC_VIEW_EYE=124,
+    PC_VIEW_ROLL=24, PC_VIEW_PITCH=28, PC_VIEW_YAW=32,
+    PC_VIEW_MATRIX=40,               /* world to camera */
+    PC_VIEW_BASIS=88,                /* camera to world */
+    PC_VIEW_FORWARD=PC_VIEW_BASIS+24, PC_VIEW_EYE=124,
+    PC_VIEW_ID=136, PC_VIEW_NEXT=140, PC_VIEW_PREVIOUS=144, PC_VIEW_BYTES=148,
     PC_VIEW_EYE_FROM_MATRIX=PC_VIEW_EYE-PC_VIEW_MATRIX
 };
 

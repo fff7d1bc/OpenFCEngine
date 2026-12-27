@@ -2,6 +2,7 @@
    models take their transforms from different joints in its animation. */
 #include "player_mounts.h"
 #include "rewrite_form_layout.h"
+#include "gameplay/actors/actor_identity.h"
 #include "gameplay/actors/native_attachment.h"
 #include "gameplay/weapons/rewrite_weapon_layout.h"
 #include "rendering/models/model_joint.h"
@@ -24,7 +25,7 @@ void fc_refresh_model_center(uint32_t instance) {
 
 static void aim_at_target(uint32_t actor,uint32_t player,uint32_t proxy) {
     uint32_t target=fc_get_u32(player+PC_PLAYER_TARGET);
-    if (target && fc_get_u32(player+PC_PLAYER_TARGET_ID)!=fc_get_u32(target+PC_ACTOR_ID)) {
+    if (fc_actor_link(target,player+PC_PLAYER_TARGET_ID)==FC_ACTOR_LINK_STALE) {
         fc_set_u32(player+PC_PLAYER_TARGET,0);
         target=0;
     }

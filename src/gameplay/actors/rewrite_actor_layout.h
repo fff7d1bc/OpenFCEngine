@@ -59,7 +59,8 @@ enum {
    the third of the four bytes copied from its mission descriptor. */
 enum {
     PC_ACTIVATION_CENTER=0x511c08,
-    PC_CENTER_SETTINGS=284, PC_CENTER_PRESET=PC_CENTER_SETTINGS+2 /* i8 */
+    PC_CENTER_SETTINGS=284, PC_CENTER_PRESET=PC_CENTER_SETTINGS+2, /* i8 */
+    PC_CENTER_HIDE_HUD=PC_CENTER_SETTINGS+3
 };
 
 /* Both insertion and removal update the link after the last retained

@@ -3,7 +3,7 @@
 #include "player_form.h"
 #include "player_motion.h"
 #include "native_form.h"
-#include "rewrite_form_layout.h"
+#include "player_state.h"
 #include "gameplay/actors/actor_lifecycle.h"
 #include "gameplay/actors/active_roster.h"
 #include "gameplay/physics/player_contact.h"
@@ -78,7 +78,7 @@ static void change_shape(uint32_t actor,uint32_t player,uint32_t proxy,FcFormSte
     }
     fc_frame_bounds(proxy+PC_ACTOR_MODEL,(uint32_t)(int16_t)fc_get_u16(proxy+PC_PROXY_FRAME));
     fc_frame_bounds(actor+PC_ACTOR_MODEL,(uint32_t)(int16_t)fc_get_u16(actor+PC_MOTION_FRAME));
-    fc_set_u32(player+PC_PLAYER_ACTIONS,fc_get_u32(player+PC_PLAYER_ACTIONS)&FC_FORM_RETAIN);
+    fc_player_set_actions(player,fc_player_actions(player)&FC_FORM_RETAIN);
 }
 
 static uint32_t restrict_input(uint32_t actor,uint32_t player,uint32_t actions) {
@@ -87,12 +87,12 @@ static uint32_t restrict_input(uint32_t actor,uint32_t player,uint32_t actions) 
         int16_t delay=(int16_t)fc_get_u16(player+PC_PLAYER_EFFECT_TIME);
         uint32_t current=fc_get_u32(actor+PC_ACTOR_PLAYER);
         if (delay<=0 && !fc_get_u8(current+PC_PLAYER_LOSS_MARKER)) return actions;
-    } else if (fc_get_u32(player+PC_PLAYER_ACTIONS)&FC_INPUT_MAP) {
+    } else if (fc_player_actions(player)&FC_INPUT_MAP) {
         fc_retire_actor(focus);
         fc_set_u32(player+PC_PLAYER_MAP_STATE,3);
         fc_set_u32(PC_SELECTION_FOCUS,0);
     }
-    fc_set_u32(player+PC_PLAYER_ACTIONS,fc_get_u32(player+PC_PLAYER_ACTIONS)&FC_FORM_LIMITED);
+    fc_player_set_actions(player,fc_player_actions(player)&FC_FORM_LIMITED);
     return actions&FC_FORM_LIMITED;
 }
 
@@ -100,8 +100,7 @@ FcPlayerMotion fc_move_player(uint32_t actor,uint32_t elapsed,uint32_t steps) {
     uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
     uint32_t proxy=fc_get_u32(actor+PC_ACTOR_PROXY);
     consume_displacement(actor,player);
-    FcFormInput input=fc_form_input(fc_get_u32(player+PC_PLAYER_ACTIONS),
-                                    fc_get_u8(player+PC_PLAYER_SUPPRESS_INPUT));
+    FcFormInput input=fc_form_input(fc_player_actions(player),fc_player_map_open(player));
     if (input.toggle) request_change(actor,player);
     bool started=start_change(actor,player,proxy);
     uint8_t direction=fc_get_u8(player+PC_PLAYER_FORM_DIRECTION);
