@@ -21,8 +21,8 @@ The two font libraries stay in the directories SDL_ttf expects.
 ## Other components
 
 Earlier releases used parts of [PCRecomp at revision a23ba8b](https://github.com/sp00nznet/pcrecomp/tree/a23ba8b9f765946714590b475222050608df9bfa).
-The engine now handles the platform services directly. This directory
-retains the [MIT license](pcrecomp/LICENSE) for attribution.
+The engine now handles the platform services directly. The
+[MIT notice](../port/notices/PCRecomp-LICENSE.txt) stays with the other credits.
 
 The [PL_MPEG header](pl_mpeg/pl_mpeg.h) is an unmodified single-file decoder
 at [revision ec2011c](https://github.com/phoboslab/pl_mpeg/blob/ec2011c8cfd97fb0db7c7fa3a34929d80712da32/pl_mpeg.h).

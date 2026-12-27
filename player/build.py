@@ -58,7 +58,7 @@ def source_version():
 def engine_inputs():
     files = sources.engine()+sources.includes()+['src/platform/notices.rc']
     startup.header()
-    files += ['LICENSE', 'NOTICE', 'vendor/pcrecomp/LICENSE']
+    files += ['LICENSE', 'NOTICE', 'port/notices/PCRecomp-LICENSE.txt']
     files += ['port/notices/'+name for name in NOTICE_FILES]
     for name in files:
         path = ROOT/name

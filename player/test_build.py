@@ -181,9 +181,9 @@ class SourceInputs(unittest.TestCase):
         for name in modules + headers:
             self.assertTrue((sources.ROOT/name).is_file(),name)
         files = build.engine_inputs()
-        self.assertIn('vendor/pcrecomp/LICENSE', files)
+        self.assertIn('port/notices/PCRecomp-LICENSE.txt', files)
         self.assertIn('src/platform/posix_digest.h', headers)
-        self.assertEqual([p for p in files if 'pcrecomp' in p], ['vendor/pcrecomp/LICENSE'])
+        self.assertEqual([p for p in files if 'pcrecomp' in p.casefold()], ['port/notices/PCRecomp-LICENSE.txt'])
         self.assertIn('src/audio/menu_sound_layout.h', headers)
         self.assertEqual(len(files), len(set(files)))
         self.assertTrue(all('port/notices/'+n in files for n in build.NOTICE_FILES))
@@ -277,7 +277,7 @@ class BuildBoundary(unittest.TestCase):
     def test_complete_desktop_notices(self):
         rc = (sources.ROOT/'src/platform/notices.rc').read_text(encoding='ascii')
         resources = re.findall(r'^\w+\s+RCDATA\s+"([^"]+)"', rc, re.M)
-        expected = {'LICENSE', 'NOTICE', 'vendor/pcrecomp/LICENSE',
+        expected = {'LICENSE', 'NOTICE', 'port/notices/PCRecomp-LICENSE.txt',
                     'port/stage/licenses/SDL3-LICENSE.txt', 'port/stage/licenses/SDL3_ttf-LICENSE.txt',
                     'port/stage/licenses/'+build.MINGW_NOTICE}
         expected.update('port/notices/'+n for n in build.NOTICE_FILES if n != build.MINGW_NOTICE)

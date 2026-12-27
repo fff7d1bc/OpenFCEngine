@@ -8,7 +8,7 @@ by the player and is outside this license.
 PCRecomp
 https://github.com/sp00nznet/pcrecomp/tree/a23ba8b9f765946714590b475222050608df9bfa
 Earlier releases used modified runtime and Windows host services.
-The MIT notice is retained in vendor/pcrecomp/LICENSE.
+The MIT notice is retained in port/notices/PCRecomp-LICENSE.txt.
 
 PL_MPEG
 https://github.com/phoboslab/pl_mpeg/blob/ec2011c8cfd97fb0db7c7fa3a34929d80712da32/pl_mpeg.h
