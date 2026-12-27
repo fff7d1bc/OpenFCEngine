@@ -1,6 +1,7 @@
 /* Decode the PC's linked draw packets into geometry and material data.
    All reads from the game and its effect passes finish in this file. */
 #include "scene_data.h"
+#include "hud/rewrite_radio_layout.h"
 #include "opengl/appearance.h"
 #include "rewrite_draw_layout.h"
 #include "opengl/local_lights.h"
@@ -28,7 +29,7 @@ enum { HD_QUAD_VERTICES=sizeof triangle_corners/sizeof *triangle_corners };
    one exact source format and palette bank for its lifetime. */
 struct cached_texture {
     uint32_t pixels,palette;
-    unsigned rows,format;
+    unsigned rows,format,source_bytes;
     uint8_t *index;
     uint16_t *colors;
     uint64_t revision;
@@ -191,7 +192,14 @@ static void refresh_texture(struct cached_texture *t,const uint8_t *indices,unsi
   return;
  }
  memcpy(source,indices,index_bytes);
- if(packed){
+ if(index_bytes==PC_RADIO_FRAME_BYTES){
+  /* The GPU samples a 256-square page. Only the twelve packed rows
+     and their two filtering neighbors can be seen by the video quads.
+     The wrapped row before V=0 belongs to the top edge. */
+  if(!t->revision)memset(source+index_bytes,0,FC_PAGE_PIXELS-index_bytes);
+  memcpy(source+index_bytes,indices+index_bytes-PC_RADIO_ROW_BYTES,PC_RADIO_ROW_BYTES);
+  memcpy(source+FC_PAGE_PIXELS-PC_RADIO_ROW_BYTES,indices,PC_RADIO_ROW_BYTES);
+ }else if(packed){
   for(unsigned i=0;i<index_bytes;i++){
    t->index[2*i]=indices[i]>>4;
    t->index[2*i+1]=indices[i]&15;
@@ -211,10 +219,21 @@ static int texture_for(struct camera_storage *view,const hd_frame *f,const uint8
   return -1;
  }
 
+ unsigned pixel_bytes=format==HD_PACKED_4BIT ? FC_PAGE_PIXELS/2 : FC_PAGE_PIXELS;
+ if(fc_radio_owns_texture(f->radio_image,pal,px)){
+  const uint8_t *image=read_span(f,f->radio_image,PC_RADIO_RESOURCE_BYTES+4);
+  if(!image || !fc_radio_texture_valid(f->radio_image,u32(image),u32(image+PC_RADIO_RESOURCE_BYTES),
+                                       pal,px,p[FC_DRAW_COMMAND],format,p[FC_DRAW_SLOT])){
+   refuse(s,px,"invalid radio texture");
+   return -1;
+  }
+  pixel_bytes=PC_RADIO_FRAME_BYTES;
+ }
+
  /* Only a complete Cbmp identifies the bank shared by the 64 lighting
     rows. A single palette address alone cannot establish that range. */
  const uint8_t *slots=read_span(f,FC_DRAW_SHEETS,14*4);
- if(format==HD_INDEXED_8BIT && slots && p[FC_DRAW_SLOT]<14){
+ if(pixel_bytes==FC_PAGE_PIXELS && slots && p[FC_DRAW_SLOT]<14){
   uint32_t va=u32(slots+4*p[FC_DRAW_SLOT]);
   const uint8_t *bank=read_span(f,va,64);
   if(bank && u32(bank+40)==va+64 && u32(bank+48)==va+0x10040 && px==va+64){
@@ -236,12 +255,12 @@ static int texture_for(struct camera_storage *view,const hd_frame *f,const uint8
  unsigned slot=0;
  for(;slot<view->cached_count;slot++){
   const struct cached_texture *t=&view->cache[slot];
-  if(t->pixels!=px || t->palette!=palbase || t->rows!=rows || t->format!=format)continue;
+  if(t->pixels!=px || t->palette!=palbase || t->rows!=rows ||
+     t->format!=format || t->source_bytes!=pixel_bytes)continue;
   if(t->seen!=view->frame_id)break;
   ++s->cache_hits;
   return (int)t->position;
  }
- unsigned pixel_bytes=format==HD_PACKED_4BIT ? FC_PAGE_PIXELS/2 : FC_PAGE_PIXELS;
  unsigned palette_bytes=format==HD_PACKED_4BIT ? 16*2 : rows*PALETTE_ROW_BYTES;
  const uint8_t *indices=read_span(f,px,pixel_bytes);
  const uint8_t *colors=read_span(f,palbase,palette_bytes);
@@ -259,6 +278,7 @@ static int texture_for(struct camera_storage *view,const hd_frame *f,const uint8
    refuse(s,px,"texture allocation");
    return -1;
   }
+  t->source_bytes=pixel_bytes;
   t->pixels=px;
   t->palette=palbase;
   ++view->cached_count;

@@ -7,7 +7,7 @@
 enum { WIDTH=6,HEIGHT=4,PITCH=16,GUARD=8 };
 static uint8_t surface[PITCH*HEIGHT+2*GUARD];
 static uint8_t pixels[65536],palette[131072],multiply[4096];
-static const FcRasterTarget target={surface+GUARD,PITCH,WIDTH,HEIGHT,pixels,palette,multiply};
+static const FcRasterTarget target={surface+GUARD,PITCH,WIDTH,HEIGHT,pixels,palette,multiply,0};
 
 static void set(uint8_t *p,uint16_t value) {
     p[0]=(uint8_t)value;

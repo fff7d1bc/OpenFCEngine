@@ -46,6 +46,7 @@ typedef struct hd_frame {
     const struct fc_light_pass *lights;
     const struct fc_impact_pass *impacts;
     const struct fc_fire_pass *fire;
+    uint32_t radio_image;             /* owned stream allocation, zero outside a mission */
 } hd_frame;
 
 /* Follow a raw split-screen submission past its extent and origin.

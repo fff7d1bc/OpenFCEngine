@@ -455,7 +455,7 @@ void fc_stream_open(const char *mission) {
     /* Keep the last portrait origin across the transition. A new picture
        publishes its own origin when the first frame becomes available. */
     stream.speech=fc_pool_alloc(0x25b42,2);
-    stream.image=fc_pool_alloc(0x34a54,2);
+    stream.image=fc_pool_alloc(PC_RADIO_STORAGE_BYTES,2);
     fc_set_u32(PC_RADIO_SCREEN_COUNT,0);
     stream.key=UINT32_MAX;
     stream.state=stream.replace=stream.stopped=0;
@@ -488,4 +488,5 @@ void fc_stream_close(void) {
     stream.nodes=0;
     fc_pool_free(stream.speech);
     fc_pool_free(stream.image);
+    stream.image=0;
 }

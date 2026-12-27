@@ -13,6 +13,7 @@
 #include "platform/fc_screen.h"
 #include "scene_backend.h"
 #include "scene.h"
+#include "resources/game_stream.h"
 #include "platform/display_mode.h"
 #include "core/live_report.h"
 #include "core/play_session.h"
@@ -531,7 +532,8 @@ void fc_scene_draw(const FcSceneList *list,unsigned tick) {
     uint32_t head=list->head;
     int tactical=map_pass;
     int capture_only=!scene.h;
-    hd_frame frame={.read=list->read,.opaque=list->context,.head=head,.serial=list->serial,
+    hd_frame frame={.radio_image=fc_stream_image(),
+                    .read=list->read,.opaque=list->context,.head=head,.serial=list->serial,
                     .width=capture_only?1920:scene.w,.height=capture_only?1080:scene.h,
                     .source_width=640,.source_height=480,
                     .view=split?(view?HD_VIEW_RIGHT:HD_VIEW_LEFT):HD_VIEW_SINGLE,

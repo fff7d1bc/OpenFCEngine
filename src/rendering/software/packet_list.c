@@ -2,6 +2,8 @@
    the raw packets before software projection or material conversion. */
 #include "platform/rewrite_display_layout.h"
 #include "packet_store.h"
+#include "rendering/hud/rewrite_radio_layout.h"
+#include "resources/game_stream.h"
 #include "packet.h"
 #include "polygon.h"
 #include "core/play_session.h"
@@ -16,7 +18,7 @@ static void set_clip(const FcDrawPacket *p,unsigned mode) {
 }
 
 static void polygon(FcRasterTarget target,const FcDrawPacket *p,const FcPacketBounds *b,
-                    unsigned wide) {
+                    unsigned wide,uint32_t image) {
     if (b->top>=target.height) return;
     if (!wide) {
         FcDpRoute r=fc_dp_route(fc_dp_material(p->style,p->format),p->blend);
@@ -31,6 +33,13 @@ static void polygon(FcRasterTarget target,const FcDrawPacket *p,const FcPacketBo
     face.target.width=(int32_t)fc_get_u32(DP_FACE_WIDTH);
     face.target.height=(int32_t)fc_get_u32(DP_FACE_HEIGHT);
     if (fc_dp_textured(p->style) && (p->format==3 || p->format==7)) {
+        if (fc_radio_owns_texture(image,p->palette,p->pixels)) {
+            if (!fc_game_readable(image,PC_RADIO_RESOURCE_BYTES+4) ||
+                !fc_radio_texture_valid(image,fc_get_u32(image),fc_get_u32(image+PC_RADIO_RESOURCE_BYTES),
+                                        p->palette,p->pixels,p->style,p->format,p->slot) ||
+                !fc_game_readable(p->pixels,PC_RADIO_FRAME_BYTES)) return;
+            face.target.texture_rows=PC_RADIO_ROWS;
+        }
         face.target.texture=fc_game_pointer(p->pixels);
         face.target.palette=fc_game_pointer(p->palette);
     }
@@ -45,7 +54,7 @@ static void polygon(FcRasterTarget target,const FcDrawPacket *p,const FcPacketBo
     fc_draw_polygon(&face);
 }
 
-static void draw_packet(uint32_t address) {
+static void draw_packet(uint32_t address,uint32_t image) {
     FcPacketBounds bounds;
     FcDrawPacket packet;
     unsigned mode=fc_get_u32(PC_DISPLAY_REQUEST);
@@ -64,7 +73,7 @@ static void draw_packet(uint32_t address) {
         .pixels=fc_game_pointer(fc_get_u32(DP_FRAME)),.pitch=fc_get_u32(PC_DISPLAY_BACK_PITCH),
         .width=(int32_t)fc_get_u32(DP_WIDTH),.height=height
     };
-    if (bounds.count>=3) polygon(target,&packet,&bounds,wide);
+    if (bounds.count>=3) polygon(target,&packet,&bounds,wide,image);
     else fc_packet_primitive(&target,&packet,&bounds,mode,wide,
                              fc_game_pointer(fc_get_u32(DP_RECIP)));
 }
@@ -73,7 +82,8 @@ void fc_draw_packets(uint32_t head) {
 #ifdef FC_DESKTOP_PLAYER
     fc_session_draw(head);
 #endif
+    uint32_t image=fc_stream_image();
     /* Some commands modify the list. Read the next link after drawing. */
     for (uint32_t p=head;p;p=fc_get_u32(p))
-        if (fc_get_u8(p+FC_DRAW_COMMAND)) draw_packet(p);
+        if (fc_get_u8(p+FC_DRAW_COMMAND)) draw_packet(p,image);
 }

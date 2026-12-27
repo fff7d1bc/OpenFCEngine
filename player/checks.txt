@@ -5,6 +5,7 @@ tests/audio/final_mix_test.c
 tests/maps/custom_validate_test.c src/maps/custom_validate.c
 tests/rendering/opengl/glow_fade_test.c
 tests/rendering/scene_data_test.c src/rendering/scene_data.c
+tests/rendering/software/radio_texture_test.c src/rendering/scene_data.c src/rendering/software/packet.c src/rendering/software/packet_list.c src/rendering/software/polygon.c src/rendering/software/raster.c src/rendering/software/native_rastersvc.c src/platform/game_memory.c
 tests/rendering/opengl/local_lights_test.c
 tests/rendering/opengl/picture_options_test.c
 tests/gameplay/actors/native_actor_routes_rules_test.c

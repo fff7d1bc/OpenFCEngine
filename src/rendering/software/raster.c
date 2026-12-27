@@ -58,11 +58,19 @@ static void flat_span(const Material *m,uint8_t *pixels,uint32_t count,const Att
 /* The plain texture path advances U and V as independent 16.16 lanes.
    Each wraps at 256 texels. Other textured modes advance a packed pair
    of 8.8 coordinates, where U can carry into V. */
-static void texture_span(const Material *m,uint8_t *pixels,uint32_t count,const Attributes *a) {
+static inline void texture_span(const Material *m,uint8_t *pixels,uint32_t count,
+                                const Attributes *a,unsigned rows) {
     const FcRasterTarget *t=m->target;
     uint32_t u=a->value[U],v=a->value[V];
     for (uint32_t i=0;i<count;i++,pixels+=2) {
-        uint32_t index=((v>>8)&0xff00u)|((u>>16)&255u);
+        /* Sloping video quads can pass either edge by a fraction of a
+           texel. Clamp before wrapping the unsigned 16.16 coordinate. */
+        uint32_t row=(v>>16)&255u;
+        if (rows) {
+            if ((int32_t)v<0) row=0;
+            else if ((v>>16)>=rows) row=rows-1;
+        }
+        uint32_t index=(row<<8)|((u>>16)&255u);
         uint32_t texel=t->texture[index];
         if (texel) write_pixel(pixels,read_pixel(t->palette+2*texel));
         u+=m->dx.value[U];
@@ -165,7 +173,8 @@ static void draw_row(const Material *m,uint8_t *pixels,const Edge *left,const Ed
         flat_span(m,pixels,count,&a);
         break;
     case FC_RASTER_TEXTURE:
-        texture_span(m,pixels,count,&a);
+        if (m->target->texture_rows) texture_span(m,pixels,count,&a,m->target->texture_rows);
+        else texture_span(m,pixels,count,&a,0);
         break;
     case FC_RASTER_LIT: case FC_RASTER_LIT_ADD:
         lit_span(m,pixels,count,&a);

@@ -26,6 +26,9 @@ typedef struct {
     uint32_t pitch;
     int32_t width,height;
     const uint8_t *texture,*palette,*multiply;
+    /* Plain textures wrap over a full page unless the owner supplies
+       a shorter span of rows. Clamp V at both ends of those spans. */
+    unsigned texture_rows;
 } FcRasterTarget;
 
 void fc_raster_polygon(const FcRasterTarget *target,enum FcRasterMode mode,
