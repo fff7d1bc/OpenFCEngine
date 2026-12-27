@@ -101,7 +101,8 @@ static void tape_stop_writer(void){
 #ifdef _WIN32
         long length=_filelength(_fileno(writer.stream));
 #else
-        off_t length=winport_file_size(fileno(writer.stream));
+        struct stat status;
+        off_t length=fstat(fileno(writer.stream),&status)?-1:status.st_size;
 #endif
         if(length>=0){
             writer.bytes=(unsigned)length;
@@ -500,11 +501,11 @@ static const char *tape_next(char wanted){
         if(c=='E'){
             if(tape_is_mark(fields))tape_row('E',"tick=%u kind=mark",reader.tick);
             int bookmark=fc_replay_decode_bookmark(fields,reader.tick,NULL);
-            if(bookmark<0)hle_fatal("invalid replay bookmark at %u",reader.tick);
+            if(bookmark<0)fc_player_fatal("invalid replay bookmark at %u",reader.tick);
             if(bookmark)tape_row('E',"%s",fields);
         }
         if(c=='E' && tape_is_map_clock(fields)){
-            if(wanted!='R')hle_fatal("unexpected replay map clock at %u",reader.tick);
+            if(wanted!='R')fc_player_fatal("unexpected replay map clock at %u",reader.tick);
             return fields;
         }
         if(c=='P')tape_compare_state(reader.tick,fields);
@@ -512,14 +513,14 @@ static const char *tape_next(char wanted){
         if(c=='A' && (wanted=='D' || (wanted=='Z' && reader.close_in_pause))){
             unsigned tick,action;
             if(sscanf(fields,"tick=%u action=%u",&tick,&action)!=2 || tick!=reader.tick ||
-               !fc_assist_command(action))hle_fatal("replay assist failed at %u",reader.tick);
+               !fc_assist_command(action))fc_player_fatal("replay assist failed at %u",reader.tick);
             continue;
         }
         break;
     }
-    if(c!=wanted) hle_fatal("replay order mismatch at %u expected %c got %d",reader.rows,wanted,c);
+    if(c!=wanted) fc_player_fatal("replay order mismatch at %u expected %c got %d",reader.rows,wanted,c);
     if(c=='D' && !tape_decode_dialog(tape_fields(&reader),reader.tick,reader.cameras))
-        hle_fatal("invalid replay dialog at %u",reader.tick);
+        fc_player_fatal("invalid replay dialog at %u",reader.tick);
     return tape_fields(&reader);
 }
 static const char *tape_expect_end(unsigned tick,const char *reason,int pause){
@@ -527,7 +528,7 @@ static const char *tape_expect_end(unsigned tick,const char *reason,int pause){
     snprintf(text,sizeof text,"tick=%u reason=%s%s",tick,reason,pause?" pause=1":"");
     const char *end=tape_next('Z');
     if(strcmp(end,text) || fgetc(reader.file)!=EOF || !feof(reader.file) || ferror(reader.file))
-        hle_fatal("replay end mismatch at %u expected %s got %s",reader.rows,text,end);
+        fc_player_fatal("replay end mismatch at %u expected %s got %s",reader.rows,text,end);
     return end;
 }
 #endif

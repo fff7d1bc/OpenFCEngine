@@ -6,12 +6,6 @@
 #include "math/native_integer.h"
 #include <string.h>
 
-static inline uint32_t fc_dp_al(uint32_t value,uint32_t byte) {
-    return (value&0xffffff00u)|(uint8_t)byte;
-}
-static inline uint32_t fc_dp_ax(uint32_t value,uint32_t lo) {
-    return (value&0xffff0000u)|(uint16_t)lo;
-}
 static inline uint32_t fc_dp_asr(uint32_t n,unsigned shift) {
     return fc_asr32(n,shift&31);
 }

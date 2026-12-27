@@ -1,4 +1,4 @@
-/* PC actor update policy. Use unsigned products for guest wraparound. */
+/* PC actor update policy. Unsigned products preserve 32-bit wraparound. */
 #include "native_combat.h"
 #include "gameplay/actors/actor_class.h"
 #include "gameplay/ai/native_flight.h"

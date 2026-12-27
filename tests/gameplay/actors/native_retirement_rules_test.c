@@ -1,5 +1,4 @@
-/* Value decisions only. The compound and linkstate fixtures exercise
-   the guest reads and writes on either side of the child calls. */
+/* Actor retirement guards, damage attribution and wreckage rules. */
 #include <assert.h>
 #include "gameplay/scripts/native_commands.h"
 #include "gameplay/actors/native_compound.h"
@@ -66,7 +65,56 @@ static void check_retire(void) {
     assert(fc_retirement_script(FC_ACTOR_CHANNEL_ACTIVE)==FC_RETIRE_SCRIPT_DEFAULT);
 }
 
+static void check_rotation(void) {
+    /* Axis mask uses yaw 1, pitch 2, roll 4. A whole revolution
+       has no phase. Only the low byte of a basis key is visible. */
+    const uint8_t expected[8]={73,32,92,92,0,0,92,92};
+    for (uint32_t axes=0;axes<8;++axes) {
+        uint32_t yaw=axes&1?3063:4096;
+        uint32_t pitch=axes&2?92:4096;
+        uint32_t roll=axes&4?512:4096;
+        fc_wreckage_motion(73);
+        fc_wreckage_rotation(0x120,yaw,pitch,roll);
+        assert(fc_wreckage_tag(FC_ACTOR_LINKED_MODEL,0,0,0)==expected[axes]);
+    }
+}
+
+static void check_wreckage(void) {
+    for (unsigned i=0;i<256;++i) {
+        fc_begin_wreckage_tick();
+        assert(!fc_wreckage_tag(FC_ACTOR_LINKED_MODEL,0,0,0));
+        assert(!fc_wreckage_tag(FC_ACTOR_CARRIER,0,41,0));
+        fc_wreckage_motion(0x10000u+i);
+        fc_wreckage_impact(41,0xab00u+255-i);
+        assert(fc_wreckage_tag(FC_ACTOR_LINKED_MODEL,0,0,0)==i);
+        assert(!fc_wreckage_tag(FC_ACTOR_AIMING,0,0,0));
+        fc_wreckage_script(FC_RETIRE_SCRIPT_DEFAULT);
+        assert(fc_wreckage_tag(FC_ACTOR_AIMING,0,0,0)==1);
+        assert(!fc_wreckage_tag(FC_ACTOR_AIMING,1,0,0));
+        assert(fc_wreckage_tag(FC_ACTOR_CARRIER,0,41,0)==255-i);
+        assert(fc_wreckage_tag(FC_ACTOR_RIG,0,0,0x200u+i)==i);
+        assert(!fc_wreckage_tag(FC_ACTOR_CARRIER,0,42,0));
+        assert(!fc_wreckage_tag(FC_ACTOR_CARRIER,1,41,0));
+        assert(!fc_wreckage_tag(FC_ACTOR_LINKED_MODEL,1,0,0));
+        assert(!fc_wreckage_tag(FC_ACTOR_RIG,1,0,i));
+        assert(!fc_wreckage_tag(FC_ACTOR_ANIMATED,0,41,1));
+        fc_wreckage_shell_trace();
+        assert(fc_wreckage_tag(FC_ACTOR_AIMING,0,0,0)==1);
+        if (i&1) {
+            fc_wreckage_script(FC_RETIRE_SCRIPT_COMMAND);
+            assert(!fc_wreckage_tag(FC_ACTOR_AIMING,0,0,0));
+        }
+        assert(fc_wreckage_tag(FC_ACTOR_LINKED_MODEL,0,0,0)==16);
+        assert(!fc_wreckage_tag(FC_ACTOR_LINKED_MODEL,1,0,0));
+        assert(fc_wreckage_tag(FC_ACTOR_CARRIER,0,41,0)==255-i);
+        fc_wreckage_motion(0x10000u+i);
+        assert(fc_wreckage_tag(FC_ACTOR_LINKED_MODEL,0,0,0)==i);
+    }
+}
+
 int main(void) {
+    check_rotation();
+    check_wreckage();
     check_end();
     check_killer();
     check_damage_channels();

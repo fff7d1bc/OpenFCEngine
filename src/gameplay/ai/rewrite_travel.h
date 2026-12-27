@@ -1,30 +1,16 @@
 #ifndef FC_REWRITE_TRAVEL_H
 #define FC_REWRITE_TRAVEL_H
-#include <stdint.h>
+#include "gameplay/actors/actor_callbacks.h"
 
-void fc_guest_routedrive(void);
-void fc_guest_resume_routedrive_0(void);
-void fc_guest_resume_routedrive_1(void);
-void fc_guest_resume_routedrive_2(void);
-void fc_guest_resume_routedrive_3(void);
-void fc_guest_resume_routedrive_4(void);
-void fc_guest_resume_routedrive_5(void);
-void fc_guest_resume_routedrive_6(void);
-void fc_guest_routebranch(void);
-void fc_guest_routecontact(void);
-void fc_guest_encounter(void);
-void fc_guest_followcontact(void);
-void fc_guest_resume_followcontact_0(void);
-void fc_guest_capturepoint(void);
-void fc_guest_modelrequest(void);
-void fc_guest_turnstep(void);
-void fc_guest_capturegrant(void);
-void fc_guest_routecommand(void);
-void fc_guest_resume_routecommand_0(void);
-void fc_guest_resume_routecommand_1(void);
-void fc_guest_resume_routecommand_2(void);
-void fc_guest_resume_routecommand_3(void);
-void fc_guest_resume_routecommand_4(void);
-void fc_guest_resume_routecommand_5(void);
-void fc_guest_resume_routecommand_6(void);
+void fc_request_patrol_clip(uint32_t actor,uint32_t clip);
+void fc_turn_patrol(uint32_t actor,uint32_t heading,uint32_t elapsed);
+void fc_vehicle_encounter(FcActorMessage message);
+void fc_follow_contact(uint32_t actor);
+void fc_touch_grant(uint32_t pad,uint32_t entrant);
+void fc_touch_capture_point(uint32_t point,uint32_t entrant);
+
+/* Position and facing flags are independent. Refresh bounds for either. */
+enum { FC_ROUTE_MOVED=1, FC_ROUTE_FACED=2 };
+uint32_t fc_update_route(uint32_t route,uint32_t elapsed,uint32_t actor);
+uint32_t fc_move_vehicle(uint32_t actor,uint32_t elapsed);
 #endif

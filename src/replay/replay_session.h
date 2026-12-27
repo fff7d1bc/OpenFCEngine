@@ -7,6 +7,7 @@
    EXE watches one visit in an isolated window with a fresh simulation.
    The command-line --replay tool remains independent. */
 int fc_watching(void);
+int fc_replay_load(void);
 int fc_watch_stopping(void);
 FILE *fc_watch_open(const char *token);
 uint32_t fc_watch_custom_bytes(void);
@@ -20,6 +21,6 @@ void fc_watch_library_poll(void);
 
 /* Pause just the active mixer for replay windows and viewer panels. */
 int fc_watch_hold_audio(int hold);
-/* Keep the guest mixer running during a seek or a speed change. */
+/* Keep the game mixer running during a seek or a speed change. */
 void fc_watch_silence(int silent);
 #endif

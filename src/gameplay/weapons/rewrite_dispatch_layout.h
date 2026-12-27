@@ -1,6 +1,6 @@
 /* Offsets in an actor fire configuration and a player's weapon variant.
    Their action bytes differ. From the signed impact amount through the
-   effect IDs the two records agree. Keep live reads in the adapters. */
+   effect IDs the two records agree. Read each field when needed. */
 #ifndef FC_REWRITE_DISPATCH_LAYOUT_H
 #define FC_REWRITE_DISPATCH_LAYOUT_H
 #include "gameplay/combat/rewrite_cadence_layout.h"
@@ -16,12 +16,11 @@ enum {
     PC_SHOT_POINT_EFFECT=26, PC_SHOT_SOURCE_EFFECT=27,      /* u8 */
     PC_SHOT_BANDS=PC_SHOT_POINT_EFFECT, PC_SHOT_CHANNEL=30,/* u8 in projectile requests */
     PC_SHOT_TARGET_RADIUS=PC_ACTOR_MODEL+PC_SHAPE_RADIUS,   /* i16 */
-    PC_SHOT_TARGET_VOLUME=PC_ACTOR_MODEL+PC_SHAPE_VOLUME_RADIUS, /* i32 */
-    PC_SHOT_PLAYER_MODEL=376, PC_SHOT_PLAYER_MODEL_BYTES=76
+    PC_SHOT_TARGET_VOLUME=PC_ACTOR_MODEL+PC_SHAPE_VOLUME_RADIUS /* i32 */
 };
 
-/* Loader and firing code see the whole definition. Construction requests
-   start at the common impact amount, including requests built on the stack. */
+/* Field offsets start at the beginning of the weapon definition.
+   Projectile construction receives the key of its impact amount. */
 static inline uint32_t pc_shot_field(uint32_t amount,unsigned offset) {
     return amount+(offset-PC_SHOT_AMOUNT);
 }

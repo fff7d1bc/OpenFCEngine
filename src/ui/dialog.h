@@ -1,25 +1,20 @@
-/* Dialog 166 is a Win32 resource outside the DirectDraw picture. Route the
-   chosen button through the existing dialog procedure, including EndDialog. */
-static void dialog(uint32_t h, uint32_t id) {
-    fprintf(stderr,"dialog id=%u\n",id);
-    if(id!=166) {
-        fprintf(stderr,"unsupported dialog %u, cancelling\n",id);
-        hle_post_message(h,0x111,2,0);
-        return;
-    }
+/* Pause belongs to the active visit. A window close must not synthesize
+   a Resume or Leave command or write one into a recording. */
+int fc_session_pause(void) {
+    fprintf(stderr,"dialog id=166\n");
     audio_point("pause");
     int cmd=0x472;
 #ifdef FC_DESKTOP_PLAYER
     fc_report_cancel();
     if(reader.file) {
-        if(replay_window_close(1))return;
+        if(replay_window_close(1))return 0;
         const char *d=tape_next('D');
         if(strstr(d," action=leave"))cmd=0x471;
     } else if(!run || (window_probe && getenv("MENU_TEST"))) {
         if(fc_leave_mission()) cmd=0x471;
         /* WM_CLOSE will end the modal loop. The player chose neither
            Resume nor Leave, so do not issue or record a dialog command. */
-        if(fc_window_close_requested())return;
+        if(fc_window_close_requested())return 0;
     } else
 #endif
     if(run) {
@@ -45,5 +40,5 @@ static void dialog(uint32_t h, uint32_t id) {
     visit.last=0; /* The modal interval is outside play. */
     if(cmd==0x471) visit.leaving=1;
     fprintf(stderr,"pause command=%x\n",cmd);
-    hle_post_message(h,0x111,(unsigned)cmd,hle_dialog_item(h,cmd));
+    return cmd==0x471;
 }

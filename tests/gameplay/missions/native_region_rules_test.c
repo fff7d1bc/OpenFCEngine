@@ -6,7 +6,7 @@
 #include "rendering/view/native_view.h"
 #include "gameplay/missions/rewrite_region_layout.h"
 
-/* Describe the stored record independently of the guest accessors. */
+/* Check the stored record layout independently of the field constants. */
 typedef struct {
     int16_t x,y,z;
     uint16_t untouched;

@@ -12,7 +12,7 @@ static uint32_t immediate(FcExpression *s,const FcExprHost *h,unsigned op) {
     uint32_t raw=0;
     for (unsigned i=0;i<width;i++)
         raw=(raw<<8)|h->byte_at(s->cursor++,0);
-    h->intermediate(op,raw);
+    if (h->intermediate) h->intermediate(op,raw);
     if (op==EX_NEGATIVE) return ~raw;
     if (op==EX_EXTENDED) return raw+128;
     if (op==EX_SHORT) return (raw^0x8000u)-0x8000u;
@@ -35,7 +35,7 @@ static int variable(FcExpression *s,const FcExprHost *h,unsigned op) {
     unsigned unit=bank==EX_TIMER?5:1;
     if (load) {
         uint32_t raw=h->read(p);
-        h->intermediate(op,raw);
+        if (h->intermediate) h->intermediate(op,raw);
         s->right=(uint32_t)(number(raw)/unit);
         return 1;
     }
@@ -72,7 +72,7 @@ static int calculate(FcExpression *s,const FcExprHost *h,unsigned op) {
     case EX_EITHER:   s->right=a || b; break;
     default: return 0;
     }
-    h->intermediate(op,s->right);
+    if (h->intermediate) h->intermediate(op,s->right);
     return 1;
 }
 
@@ -101,7 +101,7 @@ FcExprExit fc_expression_run(FcExpression *s,const FcExprHost *h,unsigned op) {
                 if (n>=2) s->left=h->operand(--s->depth);
                 if (n>=3) s->target=h->operand(--s->depth);
             }
-            h->decoded(s,op);
+            if (h->decoded) h->decoded(s,op);
         }
         int produce=1;
         if (op==EX_PUSH) {
@@ -115,7 +115,7 @@ FcExprExit fc_expression_run(FcExpression *s,const FcExprHost *h,unsigned op) {
             if (op==EX_BRANCH && s->right) ++s->cursor;
             else {
                 uint32_t distance=h->byte_at(s->cursor,0);
-                h->intermediate(op,distance);
+                if (h->intermediate) h->intermediate(op,distance);
                 s->cursor+=distance;
             }
             produce=0;
@@ -128,7 +128,7 @@ FcExprExit fc_expression_run(FcExpression *s,const FcExprHost *h,unsigned op) {
             else {
                 uint32_t draw=h->invoke(s,op);
                 uint32_t magnitude=number(draw)<0?0u-draw:draw;
-                h->intermediate(op,draw);
+                if (h->intermediate) h->intermediate(op,draw);
                 if (magnitude==0x80000000u && s->right==UINT32_MAX) return EX_INVALID;
                 s->right=(uint32_t)(number(magnitude)%number(s->right));
                 s->left=magnitude;

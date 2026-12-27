@@ -141,21 +141,8 @@ static void check_fall(void) {
 }
 
 static void check_part_definitions(void) {
-    /* A request and its local class 21 definition occupy 68 bytes.
-       The socket writes a position just before the actor flags. */
-    assert(PC_PART_REQUEST_BYTES==16 && PC_PART_FACTORY_BYTES==68);
-    assert(PC_PART_REQUEST_METHOD==0 && PC_PART_REQUEST_HOOKS==12);
     assert(PC_HINGE_BUNDLE==4 && PC_HINGE_DEFINITION==8);
-    assert(PC_HINGE_DEF_POSITION==8 && PC_PART_DEF_ACTOR_FLAGS==20);
-    assert(PC_HINGE_DEF_SPEED==36 && PC_HINGE_DEF_HEADING==40);
-    assert(PC_HINGE_DEF_SOCKET==42 && PC_HINGE_DEF_FLAGS==43);
-    assert(PC_HINGE_DEF_MODEL_SLOT==44 && PC_HINGE_DEF_PARENT==48);
     assert(PC_HINGE_FLAGS==232 && PC_HINGE_PARENT==236);
-    assert(PC_PART_DEF_NUMBER==0 && PC_PART_DEF_CLASS==4);
-    assert(PC_PART_DEF_HEALTH==24 && PC_PART_DEF_CONTACT_DAMAGE==26);
-    assert(PC_PART_DEF_TEAM==28 && PC_PART_DEF_GROUP==29 && PC_PART_DEF_BYTE_30==30);
-    assert(PC_PART_DEF_DAMAGE_KIND==31 && PC_PART_DEF_BANDS==32 && PC_PART_DEF_CHANNEL==33);
-    assert(PC_PART_DEF_ROUTE_FIRST==34 && PC_PART_DEF_ROUTE_SECOND==35);
     assert(PC_OWNER_DEF_SPEED==72 && PC_OWNER_DEF_HEADING==74 && PC_OWNER_DEF_PART_FLAGS==76);
     assert(PC_CARRIER_DEF_BANDS==77 && PC_SQUAD_DEF_BANDS==80);
     assert(PC_PART_MODEL_SLOTS==32 && PC_PART_MODEL_STRIDE==8);

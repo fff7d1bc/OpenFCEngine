@@ -1,40 +1,16 @@
-/* Offline check for the installation build. All file bytes except the
-   project's command dialog are synthetic. Replace the platform and hash
-   service, keeping the real data reader, memory writes and formatter. */
+/* Exercise the installed sound reader and startup tables with
+   synthetic input and the same bounds checks as the desktop player. */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
-enum { BASE=0x400000, SPAN=0x122000 };
-static uint32_t guest[SPAN/4];
-static unsigned bindings, sounds;
+#include "platform/game_memory.h"
+#include "platform/records.h"
+static unsigned sounds;
 enum ReadFault { NORMAL, BUFFER, SEEK_LENGTH, LENGTH_QUERY, SEEK_SAMPLE, SHORT_SAMPLE };
 static enum ReadFault fault;
 static unsigned sample_reads;
-
-static void *hle_ptr(uint32_t address) {
-    assert(address>=BASE && address-BASE<SPAN);
-    return (unsigned char *)guest+(address-BASE);
-}
-#define MEM32(p) (*(uint32_t *)hle_ptr(p))
-#define MEM8(p) (*(unsigned char *)hle_ptr(p))
-
-static uint32_t hle_vm_reserve(uint32_t address, uint32_t size) {
-    assert(address==BASE && size==SPAN);
-    memset(guest,0,sizeof guest);
-    return address;
-}
-
-static int hle_module_add(const char *name,uint32_t base,uint32_t span,unsigned dialog,int main) {
-    assert(name && name[0] && base==BASE && span<=SPAN && dialog==222 && main);
-    return 0;
-}
-
-static uint32_t hle_resolve_or_stub(const char *name) {
-    assert(name && *name);
-    return ++bindings;
-}
 
 /* Exercise failures which can leave the stream error flag clear. */
 static int unbuffer(FILE *file, char *buffer, int mode, size_t size) {
@@ -63,20 +39,20 @@ static size_t read_sample(void *dest, size_t size, size_t count, FILE *file) {
 #undef ftell
 #undef fseek
 #undef fread
-#include <core/startup/rewrite_formatter.h>
+#include <core/startup/native_initial_labels.h>
 
 static unsigned char expected[sizeof initial_data];
 static FcAudioStatus verification=FC_AUDIO_MISMATCH;
 
 FcAudioStatus fc_check_menu_samples(unsigned char *bytes,unsigned n,const char *digest) {
-    assert(n==sizeof expected-FC_DIALOG_SIZE && !strcmp(digest,FC_MENU_SHA256));
-    assert(sample_reads==9 && !memcmp(bytes,expected+FC_DIALOG_SIZE,n));
+    assert(n==sizeof expected && !strcmp(digest,FC_MENU_SHA256));
+    assert(sample_reads==9 && !memcmp(bytes,expected,n));
     return verification;
 }
 
 int fc_ui_sound(const uint8_t *pcm,unsigned n) {
-    assert(sounds<LENGTH(effects) && effects[sounds].size==n);
-    assert(!memcmp(pcm,expected+effects[sounds].offset,n));
+    assert(sounds<LENGTH(data_reads) && data_reads[sounds].size==n);
+    assert(!memcmp(pcm,expected+data_reads[sounds].offset,n));
     return ++sounds;
 }
 
@@ -92,22 +68,15 @@ static FcAudioStatus read_source(const char *name) {
     return result;
 }
 
-static void label(uint32_t va,const char *text,unsigned capacity,int console) {
-    unsigned size=(unsigned)strlen(text)+1;
+static void label(uint32_t va,const char *text,unsigned capacity) {
+    size_t size=strlen(text)+1;
     assert(size<=capacity && !strchr(text,'%'));
-    assert(fc_format_allowed(va,console));
-    assert(!fc_format_allowed(va,!console));
-    for (unsigned i=0;i<size;++i) {
-        assert(MEM8(va+i)==(unsigned char)text[i]);
-        MEM8(va+i)^=1;
-        assert(!fc_format_allowed(va,console));
-        MEM8(va+i)^=1;
-    }
+    assert(!memcmp(fc_game_pointer(va),text,size));
 }
 
 static unsigned quarter_sample(unsigned phase) {
     uint16_t value;
-    memcpy(&value,hle_ptr(0x48b8c8+2*phase),sizeof value);
+    memcpy(&value,fc_game_pointer(0x48b8c8+2*phase),sizeof value);
     return value;
 }
 
@@ -122,20 +91,20 @@ static void directions_and_surfaces(void) {
         assert(square>=unit-46342 && square<=unit+46342);
     }
     /* Horizontal and diagonal are the endpoints of the bearing octant. */
-    assert(!MEM32(0x48c110) && MEM32(0x48c150)==(1u<<29));
+    assert(!fc_get_u32(0x48c110) && fc_get_u32(0x48c150)==(1u<<29));
     for (unsigned i=1;i<=16;++i)
-        assert(MEM32(0x48c110+4*i)>MEM32(0x48c110+4*(i-1)));
+        assert(fc_get_u32(0x48c110+4*i)>fc_get_u32(0x48c110+4*(i-1)));
     for (unsigned i=1;i<256;++i) {
-        unsigned exponent=MEM8(0x48c188+i);
+        unsigned exponent=fc_get_u8(0x48c188+i);
         assert(exponent<8 && (1u<<exponent)<=i && i<(2u<<exponent));
     }
 
     /* Tags 10 and 11 are fatal on foot. Hovering avoids tags 12 and 13. */
     for (unsigned i=0;i<2;++i) {
         unsigned walk=0x48c290+i, hover=walk+10;
-        assert(MEM8(walk+4)==0xff && MEM8(hover+4)==(8u<<i));
-        assert(MEM8(walk+6)==(8u<<i) && !MEM8(hover+6));
-        assert(MEM8(walk+8)==1 && MEM8(hover+8)==1);
+        assert(fc_get_u8(walk+4)==0xff && fc_get_u8(hover+4)==(8u<<i));
+        assert(fc_get_u8(walk+6)==(8u<<i) && !fc_get_u8(hover+6));
+        assert(fc_get_u8(walk+8)==1 && fc_get_u8(hover+8)==1);
     }
 }
 
@@ -143,50 +112,64 @@ static void controls_and_results(void) {
     /* Both players have three presets. Each reserves a trailing empty pair. */
     for (unsigned player=0;player<2;++player) {
         unsigned keyboard=0x48afb8+player*360;
-        assert(!MEM32(keyboard) && MEM32(keyboard+4)==FC_CI_NUM0+8);
-        assert(MEM32(keyboard+8*7+4)==(player?FC_CI_DIV:'Z'));
+        assert(!fc_get_u32(keyboard) && fc_get_u32(keyboard+4)==FC_CI_NUM0+8);
+        assert(fc_get_u32(keyboard+8*7+4)==(player?FC_CI_DIV:'Z'));
         for (unsigned layout=0;layout<3;++layout) {
             unsigned pair=keyboard+120*layout;
             for (unsigned action=0;action<14;++action)
-                assert(MEM32(pair+8*action)==(layout!=0));
-            assert(!MEM32(pair+112) && !MEM32(pair+116));
-            if (layout) assert(MEM32(pair+4)==20);
+                assert(fc_get_u32(pair+8*action)==(layout!=0));
+            assert(!fc_get_u32(pair+112) && !fc_get_u32(pair+116));
+            if (layout) assert(fc_get_u32(pair+4)==20);
         }
     }
 
     /* The score renderer follows pointers and writes the two level digits
        in place. A translation must fit without moving any of those slots. */
     unsigned limit=0x4873f0;
-    assert(MEM32(0x4871c4)==0x487160);
+    assert(fc_get_u32(0x4871c4)==0x487160);
     for (unsigned i=0;i<25;++i) {
-        unsigned label=MEM32(0x487160+4*i);
+        unsigned label=fc_get_u32(0x487160+4*i);
         assert(label>=0x487234 && label<limit && !(label%4));
-        assert(MEM8(label) && memchr(hle_ptr(label),0,limit-label));
+        assert(fc_get_u8(label) && memchr(fc_game_pointer(label),0,limit-label));
         limit=label;
     }
-    assert(limit==0x487234 && MEM32(0x487168)==0x4873cc);
-    assert(!strcmp(hle_ptr(0x4873cc+6),"10"));
-    assert(MEM32(0x4875e8)==154 && MEM32(0x4875e8+7*4)==154);
+    assert(limit==0x487234 && fc_get_u32(0x487168)==0x4873cc);
+    assert(!strcmp(fc_game_pointer(0x4873cc+6),"10"));
+}
+
+static uint32_t action_at(unsigned buttons,unsigned index) {
+    return fc_get_u32(buttons+index*PC_MENU_BUTTON_BYTES+PC_MENU_BUTTON_ACTION);
+}
+
+static void menu_actions(void) {
+    static const FcMenuAction main_actions[]={
+        FC_MENU_NEW,FC_MENU_LOAD,FC_MENU_SAVE,FC_MENU_HOST,FC_MENU_JOIN,
+        FC_MENU_SETTINGS,FC_MENU_HELP,FC_MENU_QUIT,FC_MENU_PLAYERS,
+        FC_MENU_MODE,FC_MENU_MOVIE,FC_MENU_START
+    };
+    static const FcMenuAction linked_actions[]={FC_MENU_LEAVE,FC_MENU_SETTINGS,FC_MENU_MODE,FC_MENU_START};
+    for (unsigned i=0;i<12;i++) assert(action_at(PC_MENU_MAIN_BUTTONS,i)==main_actions[i]);
+    for (unsigned i=0;i<4;i++) assert(action_at(0x487a18,i)==linked_actions[i]);
+    for (unsigned i=0;i<PC_MENU_GEAR_PER_PLAYER;i++) {
+        int weapon=i<PC_MENU_WEAPON_ARROWS;
+        assert(action_at(PC_MENU_GEAR_P1,i)==(weapon?FC_MENU_GEAR_ONE:FC_MENU_DIFFICULTY_ONE));
+        assert(action_at(PC_MENU_GEAR_P2,i)==(weapon?FC_MENU_GEAR_TWO:FC_MENU_DIFFICULTY_TWO));
+    }
+    for (unsigned i=0;i<FC_CAMPAIGN_SLOTS;i++) assert(action_at(PC_MENU_CW_BUTTONS,i)==FC_MENU_MAP);
+    for (unsigned i=0;i<FC_ASSAULT_SLOTS;i++) assert(action_at(PC_MENU_PA_BUTTONS,i)==FC_MENU_MAP);
+    assert(action_at(PC_MENU_CW_MOVIE,0)==FC_MENU_BRIEF);
+    assert(action_at(PC_MENU_PA_MOVIE,0)==FC_MENU_BRIEF);
+    for (unsigned i=0;i<2;i++) assert(action_at(PC_MENU_LEVEL_BUTTONS,i)==FC_MENU_LEVEL);
 }
 
 static void drawing_modes(void) {
-    assert(MEM32(0x48c988)==640 && MEM32(0x48c98c)==480);
-    for (unsigned top=0;top<3;++top) {
-        const uint32_t p=0x48ccf4+4*top;
-        assert(MEM8(p)==MEM8(p+3) && MEM8(p+1)==MEM8(p+2));
-        assert(MEM8(p)==32*((top+1)%3) && MEM8(p+1)==32*((top+2)%3));
-    }
-    assert(MEM32(0x48cd0c)==UINT32_MAX);
-    for (unsigned mode=0;mode<15;++mode) {
-        const uint32_t p=0x48cd10+16*mode;
-        assert(MEM32(p) && MEM32(p+4)==FC_ENTRY_resume_rastersetup_17);
-        assert(MEM32(p+8) && MEM32(p+8)==MEM32(p+12));
-        for (unsigned other=0;other<mode;++other)
-            assert(MEM32(p+8)!=MEM32(0x48cd18+16*other));
-    }
-    assert(MEM32(0x48cd30)==FC_ENTRY_rastersetup);
-    assert(MEM32(0x48cd38)==FC_ENTRY_rastermode2);
-    assert(MEM32(0x48ce08)==0 && MEM8(0x48ce0c)==4);
+    menu_actions();
+    assert(fc_get_u32(FC_MN_CONNECTED+PC_MENU_PANEL_CAPTION)==FC_MENU_CAPTION_NONE);
+    assert(fc_get_u32(FC_MN_LEFT+PC_MENU_PANEL_CAPTION)==FC_MENU_CAPTION_LEFT);
+    assert(fc_get_u32(FC_MN_RIGHT+PC_MENU_PANEL_CAPTION)==FC_MENU_CAPTION_RIGHT);
+    assert(fc_get_u32(0x48c988)==640 && fc_get_u32(0x48c98c)==480);
+    /* No startup slots hold setup, edge or scan converter addresses. */
+    for (unsigned i=0;i<15*4;i++) assert(fc_get_u32(0x48cd10+4*i)==0);
 }
 
 int main(void) {
@@ -210,26 +193,25 @@ int main(void) {
     drawing_modes();
     directions_and_surfaces();
     controls_and_results();
-    assert(bindings==200);
-    for (unsigned i=0;i<bindings;++i) assert(MEM32(services[i].slot)==i+1);
-    for (unsigned i=0;i<LENGTH(startup_parts);++i) {
-        assert(!memcmp(hle_ptr(startup_parts[i].va),
-                       expected+startup_parts[i].offset,startup_parts[i].size));
-    }
+    /* Initialization leaves former host service slots empty. */
+    for (unsigned i=0x514424;i<=0x51476c;i+=4)
+        assert(fc_get_u32(i)==0);
     assert(fc_menu_effect(153,&n)==-1 && fc_menu_effect(163,&n)==-1 && !n);
     for (unsigned id=154;id<=162;++id) {
         assert(fc_menu_effect(id,&n)==(int)(id-153));
-        assert(n==effects[id-154].size);
+        assert(n==data_reads[id-154].size);
     }
     assert(sounds==9);
-    label(0x488c40,FC_MENU_CONNECTION,14,0);
-    label(0x48c8c4,FC_GEOMETRY_TITLE,21,0);
-    label(0x48c8f8,FC_GEOMETRY_CONSOLE,35,1);
+    label(0x488c40,FC_MENU_CONNECTION,14);
+    label(0x48c8c4,FC_GEOMETRY_TITLE,21);
+    label(0x48c8f8,FC_GEOMETRY_CONSOLE,35);
     /* A failed second read revokes the previously accepted audio. */
     verification=FC_AUDIO_MISMATCH;
     assert(read_source("source.dat")==FC_AUDIO_MISMATCH && !fc_compiled_boot());
     n=0;
     assert(fc_menu_effect(162,&n)==-1 && !n);
-    assert(fc_format_allowed(0x488c40,0) && fc_format_allowed(0x48c8f8,1));
+    label(0x488c40,FC_MENU_CONNECTION,14);
+    label(0x48c8f8,FC_GEOMETRY_CONSOLE,35);
+    fc_game_storage_end();
     return 0;
 }

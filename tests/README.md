@@ -33,16 +33,17 @@ callback it uses. Its weapon key also happens to be 3. That's a separate
 field in the mission data, omitted from this listing. It refers to `Cact` 4.
 
 * **Mission records** describe what a mission can use. `Cact` 4 loads
-  a weapon definition during [setup](../src/resources/rewrite_loadsvc.c).
-  A [`Csac` template](../src/resources/rewrite_loadsvc.c) can
+  a weapon definition through [the fire configuration loader](../src/resources/actor_data.c).
+  A [`Csac` template](../src/resources/mission_catalogue.c) can
   supply many actors over the course of a match.
 * **A live actor** has its own ID, position and state. A later actor can
   occupy the same memory. A gun tracking an old target checks the full ID
   before it follows the occupant.
 * **A callback** is a C function that handles messages such as an update
   or a hit. The [class table](../src/gameplay/actors/actor_dispatch_rules.c)
-  selects a handler. The slot in `--actors` indexes that table. Several
-  live actors can share it. A vehicle's parts can have their own handlers.
+  maps the slot in `--actors` to a [handler](../src/gameplay/actors/actor_catalog.h).
+  Several live actors can share a handler. A vehicle's parts can have
+  their own handlers.
 
 ### Six decisions to follow
 
@@ -52,12 +53,12 @@ so you can change one input at a time.
 
 | Question | Record and handler | Where the choice happens | Example |
 | --- | --- | --- | --- |
-| Which fork does a tank take? | `Csac` 75, class 5 · [`fc_guest_animated_actor_method`](../src/gameplay/actors/rewrite_actorsvc.c) | [`fc_route_rank`](../src/gameplay/ai/native_route_policy.h) compares exits. Traffic can turn the best score into a tie. | [`native_route_policy`](gameplay/ai/native_route_policy_rules_test.c) |
-| When does it slow down? | Same tank · [`fc_guest_routedrive`](../src/gameplay/ai/rewrite_travel.c) | [`fc_drive_corner_factor`](../src/gameplay/ai/native_travel.c) sets the target for the next update. Watch the speed one tick later. | [`rewrite_route_policy`](gameplay/ai/rewrite_route_policy_test.c) |
-| What if an aircraft's target is gone? | `Csac` 33, class 9 · [`fc_guest_aircraft_method`](../src/gameplay/actors/actor_methods.c) | [`battle_flight_check_target`](../src/gameplay/combat/rewrite_aircraft.c) checks identity. [`fc_flight_correction`](../src/gameplay/combat/native_combat.c) adjusts the flight path during movement. | [`flight_strategy`](gameplay/ai/rewrite_flight_strategy_test.c), [`flight_motion`](gameplay/ai/rewrite_flight_motion_test.c) |
-| Can a turret turn after firing? | `Csac` 18, class 8 · [`fc_guest_aiming_component_method`](../src/gameplay/actors/rewrite_compound.c) | [`fc_guest_poseupdate`](../src/gameplay/combat/rewrite_combat.c) calls the weapon before checking the tracking flags. The call can change them. | [`rewrite_turret`](gameplay/combat/rewrite_turret_test.c) |
-| What does Sky Captain chase or buy? | `Cact` 295, class 37 · [`fc_guest_sky_captain_method`](../src/gameplay/actors/actor_methods.c) | [`fc_sky_pursuit`](../src/gameplay/ai/sky_captain_rules.c) picks a course. [`reserve_dreadnought`](../src/gameplay/ai/sky_captain.c) pays for an order that can still fail. | [`strategy`](gameplay/ai/native_strategy_rules_test.c), [`paid_order`](gameplay/missions/rewrite_paid_order_test.c) |
-| How does destroying a gun advance Hell's Gate? | `M1a1`, region 85 · [`fc_guest_regioncontact`](../src/gameplay/combat/rewrite_combat.c) enables the order for `Csac` 82, a class 28 owner. | [`fc_guest_retireactor`](../src/gameplay/actors/rewrite_linkstate.c) runs the retirement script. The [mission scheduler](../src/gameplay/scripts/rewrite_schedule.c) tests the count on a later update. | [`prison`](gameplay/combat/rewrite_prison_turret_test.c) |
+| Which fork does a tank take? | `Csac` 75, class 5 · [`fc_animated_actor_method`](../src/gameplay/actors/animated.c) | [`fc_route_rank`](../src/gameplay/ai/native_route_policy.h) compares exits. Traffic can turn the best score into a tie. | [`native_route_policy`](gameplay/ai/native_route_policy_rules_test.c) |
+| When does it slow down? | Same tank · [`fc_move_vehicle`](../src/gameplay/ai/rewrite_travel.c) | [`fc_drive_corner_factor`](../src/gameplay/ai/native_travel.c) sets the target for the next update. Watch the speed one tick later. | [`rewrite_route_policy`](gameplay/ai/rewrite_route_policy_test.c) |
+| What if an aircraft's target is gone? | `Csac` 33, class 9 · [`fc_aircraft_method`](../src/gameplay/ai/aircraft_methods.c) | [`retarget`](../src/gameplay/combat/rewrite_aircraft.c) checks identity. [`fc_flight_correction`](../src/gameplay/combat/native_combat.c) adjusts the flight path during movement. | [`flight_strategy`](gameplay/ai/rewrite_flight_strategy_test.c), [`flight_motion`](gameplay/ai/rewrite_flight_motion_test.c) |
+| Can a turret turn after firing? | `Csac` 18, class 8 · [`fc_aiming_component_method`](../src/gameplay/actors/component.c) | [`fc_advance_aiming_component`](../src/gameplay/actors/aiming.c) calls the weapon before checking the tracking flags. The call can change them. | [`rewrite_turret`](gameplay/combat/rewrite_turret_test.c) |
+| What does Sky Captain chase or buy? | `Cact` 295, class 37 · [`fc_sky_captain_method`](../src/gameplay/ai/aircraft_methods.c) | [`fc_sky_pursuit`](../src/gameplay/ai/sky_captain_rules.c) picks a course. [`patrol_orders`](../src/gameplay/ai/sky_captain.c) pays for an order that can still fail. | [`strategy`](gameplay/ai/native_strategy_rules_test.c), [`paid_order`](gameplay/missions/rewrite_paid_order_test.c) |
+| How does destroying a gun advance Hell's Gate? | `M1a1`, region 85 · [`fc_region_contact`](../src/gameplay/missions/region_contact.c) runs the script that enables the order for `Csac` 82, a class 28 owner. | [`fc_retire_actor`](../src/gameplay/actors/rewrite_linkstate.c) runs the retirement script. The [mission scheduler](../src/gameplay/scripts/rewrite_schedule.c) tests the count on a later update. | [`prison`](gameplay/combat/rewrite_prison_turret_test.c) |
 
 ## See how Sky Captain picks a target
 
@@ -87,10 +88,10 @@ outposts available, the captain spends 120 points on them first. At
 169 points he's one short of a Dreadnought. At 170 he can order one.
 
 [`fc_sky_patrol_special`](../src/gameplay/ai/sky_captain_rules.c)
-calculates the balance. `reserve_dreadnought` writes it back and
+calculates the balance. `patrol_orders` writes it back and
 increments mission global 46. Urban Jungle's script uses that counter
-to request `Csac` 57. The [spawn pass](../src/gameplay/actors/rewrite_schedsvc.c)
-can create the actor on a later update.
+to request `Csac` 57. The [spawn pass](../src/gameplay/missions/rewrite_spawns.c)
+can [create the actor](../src/gameplay/actors/rewrite_schedsvc.c) on a later update.
 
 Look at the second order in [the example](gameplay/missions/rewrite_paid_order_test.c).
 The spawn point is still at its limit of one. The script clears the

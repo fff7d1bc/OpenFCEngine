@@ -10,7 +10,7 @@
 /* Only the offline reader accepts a path. A record is a possible source
    for an instance, never a request to a direct factory. */
 static const char *setup_record(int is_template,uint8_t actor_class) {
-#define LOADER_NAME(id,site,loader) [id-FC_CACT_SETUP_FIRST]=#loader,
+#define LOADER_NAME(id,loader) [id-FC_CACT_SETUP_FIRST]=#loader,
     static const char *const names[FC_CACT_SETUP_COUNT]={ FC_CACT_LOADERS(LOADER_NAME) };
 #undef LOADER_NAME
     uint32_t index=fc_cact_setup_index(actor_class);
@@ -18,24 +18,19 @@ static const char *setup_record(int is_template,uint8_t actor_class) {
 }
 
 static void check_setup(int list) {
-#define SITE(id,site,loader) [id-FC_CACT_SETUP_FIRST]=site,
-    static const unsigned sites[FC_CACT_SETUP_COUNT]={ FC_CACT_LOADERS(SITE) };
-#undef SITE
-    /* Return sites are a permutation even where the target repeats.
-       In particular, classes 90 and 91 break descending order. */
-    static const struct { unsigned site,callback; } expected[]={
-        {12,0x44a270}, {11,0x438ee0}, {10,0x44a270}, {8,0x438ee0},
-        {9,0x42bd90}, {7,0x419a80}, {6,0x44a270}, {5,0x42b870},
-        {0,0x41fd50}, {1,0x42fc80}, {2,0x4372d0}, {3,0x44eb80}, {4,0x458c60}
+    static const char *const expected[]={
+        "fc_load_visual_effect","fc_load_strand_or_pieces_effect",
+        "fc_load_visual_effect","fc_load_strand_or_pieces_effect",
+        "fc_load_effect_aggregate","fc_load_ring_effect","fc_load_visual_effect",
+        "fc_load_cloud_effect","fc_load_mission_region","fc_load_mission_prop",
+        "fc_load_permanent_sprite","fc_load_actor_fire_config","fc_load_player_weapon"
     };
     assert(sizeof expected/sizeof expected[0]==FC_CACT_SETUP_COUNT);
     for (unsigned i=0;i<FC_CACT_SETUP_COUNT;++i) {
         unsigned id=FC_CACT_SETUP_FIRST+i;
         const char *entry=setup_record(0,id);
-        assert(entry && sites[i]==expected[i].site);
-        /* The host reader checks the actual dispatcher token against
-           the registered name for this independently expected ID. */
-        if (list) printf("%u setup %08x %s\n",id,expected[i].callback,entry);
+        assert(entry && !strcmp(entry,expected[i]));
+        if (list) printf("%u setup %08x %s\n",id,id,entry);
     }
     for (unsigned id=0;id<=255;id++) {
         assert(!!setup_record(0,id)==(id>=87 && id<=99));
@@ -78,39 +73,42 @@ static int list_mission(const char *path) {
 
 int main(int argc,char **argv) {
     int list=argc>=2 && !strcmp(argv[1],"--list");
-    static const uint32_t by_class[81]={
-        [1]=0x446800, [5]=0x424e60, [6]=0x41bc60, [8]=0x41bc60,
-        [9]=0x420240, [10]=0x4301e0, [11]=0x41ce30, [12]=0x430810,
-        [13]=0x41cc90, [14]=0x41f4c0, [16]=0x41e470, [20]=0x425710,
-        [25]=0x41dd00, [26]=0x41aac0, [27]=0x41d130, [28]=0x426080,
-        [29]=0x41f230, [30]=0x41bc60, [31]=0x4265c0, [32]=0x41ebb0,
-        [33]=0x41bc60, [34]=0x430990, [35]=0x430e70, [36]=0x41bc60,
-        [37]=0x421090, [38]=0x41f4c0, [80]=0x426380
+    static const enum FcActorHandler by_class[81]={
+        [1]=FC_ACTOR_PLAYER, [5]=FC_ACTOR_ANIMATED, [6]=FC_ACTOR_AIMING, [8]=FC_ACTOR_AIMING,
+        [9]=FC_ACTOR_FLIGHT, [10]=FC_ACTOR_MOVING_SUPPORT, [11]=FC_ACTOR_LINKED_MODEL, [12]=FC_ACTOR_FIXED_SUPPORT,
+        [13]=FC_ACTOR_CLASS_13, [14]=FC_ACTOR_TRIGGER, [16]=FC_ACTOR_PICKUP, [20]=FC_ACTOR_CARRIER,
+        [25]=FC_ACTOR_PLATFORM, [26]=FC_ACTOR_RIG, [27]=FC_ACTOR_FIELD, [28]=FC_ACTOR_SQUAD,
+        [29]=FC_ACTOR_TELEPORT, [30]=FC_ACTOR_AIMING, [31]=FC_ACTOR_FORCE, [32]=FC_ACTOR_SUPPLY_PAD,
+        [33]=FC_ACTOR_AIMING, [34]=FC_ACTOR_VIDEO, [35]=FC_ACTOR_MARKER, [36]=FC_ACTOR_AIMING,
+        [37]=FC_ACTOR_STRATEGIST, [38]=FC_ACTOR_TRIGGER, [80]=FC_ACTOR_ACTIVATION_CENTER
     };
-    static const uint32_t direct[81]={
-        [2]=0x422ce0, [4]=0x429910, [7]=0x423a90, [15]=0x424080,
-        [18]=0x4479f0, [21]=0x4253c0, [23]=0x41fc20
+    static const enum FcActorHandler direct[81]={
+        [2]=FC_ACTOR_SHOT, [4]=FC_ACTOR_BREAKUP, [7]=FC_ACTOR_SPLIT, [15]=FC_ACTOR_MINE,
+        [18]=FC_ACTOR_PLAYER_PROXY, [21]=FC_ACTOR_COMPOUND_PART, [23]=FC_ACTOR_REMAINS
     };
+#define NAME(kind,function) [kind]=#function,
+    static const char *const names[]={ FC_ACTOR_HANDLERS(NAME) };
+#undef NAME
     unsigned next=0,constructed=0;
     for (unsigned id=1;id<=80;id++) {
         unsigned selector=fc_catalog_slot(id);
         unsigned expected=by_class[id]?next++:27;
         assert(selector==expected);
-        uint32_t callback=pc_actor_callback(fc_catalog_handler(selector));
+        uint32_t callback=fc_actor_handler(id);
         assert(callback==by_class[id]);
-        if (list && callback) printf("%u %u %08x\n",id,selector,(unsigned)callback);
+        if (list && callback) printf("%u %u %08x %s\n",id,selector,(unsigned)callback,names[callback]);
         /* Requests for shots, debris, attachments and fallback remains bypass
            the catalog. Treating the class as a slot selects other code. */
-        uint32_t method=pc_constructed_callback(id);
+        uint32_t method=fc_constructed_handler(id);
         assert(method==direct[id]);
         if (method) {
             assert(!callback && selector==27);
             constructed++;
-            if (list) printf("%u direct %08x\n",id,(unsigned)method);
+            if (list) printf("%u direct %08x %s\n",id,(unsigned)method,names[method]);
         }
     }
-    assert(next==27 && pc_actor_callback(FC_ACTOR_NONE)==0);
-    assert(constructed==7 && !pc_constructed_callback(0) && !pc_constructed_callback(81));
+    assert(next==27 && fc_catalog_handler(27)==FC_ACTOR_NONE);
+    assert(constructed==7 && !fc_constructed_handler(0) && !fc_constructed_handler(81));
     assert(fc_catalog_slot(0)==27 && fc_catalog_slot(81)==27 && fc_catalog_slot(UINT32_MAX)==27);
     assert(fc_catalog_slot(FC_CLASS_CAPTAIN)==24 && fc_catalog_handler(24)==FC_ACTOR_STRATEGIST);
     assert(fc_catalog_slot(FC_CLASS_TURRET)==3 && fc_catalog_slot(FC_CLASS_CAPTURE)==23);

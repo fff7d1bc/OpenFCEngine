@@ -10,7 +10,7 @@
 #endif
 #include "platform/game_window.h"
 #include <SDL3/SDL.h>
-#include "win32hle.h"
+#include "platform/fc_screen.h"
 #include "scene_backend.h"
 #include "scene.h"
 #include "platform/display_mode.h"
@@ -223,8 +223,7 @@ fc_scene_display fc_scene_sizes(void){
     if(driver && !strcmp(driver,"software"))driver=NULL;
     return (fc_scene_display){driver,0,{640,480},{last.rw,last.rh}};
 }
-extern int (*fc_menu_paint)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
-static int (*menu_draw)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
+static FcScreenPaint menu_draw;
 /* Either camera can show the tactical map independently. */
 static int map_pass;
 void fc_scene_map(int enabled){ map_pass=!!enabled; }
@@ -278,7 +277,7 @@ int fc_scene_setup(int active){
 int fc_scene_present(int w,int h,unsigned *image) {
     *image=0;
     SDL_Window *window=fc_game_window();
-    if(window!=scene.window || w<1 || h<1 || hle_screen_overlay_hook)return 0;
+    if(window!=scene.window || w<1 || h<1)return 0;
     unsigned phase=fc_session_current_phase();
     /* Dialog 166 runs in phase 8 (407E46 to 407FA5). After dismissal
        the game presents its empty dialog surface once before restoring
@@ -315,8 +314,8 @@ int fc_scene_present(int w,int h,unsigned *image) {
 }
 void fc_scene_open(const char *binary) {
     fc_texture_enable(0);
-    menu_draw=fc_menu_paint;
-    fc_menu_paint=overlay;
+    menu_draw=fc_screen_player.paint;
+    fc_screen_player.paint=overlay;
     SDL_AddEventWatch(video_event,NULL);
     scene.window=fc_game_window();
     scene.thread=SDL_GetCurrentThreadID();
@@ -400,7 +399,7 @@ void fc_scene_report(unsigned visit) {
 void fc_scene_close(void) {
     SDL_RemoveEventWatch(video_event,NULL);
     fc_texture_cache_end();
-    fc_menu_paint=menu_draw;
+    fc_screen_player.paint=menu_draw;
     if(output.state){
         fprintf(stderr,"scene totals submitted=%u shown=%u skipped=%u images=%u\n",scene.submitted,scene.shown,scene.skipped,scene.images);
         release_renderer();

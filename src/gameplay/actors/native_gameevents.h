@@ -36,8 +36,8 @@ static inline uint32_t ev_socket_rate(int32_t authored) {
 }
 
 static inline uint32_t ev_endpoint_product(uint32_t offset,uint32_t scale) {
-    /* Coordinates lose four fractional bits before the 32-bit product.
-     * The caller uses product bit seven for the final guest carry. */
+    /* Discard four fractional bits before multiplying, even for
+       negative offsets. The product wraps at 32 bits. */
     return fc_asr32(offset,4)*scale;
 }
 #endif

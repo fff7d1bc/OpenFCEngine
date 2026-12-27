@@ -1,4 +1,4 @@
-/* Keep host filesystem paths separate from the virtual C: drive. */
+/* Locate the game installation, logs and player executable. */
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -10,7 +10,6 @@
 #include "win_output.h"
 #else
 #include <locale.h>
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -21,13 +20,38 @@
 #include <SDL3/SDL.h>
 #define MAX_PATH PATH_MAX
 #include "posix_digest.h"
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 #include <stdio.h>
 #include <string.h>
 #include "core/app_title.h"
-#include "winport.h"
+#include "desktop_paths.h"
 #include "stock.h"
+#include "game_files.h"
 #include "gameplay/missions/mission_slots.h"
+
+#ifndef _WIN32
+int fc_executable_path(char *dest,size_t capacity) {
+#ifdef __APPLE__
+    char executable[PATH_MAX];
+    uint32_t length=sizeof executable;
+    if (_NSGetExecutablePath(executable,&length)) return 0;
+#else
+    const char *executable="/proc/self/exe";
+#endif
+    char *resolved=realpath(executable,NULL);
+    if (!resolved) return 0;
+    size_t bytes=strlen(resolved)+1;
+    if (bytes<=capacity) memcpy(dest,resolved,bytes);
+    free(resolved);
+    return bytes<=capacity;
+}
+#endif
 
 #define LOG_ROOT "OpenFCEngine-logs"
 #define SESSION_FILE "session.log"
@@ -35,78 +59,6 @@
 
 static char session_logs[MAX_PATH];
 const char *fc_session_logs(void){return session_logs[0]?session_logs:NULL;}
-/* The guest already resolves names component by component. Check the
-   physical spelling separately before boot so a case-sensitive directory
-   cannot give our hash check and guest two different files. Inputs here
-   are fixed relative ASCII names from the supported edition. */
-#ifdef _WIN32
-static int data_path(const char *file,char path[MAX_PATH]){
-    path[0]=0;
-    const char *part=file;
-    for(;;){
-        const char *sep=strchr(part,'/');
-        size_t len=sep?(size_t)(sep-part):strlen(part),at=strlen(path);
-        if(!len || at+len+2>MAX_PATH)return 0;
-        strcpy(path+at,"*");
-        WIN32_FIND_DATAA row;
-        HANDLE dir=FindFirstFileA(path,&row);
-        if(dir==INVALID_HANDLE_VALUE)return 0;
-        unsigned count=0;
-        DWORD attrs=0;
-        do {
-            if(strlen(row.cFileName)==len && !_strnicmp(part,row.cFileName,len)){
-                count++;
-                memcpy(path+at,row.cFileName,len+1);
-                attrs=row.dwFileAttributes;
-            }
-        }while(FindNextFileA(dir,&row));
-        DWORD err=GetLastError();
-        FindClose(dir);
-        if(count>1){
-            fprintf(stderr,"ambiguous game path file=%s component=%.*s matches=%u\n",
-                    file,(int)len,part,count);
-            return -1;
-        }
-        if(count!=1 || err!=ERROR_NO_MORE_FILES || !!sep!=!!(attrs&FILE_ATTRIBUTE_DIRECTORY))return 0;
-        if(!sep)return 1;
-        strcpy(path+at+len,"/");
-        part=sep+1;
-    }
-}
-#else
-static int data_path(const char *file,char path[MAX_PATH]){
-    path[0]=0;
-    for(const char *part=file;;){
-        const char *sep=strchr(part,'/');
-        size_t len=sep?(size_t)(sep-part):strlen(part),at=strlen(path);
-        if(!len || at+len+2>MAX_PATH)return 0;
-        DIR *dir=opendir(at?path:".");
-        if(!dir)return 0;
-        unsigned count=0;
-        errno=0;
-        struct dirent *row;
-        while((row=readdir(dir))){
-            if(strlen(row->d_name)==len && !strncasecmp(part,row->d_name,len)){
-                count++;
-                memcpy(path+at,row->d_name,len+1);
-            }
-        }
-        int err=errno;
-        closedir(dir);
-        if(count>1)return -1;
-        struct stat st;
-        if(err || count!=1 || stat(path,&st))return 0;
-        if(!sep)return S_ISREG(st.st_mode);
-        if(!S_ISDIR(st.st_mode))return 0;
-        strcpy(path+at+len,"/");
-        part=sep+1;
-    }
-}
-#endif
-int fc_has_legacy_controls(void){
-    char path[MAX_PATH];
-    return data_path("controls.txt",path)==1;
-}
 #ifdef _WIN32
 static int data_digest(FILE *f,unsigned char *block,unsigned size,char hex[65]) {
     if (!f && !block) return 0;
@@ -162,7 +114,7 @@ FcAudioStatus fc_check_menu_samples(unsigned char *bytes,unsigned size,const cha
 static const char *read_installed_data(const char *file) {
     char path[MAX_PATH];
     const char *unreadable="Check read access to FCopLAPD.exe and try again.";
-    int found=data_path(file,path);
+    int found=fc_game_file_path(file,path,sizeof path);
     if(found<0)return "Several names match FCopLAPD.exe. Keep one original file in this folder.";
 #ifdef _WIN32
     if(!found)return "Place the original FCopLAPD.exe from the English PC installation or CD beside the engine.";
@@ -198,7 +150,7 @@ int fc_report_digest(const char *file,char hex[65]){
 #endif
 int fc_file_identity(const char *file, char hex[65]) {
     char path[MAX_PATH];
-    if(data_path(file,path)!=1)return 0;
+    if(fc_game_file_path(file,path,sizeof path)!=1)return 0;
     return hash_and_close(fopen(path,"rb"),hex);
 }
 /* Start checks only the selected archive, including replacements installed
@@ -209,7 +161,7 @@ const char *fc_mission_problem(const char *name){
     char file[64],path[MAX_PATH];
     if(!name)return "INVALID MISSION SELECTION.";
     snprintf(file,sizeof file,"missions/%s",name);
-    int found=data_path(file,path);
+    int found=fc_game_file_path(file,path,sizeof path);
     if(found<0)return "DUPLICATE FILENAMES. KEEP ONLY ONE COPY.";
     FILE *f=found?fopen(path,"rb"):NULL;
     if(!f)return "FILE MISSING OR UNREADABLE.";
@@ -218,7 +170,8 @@ const char *fc_mission_problem(const char *name){
 #ifdef _WIN32
     __int64 size=_filelengthi64(_fileno(f));
 #else
-    off_t size=winport_file_size(fileno(f));
+    struct stat status;
+    off_t size=fstat(fileno(f),&status)?-1:status.st_size;
 #endif
     fclose(f);
     if(!read || memcmp(header,"LRTC",4) || header[1]!=sizeof header)
@@ -268,7 +221,7 @@ static int game_directory(const WCHAR *module) {
     if(len>=_countof(path)) return 0;
     memcpy(path,module,len*sizeof *path);
     path[len]=0;
-    /* The guest drive uses narrow paths. Prefer a short alias when the
+    /* The file reader uses narrow paths. Prefer a short alias when the
        current code page loses characters in the installation path. */
     BOOL replaced=FALSE;
     if(GetACP()!=CP_UTF8 && WideCharToMultiByte(CP_ACP,WC_NO_BEST_FIT_CHARS,path,-1,NULL,0,NULL,&replaced) && replaced){
@@ -319,6 +272,7 @@ void fc_process_snapshot(void) {
 }
 static int logging_to_file;
 static int startup_error(int probe,const char *detail,const char *advice){
+    (void)probe;
     fprintf(stderr,"startup failed %s %s\n",detail,advice);
     if(logging_to_file)fprintf(stdout,"%s %s\n",detail,advice);
     return 0;
@@ -373,7 +327,7 @@ int desktop_init(int probe,char identity[65]) {
     setlocale(LC_CTYPE,"");
 #endif
     char module[PATH_MAX],dir[PATH_MAX];
-    if(!winport_exe_path(module,sizeof module) || !hash_and_close(fopen(module,"rb"),identity))
+    if(!fc_executable_path(module,sizeof module) || !hash_and_close(fopen(module,"rb"),identity))
         return startup_error(probe,"Cannot read engine binary.",strerror(errno));
     strcpy(dir,module);
     char *end=strrchr(dir,'/');
@@ -416,7 +370,7 @@ int desktop_init(int probe,char identity[65]) {
         int optional=mission &&
                      (fc_archive_name(file+9) || !strncmp(file+9,"Ld",2) || !strcmp(file+9,"Load.BMP"));
         char path[MAX_PATH],actual[65]="unknown";
-        int found=data_path(file,path);
+        int found=fc_game_file_path(file,path,sizeof path);
         int hashed=found==1 && hash_and_close(fopen(path,"rb"),actual);
         if(optional && found>=0 && !hashed){
             fprintf(stderr,"mission file=%s status=unavailable\n",file);

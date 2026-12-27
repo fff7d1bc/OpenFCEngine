@@ -25,7 +25,7 @@ enum {
 };
 enum {
     PC_DEPLOY_WEAPON=160, PC_DEPLOY_STATE=220, PC_DEPLOY_FLAGS=221,
-    PC_DEPLOY_TIMER=222, PC_DEPLOY_SECOND_PERIOD=224, PC_DEPLOY_PERIOD=226,
+    PC_DEPLOY_HIDDEN_PERIOD=222, PC_DEPLOY_EXPOSED_PERIOD=224, PC_DEPLOY_COUNTDOWN=226,
     PC_DEPLOY_YAW=228, PC_DEPLOY_ANIM_RATE=230, PC_DEPLOY_RATE=232,
     PC_DEPLOY_PROGRESS=236, PC_DEPLOY_LENGTH=240,
     PC_DEPLOY_ANCHOR=244, PC_DEPLOY_PATH=256, /* two vectors of three i32 */
@@ -66,17 +66,6 @@ enum {
     PC_GRANT_ITEM_POSITION=PC_GRANT_ITEM_MODEL+PC_SHAPE_ORIGIN,
     PC_GRANT_ITEM_LINK=24,           /* on the resource bundle */
     PC_PLAYER_GRANT_LATCH=160       /* i16 on the player's private record */
-};
-
-/* The part factory builds this class 21 definition on the stack. The
-   socket initializer loads a model through a slot, then stores the
-   normalized rate and heading on the new part. */
-enum {
-    PC_HINGE_DEF_POSITION=8,        /* three i32 socket coordinates */
-    PC_HINGE_DEF_SPEED=36,          /* i32 */
-    PC_HINGE_DEF_HEADING=40,        /* i16 */
-    PC_HINGE_DEF_SOCKET=42, PC_HINGE_DEF_FLAGS=43, /* u8 */
-    PC_HINGE_DEF_MODEL_SLOT=44, PC_HINGE_DEF_PARENT=48 /* pointers */
 };
 
 /* Class 21. Flags are accessed as a halfword or as either byte.

@@ -99,7 +99,7 @@ int fc_pad_enabled(void);
 int fc_pad_init(SDL_Window *window);
 /* Before the existing SDL poll, and while modal panels run. Enter PANEL before
  * reading its queue. On panel exit call OFF, then the destination mode, before
- * the guest consumes input again. Never consume events in this module. */
+ * the game resumes input. Never consume events in this module. */
 void fc_pad_pump(fc_pad_mode mode);
 /* Pump the first Direct sample of a new mission once. A pad
  * already active in setup or play can carry D-pad and assigned stick movement

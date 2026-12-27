@@ -20,8 +20,6 @@ int main(void) {
             assert(mc_wrap(count,1)==0);
             assert(mc_wrap(count,0)==(count?count-1u:65535u));
         }
-        assert(mc_half(0xb346a216u,v)==0xb3460000u+v);
-        assert(mc_low(0xdf45a216u,v)==0xdf45a200u+(v%256u));
     }
     assert(PC_MENU_DIFFICULTY_P1+PC_MENU_ROW_CHOICE==0x487cce);
     assert(PC_MENU_DIFFICULTY_P2+PC_MENU_ROW_CHOICE==0x487dae);
@@ -36,8 +34,11 @@ int main(void) {
     }
     for (unsigned i=0;i<2;i++) {
         assert(mc_media_top(i)==(i?60:64));
-        assert(mc_button_graphic(0,i)==(i?148:149));
-        assert(mc_button_graphic(1,i)==(i?147:148));
+        FcMenuLabel left=fc_menu_label(FC_MENU_CAPTION_LEFT,i);
+        FcMenuLabel right=fc_menu_label(FC_MENU_CAPTION_RIGHT,i);
+        assert(left.graphic==(i?148u:149u) && left.x==6 && left.y==346);
+        assert(right.graphic==(i?147u:148u) && right.x==332 && right.y==346);
+        assert(!fc_menu_label(FC_MENU_CAPTION_NONE,i).graphic);
         for (unsigned slot=0;slot<(i?8u:6u);slot++)
             assert(mc_map_column(i,slot)==0x488250u+24u*(6*i+slot));
     }

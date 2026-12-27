@@ -472,7 +472,7 @@ static void light_surface(struct camera_storage *v,const hd_frame *f,uint32_t va
   }
  }
 }
-/* fc_guest_flashrect in rewrite_viewloop.c writes a full camera rectangle.
+/* flash_rect in view_fade.c writes a full camera rectangle.
    Compare the original packed (x,y) corners before widening it. The source
    width is 2560 for a single camera and 1280 for either half of a split. */
 static int is_view_flash(const uint8_t *p,uint32_t right){

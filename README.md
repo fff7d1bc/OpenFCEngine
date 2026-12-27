@@ -13,7 +13,8 @@ controls and behavior as the engine was rebuilt in stages.
 
 The translated game routines were replaced with native C implementations
 before the [first public commit](https://github.com/fff7d1bc/OpenFCEngine/commit/dc76b78db3188cd59265b046216cad52c0224e01).
-OpenFCEngine still uses [modified parts of the PCRecomp runtime](vendor/pcrecomp/).
+Earlier releases used a modified [PCRecomp runtime](vendor/pcrecomp/LICENSE).
+The engine now builds and runs independently of PCRecomp.
 
 The original game files aren't included. You'll need **your own copy of
 the English Windows release** to play.

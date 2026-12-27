@@ -11,9 +11,9 @@ enum {
     PC_FX_AGGREGATES=0x4a0f70, PC_FX_ACTIVE=0x4a1370,
     PC_FX_ACTIVE_END=PC_FX_ACTIVE+4*FC_GENERATOR_HEADS,
     PC_FX_AGGREGATE_QUEUE=0x4a138c, PC_FX_AGGREGATE_POOL=0x4a13c8,
-    PC_FX_BANK=0x4a13d0, PC_FX_NEWEST=0x4a13d4,
+    PC_FX_NEWEST=0x4a13d4,
     PC_FX_INJURY_PUBLISH=0x4a13d8, /* u8, sampled by immediate effect requests */
-    PC_FX_PROXIMITY=0x4a13dc
+    PC_FX_PROXIMITY=0x4a13dc, PC_FX_ATTACHMENTS=0x4a13e4
 };
 _Static_assert(PC_FX_DEFINITIONS+4*FC_EFFECT_SLOTS==PC_FX_MODES,
                "definition slots end at the mode table");

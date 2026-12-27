@@ -11,6 +11,8 @@
 #include <limits.h>
 #include <errno.h>
 #include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "platform/posix_digest.h"
 #endif
 #include <string.h>

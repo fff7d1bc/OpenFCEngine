@@ -199,6 +199,24 @@ static void corner_speed(void) {
     assert(fc_route_corner_action(FC_ROUTE_TURN_SPEED)==FC_CORNER_LEAVE);
 }
 
+static void steering(void) {
+    /* The reciprocal is rounded before multiplying. Even 3 / 6 is
+       a step below one half. Odd lengths first lose their low bit. */
+    assert(fc_route_fraction(3,6)==32767);
+    assert(fc_route_fraction(3,7)==32767);
+    assert(fc_route_fraction(-3,6)==(uint32_t)-32767);
+    assert(fc_route_fraction(3,-6)==(uint32_t)-32767);
+    assert(fc_route_fraction(-3,-6)==32767);
+    assert(fc_route_fraction(7,0)==0 && fc_route_fraction(7,1)==0);
+
+    FcTravelTurn turn=fc_travel_turn(4095,0,1);
+    assert(turn.distance==4095 && turn.raw==4096);
+    turn=fc_travel_turn(0,4095,1);
+    assert(turn.distance==4095 && turn.raw==UINT32_MAX);
+    turn=fc_travel_turn(0,2048,1);
+    assert(turn.distance==2048 && turn.raw==6);
+}
+
 static void velocity(void) {
     uint32_t step=fc_drive_step(20,8).step;
     assert(step==10);
@@ -218,6 +236,7 @@ int main(void) {
     crossing();
     turns();
     corner_speed();
+    steering();
     velocity();
     return 0;
 }

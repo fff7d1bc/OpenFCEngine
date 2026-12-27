@@ -1,6 +1,7 @@
 /* PC frontend. Present the game's four local layouts at the SDL
  * drawable size. Keep the map, rotating previews, stats, sounds, progression
- * and button callbacks in the guest. The raw RGB565 frame stays untouched. */
+ * and buttons in the game loop. The raw RGB565 frame stays untouched. */
+#include "input/desktop_events.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,21 +9,21 @@
 #include <wchar.h>
 #include <math.h>
 #include <SDL3/SDL.h>
-#include "win32hle.h"
+#include "platform/fc_screen.h"
+#include "platform/records.h"
 #include "mainmenu.h"
+#include "menu_chime.h"
 #include "panel.h"
 #include "platform/display_mode.h"
 #include "frontend.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "rewrite_menu_layout.h"
 #include "resources/native_bitmapio.h"
+#include "resources/bitmap.h"
 #include "resources/native_mediaops.h"
 #include "maps/custom.h"
 #include "input/pad.h"
 
-extern int (*fc_menu_paint)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
-extern int (*fc_menu_mouse)(int *,int *,int);
-extern int (*fc_menu_wheel)(int);
 
 enum { START, MAP, MODE, NEW_GAME, LOAD, SAVE, PREFS, HELP, QUIT_GAME,
        LEVEL_DOWN, LEVEL_UP, BRIEFING, REPLAYS, NETWORK, MOVIE, MAP_FIRST,
@@ -84,15 +85,14 @@ static void activate(int id,int key){
         if(key)focus=START;
     }
     /* Replays uses the ordinary setup click. Custom keeps the mode chime. */
-    uint32_t sound=id==REPLAYS?0:6;
-    hle_call_guest(0x409cf0,1,&sound);
+    fc_menu_chime(id==REPLAYS?FC_CHIME_PRESS:FC_CHIME_MODE);
 }
 
 enum { MAIN_MENU_BITMAP=0x499a7c, MAIN_MENU_ACTIVE=0x499a9c, MAIN_MENU_MISSION_PATH=0x4cdb00,
        MAIN_MENU_ATLAS=0x499aa4, MAIN_MENU_565=0x511ee0 };
 
 int fc_mainmenu_active(void){
-    return MEM8(MAIN_MENU_ACTIVE) && !MEM32(PC_PHASE) && !MEM32(MAIN_MENU_BITMAP);
+    return fc_get_u8(MAIN_MENU_ACTIVE) && !fc_get_u32(PC_PHASE) && !fc_get_u32(MAIN_MENU_BITMAP);
 }
 
 /* Compositors can carry the system cursor on the application's frames.
@@ -152,35 +152,35 @@ static void setup_paint_started(Uint64 now){
 }
 
 /* The front-end atlas is one-based. Borrow the already decoded pictures
-   without calling a guest routine or modifying its selection. */
+   without advancing the menu or changing its selection. */
 static uint32_t picture(uint32_t id){
-    uint32_t atlas=MEM32(MAIN_MENU_ATLAS);
-    if(!atlas || !id || id>MEM32(atlas))return 0;
-    uint32_t table=MEM32(atlas+4);
-    return table?MEM32(mediaops_image_slot(table,id)):0;
+    uint32_t atlas=fc_get_u32(MAIN_MENU_ATLAS);
+    if(!atlas || !id || id>fc_get_u32(atlas))return 0;
+    uint32_t table=fc_get_u32(atlas+4);
+    return table?fc_get_u32(mediaops_image_slot(table,id)):0;
 }
 
 /* 0040B820 rejects flags 4 (disabled) or 8 (hidden), including locked maps.
  * Use the same records for paint, mouse, keyboard and directional pad.
- * Four layouts at 0040AD20. The optional CW continuation has no map button. */
+ * Four local layouts. The optional CW continuation has no map button. */
 static target button(uint32_t base,int index,int x,int y,int w,int h){
-    int flags=MEM8(base+index*PC_MENU_BUTTON_BYTES+PC_MENU_BUTTON_FLAGS);
+    int flags=fc_get_u8(base+index*PC_MENU_BUTTON_BYTES+PC_MENU_BUTTON_FLAGS);
     return (target){x,y,{x-w/2,y-h/2,w,h},!(flags&12),!(flags&8)};
 }
 enum layout_use { MENU_INPUT, MENU_REPLAY_QUIT, MENU_BACKDROP };
 static int menu_layout(layout *l,enum layout_use use){
-    if(!MEM8(MAIN_MENU_ACTIVE))return 0;
+    if(!fc_get_u8(MAIN_MENU_ACTIVE))return 0;
     /* A modal can show the idle setup page but owns all input and focus. */
     if(use==MENU_BACKDROP){
-        if(!fc_panel_active() || MEM32(PC_PHASE))return 0;
+        if(!fc_panel_active() || fc_get_u32(PC_PHASE))return 0;
     }else if(fc_panel_active())return 0;
     /* A PA replay with no next recording cancels the queued map. The
        result handler can still load its bitmap. Only the replay driver
        may look up Quit behind that card once the menu is idle. Leave
        the bitmap owned by the normal menu teardown. */
-    uint32_t bitmap=MEM32(MAIN_MENU_BITMAP);
-    if(bitmap && (use!=MENU_REPLAY_QUIT || MEM32(PC_PHASE) || MEM8(MAIN_MENU_MISSION_PATH)))return 0;
-    uint32_t type=MEM32(PC_PAGE_LAYOUT);
+    uint32_t bitmap=fc_get_u32(MAIN_MENU_BITMAP);
+    if(bitmap && (use!=MENU_REPLAY_QUIT || fc_get_u32(PC_PHASE) || fc_get_u8(MAIN_MENU_MISSION_PATH)))return 0;
+    uint32_t type=fc_get_u32(PC_PAGE_LAYOUT);
     switch(type){
     case PC_MENU_CW_SOLO: *l=(layout){.campaign=1};        break;
     case PC_MENU_CW_TWO:  *l=(layout){.campaign=1,.two=1}; break;
@@ -190,7 +190,7 @@ static int menu_layout(layout *l,enum layout_use use){
     }
     if(bitmap && l->campaign)return 0;
     int count=l->campaign?FC_CAMPAIGN_SLOTS:FC_ASSAULT_SLOTS;
-    l->map=MEM8(l->campaign?PC_SAVE_CW:PC_SAVE_PA);
+    l->map=fc_get_u8(l->campaign?PC_SAVE_CW:PC_SAVE_PA);
     if(l->map>=count)return 0;
     target *t=l->buttons;
     static const int primary[][5]={
@@ -209,17 +209,17 @@ static int menu_layout(layout *l,enum layout_use use){
     t[NETWORK]=button(PC_MENU_MAIN_BUTTONS,4,157,192,170,26);
     if(l->campaign)t[BRIEFING]=button(PC_MENU_MAIN_BUTTONS,10,339,304,126,25);
     uint32_t maps=l->campaign?PC_MENU_CW_BUTTONS:PC_MENU_PA_BUTTONS;
-    l->panel=MEM32(type+PC_MENU_MAP_PANEL);
+    l->panel=fc_get_u32(type+PC_MENU_MAP_PANEL);
     for(int i=0;i<count;i++){
-        uint32_t b=maps+i*PC_MENU_BUTTON_BYTES,faces=MEM32(b+16);
-        uint32_t image=l->markers[i]=faces?picture(MEM32(faces+4)):0;
-        int x=MEM32(b+8),y=MEM32(b+12);
+        uint32_t b=maps+i*PC_MENU_BUTTON_BYTES,faces=fc_get_u32(b+16);
+        uint32_t image=l->markers[i]=faces?picture(fc_get_u32(faces+4)):0;
+        int x=fc_get_u32(b+8),y=fc_get_u32(b+12);
         /* This interior point belongs to exactly one stock rectangle on
            all fourteen maps, even where the bitmap corners overlap. */
         target *m=t+MAP_FIRST+i;
         *m=button(maps,i,x+16,y+18,0,0);
-        if(image)m->hit=(SDL_Rect){x,y,MEM32(image+BIO_WIDTH),MEM32(image+BIO_HEIGHT)};
-        if(l->campaign && i>(int8_t)MEM8(PC_SAVE_UNLOCKED))m->enabled=0;
+        if(image)m->hit=(SDL_Rect){x,y,fc_get_u32(image+BIO_WIDTH),fc_get_u32(image+BIO_HEIGHT)};
+        if(l->campaign && i>(int8_t)fc_get_u8(PC_SAVE_UNLOCKED))m->enabled=0;
     }
     t[MOVIE]=button(maps,count,316,117,30,30);
     l->custom=!l->campaign && fc_custom_active();
@@ -237,13 +237,13 @@ static int menu_layout(layout *l,enum layout_use use){
         int n=i%PC_MENU_GEAR_PER_PLAYER;
         uint32_t b=base+n*PC_MENU_BUTTON_BYTES;
         int weapon=n<PC_MENU_WEAPON_ARROWS;
-        t[EQUIPMENT+i]=button(base,n,MEM32(b+8)+(weapon?9:7),
-                              MEM32(b+12)+(weapon?5:11),weapon?24:20,weapon?16:24);
+        t[EQUIPMENT+i]=button(base,n,fc_get_u32(b+8)+(weapon?9:7),
+                              fc_get_u32(b+12)+(weapon?5:11),weapon?24:20,weapon?16:24);
     }
     if(l->sky){
         /* Progress counts completed levels. Completion of 10 enables wrap. */
-        l->level=MEM8(PC_SAVE_SELECTED+l->map)+1;
-        int complete=MEM8(PC_SAVE_RANK+l->map);
+        l->level=fc_get_u8(PC_SAVE_SELECTED+l->map)+1;
+        int complete=fc_get_u8(PC_SAVE_RANK+l->map);
         l->max=complete>=FC_LAST_DIFFICULTY?FC_ASSAULT_LEVELS:complete+1;
         l->wrap=complete==FC_ASSAULT_LEVELS;
         t[LEVEL_DOWN]=button(PC_MENU_LEVEL_BUTTONS,1,335,464,29,25);
@@ -282,18 +282,18 @@ static int map_region(int id){
 typedef struct {uint8_t *pixels;int pitch,w,h;} map_pixels;
 typedef struct {map_pixels marker,base;int dx,dy,shift;} district;
 static int map_surface(uint32_t image,map_pixels *p){
-    int bpp;
-    return image && hle_dd_surface_pixels(MEM32(image+BIO_SURFACE),&p->pixels,&p->w,&p->h,
-                                          &p->pitch,&bpp) && p->pixels && bpp==16 &&
-           p->w>0 && p->w<=640 && p->h>0 && p->h<=480 && p->pitch>=2*p->w;
+    FcSurface surface;
+    if(!fc_bitmap_surface(image,&surface))return 0;
+    *p=(map_pixels){surface.pixels,surface.pitch,surface.width,surface.height};
+    return p->w>0 && p->w<=640 && p->h>0 && p->h<=480 && p->pitch>=2*p->w;
 }
 static int district_art(const layout *l,int id,district *d){
     SDL_Rect r=l->buttons[id].hit;
     if(!l->panel || !map_surface(l->markers[id-MAP_FIRST],&d->marker) ||
-       !map_surface(picture(MEM32(l->panel+8)),&d->base))return 0;
-    d->dx=r.x-MEM32(l->panel);
-    d->dy=r.y-MEM32(l->panel+4);
-    d->shift=MEM8(MAIN_MENU_565)?6:5;
+       !map_surface(picture(fc_get_u32(l->panel+8)),&d->base))return 0;
+    d->dx=r.x-fc_get_u32(l->panel);
+    d->dy=r.y-fc_get_u32(l->panel+4);
+    d->shift=fc_get_u8(MAIN_MENU_565)?6:5;
     return r.w==d->marker.w && r.h==d->marker.h && d->dx>=0 && d->dy>=0 &&
            d->dx+r.w<=d->base.w && d->dy+r.h<=d->base.h;
 }
@@ -347,7 +347,7 @@ static int pointer(int *x,int *y,int event){
         *x=*y=0;
         return left;
     }
-    if(keyheld && (hle_input_vk(1)&0x80) && !event){
+    if(keyheld && (fc_key_bits(1)&0x80) && !event){
         *x=press_x;*y=press_y;
         return 0;
     }
@@ -398,16 +398,16 @@ static int pointer(int *x,int *y,int event){
         pressed=-1;
     }
     if(library){
-        /* A guest press at (0,0) plays the rejected sound. Keep the
+        /* A press at (0,0) plays the rejected sound. Keep the
            shared mouse/pad hold, but own both edges even on a drag away. */
-        hle_input_key_state(1,event==1);
+        fc_set_held_key(1,event==1);
         return 1;
     }
     /* The PC button scan uses the last move, ignoring the coordinates
        of a click. Keyboard focus can leave it on a different control. */
     int gx,gy;
-    hle_input_position(&gx,&gy);
-    if(gx!=*x || gy!=*y)hle_input_mouse(0x200,*x,*y);
+    fc_pointer_position(&gx,&gy);
+    if(gx!=*x || gy!=*y)fc_pointer_event(0x200,*x,*y);
     return 0;
 }
 static int wheel(int amount){
@@ -491,12 +491,12 @@ int fc_frontend_key(int scancode,int down,SDL_Keymod modifiers){
        scancode!=SDL_SCANCODE_UP && scancode!=SDL_SCANCODE_DOWN)return 0;
     if(!down){
         if(scancode==keyheld){
-            if(hle_input_vk(1)&0x80)hle_input_mouse(0x202,press_x,press_y);
+            if(fc_key_bits(1)&0x80)fc_pointer_event(0x202,press_x,press_y);
             keyheld=0;
         }
         return 1;
     }
-    if(hle_input_vk(1)&0x80)return 1;
+    if(fc_key_bits(1)&0x80)return 1;
     keyheld=0;
     key_focus=1;
     fc_pad_menu_focus(1);
@@ -541,17 +541,17 @@ int fc_frontend_key(int scancode,int down,SDL_Keymod modifiers){
     target t=l.buttons[focus];
     fprintf(stderr,"keyboard focus=%d x=%d y=%d column=%d\n",focus,t.x,t.y,column(focus));
     if(focus==REPLAYS){
-        hle_input_mouse(0x200,0,0);
+        fc_pointer_event(0x200,0,0);
         if(confirm)replay_key=scancode;
         return 1;
     }
-    /* Do not warp the real pointer. Guest hover and activation use the
+    /* Do not warp the real pointer. Hover and activation use the
        selected action even if SDL has no pointer or the last motion drifted. */
-    hle_input_mouse(0x200,t.x,t.y);
+    fc_pointer_event(0x200,t.x,t.y);
     if(confirm || (arrow && l.sky)){
         keyheld=scancode;
         press_x=t.x;press_y=t.y;
-        hle_input_mouse(0x201,press_x,press_y);
+        fc_pointer_event(0x201,press_x,press_y);
     }
     return 1;
 }
@@ -827,13 +827,13 @@ static const char *weapon_caption(int player,int row){
         {"POWERED MINI-GUN","FLAMETHROWER","GATLING LASER","ELECTRIC GUN","RIOT SHIELD"},
         {"HELL FIRE 2000","CONCUSSION BEAM","HYPER VELOCITY ROCKET","FUSION TORPEDO","K-9 DRONE"},
         {"MORTAR LAUNCHER","POP-UP MINES","PLASMA FLARE","SHOCKWAVE GENERATOR","GRENADE LAUNCHER"}};
-    unsigned choice=MEM16(pc_menu_weapon_icon(player,row)+PC_MENU_ROW_CHOICE);
+    unsigned choice=fc_get_u16(pc_menu_weapon_icon(player,row)+PC_MENU_ROW_CHOICE);
     return choice<SDL_arraysize(names[row])?names[row][choice]:NULL;
 }
 static const char *difficulty_caption(int player){
     static const char *names[]={"HARD","NORMAL","EASY"};
     uint32_t row=player?PC_MENU_DIFFICULTY_P2:PC_MENU_DIFFICULTY_P1;
-    unsigned choice=MEM16(row+PC_MENU_ROW_CHOICE);
+    unsigned choice=fc_get_u16(row+PC_MENU_ROW_CHOICE);
     return choice<SDL_arraysize(names)?names[choice]:NULL;
 }
 static void equipment(int player){
@@ -863,7 +863,7 @@ static void setup(const layout *l){
     char line[52];
     snprintf(line,sizeof line,"%s",name);
     if(l->sky)snprintf(line,sizeof line,"%s  /  LEVEL %d",name,l->level);
-    if(!(MEM8(pc_menu_sidebar(l->campaign)+PC_MENU_ROW_FLAGS)&4)){
+    if(!(fc_get_u8(pc_menu_sidebar(l->campaign)+PC_MENU_ROW_FLAGS)&4)){
         fill(305,255,86,11,0x000418);
         label(307,260,83,7,0,"COMPLETED",BLUE);
     }
@@ -946,10 +946,10 @@ static void capture(SDL_Renderer *renderer,int w,int h,const layout *l){
 static int paint(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int h){
     int backdrop=fc_panel_active();
     if(!backdrop && motion.interval)setup_paint_started(SDL_GetTicksNS());
-    /* Start publishes the loading bitmap at 0040997F before the menu
-       flag clears at 0040BE68. The guest already drew the entire screen.
+    /* Start publishes the full loading bitmap before it clears the
+       menu flag. Use the bitmap itself to recognize that transition.
        Keep the menu labels, focus ring and widescreen trim off this frame. */
-    if(MEM32(MAIN_MENU_BITMAP)){
+    if(fc_get_u32(MAIN_MENU_BITMAP)){
         /* Before the first menu the shared bitmap slot holds Legal_E.
            Keep the original text at its fitted size. Mirroring the
            bright type into the margins creates a distracting glow. */
@@ -1009,7 +1009,7 @@ int fc_mainmenu_modal(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w
 void fc_mainmenu_init(const char *logs){
     const char *shots=SDL_getenv("OPENFC_MENU_SHOTS");
     captures=logs && shots && !strcmp(shots,"1")?logs:NULL;
-    fc_menu_paint=paint;
-    fc_menu_mouse=pointer;
-    fc_menu_wheel=wheel;
+    fc_screen_player.paint=paint;
+    fc_screen_player.mouse=pointer;
+    fc_screen_player.wheel=wheel;
 }

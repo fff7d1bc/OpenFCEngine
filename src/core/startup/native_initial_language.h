@@ -2,14 +2,15 @@
 #define FC_NATIVE_INITIAL_LANGUAGE_H
 
 #include <string.h>
+#include "platform/game_memory.h"
 #include "native_initial_labels.h"
 
-/* Menus and game results share writable guest strings. Keep each label at
+/* Menus and game results share writable text slots. Keep each label at
    the address used by the control, even when two labels read the same.
    The buffer starts cleared. Reserve space for the NUL in every slot. */
 #define FC_LANG(address, capacity, literal) do {                            \
     _Static_assert(sizeof("" literal) <= (capacity), "caption " #address);  \
-    memcpy(image + ((address) - 0x400000u), "" literal, sizeof("" literal));\
+    memcpy(image + ((address) - FC_WORLD_START), "" literal, sizeof("" literal));\
 } while (0)
 
 /* The three racks are ordered by weapon ID. Keep the display names used
@@ -158,13 +159,7 @@ static inline void fc_lang_network(unsigned char *image) {
     FC_LANG(0x4869d4,40,"Could not join this game.");
     FC_LANG(0x486a04,44,"Join failed. %s");
 
-    /* The peer name is drawn separately from its heading. Notices use
-       a single name substitution, followed by a Windows line ending. */
     FC_LANG(0x488c40,14,FC_MENU_CONNECTION);
-    FC_LANG(0x4869fc, 8,"unknown");
-    FC_LANG(0x486aa4,28,"You are now the host.\r\n");
-    FC_LANG(0x486ac0,20,"\"%s\" joined\r\n");
-    FC_LANG(0x486ad4,16,"\"%s\" left\r\n");
     FC_LANG(0x4866c8,36,"The other player disconnected.");
     FC_LANG(0x4873f0,20,"Link lost");
     FC_LANG(0x487404,28,"Players out of sync");

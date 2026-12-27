@@ -7,8 +7,8 @@ by the player and is outside this license.
 
 PCRecomp
 https://github.com/sp00nznet/pcrecomp/tree/a23ba8b9f765946714590b475222050608df9bfa
-Selected runtime and Windows host services with local changes to the host,
-display, input and sound paths. See vendor/pcrecomp/LICENSE for the MIT notice.
+Earlier releases used modified runtime and Windows host services.
+The MIT notice is retained in vendor/pcrecomp/LICENSE.
 
 PL_MPEG
 https://github.com/phoboslab/pl_mpeg/blob/ec2011c8cfd97fb0db7c7fa3a34929d80712da32/pl_mpeg.h

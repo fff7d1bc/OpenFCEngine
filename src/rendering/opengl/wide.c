@@ -1,9 +1,14 @@
 /* Terrain, model and effect views. The stock producers, shared visibility,
    contacts, software arena and resource owners still execute unchanged.
-   Auxiliary terrain has a private stack, table, basis, point scratch and arena.
+   Auxiliary terrain has a private table, basis, point scratch and arena.
    Terrain and eligible model packets replace their original ranges only
    in a separate, stably bucketed GPU list. */
+#include "rendering/models/glow.h"
+#include "rendering/view/project_points.h"
+#include "rendering/models/model_draw.h"
+#include "platform/player_exit.h"
 #include "rendering/view/native_projection.h"
+#include "rendering/view/terrain.h"
 #include "rendering/effects/native_cloud.h"
 #include "rendering/models/native_modelsvc.h"
 #include "gameplay/actors/native_moving_platform.h"
@@ -29,7 +34,7 @@
 #include <windows.h>
 #endif
 #endif
-#include "win32hle.h"
+#include "platform/records.h"
 #include "wide.h"
 #include "rendering/scene.h"
 #include "occlusion.h"
@@ -37,13 +42,12 @@
 
 enum { DATA=0x486000, DATA_N=0x8e000, POINT_N=PC_TERRAIN_POINT_BYTES,
        PACKET=FC_DRAW_PACKET_BYTES, MAX_PACKETS=8192, ARENA_N=MAX_PACKETS*PACKET,
-       BASIS_N=36, STACK_N=65536,
+       BASIS_N=36,
        TERRAIN_OFF=0, MERGE_OFF=ARENA_N, TABLE_OFF=2*ARENA_N,
        BASIS_OFF=TABLE_OFF+PC_VIEW_STRIDE, POINT_OFF=BASIS_OFF+BASIS_N,
        MODEL_OFF=POINT_OFF+POINT_N, MODEL_VERTEX_OFF=MODEL_OFF+128,
        MODEL_FLAG_OFF=MODEL_VERTEX_OFF+2048,
-       STACK_OFF=(MODEL_FLAG_OFF+256+4095)&~4095,
-       PRIVATE_N=(STACK_OFF+STACK_N+65535)&~65535 };
+       PRIVATE_N=(MODEL_FLAG_OFF+256+65535)&~65535 };
 
 struct hud_group {uint32_t first,end;int side;};
 struct view_splice {uint32_t begin,end,first,count;};
@@ -73,7 +77,7 @@ static struct {
     uint8_t *saved_data;
     const char *failure;
 #ifdef FC_DESKTOP_PLAYER
-    winport_read_cache reads;
+    unsigned validation_checks;
 #endif
 } wide;
 
@@ -108,14 +112,14 @@ void fc_wide_face_depth(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_
 }
 /* Loose pieces are projected by the effect system into the original
    arena. Its scratch points expire when the piece draw returns. */
-void fc_wide_fragment_depth(uint32_t packet,uint32_t attachment,uint32_t points,unsigned corners){
+void fc_wide_fragment_depth(uint32_t packet,uint32_t attachment,const FcProjectedPoint *points,unsigned corners){
     if(!impact.stock.base || !attachment || !points || wide.running ||
        (corners!=3 && corners!=4))return;
     uint32_t off=packet-impact.stock.base;
     if(off%PACKET || off/PACKET>=FC_IMPACT_PACKETS)return;
     struct fc_impact_face piece={.attachment=attachment};
     for(unsigned i=0;i<corners;i++){
-        piece.depth[i]=(int16_t)MEM16(points+i*PC_POINT_BYTES+PC_POINT_Z);
+        piece.depth[i]=points[i].z;
         if(piece.depth[i]<=0)return;
     }
     impact.stock.face[off/PACKET]=piece;
@@ -125,11 +129,11 @@ static void record_flash(struct fc_impact_pass *pass,uint32_t first,uint32_t end
     if(!impact.stock.base || pass->count>=FC_IMPACT_FLASHES || first<pass->base ||
        end<=first || end-pass->base>FC_IMPACT_PACKETS*PACKET ||
        (first-pass->base)%PACKET || (end-first)%PACKET)return;
-    struct fc_impact_flash flash={.first=first,.key=(int32_t)MEM32(first),
+    struct fc_impact_flash flash={.first=first,.key=(int32_t)fc_get_u32(first),
                                   .wedges=(end-first)/PACKET};
     if(instance && depth>0){
-        int radius=(int16_t)MEM16(instance+PC_FX_WIDTH);
-        uint32_t link=MEM32(instance+PC_FX_ATTACHMENT);
+        int radius=(int16_t)fc_get_u16(instance+PC_FX_WIDTH);
+        uint32_t link=fc_get_u32(instance+PC_FX_ATTACHMENT);
         if(link && radius>0){
             flash.attachment=link;
             flash.front=depth-radius;
@@ -146,49 +150,11 @@ const struct fc_impact_pass *fc_wide_impacts(int expanded){
     return pass->count || impact.has_units?pass:NULL;
 }
 
-/* hle_call_guest currently saves only part of the flags/FPU model. Preserve
-   the complete caller here, and keep auxiliary writes off its guest stack. */
-struct machine {
-    uint32_t r[17]; uint16_t segments[6],cw; int top;
-    double st[8]; int64_t sti[8]; uint64_t mm[8]; xmm_t xm[8];
-    void (*yield)(void);
-#ifdef RECOMP_X87_RING
-    double *stp; int64_t *stip;
-#endif
-};
-static void save_machine(struct machine *s) {
-    const uint32_t r[]={g_eax,g_ecx,g_edx,g_ebx,g_esp,g_esi,g_edi,g_ebp,
-        g_flag_k,g_flag_a,g_flag_b,g_flag_cf,g_cur_func,g_alias_entry,
-        g_mxcsr,g_fs_base,g_backedges};
-    const uint16_t seg[]={g_seg_cs,g_seg_ds,g_seg_es,g_seg_fs,g_seg_gs,g_seg_ss};
-    memcpy(s->r,r,sizeof r);memcpy(s->segments,seg,sizeof seg);
-    s->top=g_fp_top;s->cw=g_fpu_cw;s->yield=recomp_yield_hook;
-#ifdef RECOMP_X87_RING
-    s->stp=g_stp;s->stip=g_sti64p;memcpy(s->st,g_stp,sizeof s->st);
-#else
-    memcpy(s->st,g_st,sizeof s->st);
-#endif
-    memcpy(s->sti,g_st_i64,sizeof s->sti);memcpy(s->mm,g_mm,sizeof s->mm);memcpy(s->xm,g_xmm,sizeof s->xm);
-}
-static void restore_machine(const struct machine *s) {
-    g_eax=s->r[0];g_ecx=s->r[1];g_edx=s->r[2];g_ebx=s->r[3];g_esp=s->r[4];
-    g_esi=s->r[5];g_edi=s->r[6];g_ebp=s->r[7];g_flag_k=s->r[8];
-    g_flag_a=s->r[9];g_flag_b=s->r[10];g_flag_cf=s->r[11];g_cur_func=s->r[12];
-    g_alias_entry=s->r[13];g_mxcsr=s->r[14];g_fs_base=s->r[15];g_backedges=s->r[16];
-    g_seg_cs=s->segments[0];g_seg_ds=s->segments[1];g_seg_es=s->segments[2];
-    g_seg_fs=s->segments[3];g_seg_gs=s->segments[4];g_seg_ss=s->segments[5];
-    g_fp_top=s->top;g_fpu_cw=s->cw;recomp_yield_hook=s->yield;
-#ifdef RECOMP_X87_RING
-    g_stp=s->stp;g_sti64p=s->stip;memcpy(g_stp,s->st,sizeof s->st);
-#else
-    memcpy(g_st,s->st,sizeof s->st);
-#endif
-    memcpy(g_st_i64,s->sti,sizeof s->sti);memcpy(g_mm,s->mm,sizeof s->mm);memcpy(g_xmm,s->xm,sizeof s->xm);
-}
 static int readable(uint32_t va,uint32_t n) {
     if(!va || !n || n>4*1024*1024 || va>0x7f000000u-n)return 0;
 #ifdef FC_DESKTOP_PLAYER
-    return winport_readable(&wide.reads,hle_ptr(va),n);
+    wide.validation_checks++;
+    return fc_game_readable(va,n);
 #else
     return 1;
 #endif
@@ -199,13 +165,10 @@ static void report_refusal(void) {
 }
 static int allocate(void) {
     if(wide.base)return 1;
-    /* A high fixed reservation leaves normal low-address first-fit guest heap
-       growth unchanged. Refuse rather than borrow source allocations. */
-    for(uint32_t va=0x70000000u;va<0x7e000000u;va+=0x01000000u)
-        if((wide.base=hle_vm_reserve(va,PRIVATE_N)))break;
-    if(!wide.base){fail("private guest reservation unavailable");return 0;}
+    if (!fc_game_draw_scratch(PRIVATE_N)) { fail("drawing scratch unavailable"); return 0; }
+    wide.base=FC_DRAW_SCRATCH;
     wide.saved_data=malloc(DATA_N);
-    if(!wide.saved_data){hle_vm_release(wide.base,PRIVATE_N);wide.base=0;fail("host snapshot allocation");return 0;}
+    if(!wide.saved_data){fc_game_clear_scratch();wide.base=0;fail("host snapshot allocation");return 0;}
     return 1;
 }
 int fc_wide_running(void){return wide.running;}
@@ -215,12 +178,12 @@ uint32_t fc_wide_horizontal(uint32_t value) {
     /* Widen only the conservative horizontal bound; near and vertical source
        predicates still execute. Positive source magnitudes are expected. */
     if(value>INT32_MAX){fail("horizontal fixed-point overflow");return value;}
-    unsigned center=fc_projection_center(MEM8(PC_SPLIT));
+    unsigned center=fc_projection_center(fc_get_u8(PC_SPLIT));
     return (uint32_t)((uint64_t)value*center/(center+(unsigned)wide.margin));
 }
 static int packet_room(unsigned count) {
     if(!wide.running)return 1;
-    uint32_t p=MEM32(FC_DRAW_CURSOR),lo=wide.base+TERRAIN_OFF;
+    uint32_t p=fc_get_u32(FC_DRAW_CURSOR),lo=wide.base+TERRAIN_OFF;
     if(wide.failed || p<lo || p-lo>ARENA_N-count*PACKET || (p-lo)%PACKET){
         fail("private packet capacity or cursor");return 0;
     }
@@ -239,16 +202,16 @@ static int policy(void) {
     /* Terrain runs before 00414e80 locks the software surface. Its pitch is
        transient/zero between frames, so it cannot gate source-independent
        packet production here. scene.c validates pitch at actual consumption. */
-    int valid=MEM8(PC_SPLIT)?(margin==214 || margin==128):(margin==427 || margin==256);
-    return valid && MEM32(PC_PHASE)==FC_PHASE_PLAY && MEM8(PC_DISPLAY_RGB565)?margin:0;
+    int valid=fc_get_u8(PC_SPLIT)?(margin==214 || margin==128):(margin==427 || margin==256);
+    return valid && fc_get_u32(PC_PHASE)==FC_PHASE_PLAY && fc_get_u8(PC_DISPLAY_RGB565)?margin:0;
 }
 static int clamp(int x,int lo,int hi){return x<lo?lo:x>hi?hi:x;}
 
 static int validate_grid(int z,int x,int *z_count,int *x_count) {
-    uint32_t grid=MEM32(PC_TERRAIN_GRID),sections=MEM32(PC_TERRAIN_SECTIONS);
+    uint32_t grid=fc_get_u32(PC_TERRAIN_GRID),sections=fc_get_u32(PC_TERRAIN_SECTIONS);
     if(!readable(grid,PC_TERRAIN_FIRST_CELL)){fail("grid header unreadable");return 0;}
-    uint32_t w=MEM32(grid+PC_TERRAIN_WIDTH),h=MEM32(grid+PC_TERRAIN_HEIGHT);
-    uint32_t declared=MEM32(grid);
+    uint32_t w=fc_get_u32(grid+PC_TERRAIN_WIDTH),h=fc_get_u32(grid+PC_TERRAIN_HEIGHT);
+    uint32_t declared=fc_get_u32(grid);
     /* GRDB+12 fields retain disk stride w. +0x24 already skips the first
        sentinel column, and the final sentinel row is outside the runtime
        domain. arg0 Z is the inner column; arg1 X is the outer row. */
@@ -268,7 +231,7 @@ static int validate_grid(int z,int x,int *z_count,int *x_count) {
     /* The source lookup has no bounds or section-pointer guard. Validate the
        full cells that any clamped 5x5 auxiliary preparation can visit. */
     for(int row=x0;row<=x1;row++)for(int col=z0;col<=z1;col++){
-        uint32_t cell=MEM32(grid+pc_terrain_cell_offset(row,col,w));
+        uint32_t cell=fc_get_u32(grid+pc_terrain_cell_offset(row,col,w));
         uint32_t id=pc_terrain_section_offset(cell)/4;
         if(!id || id>declared){
             fail("runtime section ID outside declared count");
@@ -276,7 +239,7 @@ static int validate_grid(int z,int x,int *z_count,int *x_count) {
             return 0;
         }
         if(sections>UINT32_MAX-4*id || !readable(sections+4*id,4) ||
-           !readable(MEM32(sections+4*id),0x5d0)){
+           !readable(fc_get_u32(sections+4*id),0x5d0)){
             fail("shifted section pointer unreadable");
             if(wide.refused<8)fprintf(stderr,"wide grid cell z=%d x=%d id=%u word=%08x disk=%ux%u\n",col,row,id,cell,w,h);
             return 0;
@@ -296,11 +259,10 @@ static void auxiliary(int z,int x,int z_count,int x_count) {
     for(unsigned window=0;window<5 && !wide.failed;window++){
         int window_z=clamp(z+offsets[window][0],0,z_count-FC_VIEW_TILES);
         int window_x=clamp(x+offsets[window][1],0,x_count-FC_VIEW_TILES);
-        uint32_t args[]={(uint32_t)window_z,(uint32_t)window_x,table,basis};
         /* The preparer writes only the mask for an invisible tile.
            Start every window with an empty private table. */
-        memset(hle_ptr(table),0,PC_VIEW_STRIDE);
-        hle_call_guest(0x452a20,4,args);
+        memset(fc_game_pointer(table),0,PC_VIEW_STRIDE);
+        fc_prepare_terrain(window_z,window_x,table,fc_game_pointer(basis));
         /* Keep the central pass first for its integer coordinates. Even an
            empty entry owns its cell when a later window overlaps it. */
         unsigned first_row=window_x-(x-1),first_column=window_z-(z-1);
@@ -309,60 +271,50 @@ static void auxiliary(int z,int x,int z_count,int x_count) {
             for(unsigned iz=0;iz<FC_VIEW_TILES;iz++){
                 uint32_t entry=table+pc_view_tile_offset(ix,iz);
                 uint8_t bit=(uint8_t)(1u<<(first_column+iz));
-                if(*row&bit){MEM32(entry)=0;continue;}
+                if(*row&bit){fc_set_u32(entry,0);continue;}
                 *row|=bit;
-                if(MEM32(entry)){
-                    if(!readable(MEM32(entry+4),0x5d0)){fail("prepared section unreadable");return;}
+                if(fc_get_u32(entry)){
+                    if(!readable(fc_get_u32(entry+4),0x5d0)){fail("prepared section unreadable");return;}
                     wide.sections++;if(window)wide.extra_sections++;
                 }
             }
         }
-        hle_call_guest(0x453360,4,args);
+        fc_draw_terrain(window_z,window_x,table,fc_game_pointer(basis));
     }
 }
-void fc_wide_terrain(void (*stock)(void)) {
-    if(wide.running){stock();return;}
-    uint32_t args[]={A32(0),A32(1),A32(2),A32(3)};
-    uint32_t begin=MEM32(FC_DRAW_CURSOR),old_base=MEM32(FC_DRAW_RECORDS);
-    stock(); /* Exactly the stock source call, including its returned machine. */
-    uint32_t end=MEM32(FC_DRAW_CURSOR);
+void fc_wide_terrain(uint32_t z,uint32_t x,uint32_t table,const uint32_t basis[9]) {
+    uint32_t begin=fc_get_u32(FC_DRAW_CURSOR),old_base=fc_get_u32(FC_DRAW_RECORDS);
+    fc_draw_terrain(z,x,table,basis);
+    uint32_t end=fc_get_u32(FC_DRAW_CURSOR);
     wide.terrain_ready=wide.sorted_ready=0;wide.failure=NULL;wide.failed=0;
     wide.slice_count=wide.aux_count=wide.model_attempts=0;
     wide.point_count=0;
     wide.stock_occluders.count=wide.extra_occluders.count=wide.merged_occluders.count=0;
     begin_impacts(old_base);
     int margin=policy(),z_count=0,x_count=0;
-#ifdef FC_DESKTOP_PLAYER
-    wide.reads.count=0;
-#endif
     if(!margin)return;
     if(begin<old_base || end<=begin || (begin-old_base)%PACKET || (end-begin)%PACKET ||
        end-old_base>5024*PACKET){fail("stock terrain arena range");report_refusal();return;}
-    if(!readable(args[2],PC_VIEW_STRIDE)){fail("stock prepared table unreadable");report_refusal();return;}
-    if(!readable(args[3],BASIS_N)){fail("stock terrain basis unreadable");report_refusal();return;}
-    if(!readable(MEM32(PC_TERRAIN_POINTS),POINT_N)){fail("stock point scratch unreadable");report_refusal();return;}
-    if(!validate_grid((int32_t)args[0],(int32_t)args[1],&z_count,&x_count)){report_refusal();return;}
+    if(!readable(table,PC_VIEW_STRIDE)){fail("stock prepared table unreadable");report_refusal();return;}
+    if(!readable(fc_get_u32(PC_TERRAIN_POINTS),POINT_N)){fail("stock point scratch unreadable");report_refusal();return;}
+    if(!validate_grid((int32_t)z,(int32_t)x,&z_count,&x_count)){report_refusal();return;}
     if(!allocate()){report_refusal();return;}
     impact.extra.base=wide.base;
     impact.merged.base=wide.base+MERGE_OFF;
     memset(impact.extra.face,0,sizeof impact.extra.face);
-    struct machine saved;save_machine(&saved);
-    memcpy(wide.saved_data,hle_ptr(DATA),DATA_N);
-    memcpy(hle_ptr(wide.base+POINT_OFF),hle_ptr(MEM32(PC_TERRAIN_POINTS)),POINT_N);
-    memcpy(hle_ptr(wide.base+BASIS_OFF),hle_ptr(args[3]),BASIS_N);
-    memset(hle_ptr(wide.base+TERRAIN_OFF),0,ARENA_N);
+    memcpy(wide.saved_data,fc_game_pointer(DATA),DATA_N);
+    memcpy(fc_game_pointer(wide.base+POINT_OFF),fc_game_pointer(fc_get_u32(PC_TERRAIN_POINTS)),POINT_N);
+    memcpy(fc_game_pointer(wide.base+BASIS_OFF),basis,BASIS_N);
+    memset(fc_game_pointer(wide.base+TERRAIN_OFF),0,ARENA_N);
     wide.running=1;wide.margin=margin;
-    /* No auxiliary loop may hand the global guest machine to another thread
-       while the temporary source .data snapshot is installed. */
-    recomp_yield_hook=NULL;g_esp=wide.base+STACK_OFF+STACK_N-64;
-    MEM32(FC_DRAW_CURSOR)=wide.base+TERRAIN_OFF;
-    MEM32(PC_TERRAIN_POINTS)=wide.base+POINT_OFF;
-    auxiliary((int32_t)args[0],(int32_t)args[1],z_count,x_count);
-    uint32_t cursor=MEM32(FC_DRAW_CURSOR),lo=wide.base+TERRAIN_OFF;
+    fc_set_u32(FC_DRAW_CURSOR,wide.base+TERRAIN_OFF);
+    fc_set_u32(PC_TERRAIN_POINTS,wide.base+POINT_OFF);
+    auxiliary((int32_t)z,(int32_t)x,z_count,x_count);
+    uint32_t cursor=fc_get_u32(FC_DRAW_CURSOR),lo=wide.base+TERRAIN_OFF;
     if(cursor<lo || cursor-lo>ARENA_N || (cursor-lo)%PACKET)fail("terrain output cursor");
     wide.terrain_count=wide.failed?0:(cursor-lo)/PACKET;
-    memcpy(hle_ptr(DATA),wide.saved_data,DATA_N);
-    restore_machine(&saved);wide.running=0;
+    memcpy(fc_game_pointer(DATA),wide.saved_data,DATA_N);
+    wide.running=0;
     if(wide.failed || !wide.terrain_count){if(!wide.failed)fail("empty wider terrain");report_refusal();return;}
     wide.old_base=old_base;wide.old_begin=begin;wide.old_end=end;wide.terrain_ready=1;
     wide.aux_count=wide.terrain_count;
@@ -375,8 +327,8 @@ void fc_wide_terrain(void (*stock)(void)) {
 /* 00419d50 leaves the 3DHY and 3DMI payloads twelve bytes beyond their
    chunk headers. Check their actual byte lengths before walking the rig. */
 static uint32_t payload(uint32_t address,uint32_t tag,unsigned limit) {
-    if(address<12 || !readable(address-12,12) || MEM32(address-12)!=tag)return 0;
-    uint32_t bytes=MEM32(address-8);
+    if(address<12 || !readable(address-12,12) || fc_get_u32(address-12)!=tag)return 0;
+    uint32_t bytes=fc_get_u32(address-8);
     if(bytes<=12 || bytes-12>limit || !readable(address,bytes-12))return 0;
     return bytes-12;
 }
@@ -386,7 +338,7 @@ static int covered(uint8_t *used,unsigned first,unsigned count,unsigned limit) {
     return 1;
 }
 static int hierarchy(uint32_t resource,unsigned frame,unsigned nv,unsigned nn) {
-    uint32_t parts=MEM32(resource+PC_MODEL_HIERARCHY),channels=MEM32(resource+PC_MODEL_POSE_CHANNELS);
+    uint32_t parts=fc_get_u32(resource+PC_MODEL_HIERARCHY),channels=fc_get_u32(resource+PC_MODEL_POSE_CHANNELS);
     unsigned bytes=payload(parts,0x33444859,32*PC_MODEL_DESCRIPTOR_BYTES);
     unsigned values=payload(channels,0x33444d49,2*(65536+4096))/2;
     if(!bytes || bytes%PC_MODEL_DESCRIPTOR_BYTES || !values)return 0;
@@ -398,16 +350,16 @@ static int hierarchy(uint32_t resource,unsigned frame,unsigned nv,unsigned nn) {
     unsigned depth=0,written_v=0,written_n=0;
     for(unsigned i=0;i<bytes;i+=PC_MODEL_DESCRIPTOR_BYTES){
         uint32_t row=parts+i;
-        unsigned d=MEM8(row+PC_MODEL_SLOT),flags=MEM8(row+PC_MODEL_SELECTORS);
+        unsigned d=fc_get_u8(row+PC_MODEL_SLOT),flags=fc_get_u8(row+PC_MODEL_SELECTORS);
         if(!d || d>7 || d>depth+1 || fc_model_last_part(flags)!=(i+PC_MODEL_DESCRIPTOR_BYTES==bytes))return 0;
         depth=d;
-        unsigned normal_count=MEM8(row+PC_MODEL_NORMAL_COUNT);
-        unsigned point_count=MEM8(row+PC_MODEL_POINT_COUNT);
-        if(!covered(normals,MEM8(row+PC_MODEL_NORMAL_START),normal_count,nn) ||
-           !covered(vertices,MEM8(row+PC_MODEL_POINT_START),point_count,nv))return 0;
+        unsigned normal_count=fc_get_u8(row+PC_MODEL_NORMAL_COUNT);
+        unsigned point_count=fc_get_u8(row+PC_MODEL_POINT_COUNT);
+        if(!covered(normals,fc_get_u8(row+PC_MODEL_NORMAL_START),normal_count,nn) ||
+           !covered(vertices,fc_get_u8(row+PC_MODEL_POINT_START),point_count,nv))return 0;
         written_n+=normal_count;written_v+=point_count;
         for(unsigned j=FC_MODEL_MOVE_X;j<=FC_MODEL_TURN_Z;j++){
-            uint16_t field=MEM16(row+pc_model_component_offset(j));
+            uint16_t field=fc_get_u16(row+pc_model_component_offset(j));
             FcModelSample sample=fc_model_sample(j,flags,field,frame);
             if(sample.indexed && sample.index>=values)return 0;
         }
@@ -426,74 +378,74 @@ enum { INSTANCE_BYTES=80, RESOURCE_BYTES=PC_MODEL_BOXES+4 };
    use this exception for lighting. */
 static int empty_reflection_basis(uint32_t normals,uint32_t radii) {
     return normals<=UINT32_MAX-16 && radii==normals+16 &&
-           payload(normals,0x34444e4c,4)==4 && MEM32(normals-4)==1 &&
-           payload(radii,0x3344524c,4)==4 && MEM32(radii-4)==1 && !MEM32(radii);
+           payload(normals,0x34444e4c,4)==4 && fc_get_u32(normals-4)==1 &&
+           payload(radii,0x3344524c,4)==4 && fc_get_u32(radii-4)==1 && !fc_get_u32(radii);
 }
-static int model_kind(uint32_t instance,uint32_t flags,unsigned *vertex_count,unsigned *capacity) {
-    if(!readable(instance,INSTANCE_BYTES) || !readable(flags,4) || (MEM32(flags)&0x20))return 0;
-    uint32_t resource=MEM32(instance+PC_SHAPE_MODEL);
+static int model_kind(uint32_t instance,const void *flags,unsigned *vertex_count,unsigned *capacity) {
+    if(!readable(instance,INSTANCE_BYTES) || !flags || (*(const uint8_t *)flags&0x20))return 0;
+    uint32_t resource=fc_get_u32(instance+PC_SHAPE_MODEL);
     if(!readable(resource,RESOURCE_BYTES))return 0;
-    unsigned current=MEM16(instance+PC_SHAPE_FRAME);
-    if(current>4095 || current>=MEM16(resource+PC_MODEL_FEATURES))return 0;
+    unsigned current=fc_get_u16(instance+PC_SHAPE_FRAME);
+    if(current>4095 || current>=fc_get_u16(resource+PC_MODEL_FEATURES))return 0;
     /* A rigid draw may use a smaller restore set. Use the same geometry
        decision as the producer before allowing that path. */
-    FcModelGeometry geometry=fc_model_geometry_path(MEM32(resource+PC_MODEL_FEATURES));
+    FcModelGeometry geometry=fc_model_geometry_path(fc_get_u32(resource+PC_MODEL_FEATURES));
     int model=geometry==FC_MODEL_RIGID?RIGID:ARTICULATED;
     /* Articulated meshes share frame zero geometry, bounds center and
        parameters. Only channels use the instance frame. Keep its radius. */
     unsigned frame=model==ARTICULATED?0:current;
-    uint32_t vertices=MEM32(resource+PC_MODEL_VERTICES),normals=MEM32(resource+PC_MODEL_NORMALS);
+    uint32_t vertices=fc_get_u32(resource+PC_MODEL_VERTICES),normals=fc_get_u32(resource+PC_MODEL_NORMALS);
     uint32_t slot=pc_model_frame_offset(frame);
     if(!readable(vertices,slot+4) || !readable(normals,slot+4) ||
-       frame>=MEM32(vertices) || frame>=MEM32(normals))return 0;
-    uint32_t vb=MEM32(vertices+slot),nb=MEM32(normals+slot);
+       frame>=fc_get_u32(vertices) || frame>=fc_get_u32(normals))return 0;
+    uint32_t vb=fc_get_u32(vertices+slot),nb=fc_get_u32(normals+slot);
     if(!readable(vb,4) || !readable(nb,4))return 0;
-    uint32_t nv=MEM32(vb),nn=MEM32(nb);
+    uint32_t nv=fc_get_u32(vb),nn=fc_get_u32(nb);
     if(!nv || nv>256 || nn>256 || !readable(vb,4+8*nv) || !readable(nb,4+8*nn))return 0;
     if(model==ARTICULATED && !hierarchy(resource,current,nv,nn))return 0;
     *vertex_count=nv;
-    uint32_t commands=MEM32(resource+PC_MODEL_LINKS),materials=MEM32(resource+PC_MODEL_MATERIALS);
-    uint32_t params=MEM32(resource+PC_MODEL_RADII);
-    if(!readable(commands,4) || !readable(params,slot+4) || frame>=MEM32(params) ||
-       !readable(MEM32(resource+PC_MODEL_BOXES),16+16*frame))return 0;
-    uint32_t n=MEM32(commands);
+    uint32_t commands=fc_get_u32(resource+PC_MODEL_LINKS),materials=fc_get_u32(resource+PC_MODEL_MATERIALS);
+    uint32_t params=fc_get_u32(resource+PC_MODEL_RADII);
+    if(!readable(commands,4) || !readable(params,slot+4) || frame>=fc_get_u32(params) ||
+       !readable(fc_get_u32(resource+PC_MODEL_BOXES),16+16*frame))return 0;
+    uint32_t n=fc_get_u32(commands);
     if(!n || n>2048 || !readable(commands,4+MODEL_COMMAND_BYTES*n) || n>MAX_PACKETS-wide.aux_count)return 0;
     /* A mesh can interleave ordinary faces, reflections and effects. Each
        reflected polygon needs a second slot, even if the old camera culled
        it. Reserve the full output before touching the auxiliary arena. */
-    uint32_t extents=MEM32(params+slot),limit=n;
+    uint32_t extents=fc_get_u32(params+slot),limit=n;
     int empty_basis=!nn && model==RIGID && empty_reflection_basis(nb,extents);
     for(unsigned i=0;i<n;i++){
-        uint32_t p=commands+4+MODEL_COMMAND_BYTES*i,word=MEM32(p);
+        uint32_t p=commands+4+MODEL_COMMAND_BYTES*i,word=fc_get_u32(p);
         FcModelCommand command=fc_model_command(word);
         unsigned kind=command.shape;
         FcModelShade style=fc_model_shade(word);
         if(kind==FC_MODEL_SQUARE || kind==FC_MODEL_STRIP || kind==FC_MODEL_FAN){
             model|=EFFECTS;
-            if(!readable(extents,4) || MEM32(extents)>256 ||
-               !readable(extents,4+2*MEM32(extents)) || MEM8(p+4)>=nv)return 0;
+            if(!readable(extents,4) || fc_get_u32(extents)>256 ||
+               !readable(extents,4+2*fc_get_u32(extents)) || fc_get_u8(p+4)>=nv)return 0;
             if(kind==FC_MODEL_FAN){
                 /* Fans emit their own wedges and return no surface for
                    reflection. Even a flagged fan uses inline colours and
                    a wedge count, never a material offset or a second layer. */
                 unsigned cap=word>>16;
-                if(!fan_cap(cap) || MEM8(p+8)>=MEM32(extents))return 0;
+                if(!fan_cap(cap) || fc_get_u8(p+8)>=fc_get_u32(extents))return 0;
                 limit+=cap-1;
                 if(limit>MAX_PACKETS-wide.aux_count)return 0;
                 continue;
             }
             if(command.reflected || (style!=FC_MODEL_FLAT_MONO && style!=FC_MODEL_SPECIAL_RGB) ||
-               MEM8(p+6)>=MEM32(extents) ||
-               (kind==FC_MODEL_STRIP && (MEM8(p+5)>=nv || MEM8(p+7)>=MEM32(extents))))return 0;
+               fc_get_u8(p+6)>=fc_get_u32(extents) ||
+               (kind==FC_MODEL_STRIP && (fc_get_u8(p+5)>=nv || fc_get_u8(p+7)>=fc_get_u32(extents))))return 0;
         }else{
             if(kind!=FC_MODEL_TRIANGLE && kind!=FC_MODEL_QUAD)return 0;
-            for(unsigned j=0;j<kind;j++)if(MEM8(p+4+j)>=nv)return 0;
+            for(unsigned j=0;j<kind;j++)if(fc_get_u8(p+4+j)>=nv)return 0;
         }
         uint32_t offset=word>>16;
         int textured=word&FC_MODEL_TEXTURED;
         if((word&7)!=(kind==FC_MODEL_TRIANGLE?3u:4u) || style>FC_MODEL_SPECIAL_RGB ||
            !readable(materials,offset+(textured?16:4)) ||
-           (textured && !readable(MEM32(materials+offset+12),0x34)))return 0;
+           (textured && !readable(fc_get_u32(materials+offset+12),0x34)))return 0;
         unsigned normal_count=0;
         if(style==FC_MODEL_FACE_MONO || style==FC_MODEL_FACE_RGB)normal_count=1;
         if(style==FC_MODEL_VERTEX_MONO || style==FC_MODEL_VERTEX_RGB)normal_count=kind;
@@ -505,38 +457,38 @@ static int model_kind(uint32_t instance,uint32_t flags,unsigned *vertex_count,un
         }
         unsigned available=nn;
         if(empty_basis && command.reflected && style==FC_MODEL_FLAT_MONO)available=1;
-        for(unsigned j=0;j<normal_count;j++)if(MEM8(p+8+j)>=available)return 0;
+        for(unsigned j=0;j<normal_count;j++)if(fc_get_u8(p+8+j)>=available)return 0;
     }
     if((model&REFLECTED) &&
-       (!(model&RIGID) || !(MEM8(instance+PC_SHAPE_DRAW_FLAGS)&FC_MODEL_CAMERA) ||
-        !readable(MEM32(PC_VIEW),12) ||
-        !readable(MEM32(fc_draw_sheet_slot(REFLECTION_SHEET)),52)))return 0;
+       (!(model&RIGID) || !(fc_get_u8(instance+PC_SHAPE_DRAW_FLAGS)&FC_MODEL_CAMERA) ||
+        !readable(fc_get_u32(PC_VIEW),12) ||
+        !readable(fc_get_u32(fc_draw_sheet_slot(REFLECTION_SHEET)),52)))return 0;
     if(capacity)*capacity=limit;
     return model;
 }
 /* The model draw is shared. Only tag a registered class 10 support or
    the standalone class 11 purchase sign. Its six quads and one triangle
    are shared across levels, with different resources and artwork. */
-static int occlusion_model(uint32_t instance,uint32_t flags,unsigned *nv){
+static int occlusion_model(uint32_t instance,const void *flags,unsigned *nv){
     if(!fc_scene_capturing() || instance<PC_ACTOR_MODEL)return OCC_OTHER;
     uint32_t actor=instance-PC_ACTOR_MODEL;
-    if(flags!=actor+PC_ACTOR_FLAGS || !readable(actor,PC_ACTOR_MODEL+INSTANCE_BYTES))return OCC_OTHER;
-    if(MEM8(actor+PC_ACTOR_CLASS)==FC_CLASS_MOVING_SUPPORT &&
-       MEM32(actor+PC_ACTOR_METHOD)==pc_actor_callback(FC_ACTOR_MOVING_SUPPORT)){
-        uint32_t count=MEM32(PC_PLATFORM_SUPPORT_COUNT);
+    if(flags!=fc_game_pointer(actor+PC_ACTOR_FLAGS) || !readable(actor,PC_ACTOR_MODEL+INSTANCE_BYTES))return OCC_OTHER;
+    if(fc_get_u8(actor+PC_ACTOR_CLASS)==FC_CLASS_MOVING_SUPPORT &&
+       fc_get_u32(actor+PC_ACTOR_METHOD)==FC_ACTOR_MOVING_SUPPORT){
+        uint32_t count=fc_get_u32(PC_PLATFORM_SUPPORT_COUNT);
         if(count>FC_PLATFORM_SUPPORTS)return OCC_OTHER;
         for(unsigned i=0;i<count;i++)
-            if(MEM32(PC_PLATFORM_SUPPORT_LIST+PC_PLATFORM_SUPPORT_BYTES*i)==actor &&
+            if(fc_get_u32(PC_PLATFORM_SUPPORT_LIST+PC_PLATFORM_SUPPORT_BYTES*i)==actor &&
                model_kind(instance,flags,nv,NULL)==RIGID)return OCC_DECK;
-    }else if(MEM8(actor+PC_ACTOR_CLASS)==FC_CLASS_LINKED_MODEL &&
-             MEM32(actor+PC_ACTOR_METHOD)==pc_actor_callback(FC_ACTOR_LINKED_MODEL) &&
-             readable(actor,PC_LINKED_PARENT+4) && !MEM32(actor+PC_LINKED_PARENT) &&
+    }else if(fc_get_u8(actor+PC_ACTOR_CLASS)==FC_CLASS_LINKED_MODEL &&
+             fc_get_u32(actor+PC_ACTOR_METHOD)==FC_ACTOR_LINKED_MODEL &&
+             readable(actor,PC_LINKED_PARENT+4) && !fc_get_u32(actor+PC_LINKED_PARENT) &&
              model_kind(instance,flags,nv,NULL)==RIGID && *nv==10){
         /* model_kind validated the complete command span and indices. */
-        uint32_t commands=MEM32(MEM32(instance+PC_SHAPE_MODEL)+PC_MODEL_LINKS);
-        if(MEM32(commands)!=7)return OCC_OTHER;
+        uint32_t commands=fc_get_u32(fc_get_u32(instance+PC_SHAPE_MODEL)+PC_MODEL_LINKS);
+        if(fc_get_u32(commands)!=7)return OCC_OTHER;
         for(unsigned i=0;i<7;i++)
-            if(MEM16(commands+4+MODEL_COMMAND_BYTES*i)!=(i==6?0x03c3:0x04c4))return OCC_OTHER;
+            if(fc_get_u16(commands+4+MODEL_COMMAND_BYTES*i)!=(i==6?0x03c3:0x04c4))return OCC_OTHER;
         return OCC_SIGN;
     }
     return OCC_OTHER;
@@ -550,17 +502,17 @@ static void tag_faces(struct fc_occlusion_list *list,uint32_t begin,uint32_t end
     if(!nv || end<=begin || (end-begin)%PACKET || (end-begin)/PACKET>FC_OCCLUSION_FACES-list->count ||
        !readable(begin,end-begin) || !readable(points,8*nv))return;
     for(uint32_t p=begin;p<end;p+=PACKET){
-        unsigned code=MEM8(p+4),corners=code&7;
-        if(MEM8(p+5)!=7 || (role==OCC_DECK?code!=0xa4:(code!=0xc4 && code!=0xc3)))continue;
+        unsigned code=fc_get_u8(p+4),corners=code&7;
+        if(fc_get_u8(p+5)!=7 || (role==OCC_DECK?code!=0xa4:(code!=0xc4 && code!=0xc3)))continue;
         struct fc_occlusion_face face={.packet=p,.tag={.role=role,.height=height}};
         unsigned j=0;
         for(;j<corners;j++){
-            uint32_t xy=MEM32(p+40+4*j);
+            uint32_t xy=fc_get_u32(p+40+4*j);
             int depth=0;
             for(unsigned k=0;k<nv;k++){
                 uint32_t v=points+8*k;
-                if(MEM32(v)!=xy)continue;
-                int z=(int16_t)MEM16(v+4);
+                if(fc_get_u32(v)!=xy)continue;
+                int z=(int16_t)fc_get_u16(v+4);
                 if(z<=0 || (depth && z!=depth)){depth=0;break;}
                 depth=z;
             }
@@ -574,12 +526,12 @@ static void tag_faces(struct fc_occlusion_list *list,uint32_t begin,uint32_t end
 /* Surface shading always writes style 2..5. Only the reflection pass
    emits a textured command with style zero, immediately before its mate. */
 static int reflection_layer(uint32_t packet){
-    return (MEM8(packet+FC_DRAW_COMMAND)&0xf0)==FC_MODEL_TEXTURED;
+    return (fc_get_u8(packet+FC_DRAW_COMMAND)&0xf0)==FC_MODEL_TEXTURED;
 }
 
 static int same_face(uint32_t a,uint32_t b,unsigned corners){
-    return MEM32(a)==MEM32(b) &&
-           !memcmp(hle_ptr(a+FC_DRAW_XY),hle_ptr(b+FC_DRAW_XY),4*corners);
+    return fc_get_u32(a)==fc_get_u32(b) &&
+           !memcmp(fc_game_pointer(a+FC_DRAW_XY),fc_game_pointer(b+FC_DRAW_XY),4*corners);
 }
 
 /* Preserve the entire stock stream as an ordered subsequence. A strip can
@@ -587,21 +539,21 @@ static int same_face(uint32_t a,uint32_t b,unsigned corners){
    Never split a reflection from its surface or reuse a stale blend byte. */
 static int merge_reflections(uint32_t begin,uint32_t end,uint32_t lo,uint32_t cursor){
     if(end!=begin && !readable(begin,end-begin))return 0;
-    int width=2*(int)fc_projection_center(MEM8(PC_SPLIT));
+    int width=2*(int)fc_projection_center(fc_get_u8(PC_SPLIT));
     for(uint32_t p=lo;p<cursor;){
-        unsigned corners=MEM8(p+FC_DRAW_COMMAND)&7;
+        unsigned corners=fc_get_u8(p+FC_DRAW_COMMAND)&7;
         if(corners!=3 && corners!=4)return 0;
         unsigned span=reflection_layer(p)?FACE_PAIR:PACKET;
         if(span==FACE_PAIR &&
            (cursor-p<span || reflection_layer(p+PACKET) ||
-            (MEM8(p+PACKET+FC_DRAW_COMMAND)&7)!=corners ||
+            (fc_get_u8(p+PACKET+FC_DRAW_COMMAND)&7)!=corners ||
             !same_face(p,p+PACKET,corners)))return 0;
         unsigned matched=0;
         while(matched<span && matched<end-begin &&
-              MEM8(begin+matched+FC_DRAW_COMMAND)==MEM8(p+matched+FC_DRAW_COMMAND) &&
+              fc_get_u8(begin+matched+FC_DRAW_COMMAND)==fc_get_u8(p+matched+FC_DRAW_COMMAND) &&
               same_face(begin+matched,p+matched,corners))matched+=PACKET;
         if(matched==span){
-            memcpy(hle_ptr(p),hle_ptr(begin),span);
+            memcpy(fc_game_pointer(p),fc_game_pointer(begin),span);
             begin+=span;
             p+=span;
             continue;
@@ -609,12 +561,12 @@ static int merge_reflections(uint32_t begin,uint32_t end,uint32_t lo,uint32_t cu
         if(matched)return 0;
         int left=1,right=1;
         for(unsigned j=0;j<corners;j++){
-            int x=(int16_t)MEM16(fc_draw_x(p,j));
+            int x=(int16_t)fc_get_u16(fc_draw_x(p,j));
             if(x>=0)left=0;
             if(x<width)right=0;
         }
         if(!left && !right)return 0;
-        if(span==FACE_PAIR)MEM8(p+FC_DRAW_BLEND)=1;
+        if(span==FACE_PAIR)fc_set_u8(p+FC_DRAW_BLEND,1);
         p+=span;
     }
     return begin==end;
@@ -628,22 +580,24 @@ static int merge_reflections(uint32_t begin,uint32_t end,uint32_t lo,uint32_t cu
 static int stable_region(uint32_t p,uint32_t bytes) {
     return p>=DATA+DATA_N && p<wide.base && bytes<=wide.base-p;
 }
-static int isolated_rigid(uint32_t instance,uint32_t flags,unsigned vertices) {
-    if(!stable_region(instance,INSTANCE_BYTES) || !stable_region(flags,4))return 0;
-    uint32_t resource=MEM32(instance+PC_SHAPE_MODEL);
+static int isolated_rigid(uint32_t instance,const void *flags,unsigned vertices) {
+    if(!stable_region(instance,INSTANCE_BYTES))return 0;
+    uintptr_t offset=(uintptr_t)flags-(uintptr_t)fc_game_pointer(FC_WORLD_START);
+    if(offset<FC_WORLD_BYTES)return 0;
+    uint32_t resource=fc_get_u32(instance+PC_SHAPE_MODEL);
     if(!stable_region(resource,RESOURCE_BYTES))return 0;
-    uint32_t slot=pc_model_frame_offset(MEM16(instance+PC_SHAPE_FRAME));
-    uint32_t points=MEM32(resource+PC_MODEL_VERTICES);
-    uint32_t normals=MEM32(resource+PC_MODEL_NORMALS);
-    uint32_t commands=MEM32(resource+PC_MODEL_LINKS);
+    uint32_t slot=pc_model_frame_offset(fc_get_u16(instance+PC_SHAPE_FRAME));
+    uint32_t points=fc_get_u32(resource+PC_MODEL_VERTICES);
+    uint32_t normals=fc_get_u32(resource+PC_MODEL_NORMALS);
+    uint32_t commands=fc_get_u32(resource+PC_MODEL_LINKS);
     if(!stable_region(points,slot+4) || !stable_region(normals,slot+4) ||
        !stable_region(commands,4))return 0;
-    return stable_region(MEM32(points+slot),4+8*vertices) &&
-           stable_region(commands,4+MODEL_COMMAND_BYTES*MEM32(commands));
+    return stable_region(fc_get_u32(points+slot),4+8*vertices) &&
+           stable_region(commands,4+MODEL_COMMAND_BYTES*fc_get_u32(commands));
 }
 #else
 /* A host with arbitrary producers has no fixed set of model writes. */
-static int isolated_rigid(uint32_t instance,uint32_t flags,unsigned vertices) {
+static int isolated_rigid(uint32_t instance,const void *flags,unsigned vertices) {
     (void)instance;(void)flags;(void)vertices;
     return 0;
 }
@@ -651,7 +605,7 @@ static int isolated_rigid(uint32_t instance,uint32_t flags,unsigned vertices) {
 
 /* The native rigid path writes its pointers, reflection byte, one
    transform, one light and the packet cursor. The instance, projected
-   points, clip bytes, packets and call stack already have private storage.
+   points, clip bytes and packets already have private storage.
    Keep the same spans on save and restore, even for an empty or failed draw. */
 struct rigid_state {
     uint8_t matrix[MODEL_TRANSFORMS-MODEL_VERTEX_BASE+PC_MATRIX_BYTES];
@@ -660,8 +614,8 @@ struct rigid_state {
 };
 enum model_copy { SAVE_MODEL, RESTORE_MODEL };
 static inline void model_bytes(enum model_copy action,void *saved,uint32_t address,size_t n) {
-    if(action==SAVE_MODEL)memcpy(saved,hle_ptr(address),n);
-    else memcpy(hle_ptr(address),saved,n);
+    if(action==SAVE_MODEL)memcpy(saved,fc_game_pointer(address),n);
+    else memcpy(fc_game_pointer(address),saved,n);
 }
 static void model_globals(enum model_copy action,struct rigid_state *saved,int compact) {
     if(!compact){
@@ -675,9 +629,9 @@ static void model_globals(enum model_copy action,struct rigid_state *saved,int c
 #ifdef FC_CHECK_MODEL_RESTORE
     /* The test build retains an independent image. Detect a new global
        write even if the corresponding picture is unchanged. */
-    if(action==SAVE_MODEL)memcpy(wide.saved_data,hle_ptr(DATA),DATA_N);
+    if(action==SAVE_MODEL)memcpy(wide.saved_data,fc_game_pointer(DATA),DATA_N);
     else {
-        const uint8_t *current=hle_ptr(DATA);
+        const uint8_t *current=fc_game_pointer(DATA);
         if(memcmp(wide.saved_data,current,DATA_N)){
             size_t i=0;
             while(wide.saved_data[i]==current[i])i++;
@@ -695,9 +649,9 @@ static struct {
     unsigned captured;
 } display_projection;
 
-uint8_t *fc_wide_model_columns(uint32_t clips,unsigned count,unsigned *margin){
+uint8_t *fc_wide_model_columns(const uint8_t *clips,unsigned count,unsigned *margin){
     if(!impact.model || wide.running || !wide.terrain_ready || !count)return NULL;
-    uint32_t offset=clips-MEM32(MODEL_CLIP);
+    uintptr_t offset=(uintptr_t)clips-(uintptr_t)fc_game_pointer(fc_get_u32(MODEL_CLIP));
     if(offset>=sizeof display_projection.clip || count>sizeof display_projection.clip-offset)return NULL;
     *margin=wide.margin;
     display_projection.captured+=count;
@@ -706,79 +660,75 @@ uint8_t *fc_wide_model_columns(uint32_t clips,unsigned count,unsigned *margin){
 
 /* The model path also draws scenery, particles and menu previews. Only
    a game unit's own model and flag block establish an eligible surface. */
-static int unit_model(uint32_t instance,uint32_t flags){
+static int unit_model(uint32_t instance,const void *flags){
     if(!impact.stock.base || instance<PC_ACTOR_MODEL)return 0;
     uint32_t actor=instance-PC_ACTOR_MODEL;
-    if(flags!=actor+PC_ACTOR_FLAGS || !readable(actor,PC_ACTOR_MODEL+INSTANCE_BYTES))return 0;
-    switch(MEM8(actor+PC_ACTOR_CLASS)){
+    if(flags!=fc_game_pointer(actor+PC_ACTOR_FLAGS) || !readable(actor,PC_ACTOR_MODEL+INSTANCE_BYTES))return 0;
+    switch(fc_get_u8(actor+PC_ACTOR_CLASS)){
     case FC_CLASS_PLAYER:case FC_CLASS_ANIMATED:case FC_CLASS_TURRET:
     case FC_CLASS_AIRCRAFT:case FC_CLASS_PLAYER_PROXY:case FC_CLASS_CARRIER:
     case FC_CLASS_SQUAD:case FC_CLASS_CAPTAIN:return 1;
     default:return 0;
     }
 }
-void fc_wide_model(void (*stock)(void)) {
-    if(wide.running){stock();return;}
-    uint32_t args[]={A32(0),A32(1),A32(2)},begin=MEM32(FC_DRAW_CURSOR);
+int fc_wide_model(uint32_t source,const void *attributes,uint32_t groups) {
+    uint32_t begin=fc_get_u32(FC_DRAW_CURSOR);
     unsigned model=impact.model=++impact.next;
-    impact.unit=unit_model(args[0],args[1]);
+    impact.unit=unit_model(source,attributes);
     display_projection.captured=0;
-    stock(); /* Preserve the original result, flags and any source scheduling. */
+    int visible=fc_admit_model(source,attributes,groups);
     impact.model=0;
-    uint32_t end=MEM32(FC_DRAW_CURSOR);
+    uint32_t end=fc_get_u32(FC_DRAW_CURSOR);
     unsigned nv=0;
-    int role=occlusion_model(args[0],args[1],&nv);
-    int32_t height=role?(int32_t)MEM32(args[0]+PC_SHAPE_ORIGIN+4):0;
-    if(role)tag_faces(&wide.stock_occluders,begin,end,MEM32(MODEL_POINTS),nv,role,height);
-    if(!wide.terrain_ready || !policy() || wide.model_attempts++>=128)return;
+    int role=occlusion_model(source,attributes,&nv);
+    int32_t height=role?(int32_t)fc_get_u32(source+PC_SHAPE_ORIGIN+4):0;
+    if(role)tag_faces(&wide.stock_occluders,begin,end,fc_get_u32(MODEL_POINTS),nv,role,height);
+    if(!wide.terrain_ready || !policy() || wide.model_attempts++>=128)return visible;
     if(begin<wide.old_end || end<begin || (begin-wide.old_base)%PACKET ||
        (end-begin)%PACKET || end-wide.old_base>5024*PACKET ||
-       wide.slice_count>=MAX_SLICES){wide.model_skips++;return;}
+       wide.slice_count>=MAX_SLICES){wide.model_skips++;return visible;}
     unsigned capacity=0;
-    int kind=role?RIGID:model_kind(args[0],args[1],&nv,&capacity);
-    if(!kind){wide.model_skips++;return;}
+    int kind=role?RIGID:model_kind(source,attributes,&nv,&capacity);
+    if(!kind){wide.model_skips++;return visible;}
     /* A rejected bounding sphere has no pose. Only then do we need
        the full camera path. A projected model keeps its exact vertices,
        lighting, animation and normals. */
-    int projected=(g_eax&255) && display_projection.captured==nv;
+    int projected=visible && display_projection.captured==nv;
     if(projected){
-        uint32_t codes=MEM32(MODEL_CLIP);
-        if(!readable(codes,nv) || !readable(MEM32(MODEL_POINTS),8*nv)){wide.model_skips++;return;}
-        if(!memcmp(hle_ptr(codes),display_projection.clip,nv))return;
-    }else if(kind!=RIGID && (g_eax&255)){
-        uint32_t codes=MEM32(MODEL_CLIP);
-        if(!readable(codes,nv)){wide.model_skips++;return;}
-        unsigned i=0;while(i<nv && (MEM8(codes+i)&0x41))i++;
-        if(i==nv)return;
+        uint32_t codes=fc_get_u32(MODEL_CLIP);
+        if(!readable(codes,nv) || !readable(fc_get_u32(MODEL_POINTS),8*nv)){wide.model_skips++;return visible;}
+        if(!memcmp(fc_game_pointer(codes),display_projection.clip,nv))return visible;
+    }else if(kind!=RIGID && visible){
+        uint32_t codes=fc_get_u32(MODEL_CLIP);
+        if(!readable(codes,nv)){wide.model_skips++;return visible;}
+        unsigned i=0;while(i<nv && (fc_get_u8(codes+i)&0x41))i++;
+        if(i==nv)return visible;
     }
-    int compact=kind==RIGID && isolated_rigid(args[0],args[1],nv);
+    int compact=kind==RIGID && isolated_rigid(source,attributes,nv);
     struct rigid_state state;
-    struct machine saved;save_machine(&saved);
     model_globals(SAVE_MODEL,&state,compact);
-    uint32_t instance=wide.base+MODEL_OFF,flags=instance+INSTANCE_BYTES;
-    memcpy(hle_ptr(instance),hle_ptr(args[0]),INSTANCE_BYTES);MEM32(flags)=MEM32(args[1]);
-    uint32_t call[]={instance,flags,args[2]};
+    uint32_t instance=wide.base+MODEL_OFF,flags;
+    memcpy(fc_game_pointer(instance),fc_game_pointer(source),INSTANCE_BYTES);
+    memcpy(&flags,attributes,sizeof flags);
     wide.running=1;wide.failed=0;wide.failure=NULL;
-    recomp_yield_hook=NULL;g_esp=wide.base+STACK_OFF+STACK_N-64;
     uint32_t first=wide.aux_count,lo=wide.base+first*PACKET;
-    if(kind&REFLECTED)memset(hle_ptr(lo),0,capacity*PACKET);
-    MEM32(FC_DRAW_CURSOR)=lo;
-    MEM32(MODEL_CLIP)=wide.base+MODEL_FLAG_OFF;
+    if(kind&REFLECTED)memset(fc_game_pointer(lo),0,capacity*PACKET);
+    fc_set_u32(FC_DRAW_CURSOR,lo);
+    fc_set_u32(MODEL_CLIP,wide.base+MODEL_FLAG_OFF);
     impact.model=model;
     if(projected){
-        memcpy(hle_ptr(MEM32(MODEL_CLIP)),display_projection.clip,nv);
-        call[1]=(MEM32(flags)>>25)&1;
-        hle_call_guest(0x4284b0,3,call);
+        memcpy(fc_game_pointer(fc_get_u32(MODEL_CLIP)),display_projection.clip,nv);
+        fc_model_packets(instance,(flags>>25)&1,groups);
     }else{
-        MEM32(MODEL_POINTS)=wide.base+MODEL_VERTEX_OFF;
-        hle_call_guest(0x4280a0,3,call);
+        fc_set_u32(MODEL_POINTS,wide.base+MODEL_VERTEX_OFF);
+        fc_admit_model(instance,&flags,groups);
     }
     impact.model=0;
-    uint32_t cursor=MEM32(FC_DRAW_CURSOR);
+    uint32_t cursor=fc_get_u32(FC_DRAW_CURSOR);
     if(cursor<lo || cursor>wide.base+ARENA_N || (cursor-lo)%PACKET)fail("model packet cursor");
     unsigned count=wide.failed?0:(cursor-lo)/PACKET;
     model_globals(RESTORE_MODEL,&state,compact);
-    restore_machine(&saved);wide.running=0;
+    wide.running=0;
 #ifdef FC_CHECK_MODEL_RESTORE
     if(compact){
         wide.compact_draws++;
@@ -797,9 +747,9 @@ void fc_wide_model(void (*stock)(void)) {
         memset(impact.extra.face+first+count,0,(impact.extra_end-first-count)*sizeof *impact.extra.face);
         impact.extra_end=first+count;
     }
-    if(!count)return;
+    if(!count)return visible;
     if(role)tag_faces(&wide.extra_occluders,lo,cursor,
-                      projected?MEM32(MODEL_POINTS):wide.base+MODEL_VERTEX_OFF,nv,role,height);
+                      projected?fc_get_u32(MODEL_POINTS):wide.base+MODEL_VERTEX_OFF,nv,role,height);
     if(kind&ARTICULATED)wide.articulated++;
     if(kind&EFFECTS)wide.with_effects++;
     if(kind!=RIGID)wide.extra_packets+=count-original;
@@ -807,19 +757,20 @@ void fc_wide_model(void (*stock)(void)) {
     wide.slices[s].begin=begin;wide.slices[s].end=end;
     wide.slices[s].first=first;wide.slices[s].count=count;
     wide.aux_count+=count;wide.models++;wide.model_packets+=count;
+    return visible;
 }
 
 /* 0042aa70 has already transformed this cell. Keep its stock rejection:
    only the private camera needs the square, and simulation may recycle
    the cell before the draw list is consumed. In split play the PC still
    accepts 1280..2559, including all of the extra right margin. */
-void fc_wide_cloud(uint32_t cloud,uint32_t cell,uint32_t projected,uint8_t flag) {
+void fc_wide_cloud(uint32_t cloud,uint32_t cell,const FcProjectedPoint *projected,uint8_t flag) {
     if(wide.running || !wide.terrain_ready || !wide.slice_count || wide.point_count>=FC_CLOUD_LIMIT ||
-       policy()!=wide.margin || !readable(projected,6))return;
-    int split=!!MEM8(PC_SPLIT);
-    int x=(int16_t)MEM16(projected),y=MEM16(projected+2),z=(int16_t)MEM16(projected+4);
+       policy()!=wide.margin || !projected)return;
+    int split=!!fc_get_u8(PC_SPLIT);
+    int x=projected->x,y=(uint16_t)projected->y,z=projected->z;
     /* projectpoints leaves X/Y in camera space at or behind its near plane. */
-    if(MEM32(PC_PLAYER_COUNT)!=1u+split || (uint16_t)x<FC_PROJECT_WIDTH ||
+    if(fc_get_u32(PC_PLAYER_COUNT)!=1u+split || (uint16_t)x<FC_PROJECT_WIDTH ||
        y>=FC_PROJECT_HEIGHT || z<=FC_PROJECT_LIST_NEAR)return;
     /* Kind 5 packs whole source pixels. Round negative quarters down,
        then test the rectangle, including a partially visible left edge. */
@@ -827,18 +778,18 @@ void fc_wide_cloud(uint32_t cloud,uint32_t cell,uint32_t projected,uint8_t flag)
     int right=2*(int)fc_projection_center(split)+wide.margin;
     if(px*4>=right || (px+FC_CLOUD_SIZE_MAX)*4<=-wide.margin ||
        !readable(cell,PC_CELL_BYTES) || !readable(cloud,PC_CLOUD_DRAW+1))return;
-    int size=fc_cloud_size(MEM16(cell+PC_CELL_AGE_SIZE));
+    int size=fc_cloud_size(fc_get_u16(cell+PC_CELL_AGE_SIZE));
     if((px+size)*4<=-wide.margin)return;
 
-    uint32_t cursor=MEM32(FC_DRAW_CURSOR);
+    uint32_t cursor=fc_get_u32(FC_DRAW_CURSOR);
     unsigned n=wide.point_count;
     if(!n)wide.point_slot=wide.slice_count;
     if(wide.point_slot!=wide.slice_count ||
        cursor<(n?wide.points[n-1].cursor:wide.slices[wide.point_slot-1].end) ||
        cursor-wide.old_base>5024*PACKET || (cursor-wide.old_base)%PACKET)return;
     wide.points[n]=(struct cloud_point){cursor,px,y/4,z-256,size,0x35|(flag&8),
-        fc_cloud_blend(MEM8(cloud+PC_CLOUD_DRAW)),MEM8(cell+PC_CELL_RED),
-        MEM8(cell+PC_CELL_GREEN),MEM8(cell+PC_CELL_BLUE)};
+        fc_cloud_blend(fc_get_u8(cloud+PC_CLOUD_DRAW)),fc_get_u8(cell+PC_CELL_RED),
+        fc_get_u8(cell+PC_CELL_GREEN),fc_get_u8(cell+PC_CELL_BLUE)};
     wide.point_count=n+1;
 }
 
@@ -865,13 +816,13 @@ static void insert_clouds(uint32_t end) {
             wide.slices[at++]=(struct view_splice){p.cursor,p.cursor,wide.aux_count,0};
         wide.slices[at-1].count++;
         uint32_t dest=wide.base+wide.aux_count++*PACKET;
-        memset(hle_ptr(dest),0,PACKET);
-        MEM32(dest)=p.depth;
-        MEM8(dest+FC_DRAW_COMMAND)=p.command;MEM8(dest+FC_DRAW_BLEND)=p.blend;
-        MEM8(dest+FC_DRAW_COLOUR+1)=p.red;MEM8(dest+FC_DRAW_COLOUR+2)=p.green;
-        MEM8(dest+FC_DRAW_COLOUR+3)=p.blue;
-        MEM16(fc_draw_x(dest,0))=p.x;MEM16(fc_draw_y(dest,0))=p.y;
-        MEM16(fc_draw_x(dest,1))=p.size;MEM16(fc_draw_y(dest,1))=p.size;
+        memset(fc_game_pointer(dest),0,PACKET);
+        fc_set_u32(dest,p.depth);
+        fc_set_u8(dest+FC_DRAW_COMMAND,p.command);fc_set_u8(dest+FC_DRAW_BLEND,p.blend);
+        fc_set_u8(dest+FC_DRAW_COLOUR+1,p.red);fc_set_u8(dest+FC_DRAW_COLOUR+2,p.green);
+        fc_set_u8(dest+FC_DRAW_COLOUR+3,p.blue);
+        fc_set_u16(fc_draw_x(dest,0),p.x);fc_set_u16(fc_draw_y(dest,0),p.y);
+        fc_set_u16(fc_draw_x(dest,1),p.size);fc_set_u16(fc_draw_y(dest,1),p.size);
     }
 }
 
@@ -881,7 +832,7 @@ static void insert_clouds(uint32_t end) {
    the effect traversal or change stock visibility / the source arena. */
 static unsigned depth_bounds(unsigned bounds,int32_t key,uint32_t begin,uint32_t end) {
     for(uint32_t p=begin;p<end;p+=PACKET){
-        int32_t k=(int32_t)MEM32(p);
+        int32_t k=(int32_t)fc_get_u32(p);
         if(k)bounds|=(k<=key) | ((k>=key)<<1);
         if(bounds==3)break;
     }
@@ -903,44 +854,40 @@ static int inside_depth_range(int32_t key,uint32_t cursor) {
     }
     return depth_bounds(bounds,key,p,cursor)==3;
 }
-uint32_t fc_wide_glow(uint32_t instance,uint32_t view) {
-    int split=!!MEM8(PC_SPLIT);
-    if(wide.running || !wide.terrain_ready || !policy() || MEM32(PC_PLAYER_COUNT)!=(unsigned)(1+split) ||
-       wide.slice_count>=MAX_SLICES || !readable(instance,0x92) || !readable(view,6))return 0;
-    int x=(int16_t)MEM16(view),y=(int16_t)MEM16(view+2),z=(int16_t)MEM16(view+4);
-    int radius=(int16_t)MEM16(instance+0x12),r=radius*16;
+uint32_t fc_wide_glow(uint32_t instance,const FcProjectedPoint *view) {
+    int split=!!fc_get_u8(PC_SPLIT);
+    if(wide.running || !wide.terrain_ready || !policy() || fc_get_u32(PC_PLAYER_COUNT)!=(unsigned)(1+split) ||
+       wide.slice_count>=MAX_SLICES || !readable(instance,0x92) || !view)return 0;
+    int x=view->x,y=view->y,z=view->z;
+    int radius=(int16_t)fc_get_u16(instance+0x12),r=radius*16;
     if(z<1030 || radius<=0 || radius>z ||
        abs(y)*1024>64*r+((111*r)>>6)+240*z)return 0;
     /* 4572E5 doubles horizontal precision for local split projection. */
     int dx=split?abs(x)*512-(32*r+((3*r)>>3)+80*z):abs(x)*256-(16*r+((3*r)>>2)+80*z);
     if(dx<=0 || dx>(wide.margin*z)/(split?8:16))return 0;
-    uint32_t flags=MEM8(instance+0x8c),cap=MEM8(instance+0x8e);
+    uint32_t flags=fc_get_u8(instance+0x8c),cap=fc_get_u8(instance+0x8e);
     if((flags&6)==4 || !glow_cap(cap))return 0; /* star producer is different */
-    uint32_t source=MEM32(FC_DRAW_CURSOR);
+    uint32_t source=fc_get_u32(FC_DRAW_CURSOR);
     if(source<wide.slices[wide.slice_count-1].end || (source-wide.old_base)%PACKET ||
        source-wide.old_base>5024*PACKET || !inside_depth_range(z-512,source))return 0;
     /* Leave space for every possible later source packet. */
     if(wide.aux_count+cap+5024-(wide.old_end-wide.old_begin)/PACKET>MAX_PACKETS)return 0;
-    uint32_t phase=(flags&2)?((uint32_t)(int32_t)(int16_t)MEM16(instance+0x90)<<8) |
-        MEM8(instance+0x8f):0;
-    uint32_t point=wide.base+MODEL_OFF,lo=wide.base+wide.aux_count*PACKET;
-    uint32_t project[]={point,point+8,1};
-    uint32_t fan[]={point,MEM32(instance+0x78),MEM32(instance+0x7c),cap,(uint32_t)radius,512,phase};
-    memcpy(hle_ptr(point),hle_ptr(view),6);
-    struct machine saved;save_machine(&saved);
-    /* Both pinned leaves write only the local arguments, projected point,
-       flag, private arena and cursor. All other state remains untouched. */
+    uint32_t phase=(flags&2)?((uint32_t)(int32_t)(int16_t)fc_get_u16(instance+0x90)<<8) |
+        fc_get_u8(instance+0x8f):0;
+    uint32_t lo=wide.base+wide.aux_count*PACKET;
+    uint32_t primary=fc_get_u32(instance+0x78),secondary=fc_get_u32(instance+0x7c);
+    FcProjectedPoint point=*view;
+    uint8_t mask;
     wide.running=1;wide.failed=0;wide.failure=NULL;
-    recomp_yield_hook=NULL;g_esp=wide.base+STACK_OFF+STACK_N-64;
-    MEM32(FC_DRAW_CURSOR)=lo;
-    hle_call_guest(0x457340,3,project);
-    int px=(int16_t)MEM16(point),py=(int16_t)MEM16(point+2),pr=(radius*4096)/z;
+    fc_set_u32(FC_DRAW_CURSOR,lo);
+    fc_project_points(&point,&mask,1);
+    int px=point.x,py=point.y,pr=(radius*4096)/z;
     int extent=2*fc_projection_center(split);
     if(pr && (px+pr<=0 || px-pr>=extent) && px+pr>-wide.margin &&
        px-pr<extent+wide.margin && py+pr>0 && py-pr<1920)
-        hle_call_guest(0x4271c0,7,fan);
-    uint32_t cursor=MEM32(FC_DRAW_CURSOR);
-    MEM32(FC_DRAW_CURSOR)=source;restore_machine(&saved);wide.running=0;
+        fc_draw_glow(FC_GLOW_FAN,&point,primary,secondary,cap,radius,512,phase);
+    uint32_t cursor=fc_get_u32(FC_DRAW_CURSOR);
+    fc_set_u32(FC_DRAW_CURSOR,source);wide.running=0;
     if(wide.failed || cursor<=lo || cursor>lo+cap*PACKET || (cursor-lo)%PACKET){
         wide.failed=0;return 0;
     }
@@ -958,7 +905,7 @@ uint32_t fc_wide_glow(uint32_t instance,uint32_t view) {
 static int depth_range(uint32_t base,unsigned count,int32_t *low,int32_t *high) {
     *low=INT32_MAX;*high=INT32_MIN;
     for(unsigned i=0;i<count;i++){
-        int32_t key=(int32_t)MEM32(base+PACKET*i);
+        int32_t key=(int32_t)fc_get_u32(base+PACKET*i);
         if(!key)continue;
         if(key<=-0x40000000 || key>=0x40000000)return 0;
         if(key<*low)*low=key;
@@ -989,7 +936,7 @@ static int bucket(uint32_t base,unsigned count,uint32_t stock,unsigned stock_cou
     static struct item scratch[2][MAX_PACKETS];
     struct item *src=scratch[0],*dst=scratch[1];
     for(unsigned i=0;i<count;i++){
-        uint32_t p=base+PACKET*i,key=MEM32(p);
+        uint32_t p=base+PACKET*i,key=fc_get_u32(p);
         src[i]=(struct item){p,key?((key-origin)>>shift)+1:0};
     }
     while(top){
@@ -1005,17 +952,17 @@ static int bucket(uint32_t base,unsigned count,uint32_t stock,unsigned stock_cou
         struct item *tmp=src;src=dst;dst=tmp;top>>=BITS;
     }
     uint32_t next=0;
-    for(unsigned i=count;i-->0;){MEM32(src[i].packet)=next;next=src[i].packet;}
+    for(unsigned i=count;i-->0;){fc_set_u32(src[i].packet,next);next=src[i].packet;}
     *out=next;return 1;
 }
 /* Tag producer spans before bucketing scrambles traversal order. The
    opposing badge is produced between left-side ammo and health. All radio
    strips precede terrain. Reticles and screen effects are outside the spans. */
 void fc_wide_hud_next(int side) {
-    if(wide.running || MEM32(PC_PHASE)!=FC_PHASE_PLAY || !MEM8(PC_DISPLAY_RGB565) ||
-       MEM32(PC_PLAYER_COUNT)!=(MEM8(PC_SPLIT)?2u:1u))return;
+    if(wide.running || fc_get_u32(PC_PHASE)!=FC_PHASE_PLAY || !fc_get_u8(PC_DISPLAY_RGB565) ||
+       fc_get_u32(PC_PLAYER_COUNT)!=(fc_get_u8(PC_SPLIT)?2u:1u))return;
     unsigned n=wide.pending_count;
-    uint32_t cursor=MEM32(FC_DRAW_CURSOR);
+    uint32_t cursor=fc_get_u32(FC_DRAW_CURSOR);
     if(n>MAX_HUD_GROUPS)return;
     if(n && !wide.pending[n-1].end)wide.pending[n-1].end=cursor;
     if(side && wide.pending_count++<MAX_HUD_GROUPS)
@@ -1051,7 +998,7 @@ int fc_wide_hud_side(uint32_t va) {
    A wide-only model may have emitted no original packets at all. */
 static void merge_span(uint32_t dest,uint32_t source,unsigned count,int extra){
     if(!count)return;
-    memcpy(hle_ptr(dest),hle_ptr(source),count*PACKET);
+    memcpy(fc_game_pointer(dest),fc_game_pointer(source),count*PACKET);
     if(impact.stock.base && (impact.stock.count || impact.extra.count || impact.has_units)){
         const struct fc_impact_pass *pass=extra?&impact.extra:&impact.stock;
         memcpy(impact.merged.face+(dest-impact.merged.base)/PACKET,
@@ -1077,16 +1024,16 @@ static void merge_span(uint32_t dest,uint32_t source,unsigned count,int extra){
 const struct fc_occlusion_list *fc_wide_occluders(int expanded){
     return expanded?&wide.merged_occluders:&wide.stock_occluders;
 }
-void fc_wide_capture(void) {
+void fc_wide_capture(int full_width) {
     if(wide.running)return;
     unsigned groups=wide.pending_count;
     wide.pending_count=wide.hud_count=0;
     wide.sorted_ready=0;
     impact.merged.count=0;
-    /* A fitted frame uses guest addresses. This includes a tactical map
+    /* A fitted frame uses the original packet keys. This includes a tactical map
        with no terrain pass, where radio strips still join at the seam. */
     if((!wide.terrain_ready || !policy()) && groups && groups<=MAX_HUD_GROUPS){
-        uint32_t first=MEM32(FC_DRAW_RECORDS),prev=first,end=MEM32(FC_DRAW_CURSOR);
+        uint32_t first=fc_get_u32(FC_DRAW_RECORDS),prev=first,end=fc_get_u32(FC_DRAW_CURSOR);
         if(first<=end && end-first<=5024*PACKET){
             for(unsigned i=0;i<groups;i++){
                 struct hud_group g=wide.pending[i];
@@ -1100,8 +1047,8 @@ void fc_wide_capture(void) {
     }
     if(!wide.terrain_ready)return;
     wide.terrain_ready=0;
-    uint32_t base=MEM32(FC_DRAW_RECORDS),end=MEM32(FC_DRAW_CURSOR);
-    if(!policy() || A32(0) || base!=wide.old_base || wide.old_begin<base ||
+    uint32_t base=fc_get_u32(FC_DRAW_RECORDS),end=fc_get_u32(FC_DRAW_CURSOR);
+    if(!policy() || full_width || base!=wide.old_base || wide.old_begin<base ||
        wide.old_end<wide.old_begin || end<wide.old_end || end-base>5024*PACKET ||
        (end-base)%PACKET || !readable(base,end-base))return;
     insert_clouds(end);
@@ -1139,7 +1086,7 @@ uint32_t fc_wide_address(uint32_t original) {
 }
 void fc_wide_close(void) {
 #ifdef FC_DESKTOP_PLAYER
-    fprintf(stderr,"wide validation checks=%u queries=%u\n",wide.reads.checks,wide.reads.queries);
+    fprintf(stderr,"wide validation checks=%u queries=%u\n",wide.validation_checks,0u);
 #endif
 #ifdef FC_CHECK_MODEL_RESTORE
     fprintf(stderr,"wide model verification compact=%u full=%u empty=%u rejected=%u bytes=%zu\n",
@@ -1149,7 +1096,7 @@ void fc_wide_close(void) {
         " articulated=%u models_with_effects=%u extra_packets=%u glows=%u glow_packets=%u\n",
         wide.frames,wide.submitted,wide.refused,wide.models,wide.model_packets,wide.model_skips,
         wide.articulated,wide.with_effects,wide.extra_packets,wide.glows,wide.glow_packets);
-    if(wide.base)hle_vm_release(wide.base,PRIVATE_N);
+    if(wide.base)fc_game_clear_scratch();
     memset(&impact,0,sizeof impact);
     free(wide.saved_data);memset(&wide,0,sizeof wide);
 }

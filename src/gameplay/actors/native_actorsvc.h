@@ -146,8 +146,8 @@ static inline uint32_t fc_part_speed(int16_t units) {
     return (uint32_t)units<<8;
 }
 
-/* Both owners copy just the hit bit. The squad retains the test and
-   set mask across continuations. The clear mask is fixed. */
+/* The supplied mask selects which bits to test and set. A miss clears
+   only the hit bit on the child. */
 static inline uint32_t fc_part_hit_flags(uint32_t parent,uint32_t child,uint32_t mask) {
     return (parent&mask)?child|mask:child&~(uint32_t)FC_ACTOR_HIT;
 }

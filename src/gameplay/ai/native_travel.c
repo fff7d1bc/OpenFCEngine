@@ -10,7 +10,7 @@ FcTravelTurn fc_travel_turn(uint32_t from,uint32_t to,uint32_t elapsed) {
     int32_t limit=(int32_t)fc_shift_signed((3*elapsed)<<9,8);
     int32_t arc=(int32_t)(wrapped>2048?4096-wrapped:wrapped);
     uint32_t step=(uint32_t)(limit<arc?limit:arc);
-    return (FcTravelTurn){gap,distance,wrapped>2048?from-step:from+step};
+    return (FcTravelTurn){distance,wrapped>2048?from-step:from+step};
 }
 
 uint32_t fc_travel_clip(uint32_t draw) {
@@ -53,8 +53,8 @@ uint32_t fc_capture_side(uint32_t first_team,uint32_t entrant) {
     return first_team==entrant?1:2;
 }
 
-/* Rates are signed fixed-point. Multiply in 32 bits and round toward
- * zero on the sixteenth. Keep the low carry adjustment for the caller. */
+/* Multiply in 32 bits and divide the signed product by 16 toward zero.
+   The bias records the equivalent adjustment before a signed shift. */
 FcDriveStep fc_drive_step(uint32_t rate,uint32_t elapsed) {
     uint32_t product=rate*elapsed;
     return (FcDriveStep){(uint32_t)((int32_t)product/16),product>>31?15:0};

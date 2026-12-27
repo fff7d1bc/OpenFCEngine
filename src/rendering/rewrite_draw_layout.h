@@ -1,4 +1,4 @@
-/* One 56-byte PC draw command in guest memory. A producer can borrow
+/* One 56-byte draw command in the packet list. A producer can borrow
    an unfinished packet, rewind the cursor or overwrite part of a field.
    These functions only form addresses. Keep each producer's access
    widths, tracing and publication order at its original call sites. */

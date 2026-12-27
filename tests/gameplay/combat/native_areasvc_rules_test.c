@@ -1,5 +1,4 @@
-/* Value-level tests. The paired PC fixtures check field widths, stack
-   reuse, callback order and the registers that survive each child. */
+/* Area deadlines, pulse contacts, projections and target selection. */
 #include "gameplay/combat/native_areasvc.h"
 #include "math/native_vector.h"
 #include <assert.h>

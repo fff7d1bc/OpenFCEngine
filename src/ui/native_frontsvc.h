@@ -17,4 +17,19 @@ enum { FC_MENU_GROUPS=3, FC_MENU_CHOICES=5, FC_MENU_IDS=6 };
 extern const uint32_t fc_menu_item_id[FC_MENU_GROUPS][FC_MENU_CHOICES];
 extern const int32_t fc_menu_item_row[FC_MENU_GROUPS][FC_MENU_IDS];
 
+
+/* Held and hover are independent PC flag bits. Momentary buttons report a
+   release, radio buttons report a press and selectors cycle once per press. */
+enum {
+    FC_BUTTON_DOWN=1, FC_BUTTON_HOVER=2, FC_BUTTON_DISABLED=4, FC_BUTTON_HIDDEN=8
+};
+typedef struct {
+    uint32_t flags;
+    uint16_t choice;
+    int activate;
+} FcMenuButtonState;
+
+FcMenuButtonState fc_menu_button_step(uint32_t type,uint32_t flags,uint16_t choice,
+                                      int16_t count,int inside,int down);
+
 #endif

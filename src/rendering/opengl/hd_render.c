@@ -1,5 +1,5 @@
 /* OpenGL consumer of owned camera snapshots. No simulation calls,
-   guest reads, platform GL headers or implicit fallback. */
+   game state reads, platform GL headers or implicit fallback. */
 #include "hd_render.h"
 #include "local_lights.h"
 #include "appearance.h"
@@ -858,8 +858,8 @@ unsigned hd_render_redraw(hd_render *r,const hd_camera *main,const hd_camera *le
  return ok>0?r->targets[dest]:0;
 }
 
-/* Draw into the inactive texture. Never execute another guest frame, read
-   guest storage, or replace the published image for a menu comparison. */
+/* Draw into the inactive texture. Never advance the game, read
+   live state, or replace the published image for a menu comparison. */
 unsigned hd_render_preview_mode(hd_render *r,int look,int mode,hd_stats *s){
  if(!s)return 0;
  memset(s,0,sizeof *s);

@@ -10,7 +10,7 @@
 #define FC_PROFILE_PATH_BYTES 4096u
 #define FC_PROFILE_LABEL_BYTES 96u
 
-/* Native engine files only. No original save.cfg import, guest memory access,
+/* Native engine files only. No original save.cfg import, game state access,
  * working-directory lookup or UI. Call on the host's UI thread. */
 typedef enum fc_profile_status {
     FC_PROFILE_OK = 0,
@@ -85,7 +85,7 @@ fc_profile_status fc_profile_read_display(const fc_profile_store *store,
  * the resolution/aspect for which the player adjusted the window. */
 typedef struct {int x,y,w,h,requested_w,requested_h;} fc_window_rect;
 fc_profile_status fc_profile_window(const fc_profile_store *store,fc_window_rect *rect,int save);
-/* Guest effects and music controls, 0..127. Missing file uses PC defaults. */
+/* Game effects and music controls, 0..127. Missing file uses PC defaults. */
 fc_profile_status fc_profile_write_audio(const fc_profile_store *store,int effects,int music);
 fc_profile_status fc_profile_read_audio(const fc_profile_store *store,int *effects,int *music);
 /* Desktop mix, independent of the two campaign volume bytes. */

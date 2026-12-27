@@ -69,14 +69,6 @@ static inline uint32_t pc_actor_link_after(uint32_t previous) {
 }
 
 enum {
-    PC_PACKET_SOURCE=8,            /* u32 source actor, methods 9 and 14 */
-    PC_SHOT_PACKET_FLAGS=12,       /* u8, method 9 can filter by team */
-    PC_PACKET_DAMAGE=14,           /* u16 unsigned, method 9 */
-    PC_IMPACT_AMOUNT=4,            /* i16 signed, method 14 */
-    PC_IMPACT_KIND=6               /* u8 */
-};
-
-enum {
     PC_PLAYER_METERS=84,           /* 20-byte record stride */
     PC_PLAYER_TARGET_ID=104,       /* u32 identity for a retained target */
     PC_PLAYER_TARGET=108,          /* u32 actor */
@@ -86,6 +78,7 @@ enum {
     PC_PLAYER_SPAWN_X=196,         /* i32, world coordinates */
     PC_PLAYER_SPAWN_Y=200,
     PC_PLAYER_SPAWN_Z=204,
+    PC_PLAYER_SHAKE=208,          /* i16, accumulated camera impulse */
     PC_PLAYER_SPAWN_HEADING=210,   /* i16, negative also selects form */
     PC_PLAYER_LOSS_MARKER=222,     /* u8, selects shorter PA delay */
     PC_PLAYER_RESPAWN=792,         /* i16, positive consumes this update */
@@ -97,7 +90,7 @@ enum {
 
 enum {
     PC_METER_LIMIT=0, PC_METER_CURRENT=4, PC_METER_SCALE=8,
-    PC_METER_THRESHOLD=12, PC_METER_BAND=16, PC_METER_BYTES=20
+    PC_METER_THRESHOLD=12, PC_METER_BAND=16, PC_METER_ALARM=19, PC_METER_BYTES=20
 };
 static inline uint32_t pc_player_meter(uint32_t player,uint32_t index) {
     return player+PC_PLAYER_METERS+index*PC_METER_BYTES;

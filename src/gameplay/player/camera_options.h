@@ -33,8 +33,8 @@ static inline fc_camera_options fc_camera_for_player(unsigned player) {
     return fc_camera_defaults();
 }
 
-/* Keep the original guest access sequence when neither player needs an
-   override during play. A fixed starting view only matters at spawn. */
+/* Only check for options that affect camera changes during play.
+   A fixed starting view matters only at spawn. */
 static inline int fc_camera_custom_controls(void) {
     for (unsigned i=0;i<2;i++) {
         fc_camera_options options=fc_camera_for_player(i);

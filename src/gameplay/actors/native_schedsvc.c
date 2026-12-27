@@ -12,12 +12,6 @@ FcPalettePulse fc_actor_pulse(uint32_t clock) {
         ((level<<16)|(half<<8)|half)<<11,level<<19};
 }
 
-uint32_t fc_actor_signal_channel(uint32_t prior,uint8_t damage_kind) {
-    /* Only the low word is cleared. The upper half can come from the
-       previous actor's callback, including on the very first pass. */
-    return (prior&0xffff0000u)|fc_impact_damage_mask(damage_kind);
-}
-
 FcActiveUpdate fc_active_update(uint16_t health,uint32_t flags) {
     if (fc_actor_dying(health)) return (FcActiveUpdate){FC_ACTIVE_DEATH,flags};
     if (flags&FC_ACTOR_INJURY_PENDING)
@@ -25,10 +19,10 @@ FcActiveUpdate fc_active_update(uint16_t health,uint32_t flags) {
     return (FcActiveUpdate){FC_ACTIVE_NONE,flags};
 }
 
-enum FcOrderOwner fc_request_owner(int cpu_matches,int (*player_matches)(unsigned)) {
+enum FcOrderOwner fc_request_owner(int cpu_matches,void *context,int (*player_matches)(void *,unsigned)) {
     if (cpu_matches) return FC_ORDER_CPU;
-    if (player_matches(0)) return FC_ORDER_FIRST;
-    if (player_matches(1)) return FC_ORDER_SECOND;
+    if (player_matches(context,0)) return FC_ORDER_FIRST;
+    if (player_matches(context,1)) return FC_ORDER_SECOND;
     return FC_ORDER_NONE;
 }
 enum FcOrderOwner fc_release_owner(int cpu_present,int first_match) {

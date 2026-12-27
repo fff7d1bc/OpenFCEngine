@@ -9,12 +9,6 @@ enum fc_light_kind { FC_LIGHT_FLASH, FC_LIGHT_BEACON, FC_LIGHT_GLOW,
                      FC_LIGHT_WIDE_GLOW, FC_LIGHT_TRAIL, FC_LIGHT_FLAME,
                      FC_LIGHT_BURN, FC_LIGHT_LASER, FC_LIGHT_ELECTRIC, FC_LIGHT_KINDS };
 struct fc_light_position {int32_t x,y,z;};
-#ifdef MEM32
-static inline struct fc_light_position fc_light_position_at(uint32_t address){
-    return (struct fc_light_position){(int32_t)MEM32(address),(int32_t)MEM32(address+4),
-                                      (int32_t)MEM32(address+8)};
-}
-#endif
 void fc_light_emit(enum fc_light_kind kind,struct fc_light_position position,
                    int radius,uint32_t color);
 void fc_light_trail(uint32_t owner,struct fc_light_position tip,uint32_t color,uint32_t first);

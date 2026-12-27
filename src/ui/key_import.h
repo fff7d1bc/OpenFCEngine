@@ -16,15 +16,7 @@ typedef enum {
     FC_KEYS_INCOMPLETE, FC_KEYS_INVALID, FC_KEYS_READ_ERROR
 } fc_key_source;
 
-/* Desktop players, including --probe, import each set independently.
-   Differential fixtures and traced PC comparisons keep their original
-   loader and its observable child calls. */
-#if defined(FC_DESKTOP_PLAYER)
-#define FC_KEY_IMPORT 1
 extern fc_key_source fc_key_sources[2];
-#else
-#define FC_KEY_IMPORT 0
-#endif
 
 /* The game's name tables include punctuation and a single literal space.
    The PC writer also emits single uppercase letters and digits. Treat an

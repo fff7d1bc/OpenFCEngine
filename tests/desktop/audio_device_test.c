@@ -85,7 +85,7 @@ int main(void){
     fc_audio_device_close();
     fc_audio_device_close();
     assert(!SDL_WasInit(SDL_INIT_AUDIO));
-    /* A device may negotiate a longer period. Advancing the DirectSound
+    /* A device may negotiate a longer period. Advancing the playback
        cursor twice for that period makes its first half appear played. */
     assert(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,"2048",SDL_HINT_OVERRIDE));
     SDL_SetAtomicInt(&expected,COLD);

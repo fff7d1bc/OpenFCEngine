@@ -1,4 +1,4 @@
-/* Rules only. No PC callback IDs, guest memory or game files. */
+/* Actor catalog slots and per-class responses to contact and damage. */
 #include <assert.h>
 #include <stdio.h>
 #include "gameplay/combat/native_combat.h"

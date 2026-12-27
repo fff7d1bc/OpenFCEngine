@@ -1,586 +1,312 @@
-/* Keep both random draws on their original sides of the world queries.
- * Three routines reuse their input words for intermediate results. */
+/* Construction, shared goals, and Sky Captain's recovery and strategy clock. */
+#include "rendering/models/animation.h"
+#include "gameplay/physics/floor.h"
+#include "gameplay/player/vitals.h"
+#include "gameplay/actors/actor_lifecycle.h"
+#include "math/native_rng.h"
 #include "native_flight.h"
+#include "rewrite_flight.h"
 #include "gameplay/combat/native_health.h"
 #include "gameplay/actors/native_setupsvc.h"
-#include "sky_captain_mode.h"
-#include "math/native_vector.h"
-#include "gameplay/actors/rewrite_actor_frame.h"
+#include "sky_captain.h"
+#include "gameplay/combat/cadence.h"
+#include "platform/records.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "rewrite_aircraft_layout.h"
 #include "gameplay/physics/rewrite_contact_layout.h"
 #include "gameplay/weapons/rewrite_pickup_layout.h"
+#include "math/rewrite_angles.h"
+#include "math/normal_table.h"
+#include "math/native_geometry.h"
 
-static void flight_scaled(uint32_t sp,int right) {
-    actor_store(g_esi,g_eax);
-    uint32_t z=actor_word(g_esi+8);
-    unsigned count=g_ecx&31;
-    if (count) {
-        uint32_t bit=right?count-1:32-count;
-        uint32_t carry=(z>>bit)&1;
-        z=right?fc_shift_signed(z,count):z<<count;
-        player_shift(z,carry);
-    }
-    actor_store(g_esi+4,g_edx);
-    actor_store(g_esi+8,z);
-    g_eax=g_edi;
-    g_edi=MEM32(sp-8);
-    g_esi=MEM32(sp-4);
-    g_esp=sp+4;
-}
-
-void fc_guest_resume_capvector_0(void) { flight_scaled(g_esp+8,0); }
-
-void fc_guest_capvector(void) {
-    uint32_t sp=g_esp;
-    MEM32(sp-4)=g_esi;
-    MEM32(sp-8)=g_edi;
-    MEM32(sp-12)=g_esi=MEM32(sp+4);
-    actor_call(0x457f67,FC_ENTRY(fc_guest_distance3),sp-16,1);
-    MEM32(sp-12)=g_edi=g_eax;
-    actor_call(0x457f72,FC_ENTRY(fc_guest_exponent),sp-16,1);
-    int right=(int32_t)g_eax>15;
-    if (right) {
-        player_sub(g_eax,15);
-        g_ecx=g_eax-15;
-        g_eax=fc_shift_signed(actor_word(g_esi),g_ecx&31);
-        g_edx=fc_shift_signed(actor_word(g_esi+4),g_ecx&31);
-    } else {
-        player_sub(15,g_eax);
-        g_ecx=15-g_eax;
-        g_edx=actor_word(g_esi+4)<<(g_ecx&31);
-        g_eax=actor_word(g_esi)<<(g_ecx&31);
-    }
-    flight_scaled(sp,right);
-}
-
-/* Match the complete live ID. A caller resolving a tagged source decides
- * which bits to strip before it asks for the actor. */
-void fc_guest_find_actor_by_id(void) {
-    g_eax=actor_word(PC_ACTOR_HEAD);
-    if (g_eax) g_ecx=MEM32(g_esp+4);
-    while (g_eax) {
-        uint32_t id=actor_word(g_eax+PC_ACTOR_ID);
-        if (id==g_ecx) {
-            player_sub(id,g_ecx);
-            break;
-        }
-        g_eax=actor_word(g_eax+PC_ACTOR_NEXT);
-    }
-    if (!g_eax) player_test(0);
-    g_esp+=4;
-}
-
-/* Keep the first health pickup on a distance tie. The winning distance
-   replaces the reference argument, leaving the actor pointer live here. */
-void fc_guest_recoverycheck(void) {
-    uint32_t sp=g_esp;
-    actor_save(sp-4);
-    uint32_t reference=MEM32(sp+4);
-    MEM32(sp-4)=0;
-    for (uint32_t p=actor_word(PC_ACTOR_HEAD);p;p=actor_word(p+PC_ACTOR_NEXT)) {
-        if (!actor_word(p+PC_ACTOR_ID) || actor_byte(p+PC_ACTOR_CLASS)!=16 ||
-            !(actor_word(p+PC_PICKUP_PAYLOAD)&FC_PICKUP_HEALTH))
-            continue;
-        uint32_t x=actor_word(reference+PC_ACTOR_X);
-        uint32_t px=actor_word(p+PC_ACTOR_X);
-        uint32_t pz=actor_word(p+PC_ACTOR_Z);
-        uint32_t z=actor_word(reference+PC_ACTOR_Z);
-        uint32_t score=fc_flight_range(x-px,z-pz).range;
-        if (!MEM32(sp-4) || (int32_t)score<(int32_t)MEM32(sp+4)) {
-            MEM32(sp-4)=p;
-            MEM32(sp+4)=score;
-        }
-    }
-    g_ecx=g_eax=MEM32(sp-4);
-    player_test(g_eax);
-    if (g_eax) actor_store(MEM32(sp+8),g_edx=MEM32(sp+4));
-    actor_return(sp-4);
-    g_esp=sp+4;
+static uint32_t signed_half(uint32_t key) {
+    return (uint32_t)(int16_t)fc_get_u16(key);
 }
 
 /* Each axis draws before reading its signed radius and origin. */
-static void flight_home_axis(uint32_t sp,uint32_t site,uint32_t limit,uint32_t axis) {
-    actor_call(site,FC_ENTRY(fc_guest_rng_draw_primary),sp-8,0);
-    g_ecx=actor_i16(g_esi+limit);
-    g_edx=actor_word(g_esi+PC_AIRCRAFT_ORIGIN+axis);
-    g_eax=fc_flight_offset(g_eax,g_ecx);
-    player_add(g_edx,g_eax);
-    g_edx+=g_eax;
-    actor_store(g_esi+PC_AIRCRAFT_GOAL+axis,g_edx);
+static void flight_home_axis(uint32_t aircraft,uint32_t limit,uint32_t axis) {
+    uint32_t draw=fc_random_primary();
+    uint32_t radius=signed_half(aircraft+limit);
+    uint32_t origin=fc_get_u32(aircraft+PC_AIRCRAFT_ORIGIN+axis);
+    fc_set_u32(aircraft+PC_AIRCRAFT_GOAL+axis,origin+fc_flight_offset(draw,radius));
 }
-
-void fc_guest_homepoint(void) {
-    uint32_t sp=g_esp;
-    MEM32(sp-4)=g_esi;
-    g_esi=MEM32(sp+4);
-    uint32_t movement=actor_byte(g_esi+PC_AIRCRAFT_MOVEMENT);
-    fc_frame_cmp8(movement,FC_AIRCRAFT_FALLING);
-    if (fc_flight_home_checks_class(movement)) {
-        uint32_t kind=actor_byte(g_esi+PC_ACTOR_CLASS);
-        fc_frame_cmp8(kind,FC_CLASS_CAPTAIN);
-        if (fc_flight_class_roams(kind)) {
-            actor_store(g_esi+PC_AIRCRAFT_GOAL+4,g_eax=actor_word(g_esi+PC_AIRCRAFT_ORIGIN+4));
-            flight_home_axis(sp,0x4206a0,PC_AIRCRAFT_LIMIT_X,0);
-            flight_home_axis(sp,0x4206ca,PC_AIRCRAFT_LIMIT_Z,8);
-        }
+void fc_choose_home_goal(uint32_t aircraft) {
+#ifdef FC_TEST_FLIGHT
+    fc_test_home_goal(aircraft,0);
+#endif
+    uint8_t movement=fc_get_u8(aircraft+PC_AIRCRAFT_MOVEMENT);
+    if (fc_flight_home_checks_class(movement) && fc_flight_class_roams(fc_get_u8(aircraft+PC_ACTOR_CLASS))) {
+        fc_set_u32(aircraft+PC_AIRCRAFT_GOAL+4,fc_get_u32(aircraft+PC_AIRCRAFT_ORIGIN+4));
+        flight_home_axis(aircraft,PC_AIRCRAFT_LIMIT_X,0);
+        flight_home_axis(aircraft,PC_AIRCRAFT_LIMIT_Z,8);
     }
-    fc_frame_return_esi(sp);
+#ifdef FC_TEST_FLIGHT
+    fc_test_home_goal(aircraft,1);
+#endif
 }
 
 static void flight_initial_movement(uint32_t node,uint32_t source) {
-    uint8_t authored=actor_byte(source+PC_AIRCRAFT_DEF_MOVEMENT);
-    actor_store8(node+PC_AIRCRAFT_MOVEMENT,authored);
+    uint8_t authored=fc_get_u8(source+PC_AIRCRAFT_DEF_MOVEMENT);
+    fc_set_u8(node+PC_AIRCRAFT_MOVEMENT,authored);
     uint8_t movement=fc_flight_initial_movement(authored);
-    if (movement!=authored) actor_store8(node+PC_AIRCRAFT_MOVEMENT,movement);
-    actor_store8(node+PC_AIRCRAFT_OPTIONS,actor_byte(source+PC_AIRCRAFT_DEF_OPTIONS));
+    if (movement!=authored) fc_set_u8(node+PC_AIRCRAFT_MOVEMENT,movement);
+    fc_set_u8(node+PC_AIRCRAFT_OPTIONS,fc_get_u8(source+PC_AIRCRAFT_DEF_OPTIONS));
 
     /* Only the pursuit branch reloads a stored halfword. The home
        branch keeps the result of the second conversion. */
-    uint32_t pursuit=fc_flight_interval(actor_i16(source+PC_AIRCRAFT_DEF_PURSUIT_INTERVAL));
-    actor_store16(node+PC_AIRCRAFT_PURSUIT_INTERVAL,pursuit);
-    uint32_t home=fc_flight_interval(actor_i16(source+PC_AIRCRAFT_DEF_HOME_INTERVAL));
-    actor_store16(node+PC_AIRCRAFT_HOME_INTERVAL,home);
+    uint32_t pursuit=fc_flight_interval(signed_half(source+PC_AIRCRAFT_DEF_PURSUIT_INTERVAL));
+    fc_set_u16(node+PC_AIRCRAFT_PURSUIT_INTERVAL,pursuit);
+    uint32_t home=fc_flight_interval(signed_half(source+PC_AIRCRAFT_DEF_HOME_INTERVAL));
+    fc_set_u16(node+PC_AIRCRAFT_HOME_INTERVAL,home);
     uint32_t initial=home;
-    if (fc_flight_uses_pursuit_interval(actor_byte(node+PC_AIRCRAFT_MOVEMENT)))
-        initial=actor_half(node+PC_AIRCRAFT_PURSUIT_INTERVAL);
-    actor_store16(node+PC_AIRCRAFT_MOVEMENT_TIMER,initial);
-    actor_store16(node+PC_AIRCRAFT_SEARCH_TIMER,UINT16_MAX);
-    actor_store16(node+PC_AIRCRAFT_RETREAT_TIMER,UINT16_MAX);
+    if (fc_flight_uses_pursuit_interval(fc_get_u8(node+PC_AIRCRAFT_MOVEMENT)))
+        initial=fc_get_u16(node+PC_AIRCRAFT_PURSUIT_INTERVAL);
+    fc_set_u16(node+PC_AIRCRAFT_MOVEMENT_TIMER,initial);
+    fc_set_u16(node+PC_AIRCRAFT_SEARCH_TIMER,UINT16_MAX);
+    fc_set_u16(node+PC_AIRCRAFT_RETREAT_TIMER,UINT16_MAX);
 }
 
 static void flight_properties(uint32_t node,uint32_t source) {
-    actor_store(node+PC_AIRCRAFT_TARGET,0);
-    actor_store8(node+PC_AIRCRAFT_SEARCH_MODE,actor_byte(source+PC_AIRCRAFT_DEF_SEARCH_MODE));
-    actor_store8(node+PC_AIRCRAFT_SEARCH_FIELD,actor_byte(source+PC_AIRCRAFT_DEF_SEARCH_FIELD));
-    actor_store16(node+PC_AIRCRAFT_SEARCH_VALUE,actor_half(source+PC_AIRCRAFT_DEF_SEARCH_VALUE));
-    actor_store16(node+PC_AIRCRAFT_PROXIMITY,actor_half(source+PC_AIRCRAFT_DEF_PROXIMITY));
-    actor_store16(node+PC_AIRCRAFT_SEARCH_RANGE,actor_half(source+PC_AIRCRAFT_DEF_SEARCH_RANGE));
-    uint32_t limit_z=actor_i16(source+PC_AIRCRAFT_DEF_LIMIT_Z);
-    actor_store16(node+PC_AIRCRAFT_LIMIT_Z,fc_shift_signed(limit_z,5));
-    uint32_t limit_x=actor_i16(source+PC_AIRCRAFT_DEF_LIMIT_X);
-    actor_store16(node+PC_AIRCRAFT_LIMIT_X,fc_shift_signed(limit_x,5));
-    actor_store16(node+PC_AIRCRAFT_LOWER,actor_half(source+PC_AIRCRAFT_DEF_LOWER));
-    actor_store16(node+PC_AIRCRAFT_HEIGHT,actor_half(source+PC_AIRCRAFT_DEF_HEIGHT));
-    actor_store16(node+PC_AIRCRAFT_UPPER,actor_half(source+PC_AIRCRAFT_DEF_UPPER));
-    actor_store16(node+PC_AIRCRAFT_STEERING,actor_half(source+PC_AIRCRAFT_DEF_STEERING));
-    uint32_t raw=actor_i16(source+PC_AIRCRAFT_DEF_SPEED);
-    g_ecx=raw<<12;
+    fc_set_u32(node+PC_AIRCRAFT_TARGET,0);
+    fc_set_u8(node+PC_AIRCRAFT_SEARCH_MODE,fc_get_u8(source+PC_AIRCRAFT_DEF_SEARCH_MODE));
+    fc_set_u8(node+PC_AIRCRAFT_SEARCH_FIELD,fc_get_u8(source+PC_AIRCRAFT_DEF_SEARCH_FIELD));
+    fc_set_u16(node+PC_AIRCRAFT_SEARCH_VALUE,fc_get_u16(source+PC_AIRCRAFT_DEF_SEARCH_VALUE));
+    fc_set_u16(node+PC_AIRCRAFT_PROXIMITY,fc_get_u16(source+PC_AIRCRAFT_DEF_PROXIMITY));
+    fc_set_u16(node+PC_AIRCRAFT_SEARCH_RANGE,fc_get_u16(source+PC_AIRCRAFT_DEF_SEARCH_RANGE));
+    uint32_t limit_z=signed_half(source+PC_AIRCRAFT_DEF_LIMIT_Z);
+    fc_set_u16(node+PC_AIRCRAFT_LIMIT_Z,fc_shift_signed(limit_z,5));
+    uint32_t limit_x=signed_half(source+PC_AIRCRAFT_DEF_LIMIT_X);
+    fc_set_u16(node+PC_AIRCRAFT_LIMIT_X,fc_shift_signed(limit_x,5));
+    fc_set_u16(node+PC_AIRCRAFT_LOWER,fc_get_u16(source+PC_AIRCRAFT_DEF_LOWER));
+    fc_set_u16(node+PC_AIRCRAFT_HEIGHT,fc_get_u16(source+PC_AIRCRAFT_DEF_HEIGHT));
+    fc_set_u16(node+PC_AIRCRAFT_UPPER,fc_get_u16(source+PC_AIRCRAFT_DEF_UPPER));
+    fc_set_u16(node+PC_AIRCRAFT_STEERING,fc_get_u16(source+PC_AIRCRAFT_DEF_STEERING));
+    uint32_t raw=signed_half(source+PC_AIRCRAFT_DEF_SPEED);
     uint32_t speed=fc_flight_speed(raw);
-    g_eax=actor_byte(node+PC_AIRCRAFT_OPTIONS);
-    actor_store(node+PC_AIRCRAFT_SPEED,speed);
-    g_edx=fc_shift_signed(speed,8);
-    fc_frame_test8(g_eax,FC_FLIGHT_SPAWN_OVERRIDE_XZ);
-    actor_store(node+PC_AIRCRAFT_NOMINAL_SPEED,g_edx);
-    if (g_eax&FC_FLIGHT_SPAWN_OVERRIDE_XZ) {
-        actor_store(node+PC_ACTOR_Z,g_ecx=actor_i16(source+PC_AIRCRAFT_DEF_SPAWN_Z)<<9);
-        uint32_t x=actor_i16(source+PC_AIRCRAFT_DEF_SPAWN_X);
-        g_edx=x<<9;
-        player_shift(g_edx,(x>>23)&1);
-        actor_store(node+PC_ACTOR_X,g_edx);
+    uint8_t options=fc_get_u8(node+PC_AIRCRAFT_OPTIONS);
+    fc_set_u32(node+PC_AIRCRAFT_SPEED,speed);
+    fc_set_u32(node+PC_AIRCRAFT_NOMINAL_SPEED,fc_shift_signed(speed,8));
+    if (options&FC_FLIGHT_SPAWN_OVERRIDE_XZ) {
+        fc_set_u32(node+PC_ACTOR_Z,signed_half(source+PC_AIRCRAFT_DEF_SPAWN_Z)<<9);
+        fc_set_u32(node+PC_ACTOR_X,signed_half(source+PC_AIRCRAFT_DEF_SPAWN_X)<<9);
     }
 }
 
-/* Keep the floor in EAX and nominal altitude in ECX for the final
-   adjustment. Repositioning samples both again at the new location. */
-static void flight_support(uint32_t sp,uint32_t site) {
-    MEM32(sp-20)=MEM32(sp-24)=MEM32(sp-28)=0;
-    MEM32(sp-32)=g_edi;
-    actor_call(site,FC_ENTRY(fc_guest_floorquery),sp-36,4);
-    g_ecx=actor_i16(g_esi+PC_AIRCRAFT_HEIGHT)<<4;
-    player_add(g_ecx,g_eax);
-    g_ecx+=g_eax;
-    actor_store(g_esi+PC_ACTOR_Y,g_ecx);
+static void copy_position(uint32_t out,uint32_t in) {
+    for (unsigned i=0;i<12;i+=4) fc_set_u32(out+i,fc_get_u32(in+i));
 }
-
-static void flight_spawn(uint32_t sp) {
-    g_edi=g_esi+PC_ACTOR_X;
-    flight_support(sp,0x42050b);
-    g_edx=g_esi+PC_AIRCRAFT_ORIGIN;
-    actor_store(g_edx,actor_word(g_edi));
-    actor_store(g_edx+4,g_ebp=actor_word(g_edi+4));
-    actor_store(g_edx+8,g_ebx=actor_word(g_edi+8));
-    g_edx=actor_al(g_edx,actor_byte(g_esi+PC_AIRCRAFT_OPTIONS));
-    if (g_edx&FC_FLIGHT_SPAWN_AT_GOAL) {
-        fc_frame_test8(g_edx,FC_FLIGHT_SPAWN_AT_GOAL);
-        MEM32(sp-20)=g_esi;
-        actor_call(0x420546,FC_ENTRY(fc_guest_homepoint),sp-24,1);
-        g_ecx=g_edi;
-        player_test(g_ebx=0);
-        actor_store(g_edi,actor_word(g_esi+PC_AIRCRAFT_GOAL));
-        actor_store(g_edi+4,g_edx=actor_word(g_esi+PC_AIRCRAFT_GOAL+4));
-        actor_store(g_edi+8,g_eax=actor_word(g_esi+PC_AIRCRAFT_GOAL+8));
-        flight_support(sp,0x42056c);
-    } else g_ebx=0;
-
-    g_edx=actor_al(g_edx,actor_byte(g_esi+PC_AIRCRAFT_OPTIONS));
-    fc_frame_test8(g_edx,FC_FLIGHT_SPAWN_GROUNDED);
-    switch (fc_flight_spawn_altitude((uint8_t)g_edx)) {
-    case FC_FLIGHT_AT_HEIGHT:
-        break;
+static uint32_t flight_support(uint32_t actor) {
+    uint32_t floor=fc_floor_height(fc_game_pointer(actor+PC_ACTOR_X),NULL,NULL,NULL);
+    fc_set_u32(actor+PC_ACTOR_Y,floor+(signed_half(actor+PC_AIRCRAFT_HEIGHT)<<4));
+    return floor;
+}
+static void flight_spawn(uint32_t actor) {
+    uint32_t floor=flight_support(actor);
+    copy_position(actor+PC_AIRCRAFT_ORIGIN,actor+PC_ACTOR_X);
+    if (fc_get_u8(actor+PC_AIRCRAFT_OPTIONS)&FC_FLIGHT_SPAWN_AT_GOAL) {
+        fc_choose_home_goal(actor);
+        copy_position(actor+PC_ACTOR_X,actor+PC_AIRCRAFT_GOAL);
+        floor=flight_support(actor);
+    }
+    switch (fc_flight_spawn_altitude(fc_get_u8(actor+PC_AIRCRAFT_OPTIONS))) {
+    case FC_FLIGHT_AT_HEIGHT: break;
     case FC_FLIGHT_ABOVE_HEIGHT:
-        player_add(g_ecx,FC_FLIGHT_EXTRA_HEIGHT);
-        actor_store(g_esi+PC_ACTOR_Y,g_ecx+FC_FLIGHT_EXTRA_HEIGHT);
+        fc_set_u32(actor+PC_ACTOR_Y,fc_get_u32(actor+PC_ACTOR_Y)+FC_FLIGHT_EXTRA_HEIGHT);
         break;
-    case FC_FLIGHT_ON_FLOOR:
-        g_edx=actor_i16(g_esi+PC_ACTOR_MODEL+PC_SHAPE_HEIGHT)<<4;
-        player_add(g_edx,g_eax);
-        g_edx+=g_eax;
-        actor_store8(g_esi+PC_AIRCRAFT_MOVEMENT,FC_AIRCRAFT_RISING);
-        actor_store(g_esi+PC_ACTOR_Y,g_edx);
+    case FC_FLIGHT_ON_FLOOR: {
+        uint32_t clearance=signed_half(actor+PC_ACTOR_MODEL+PC_SHAPE_HEIGHT)<<4;
+        fc_set_u8(actor+PC_AIRCRAFT_MOVEMENT,FC_AIRCRAFT_RISING);
+        fc_set_u32(actor+PC_ACTOR_Y,floor+clearance);
         break;
     }
-}
-
-/* Draw the heading before choosing the next goal, even when the
-   spawn position already came from an earlier home selection. */
-static void flight_heading_and_goal(uint32_t sp) {
-    MEM32(sp-20)=g_eax=sp+12;
-    MEM32(sp-24)=g_ecx=sp+16;
-    for (unsigned j=0;j<12;j+=4) actor_store(g_esi+PC_AIRCRAFT_BANK+j,0);
-    actor_call(0x4205d1,FC_ENTRY(fc_guest_rng_draw_primary),sp-28,0);
-    player_flags(FK_TEST,g_eax,4095,0);
-    g_eax&=4095;
-    MEM32(sp-28)=g_eax;
-    actor_call(0x4205dc,FC_ENTRY(fc_guest_sincos),sp-32,3);
-    g_ecx=MEM32(sp+12);
-    actor_store(g_esi+PC_AIRCRAFT_DIRECTION+4,0);
-    actor_store(g_esi+PC_AIRCRAFT_DIRECTION+8,g_ecx);
-    actor_store(g_esi+PC_AIRCRAFT_DIRECTION,MEM32(sp+16));
-    MEM32(sp-20)=g_edx=g_esi+PC_ACTOR_BASIS;
-    MEM32(sp-24)=g_eax=g_esi+PC_AIRCRAFT_DIRECTION;
-    actor_call(0x4205ff,FC_ENTRY(fc_guest_forward),sp-28,2);
-    MEM32(sp-20)=g_esi;
-    actor_call(0x420608,FC_ENTRY(fc_guest_homepoint),sp-24,1);
-}
-
-void fc_guest_flightinit(void) {
-    uint32_t sp=g_esp;
-    actor_save(sp);
-    MEM32(sp-20)=g_eax=MEM32(sp+16);
-    MEM32(sp-24)=g_edi=MEM32(sp+12);
-    MEM32(sp-28)=g_esi=MEM32(sp+8);
-    MEM32(sp-32)=g_ecx=MEM32(sp+4);
-    actor_call(0x420398,FC_ENTRY(fc_guest_common_actor_method),sp-36,4);
-    g_edi=actor_word(g_edi+8);
-    MEM32(sp-20)=g_edx=g_esi+PC_AIRCRAFT_CADENCE;
-    MEM32(sp-24)=g_eax=g_edi+PC_AIRCRAFT_DEF_AIM;
-    actor_call(0x4203ae,FC_ENTRY(fc_guest_cadenceinit),sp-28,2);
-    flight_initial_movement(g_esi,g_edi);
-    flight_properties(g_esi,g_edi);
-    flight_spawn(sp);
-    flight_heading_and_goal(sp);
-    uint32_t middle=actor_i16(g_esi+PC_AIRCRAFT_HEIGHT);
-    uint32_t upper=actor_i16(g_esi+PC_AIRCRAFT_UPPER)-middle;
-    uint32_t lower=middle-actor_i16(g_esi+PC_AIRCRAFT_LOWER);
-    g_edi=fc_shift_signed(upper<<4,1);
-    g_ecx=fc_shift_signed(lower<<4,1);
-    actor_store(g_esi+PC_AIRCRAFT_UPPER_SCALE,fc_flight_reciprocal(upper));
-    g_edx=g_ecx?0x80000000u%g_ecx:0;
-    actor_store(g_esi+PC_AIRCRAFT_LOWER_SCALE,fc_flight_reciprocal(lower));
-    g_eax=actor_word(actor_word(g_esi+PC_ACTOR_MODEL)+16);
-    if (g_eax) {
-        MEM32(sp-20)=0;
-        player_add(g_esi,PC_AIRCRAFT_ANIMATION);
-        g_esi+=PC_AIRCRAFT_ANIMATION;
-        MEM32(sp-24)=1;
-        MEM32(sp-28)=g_esi;
-        MEM32(sp-32)=g_eax;
-        actor_call(0x420668,FC_ENTRY(fc_guest_clip_initialize),sp-36,4);
-    }
-    player_test(g_eax=0);
-    actor_return(sp);
-}
-
-static inline uint32_t captain_state(void) {
-    return actor_word(g_esi+PC_ACTOR_CAPTAIN_STATE);
-}
-
-void fc_guest_recoveryreset(void) {
-    uint32_t sp=g_esp;
-    MEM32(sp-4)=g_ecx;
-    MEM32(sp-8)=g_ebx;
-    MEM32(sp-12)=g_esi;
-    MEM32(sp-16)=g_edi;
-    g_esi=MEM32(sp+4);
-    g_eax=actor_lo(g_eax,actor_half(g_esi+PC_ACTOR_MAX_HEALTH));
-    actor_store16(g_esi+PC_ACTOR_HEALTH,g_eax);
-    actor_call(0x422bd0,FC_ENTRY(fc_guest_rng_draw_primary),sp-20,0);
-    uint32_t health=actor_i16(g_esi+PC_ACTOR_MAX_HEALTH);
-    uint32_t state=captain_state();
-    actor_store16(state+PC_CAPTAIN_THRESHOLD,fc_shift_signed(health,1)-(g_eax&63));
-    uint32_t status=actor_byte(g_esi+PC_ACTOR_DAMAGE_KIND);
-    g_eax=captain_state();
-    actor_store8(g_esi+PC_ACTOR_DAMAGE_KIND,status&15);
-    g_ebx=0;
-    actor_store(g_esi+PC_AIRCRAFT_SPEED,g_ecx=actor_word(g_eax+PC_CAPTAIN_SAVED_SPEED));
-    actor_store16(g_esi+PC_AIRCRAFT_STEERING,actor_half(g_eax+PC_CAPTAIN_SAVED_STEERING));
-    g_edx=actor_word(g_esi+PC_ACTOR_FLAGS);
-    player_flags(FK_TEST,g_edx,0xfdffffca,0);
-    actor_store8(g_esi+PC_AIRCRAFT_MOVEMENT,FC_AIRCRAFT_RISING);
-    g_edx&=0xfdffffca;
-    actor_store(g_esi+PC_ACTOR_FLAGS,g_edx);
-    actor_store16(g_eax+PC_CAPTAIN_COUNTDOWN,0);
-    MEM32(sp-20)=0;
-    MEM32(sp-24)=g_esi;
-    actor_call(0x422c29,FC_ENTRY(fc_guest_weapon_target),sp-28,2);
-    g_eax=captain_state();
-    MEM32(sp-20)=g_esi;
-    actor_store8(g_eax+PC_CAPTAIN_MODE,FC_SKY_PATROL);
-    actor_call(0x422c3b,FC_ENTRY(fc_guest_set_sky_captain_goal),sp-24,1);
-    MEM32(sp-20)=g_ecx=sp-4;
-    MEM32(sp-24)=g_edx=sp+4;
-    actor_call(0x422c4d,FC_ENTRY(fc_guest_rng_draw_primary),sp-28,0);
-    player_flags(FK_TEST,g_eax,4095,0);
-    g_eax&=4095;
-    MEM32(sp-28)=g_eax;
-    actor_call(0x422c58,FC_ENTRY(fc_guest_sincos),sp-32,3);
-    g_eax=g_esi+PC_AIRCRAFT_DIRECTION;
-    actor_store(g_esi+PC_AIRCRAFT_DIRECTION+8,MEM32(sp-4));
-    actor_store(g_eax,MEM32(sp+4));
-    actor_store(g_esi+PC_AIRCRAFT_DIRECTION+4,0);
-    actor_store(g_esi+PC_AIRCRAFT_BANK,0);
-    g_edi=actor_word(g_esi+PC_AIRCRAFT_ORIGIN);
-    actor_store(g_esi+PC_AIRCRAFT_BANK+4,0);
-    actor_store(g_esi+PC_ACTOR_X,g_edi);
-    actor_store(g_esi+PC_AIRCRAFT_BANK+8,0);
-    actor_store(g_esi+PC_ACTOR_Y,g_edi=actor_word(g_esi+PC_AIRCRAFT_ORIGIN+4));
-    actor_store(g_esi+PC_ACTOR_Z,g_ecx=actor_word(g_esi+PC_AIRCRAFT_ORIGIN+8));
-    MEM32(sp-20)=g_edx=g_esi+PC_ACTOR_BASIS;
-    MEM32(sp-24)=g_eax;
-    actor_call(0x422ca6,FC_ENTRY(fc_guest_forward),sp-28,2);
-    g_eax=captain_state();
-    actor_store8(g_esi+PC_AIRCRAFT_MOVEMENT,actor_byte(g_eax+PC_CAPTAIN_SAVED_MOVEMENT));
-    g_edx=actor_word(PC_SESSION);
-    actor_store(g_edx+PC_SESSION_EVENT,9);
-    g_edi=MEM32(sp-16);
-    g_esi=MEM32(sp-12);
-    g_ebx=MEM32(sp-8);
-    g_ecx=MEM32(sp-4);
-    g_esp=sp+4;
-}
-
-void fc_guest_recoveryturn(void) {
-    uint32_t sp=g_esp;
-    MEM32(sp-4)=g_esi;
-    g_esi=MEM32(sp+4);
-    g_ecx=actor_lo(g_ecx,actor_half(g_esi+PC_ACTOR_MAX_HEALTH));
-    g_eax=actor_i16(g_esi+PC_ACTOR_HEALTH);
-    actor_store16(g_esi+PC_ACTOR_HEALTH,g_ecx);
-    g_ecx=actor_al(g_ecx,actor_byte(g_esi+PC_ACTOR_BANDS));
-    player_flags(FK_NARROW(FK_TEST,24),g_ecx<<24,g_ecx<<24,0);
-    if (g_ecx&255) {
-        uint32_t state=actor_word(g_esi+PC_ACTOR_FLAGS);
-        player_flags(FK_TEST,state,FC_ACTOR_SKIP_BANDS,0);
-        if (!(state&FC_ACTOR_SKIP_BANDS)) {
-            MEM32(sp-8)=g_eax;
-            MEM32(sp-12)=g_esi;
-            actor_call(0x420f83,FC_ENTRY(fc_guest_healthrefresh),sp-16,2);
-        }
-    }
-    actor_call(0x420f8b,FC_ENTRY(fc_guest_rng_draw_primary),sp-8,0);
-    g_edx=actor_lo(g_edx,fc_shift_signed(actor_i16(g_esi+PC_ACTOR_MAX_HEALTH),1));
-    player_sub(g_edx,g_eax&63);
-    g_edx-=g_eax&63;
-    g_eax=captain_state();
-    MEM32(sp-8)=g_esi;
-    actor_store16(g_eax+PC_CAPTAIN_THRESHOLD,g_edx);
-    actor_store8(g_esi+PC_AIRCRAFT_MOVEMENT,FC_FLIGHT_NORMAL);
-    actor_call(0x420fae,FC_ENTRY(fc_guest_set_sky_captain_goal),sp-12,1);
-    actor_store16(captain_state()+PC_CAPTAIN_COUNTDOWN,0);
-    g_eax=captain_state();
-    actor_store(g_esi+PC_AIRCRAFT_SPEED,g_edx=actor_word(g_eax+PC_CAPTAIN_SAVED_SPEED));
-    g_eax=actor_lo(g_eax,actor_half(g_eax+PC_CAPTAIN_SAVED_STEERING));
-    actor_store16(g_esi+PC_AIRCRAFT_STEERING,g_eax);
-    g_ecx=actor_word(PC_SESSION);
-    g_esi=MEM32(sp-4);
-    actor_store(g_ecx+PC_SESSION_EVENT,4);
-    g_esp=sp+4;
-}
-
-/* All routes service both weapons before common flight. Each child
-   can change the controller pointer used by the next service. */
-static void flight_advance(uint32_t sp) {
-    for (unsigned j=0;j<2;j++) {
-        uint32_t state=captain_state();
-        uint32_t offset=j?PC_CAPTAIN_SECOND_WEAPON:PC_CAPTAIN_FIRST_WEAPON;
-        player_add(state,offset);
-        if (j) g_edx=state+offset;
-        else g_ecx=state+offset;
-        MEM32(sp-20)=1;
-        MEM32(sp-24)=0;
-        MEM32(sp-28)=g_esi;
-        MEM32(sp-32)=g_ebp;
-        MEM32(sp-36)=state+offset;
-        actor_call(j?0x4216c3:0x4216ab,FC_ENTRY(fc_guest_cadenceupdate),sp-40,5);
-    }
-    MEM32(sp-20)=g_ebp;
-    MEM32(sp-24)=g_esi;
-    MEM32(sp-28)=g_eax=MEM32(sp+4);
-    actor_call(0x4216d2,FC_ENTRY(fc_guest_flightstep),sp-32,3);
-    actor_return(sp);
-}
-
-static void reload_and_run_strategy(uint32_t sp) {
-    g_eax=captain_state();
-    MEM32(sp-20)=g_esi;
-    actor_store16(g_eax+PC_CAPTAIN_COUNTDOWN,g_edi);
-    actor_call(0x421693,FC_ENTRY(fc_guest_strategy),sp-24,1);
-    flight_advance(sp);
-}
-
-/* Countdown arithmetic wraps to 16 bits. Zero still waits. A negative
-   result triggers the decision even when subtracting a long update. */
-static void advance_strategy_clock(uint32_t sp) {
-    uint32_t timer=captain_state()+PC_CAPTAIN_COUNTDOWN;
-    actor_store16(timer,fc_flight_countdown(actor_half(timer),g_ebp));
-    g_eax=captain_state();
-    if (!fc_flight_due(actor_half(g_eax+PC_CAPTAIN_COUNTDOWN))) {
-        flight_advance(sp);
-        return;
-    }
-    /* Expiry replaces the old countdown. Draw once, at the site for
-       this strategy mode, even when the previous interval overran. */
-    uint32_t difficulty=actor_word(actor_word(PC_SESSION)+PC_SESSION_LEVEL);
-    uint32_t mode=actor_byte(g_eax+PC_CAPTAIN_MODE);
-    g_ecx=actor_al(difficulty,mode);
-    g_edx=difficulty*FC_FLIGHT_DIFFICULTY_STEP;
-    g_edi=fc_flight_cooldown(difficulty);
-    player_flags(FK_NARROW(FK_CMP,24),mode<<24,FC_SKY_DEFEND<<24,mode<FC_SKY_DEFEND);
-    actor_call(mode==FC_SKY_DEFEND?0x42167e:0x421670,FC_ENTRY(fc_guest_rng_draw_primary),sp-20,0);
-    FcFlightReload reload=fc_flight_reload(g_edi,mode,g_eax);
-    if (mode==FC_SKY_DEFEND) player_sub(g_edi,reload.jitter);
-    else player_add(g_edi,reload.jitter);
-    g_edi=reload.delay;
-    reload_and_run_strategy(sp);
-}
-
-/* The first turn toward home boosts speed and asks the fire controllers
-   to restore their delay and team filter. This preserves the weapon
-   target. Subsequent home goals only update coordinates. */
-static void flight_begin_return(uint32_t sp) {
-    actor_store(g_esi+PC_AIRCRAFT_GOAL,actor_word(g_ebx));
-    actor_store(g_esi+PC_AIRCRAFT_GOAL+4,actor_word(g_ebx+4));
-    uint32_t z=actor_word(g_ebx+8);
-    actor_store8(g_esi+PC_AIRCRAFT_MOVEMENT,FC_FLIGHT_RETURNING);
-    actor_store(g_esi+PC_AIRCRAFT_GOAL+8,z);
-    uint32_t world=actor_word(PC_SESSION);
-    g_eax=actor_word(g_esi+PC_AIRCRAFT_SPEED);
-    g_ecx=fc_flight_boost(actor_word(world+PC_SESSION_LEVEL));
-    g_edx=fc_shift_signed(g_eax,g_ecx&31);
-    player_add(g_edx,g_eax);
-    g_edx+=g_eax;
-    actor_store(g_esi+PC_AIRCRAFT_SPEED,g_edx);
-    MEM32(sp-20)=0;
-    MEM32(sp-24)=g_esi;
-    actor_call(0x42172e,FC_ENTRY(fc_guest_weapon_target),sp-28,2);
-}
-
-static void flight_tighten_turn(void) {
-    g_ecx=captain_state();
-    uint32_t steering=actor_half(g_ecx+PC_CAPTAIN_SAVED_STEERING);
-    if (g_eax) g_ecx=actor_lo(g_ecx,steering);
-    if (actor_half(g_esi+PC_AIRCRAFT_STEERING)==steering) {
-        if (g_eax) g_ecx<<=2;
-        actor_store16(g_esi+PC_AIRCRAFT_STEERING,steering*4);
     }
 }
 
-static void flight_redirect(FcFlightRecovery action) {
-    uint32_t source;
-    if (action==FC_FLIGHT_SEEK_PICKUP) {
-        source=g_eax+PC_ACTOR_X;
-        g_edx=g_esi+PC_AIRCRAFT_GOAL;
-    } else {
-        source=captain_state()+PC_CAPTAIN_HOME;
-        g_ecx=g_esi+PC_AIRCRAFT_GOAL;
-    }
-    actor_store(g_esi+PC_AIRCRAFT_GOAL,actor_word(source));
-    uint32_t y=actor_word(source+4);
-    if (action==FC_FLIGHT_SEEK_PICKUP) g_ecx=y;
-    else g_edx=y;
-    actor_store(g_esi+PC_AIRCRAFT_GOAL+4,y);
-    actor_store(g_esi+PC_AIRCRAFT_GOAL+8,g_eax=actor_word(source+8));
+void fc_initialize_aircraft(FcActorMessage message) {
+    uint32_t actor=message.actor;
+    fc_common_actor_method(message);
+    uint32_t source=fc_actor_definition(message);
+    fc_init_cadence(source+PC_AIRCRAFT_DEF_AIM,actor+PC_AIRCRAFT_CADENCE);
+    flight_initial_movement(actor,source);
+    flight_properties(actor,source);
+    flight_spawn(actor);
+
+    /* Draw the heading before choosing the next goal, even when the
+       aircraft spawned at an earlier home selection. */
+    for (unsigned i=0;i<12;i+=4) fc_set_u32(actor+PC_AIRCRAFT_BANK+i,0);
+    uint32_t sine,cosine;
+    fc_sincos(fc_random_primary()&4095,pc_quarter_wave(),&sine,&cosine);
+    fc_set_u32(actor+PC_AIRCRAFT_DIRECTION+4,0);
+    fc_set_u32(actor+PC_AIRCRAFT_DIRECTION+8,cosine);
+    fc_set_u32(actor+PC_AIRCRAFT_DIRECTION,sine);
+    fc_orientation(FC_FORWARD,fc_game_pointer(actor+PC_AIRCRAFT_DIRECTION),NULL,
+                   fc_game_pointer(actor+PC_ACTOR_BASIS),fc_game_pointer(fc_get_u32(PC_NORM_TABLE)));
+    fc_choose_home_goal(actor);
+
+    uint32_t middle=signed_half(actor+PC_AIRCRAFT_HEIGHT);
+    uint32_t upper=signed_half(actor+PC_AIRCRAFT_UPPER)-middle;
+    uint32_t lower=middle-signed_half(actor+PC_AIRCRAFT_LOWER);
+    fc_set_u32(actor+PC_AIRCRAFT_UPPER_SCALE,fc_flight_reciprocal(upper));
+    fc_set_u32(actor+PC_AIRCRAFT_LOWER_SCALE,fc_flight_reciprocal(lower));
+    uint32_t clip=fc_get_u32(fc_get_u32(actor+PC_ACTOR_MODEL)+16);
+    if (clip) fc_clip_initialize(clip,actor+PC_AIRCRAFT_ANIMATION,1,0);
 }
 
-static FcFlightRecovery flight_pickup(uint32_t sp) {
-    /* The actor stays live in ESI. Its incoming argument becomes an out
-       parameter and is overwritten only when a pickup was found. */
-    MEM32(sp-20)=g_eax=sp+8;
-    MEM32(sp-24)=g_esi;
-    actor_call(0x421749,FC_ENTRY(fc_guest_recoverycheck),sp-28,2);
-    uint32_t distance=0;
-    if (g_eax) g_edx=distance=MEM32(sp+8);
-    FcFlightApproach approach=fc_flight_approach(g_edi,g_eax!=0,distance);
-    if (approach.check_steering) flight_tighten_turn();
+static uint32_t captain_state(uint32_t actor) {
+    return fc_get_u32(actor+PC_ACTOR_CAPTAIN_STATE);
+}
+static void recovery_threshold(uint32_t actor) {
+    uint32_t word=fc_random_primary();
+    uint32_t half=fc_shift_signed(signed_half(actor+PC_ACTOR_MAX_HEALTH),1);
+    fc_set_u16(captain_state(actor)+PC_CAPTAIN_THRESHOLD,half-(word&63));
+}
+static void restore_motion(uint32_t actor,uint32_t state) {
+    fc_set_u32(actor+PC_AIRCRAFT_SPEED,fc_get_u32(state+PC_CAPTAIN_SAVED_SPEED));
+    fc_set_u16(actor+PC_AIRCRAFT_STEERING,fc_get_u16(state+PC_CAPTAIN_SAVED_STEERING));
+}
 
+void fc_restart_captain(uint32_t actor) {
+    fc_set_u16(actor+PC_ACTOR_HEALTH,fc_get_u16(actor+PC_ACTOR_MAX_HEALTH));
+    recovery_threshold(actor);
+    uint8_t status=fc_get_u8(actor+PC_ACTOR_DAMAGE_KIND);
+    uint32_t state=captain_state(actor);
+    fc_set_u8(actor+PC_ACTOR_DAMAGE_KIND,status&15);
+    restore_motion(actor,state);
+    uint32_t flags=fc_get_u32(actor+PC_ACTOR_FLAGS);
+    fc_set_u8(actor+PC_AIRCRAFT_MOVEMENT,FC_AIRCRAFT_RISING);
+    fc_set_u32(actor+PC_ACTOR_FLAGS,flags&0xfdffffca);
+    fc_set_u16(state+PC_CAPTAIN_COUNTDOWN,0);
+    fc_set_captain_aim(actor,0);
+    fc_set_u8(captain_state(actor)+PC_CAPTAIN_MODE,FC_SKY_PATROL);
+    fc_refresh_captain_goal(actor);
+
+    uint32_t sine,cosine;
+    fc_sincos(fc_random_primary()&4095,pc_quarter_wave(),&sine,&cosine);
+    fc_set_u32(actor+PC_AIRCRAFT_DIRECTION+8,cosine);
+    fc_set_u32(actor+PC_AIRCRAFT_DIRECTION,sine);
+    fc_set_u32(actor+PC_AIRCRAFT_DIRECTION+4,0);
+    fc_set_u32(actor+PC_AIRCRAFT_BANK,0);
+    uint32_t x=fc_get_u32(actor+PC_AIRCRAFT_ORIGIN);
+    fc_set_u32(actor+PC_AIRCRAFT_BANK+4,0);
+    fc_set_u32(actor+PC_ACTOR_X,x);
+    fc_set_u32(actor+PC_AIRCRAFT_BANK+8,0);
+    fc_set_u32(actor+PC_ACTOR_Y,fc_get_u32(actor+PC_AIRCRAFT_ORIGIN+4));
+    fc_set_u32(actor+PC_ACTOR_Z,fc_get_u32(actor+PC_AIRCRAFT_ORIGIN+8));
+    fc_orientation(FC_FORWARD,fc_game_pointer(actor+PC_AIRCRAFT_DIRECTION),NULL,
+                   fc_game_pointer(actor+PC_ACTOR_BASIS),fc_game_pointer(fc_get_u32(PC_NORM_TABLE)));
+    fc_set_u8(actor+PC_AIRCRAFT_MOVEMENT,fc_get_u8(captain_state(actor)+PC_CAPTAIN_SAVED_MOVEMENT));
+    fc_set_u32(fc_get_u32(PC_SESSION)+PC_SESSION_EVENT,9);
+}
+
+void fc_restore_captain_health(uint32_t actor) {
+    uint16_t maximum=fc_get_u16(actor+PC_ACTOR_MAX_HEALTH);
+    uint32_t previous=signed_half(actor+PC_ACTOR_HEALTH);
+    fc_set_u16(actor+PC_ACTOR_HEALTH,maximum);
+    if (fc_get_u8(actor+PC_ACTOR_BANDS) && !(fc_get_u32(actor+PC_ACTOR_FLAGS)&FC_ACTOR_SKIP_BANDS))
+        fc_refresh_injury(actor,previous);
+    recovery_threshold(actor);
+    fc_set_u8(actor+PC_AIRCRAFT_MOVEMENT,FC_FLIGHT_NORMAL);
+    fc_refresh_captain_goal(actor);
+    fc_set_u16(captain_state(actor)+PC_CAPTAIN_COUNTDOWN,0);
+    restore_motion(actor,captain_state(actor));
+    fc_set_u32(fc_get_u32(PC_SESSION)+PC_SESSION_EVENT,4);
+}
+
+/* Zero still waits. Expiry replaces the old countdown with a fresh
+   interval. The overrun is discarded. */
+static void advance_strategy_clock(uint32_t actor,uint32_t elapsed) {
+    uint32_t timer=captain_state(actor)+PC_CAPTAIN_COUNTDOWN;
+    fc_set_u16(timer,fc_flight_countdown(fc_get_u16(timer),elapsed));
+    uint32_t state=captain_state(actor);
+    if (!fc_flight_due(fc_get_u16(state+PC_CAPTAIN_COUNTDOWN))) return;
+    uint32_t difficulty=fc_get_u32(fc_get_u32(PC_SESSION)+PC_SESSION_LEVEL);
+    uint8_t mode=fc_get_u8(state+PC_CAPTAIN_MODE);
+    uint32_t base=fc_flight_cooldown(difficulty);
+    FcFlightReload reload=fc_flight_reload(base,mode,fc_random_primary());
+    fc_set_u16(captain_state(actor)+PC_CAPTAIN_COUNTDOWN,reload.delay);
+    fc_choose_captain_orders(actor);
+}
+
+/* The first turn toward home boosts speed and restores the team
+   selector. Later redirects only adjust coordinates and steering. */
+static void begin_return(uint32_t actor,uint32_t home) {
+    fc_set_u32(actor+PC_AIRCRAFT_GOAL,fc_get_u32(home));
+    fc_set_u32(actor+PC_AIRCRAFT_GOAL+4,fc_get_u32(home+4));
+    uint32_t z=fc_get_u32(home+8);
+    fc_set_u8(actor+PC_AIRCRAFT_MOVEMENT,FC_FLIGHT_RETURNING);
+    fc_set_u32(actor+PC_AIRCRAFT_GOAL+8,z);
+    uint32_t world=fc_get_u32(PC_SESSION);
+    uint32_t speed=fc_get_u32(actor+PC_AIRCRAFT_SPEED);
+    unsigned shift=fc_flight_boost(fc_get_u32(world+PC_SESSION_LEVEL))&31;
+    fc_set_u32(actor+PC_AIRCRAFT_SPEED,speed+fc_shift_signed(speed,shift));
+    fc_set_captain_aim(actor,0);
+}
+
+/* Resolve ties in roster order. Only a live health pickup can win. */
+typedef struct { uint32_t actor,distance; } RecoveryPickup;
+static RecoveryPickup nearest_pickup(uint32_t aircraft) {
+    RecoveryPickup best={0};
+    for (uint32_t p=fc_get_u32(PC_ACTOR_HEAD);p;p=fc_get_u32(p+PC_ACTOR_NEXT)) {
+        if (!fc_get_u32(p+PC_ACTOR_ID) || fc_get_u8(p+PC_ACTOR_CLASS)!=16 ||
+            !(fc_get_u32(p+PC_PICKUP_PAYLOAD)&FC_PICKUP_HEALTH)) continue;
+        uint32_t x=fc_get_u32(aircraft+PC_ACTOR_X);
+        uint32_t px=fc_get_u32(p+PC_ACTOR_X);
+        uint32_t pz=fc_get_u32(p+PC_ACTOR_Z);
+        uint32_t z=fc_get_u32(aircraft+PC_ACTOR_Z);
+        uint32_t score=fc_flight_range(x-px,z-pz).range;
+        if (!best.actor || (int32_t)score<(int32_t)best.distance) best=(RecoveryPickup){p,score};
+    }
+    return best;
+}
+static FcFlightRecovery recovery_goal(uint32_t actor,uint32_t home) {
+    uint32_t dx=fc_get_u32(actor+PC_ACTOR_X)-fc_get_u32(home);
+    uint32_t dz=fc_get_u32(actor+PC_ACTOR_Z)-fc_get_u32(home+8);
+    uint32_t distance=fc_flight_range(dx,dz).range;
+    if (fc_flight_at_home(distance)) {
+        fc_restore_captain_health(actor);
+        return FC_FLIGHT_HEAL;
+    }
+    uint8_t movement=fc_get_u8(actor+PC_AIRCRAFT_MOVEMENT);
+    if (movement==FC_FLIGHT_NORMAL) {
+        begin_return(actor,home);
+        return FC_FLIGHT_GO_HOME;
+    }
+    if (movement!=FC_FLIGHT_RETURNING) return FC_FLIGHT_KEEP_GOAL;
+    RecoveryPickup pickup=nearest_pickup(actor);
+    FcFlightApproach approach=fc_flight_approach(distance,pickup.actor!=0,pickup.distance);
+    if (approach.check_steering) {
+        uint16_t steering=fc_get_u16(captain_state(actor)+PC_CAPTAIN_SAVED_STEERING);
+        if (fc_get_u16(actor+PC_AIRCRAFT_STEERING)==steering)
+            fc_set_u16(actor+PC_AIRCRAFT_STEERING,steering*4);
+    }
     if (approach.action==FC_FLIGHT_HEAL) {
-        uint32_t tags=actor_word(g_eax+PC_PICKUP_PAYLOAD);
-        player_flags(FK_TEST,tags,FC_PICKUP_ONCE,0);
-        if (tags&FC_PICKUP_ONCE) {
-            MEM32(sp-20)=g_eax;
-            actor_call(0x421793,FC_ENTRY(fc_guest_retireactor),sp-24,1);
-        }
-        MEM32(sp-20)=g_esi;
-        actor_call(0x42179c,FC_ENTRY(fc_guest_recoveryturn),sp-24,1);
+        if (fc_get_u32(pickup.actor+PC_PICKUP_PAYLOAD)&FC_PICKUP_ONCE) fc_retire_actor(pickup.actor);
+        fc_restore_captain_health(actor);
     } else if (approach.action!=FC_FLIGHT_KEEP_GOAL) {
-        flight_redirect(approach.action);
+        uint32_t source=approach.action==FC_FLIGHT_SEEK_PICKUP?
+            pickup.actor+PC_ACTOR_X:captain_state(actor)+PC_CAPTAIN_HOME;
+        copy_position(actor+PC_AIRCRAFT_GOAL,source);
     }
     return approach.action;
 }
 
-static FcFlightRecovery captain_recovery_goal(uint32_t sp) {
-    g_ebx=g_edx+PC_CAPTAIN_HOME;
-    uint32_t x=actor_word(g_esi+PC_ACTOR_X);
-    uint32_t dx=x-actor_word(g_ebx);
-    uint32_t z=actor_word(g_esi+PC_ACTOR_Z);
-    FcFlightRange home=fc_flight_range(dx,z-actor_word(g_ebx+8));
-    g_edi=home.range;
-    g_ecx=home.other;
-    g_eax=home.half;
-    g_edx=home.sign;
-    if (fc_flight_at_home(home.range)) {
-        player_sub(g_edi,FC_FLIGHT_HOME_RADIUS);
-        MEM32(sp-20)=g_esi;
-        actor_call(0x421633,FC_ENTRY(fc_guest_recoveryturn),sp-24,1);
-        return FC_FLIGHT_HEAL;
-    }
-    uint32_t movement=actor_byte(g_esi+PC_AIRCRAFT_MOVEMENT);
-    g_eax=actor_al(g_eax,movement);
-    if (movement==FC_FLIGHT_NORMAL) {
-        flight_begin_return(sp);
-        return FC_FLIGHT_GO_HOME;
-    }
-    if (movement==FC_FLIGHT_RETURNING) {
-        player_flags(FK_NARROW(FK_CMP,24),1u<<24,1u<<24,0);
-        return flight_pickup(sp);
-    }
-    return FC_FLIGHT_KEEP_GOAL;
-}
-
-/* This threshold concerns Sky Captain's own health. Patrol later checks
-   the player's health in fc_sky_wounded. A new recovery destination skips
-   the strategy clock for this update, while the weapons still advance. */
-void fc_guest_recovery(void) {
-    uint32_t sp=g_esp;
-    actor_save(sp);
-    g_esi=MEM32(sp+8);
-    /* The opposing HUD sees the incoming health, even if a heal follows.
-       The controller makes its decision from a fresh read. */
-    uint32_t health=actor_i16(g_esi+PC_ACTOR_HEALTH);
-    actor_store(captain_state()+PC_CAPTAIN_HUD_HEALTH,health);
-    g_edx=captain_state();
-    uint32_t mode=actor_byte(g_edx+PC_CAPTAIN_MODE);
-    g_eax=fc_flight_threshold(actor_i16(g_edx+PC_CAPTAIN_THRESHOLD),mode);
-    g_ecx=actor_i16(g_esi+PC_ACTOR_HEALTH);
-    g_ebp=MEM32(sp+12);
-
+void fc_update_captain(uint32_t actor,uint32_t elapsed) {
+    /* The HUD sees incoming health even if the captain heals this tick. */
+    uint32_t health=signed_half(actor+PC_ACTOR_HEALTH);
+    fc_set_u32(captain_state(actor)+PC_CAPTAIN_HUD_HEALTH,health);
+    uint32_t state=captain_state(actor);
+    uint8_t mode=fc_get_u8(state+PC_CAPTAIN_MODE);
+    uint32_t threshold=fc_flight_threshold(signed_half(state+PC_CAPTAIN_THRESHOLD),mode);
     FcFlightRecovery action=FC_FLIGHT_KEEP_GOAL;
-    if ((int32_t)g_ecx<(int32_t)g_eax) action=captain_recovery_goal(sp);
-    if (fc_flight_service_strategy(action)) advance_strategy_clock(sp);
-    else flight_advance(sp);
-}
+    if ((int32_t)signed_half(actor+PC_ACTOR_HEALTH)<(int32_t)threshold)
+        action=recovery_goal(actor,state+PC_CAPTAIN_HOME);
+    if (fc_flight_service_strategy(action)) advance_strategy_clock(actor,elapsed);
 
-void fc_guest_resume_recovery_0(void) { advance_strategy_clock(g_esp+16); }
-void fc_guest_resume_recovery_1(void) { reload_and_run_strategy(g_esp+16); }
-void fc_guest_resume_recovery_2(void) { flight_advance(g_esp+16); }
+    /* Each controller can replace the state link seen by the next. */
+    for (unsigned i=0;i<2;i++) {
+        unsigned offset=i?PC_CAPTAIN_SECOND_WEAPON:PC_CAPTAIN_FIRST_WEAPON;
+        uint32_t weapon=captain_state(actor)+offset;
+        fc_update_cadence(weapon,elapsed,actor,0,1);
+    }
+    fc_update_aircraft(actor,elapsed);
+}

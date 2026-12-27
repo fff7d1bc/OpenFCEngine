@@ -3,6 +3,11 @@
 #define FC_NATIVE_VIEWCLIP_H
 #include "native_projection.h"
 
+typedef struct { int16_t x,y; } FcClipPoint;
+_Static_assert(sizeof(FcClipPoint)==4,"packed projected point");
+int fc_clip_line(FcClipPoint *first,FcClipPoint *second,uint8_t split);
+int fc_clip_packed_line(void *first,void *second,uint8_t split);
+
 enum {
     VC_FULL_WIDTH_MAX=FC_PROJECT_WIDTH-1, VC_HALF_WIDTH_MAX=FC_PROJECT_WIDTH/2-1,
     VC_HEIGHT_MAX=FC_PROJECT_HEIGHT-1

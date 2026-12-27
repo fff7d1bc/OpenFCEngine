@@ -99,7 +99,41 @@ static void flash_and_ink(void) {
     assert(fc_score_ink(0,1)==9 && fc_score_ink(1,1)==9);
 }
 
+static void printed_values(void) {
+    char text[32],title[13]="LEVEL 10";
+    fc_score_number(text,INT32_MIN);
+    assert(!strcmp(text,"-2147483648"));
+    fc_score_pair(text,INT32_MIN,INT32_MAX);
+    assert(!strcmp(text,"-2147483648/2147483647"));
+    fc_score_pair(text,2,9);
+    assert(!strcmp(text,"02/09"));
+    fc_score_points(text,-1);
+    assert(!strcmp(text,"-01"));
+    fc_score_points(text,7);
+    assert(!strcmp(text,"007"));
+    fc_score_points(text,1000);
+    assert(!strcmp(text,"1000"));
+    fc_score_captain(text,1);
+    assert(!strcmp(text,"L01"));
+    fc_score_captain(text,10);
+    assert(!strcmp(text,"L10"));
+    fc_score_level(title+6,3);
+    assert(!strcmp(title,"LEVEL 03"));
+    fc_score_level(title+6,INT32_MIN);
+    assert(!strcmp(title,"LEVEL 03") && !title[12]);
+    fc_score_clock(text,149);
+    assert(!strcmp(text,"00:00"));
+    fc_score_clock(text,150);
+    assert(!strcmp(text,"00:01"));
+    fc_score_clock(text,17849);
+    assert(!strcmp(text,"00:59"));
+    fc_score_clock(text,17850);
+    assert(!strcmp(text,"01:00"));
+    fc_score_clock(text,(uint32_t)(-61*300-150));
+    assert(!strcmp(text,"-1:-1"));
+}
 int main(void) {
+    printed_values();
     primary_placement();
     opposing_placement();
     slots_and_visibility();

@@ -1,6 +1,7 @@
 /* Fixed pools and the arena have different headers. Each arena block
    includes its own length. Fixed records share the pool header. */
 #include "native_pool.h"
+#include <string.h>
 
 FcPoolLayout fc_pool_layout(uint32_t count,uint32_t width) {
     uint32_t stride=(width+3)&~3u;
@@ -14,6 +15,16 @@ uint32_t fc_arena_extent(uint32_t payload) {
 int fc_pool_pressure(uint32_t last,uint32_t threshold) {
     /* Pressure measures fragmentation, even with ample free bytes. */
     return (int32_t)last>=(int32_t)threshold;
+}
+
+/* Keep the occupied prefix and move everything after it, including
+   the final boundary. The source and destination can overlap. */
+void fc_arena_insert_pair(uint32_t *table,uint32_t index,uint32_t last,
+                          uint32_t first,uint32_t limit) {
+    uint32_t *pair=table+index+1;
+    memmove(pair+2,pair,(last-index)*sizeof *pair);
+    pair[0]=first;
+    pair[1]=limit;
 }
 
 /* Free pairs begin at odd indices. Return the first fit on this leg.

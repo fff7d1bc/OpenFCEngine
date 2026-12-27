@@ -2,12 +2,12 @@
 #include "math/native_integer.h"
 #include "math/native_vector.h"
 
-FcRouteRatio fc_route_fraction(uint32_t distance,uint32_t length) {
+uint32_t fc_route_fraction(uint32_t distance,uint32_t length) {
     uint32_t divisor=fc_magnitude32(length)>>1;
     uint32_t factor=divisor?0x80000000u/divisor:0;
     uint32_t amount=fc_fixed_product(factor,fc_magnitude32(distance));
     if (((int32_t)distance>0) != ((int32_t)length>0)) amount=0u-amount;
-    return (FcRouteRatio){factor,amount};
+    return amount;
 }
 
 uint32_t fc_route_gap(uint32_t extent,uint32_t distance) { return extent-fc_magnitude32(distance); }
@@ -49,20 +49,6 @@ uint32_t fc_route_projection(uint32_t x,uint32_t z,uint32_t dx,uint32_t dz,uint3
 uint32_t fc_route_load(uint32_t score,uint32_t traffic) {
     /* Each occupant halves a positive score, discarding the low bit. */
     return (int32_t)score>0?score>>(traffic&15):score;
-}
-
-/* The PC norm changes both components near a diagonal. Keep the
- * intermediate terms used by the following angle helper as well. */
-FcRouteFlat fc_route_flat(uint32_t x,uint32_t z,uint32_t scratch) {
-    uint32_t large=fc_magnitude32(x),small=fc_magnitude32(z);
-    if ((int32_t)large<(int32_t)small) {
-        uint32_t swap=large;
-        large=small;
-        small=swap;
-    }
-    if ((int32_t)small>(int32_t)fc_shift_signed(large,1)) scratch=53*small;
-    FcApproximation flat=fc_distance2(x,z);
-    return (FcRouteFlat){flat.minor,flat.major,flat.major+flat.correction,scratch};
 }
 
 uint32_t fc_route_speed(uint32_t speed) {

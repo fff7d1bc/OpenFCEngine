@@ -9,6 +9,7 @@
    the clock and write the end countdown through bound references. */
 enum {
     PC_MISSION_ACCOUNTED=0x511e4c, PC_MISSION_CLOCK=0x511ee4,
+    PC_FRAME_SERIAL=0x511f40,
     PC_MISSION_DELTA=0x511f58, PC_MISSION_COUNTDOWN=0x511fc0
 };
 
@@ -17,11 +18,12 @@ enum {
 enum {
     PC_SCRIPT_USERS=0x511e48, PC_SCRIPT_SAMPLES=0x511f84, PC_SCRIPT_TIMERS=0x511f88
 };
-enum { PC_PENDING_SOUND=0x511f8c }; /* Reference 3, serviced by fc_guest_pendingsound. */
+enum { PC_PENDING_SOUND=0x511f8c }; /* UI sound queued until the next HUD update. */
 
 enum {
     PC_PROGRESS=0x511e00,                  /* FC_SAVE_BYTES bytes */
     PC_PAGE_LAYOUT=PC_PROGRESS+FC_SAVE_BYTES,
+    PC_PLAYER_SEPARATION=0x50e368, /* Horizontal span of the two pilots in cooperative play. */
     PC_PLAYER_COUNT=0x511f50, PC_SESSION=0x511f80, PC_PHASE=0x511fb8,
     PC_PLAYER_ACTORS=0x511fd0, PC_CAPTAIN_ACTOR=0x511fd8
 };

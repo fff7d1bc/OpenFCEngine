@@ -29,36 +29,6 @@ enum FcImpactRoute { FC_IMPACT_ACTOR_EFFECT, FC_IMPACT_ALTERNATE_ONLY, FC_IMPACT
 enum FcImpactRoute fc_impact_route(uint32_t actor_flags,uint32_t mode);
 int fc_impact_alternate(uint32_t flags,uint32_t channel,uint32_t variant);
 
-/* A random choice may change the aggregate. Fetch the selected ID after
-   the draw. Only the low bit of the result chooses the alternate ID. */
-typedef uint32_t (*FcImpactDraw)(void *);
-static inline int fc_impact_choose(uint32_t flags,uint32_t channel,uint32_t variant,
-                                   FcImpactDraw draw,void *context) {
-    return fc_impact_alternate(flags,channel,variant) && (draw(context)&1);
-}
-
-/* Request every masked channel in order. A nonzero ID counts even if
-   effect allocation then fails. When all IDs were zero, try channel zero
-   once more, with its own chance of a random choice. The cursor and
-   selection marker are live caller state across effect callbacks. */
-enum FcImpactPass { FC_IMPACT_SELECTED, FC_IMPACT_RETRY_ZERO };
-typedef struct { uint16_t remaining; uint8_t channel; } FcImpactCursor;
-typedef struct {
-    void *context;
-    void (*request)(void *,enum FcImpactPass pass);
-    FcImpactCursor (*advance)(void *);
-    int (*had_id)(void *);
-} FcImpactChannels;
-static inline void fc_impact_channels(uint16_t mask,const FcImpactChannels *channels) {
-    FcImpactCursor cursor={mask,0};
-    do {
-        if (cursor.remaining&1) channels->request(channels->context,FC_IMPACT_SELECTED);
-        cursor=channels->advance(channels->context);
-    } while (cursor.channel<FC_IMPACT_CHANNELS);
-    if (!channels->had_id(channels->context))
-        channels->request(channels->context,FC_IMPACT_RETRY_ZERO);
-}
-
 /* Ordinary projectile subtypes are distinct from actor classes.
    A split changes the parent to subtype 3 even when no child survives. */
 enum {

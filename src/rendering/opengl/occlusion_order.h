@@ -2,7 +2,7 @@
 #define FC_PC_OCCLUSION_ORDER_H
 /* Whole-face sort keys can swap visibility at the end of a lift or
    the edge of a purchase sign as the camera turns. Resolve only known
-   opaque pairs on the HD draw list. Leave the guest chain alone. */
+   opaque pairs on the HD draw list. Keep the software draw order. */
 #include <float.h>
 #include <math.h>
 #include <stdint.h>

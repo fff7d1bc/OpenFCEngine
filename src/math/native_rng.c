@@ -12,17 +12,6 @@ FcSeedStep fc_next_seed(uint32_t seed) {
     return (FcSeedStep){folded - correction, folded, correction, part};
 }
 
-void fc_seed_streams(FcRandomState *state, uint32_t seed) {
-    for (unsigned s = 0; s < 2; ++s) {
-        state->stream[s].cursor = FC_RING_WORDS;
-        for (unsigned i = 0; i < FC_RING_WORDS; ++i) {
-            seed = fc_next_seed(seed).value;
-            state->stream[s].word[i] = seed;
-        }
-    }
-    state->scalar = seed;
-}
-
 uint32_t fc_draw_slot(uint32_t cursor) {
     return cursor ? cursor-1 : FC_RING_WORDS-1;
 }
@@ -31,11 +20,4 @@ uint32_t fc_draw_lag(uint32_t index) {
 }
 FcDraw fc_mix_draw(uint32_t index,uint32_t previous,uint32_t lag) {
     return (FcDraw){index,previous,lag,previous+lag};
-}
-FcDraw fc_draw(FcRandomStream *stream) {
-    uint32_t i=fc_draw_slot(stream->cursor);
-    FcDraw draw=fc_mix_draw(i,stream->word[i],stream->word[fc_draw_lag(i)]);
-    stream->cursor=i;
-    stream->word[i]=draw.value;
-    return draw;
 }

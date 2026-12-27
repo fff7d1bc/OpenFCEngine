@@ -2,9 +2,10 @@
    Include this implementation once, from boot.c. Auxiliary widescreen
    passes may call the same game functions to draw a model, but must never
    sample input, step the recording or produce another presentation. */
-static unsigned ticks, rendered, updates, samples, rng_calls;
+static unsigned ticks, rendered, updates, samples;
 static unsigned pending_update, pending_gate, pending_age;
-static unsigned long long nentry;
+#include "platform/records.h"
+#include "input/desktop_events.h"
 #include "play_session.h"
 #include "play_refresh.h"
 static FcPlayRefresh play_refresh;
@@ -24,26 +25,26 @@ static FcPlayRefresh play_refresh;
 static int replay_window_close(int in_pause){
     if(!reader.close_tick || reader.close_tick!=tape_tick || reader.close_posted ||
        reader.close_in_pause!=in_pause || reader.finished)return 0;
-    unsigned phase=MEM32(PC_PHASE);
+    unsigned phase=fc_get_u32(PC_PHASE);
     if(!in_pause && phase==FC_PHASE_PAUSE)return 0; /* A recorded resume must run first. */
     if(!reader.started || !tape_running() || tape_input || !visit.active || !visit.live ||
        visit.leaving || tape_follow || reader.tick!=tape_tick || reader.observed!=reader.states ||
        (in_pause?phase!=FC_PHASE_PAUSE:phase!=FC_PHASE_PLAY && phase!=FC_PHASE_BOARD))
-        hle_fatal("invalid replay close at %u phase=%u",tape_tick,phase);
+        fc_player_fatal("invalid replay close at %u phase=%u",tape_tick,phase);
     tape_expect_end(tape_tick,reader.close_reason,in_pause);
     reader.close_posted=1;
-    hle_post_message(hle_first_hwnd(),WM_CLOSE,0,0);
+    fc_post_close();
     return 1;
 }
 #endif
 
 static void summary(void) {
-#if defined(FC_DESKTOP_PLAYER) && defined(FC_COMPILED_BOOT)
+#if defined(FC_DESKTOP_PLAYER)
     if (!probe) fprintf(stderr,"frame-wait ready=%u live=%u suspended=%u\n",
                         frame_waits.on_time==FC_FRAME_WARMUP,frame_waits.live_waits,
                         frame_waits.suspensions);
 #endif
-    fprintf(stderr,"stats ticks=%u rendered=%u updates=%u samples=%u rng=%u entered=%llu\n",ticks,rendered,updates,samples,rng_calls,nentry);
+    fprintf(stderr,"stats ticks=%u rendered=%u updates=%u samples=%u\n",ticks,rendered,updates,samples);
 }
 
 #ifdef FC_DESKTOP_PLAYER
@@ -76,12 +77,11 @@ void fc_session_start(void){
     if(fc_wide_running())return;
     fc_dev_reset();
     if(!tape_running() && !reader.finished && (reader.file || tape_enabled) &&
-       (!fc_custom_active() || MEM8(PC_SAVE_PLAYERS)==1))tape_begin();
+       (!fc_custom_active() || fc_get_u8(PC_SAVE_PLAYERS)==1))tape_begin();
 }
 
-void fc_session_seed(void){
-    if(fc_wide_running())return;
-    tape_seed();
+uint32_t fc_session_seed(uint32_t seed){
+    return fc_wide_running() ? seed : tape_seed(seed);
 }
 
 /* The clock read precedes the keyboard sample. The tactical map can take
@@ -93,7 +93,7 @@ void fc_session_tick(void){
 
 void fc_session_clock(void){
     if(fc_wide_running())return;
-    if(reader.file && tape_clock)MEM32(0x511e4c)=MEM32(0x511ee4)-8;
+    if(reader.file && tape_clock)fc_set_u32(0x511e4c,fc_get_u32(0x511ee4)-8);
 }
 
 void fc_session_sample_input(void){
@@ -130,33 +130,31 @@ void fc_session_map(int active){
 
 /* The serial advances once per frame. The camera index can change
    between two draws and has another meaning outside split play. */
-enum { PC_FRAME_SERIAL=0x511f40, PC_CAMERA_INDEX=0x511d20 };
-unsigned fc_session_current_phase(void){return MEM32(PC_PHASE);}
+#include "gameplay/rewrite_session_layout.h"
+enum { PC_CAMERA_INDEX=0x511d20 };
+unsigned fc_session_current_phase(void){return fc_get_u32(PC_PHASE);}
 unsigned fc_session_camera_count(void){
     if(fc_session_current_phase()!=FC_PHASE_PLAY)return 0;
-    if(!MEM8(PC_SPLIT))return 1;
-    return MEM32(PC_PLAYER_COUNT)==2?2:0;
+    if(!fc_get_u8(PC_SPLIT))return 1;
+    return fc_get_u32(PC_PLAYER_COUNT)==2?2:0;
 }
 
-/* Restrict packet reads to image data and committed heap spans. Cache
-   accessible pages for one synchronous submission under the game lock. */
-static const uint8_t *read_packet(void *context,uint32_t va,size_t n){
-    if(!n || n>1024*1024 || va>0x7effffffu-n ||
-       !((va>=0x400000 && va+n<=0x520000)|| va>=0x10000000))return NULL;
-    const uint8_t *p=hle_ptr(va);
-    return winport_readable(context,p,n)?p:NULL;
+/* A scene submission is synchronous. Reject spans that cross into a
+   different record region, even if its key follows immediately. */
+static const uint8_t *read_packet(void *context,uint32_t key,size_t size){
+    (void)context;
+    if (size>1024*1024) return NULL;
+    return fc_game_readable(key,size)?fc_game_pointer(key):NULL;
 }
 static void submit_camera(uint32_t head,unsigned tick){
-    static winport_read_cache pages;
     unsigned cameras=fc_scene_capturing()?fc_session_camera_count():0;
-    if(!cameras || MEM32(PC_DISPLAY_BACK_PITCH)!=1280 || !MEM8(PC_DISPLAY_RGB565)){
+    if(!cameras || fc_get_u32(PC_DISPLAY_BACK_PITCH)!=1280 || !fc_get_u8(PC_DISPLAY_RGB565)){
         fc_scene_draw(NULL,tick);
         return;
     }
-    pages.count=0;
-    FcSceneList list={.read=read_packet,.context=&pages,.head=head,
-        .serial=MEM32(PC_FRAME_SERIAL),.cameras=cameras,
-        .index=cameras==2?MEM32(PC_CAMERA_INDEX):0};
+    FcSceneList list={.read=read_packet,.head=head,
+        .serial=fc_get_u32(PC_FRAME_SERIAL),.cameras=cameras,
+        .index=cameras==2?fc_get_u32(PC_CAMERA_INDEX):0};
     fc_scene_draw(&list,tick);
 }
 
@@ -181,16 +179,16 @@ void fc_session_draw(uint32_t head){
 void fc_session_unlock(void){
     if(fc_wide_running() || !pending)return;
     unlock_us=micros();
-    uint32_t back=MEM32(PC_DISPLAY_BACK_BITS);
-    if(!back || MEM32(PC_DISPLAY_BACK_PITCH)!=1280)return;
-    int split=MEM8(PC_SPLIT);
-    unsigned view=MEM32(PC_CAMERA_INDEX);
+    uint32_t back=fc_get_u32(PC_DISPLAY_BACK_BITS);
+    if(!back || fc_get_u32(PC_DISPLAY_BACK_PITCH)!=1280)return;
+    int split=fc_get_u8(PC_SPLIT);
+    unsigned view=fc_get_u32(PC_CAMERA_INDEX);
     fc_play_unlock(&play_refresh,split,view);
     /* The first split unlock still has the previous right camera. */
     if((!split || view==1) && (writer.thread || fc_watching() || fc_scene_compare_pending())){
-        const uint8_t *pixels=hle_ptr(back);
+        const uint8_t *pixels=fc_game_pointer(back);
         /* fc_watch_picture can enter the pause menu before returning. */
-        if(fc_scene_compare_pending())fc_scene_compare_hold(pixels,MEM32(PC_FRAME_SERIAL));
+        if(fc_scene_compare_pending())fc_scene_compare_hold(pixels,fc_get_u32(PC_FRAME_SERIAL));
         if(writer.thread)tape_video(pixels,640,480,1280,16,micros()-update_us);
         else if(fc_watching())fc_watch_picture(tape_tick,pixels);
     }
@@ -209,7 +207,7 @@ void fc_session_present(void){
 void fc_session_help(uint32_t event){
     if(fc_wide_running())return;
     /* Help invokes the movie only on the zero event. */
-    if(!event)fc_help_requested(MEM8(PC_SAVE_MODE)==FC_MENU_CAMPAIGN);
+    if(!event)fc_help_requested(fc_get_u8(PC_SAVE_MODE)==FC_MENU_CAMPAIGN);
 }
 
 void fc_session_loading_bar(uint32_t value){
@@ -219,8 +217,8 @@ void fc_session_loading_bar(uint32_t value){
        old menu visible through the game's 500 ms pause. Wine's
        software window also needs an event pump after the redraw.
        Leave events queued for the normal input loop. */
-    if(MEM8(0x499a9c) && MEM32(0x499a7c) && !value){
-        hle_screen_present();
+    if(fc_get_u8(0x499a9c) && fc_get_u32(0x499a7c) && !value){
+        fc_screen_present();
         SDL_PumpEvents();
     }
 }
@@ -241,32 +239,32 @@ void fc_session_pa_result(void){
     if(fc_wide_running())return;
     /* PA Camera dismisses either result with raw=3, just like Leave.
        Retain the scoreboard discriminator before the frontend replaces it. */
-    uint32_t world=MEM32(PC_SESSION);
+    uint32_t world=fc_get_u32(PC_SESSION);
     if(visit.active && visit.live && !visit.outcome && world &&
-       MEM8(PC_SAVE_MODE)==FC_MENU_ASSAULT && MEM32(PC_PHASE)==FC_PHASE_BOARD){
-        uint32_t first=MEM32(world+PC_SESSION_RESULT_A);
-        uint32_t second=MEM32(world+PC_SESSION_RESULT_B);
+       fc_get_u8(PC_SAVE_MODE)==FC_MENU_ASSAULT && fc_get_u32(PC_PHASE)==FC_PHASE_BOARD){
+        uint32_t first=fc_get_u32(world+PC_SESSION_RESULT_A);
+        uint32_t second=fc_get_u32(world+PC_SESSION_RESULT_B);
         visit.outcome=fc_assault_won(first,second)?"pa-win":"pa-loss";
     }
 }
 
 void fc_session_phase(void){
     if(fc_wide_running())return;
-    if(visit.active)visit.phase=MEM32(PC_PHASE);
+    if(visit.active)visit.phase=fc_get_u32(PC_PHASE);
 }
 
 void fc_session_mission_result(void){
     if(fc_wide_running())return;
     fc_custom_result();
-    if(visit.active && MEM32(PC_SESSION)) {
-        unsigned raw=MEM32(MEM32(PC_SESSION)+PC_SESSION_STATUS);
+    if(visit.active && fc_get_u32(PC_SESSION)) {
+        unsigned raw=fc_get_u32(fc_get_u32(PC_SESSION)+PC_SESSION_STATUS);
         if(!visit.outcome)
             visit.outcome=raw==FC_STATUS_SUCCESS?"success":raw==FC_STATUS_DEFEAT?"defeat":
                           raw==FC_STATUS_RETRY?"retry":raw==FC_STATUS_LEAVE?"leave":"unclassified";
         fprintf(stderr,"visit-result id=%u phase=%u raw=%u outcome=%s\n",visit.id,visit.phase,raw,visit.outcome);
         if(raw==FC_STATUS_RETRY){
             visit_close("retry");
-            if(reader.file)tape_retry(MEM8(PC_SAVE_MODE),visit.phase,&MEM8(0x4cdb00));
+            if(reader.file)tape_retry(fc_get_u8(PC_SAVE_MODE),visit.phase,fc_game_pointer(0x4cdb00));
         }
     }
 }
@@ -291,15 +289,10 @@ void fc_session_return_to_menu(void){
     fc_preferences_return_to_menu();
 }
 
-void fc_session_wait_for_resource(void){
-    if(fc_wide_running())return;
-    hle_yield();
-}
-
 void fc_session_check_pixel_format(void){
     if(fc_wide_running())return;
-    fprintf(stderr,"renderer 565=%d\n",MEM8(PC_DISPLAY_RGB565));
-    if(!MEM8(PC_DISPLAY_RGB565)) hle_fatal("unexpected software pixel format");
+    fprintf(stderr,"renderer 565=%d\n",fc_get_u8(PC_DISPLAY_RGB565));
+    if(!fc_get_u8(PC_DISPLAY_RGB565)) fc_player_fatal("unexpected software pixel format");
 }
 
 /* A PA device can accept a contact without completing a purchase.
@@ -307,9 +300,9 @@ void fc_session_check_pixel_format(void){
 void fc_session_pad_contact(uint32_t device,uint32_t actor){
     if(fc_wide_running())return;
     if(writer.thread && tape_pads && tape_player && device && actor==tape_player &&
-       MEM8(device+PC_ACTOR_CLASS)==14 && (MEM8(device+0xa0)&2) && MEM32(device+PC_ACTOR_HIT_SCRIPT))
+       fc_get_u8(device+PC_ACTOR_CLASS)==14 && (fc_get_u8(device+0xa0)&2) && fc_get_u32(device+PC_ACTOR_HIT_SCRIPT))
         tape_row('E',"tick=%u kind=contact id=%u actor=%u path=pad",tape_tick,
-                 MEM16(device+PC_ACTOR_NUMBER)&32767,MEM16(actor+PC_ACTOR_NUMBER)&32767);
+                 fc_get_u16(device+PC_ACTOR_NUMBER)&32767,fc_get_u16(actor+PC_ACTOR_NUMBER)&32767);
 }
 
 void fc_session_signal(uint32_t number,uint32_t message,uint32_t value){
@@ -321,10 +314,10 @@ void fc_session_signal(uint32_t number,uint32_t message,uint32_t value){
 void fc_session_pad_queue(uint32_t actor){
     if(fc_wide_running())return;
     if(writer.thread && tape_pads && actor){
-        for(unsigned j=0;j<4 && MEM8(actor+PC_ACTOR_INBOX+2*j);j++)
-            if(MEM16(actor+PC_ACTOR_INBOX+2*j)==0x17a)
+        for(unsigned j=0;j<4 && fc_get_u8(actor+PC_ACTOR_INBOX+2*j);j++)
+            if(fc_get_u16(actor+PC_ACTOR_INBOX+2*j)==0x17a)
                 tape_row('E',"tick=%u kind=signal id=%u stage=queued",tape_tick,
-                         MEM16(actor+PC_ACTOR_NUMBER)&32767);
+                         fc_get_u16(actor+PC_ACTOR_NUMBER)&32767);
     }
 }
 
@@ -332,7 +325,7 @@ void fc_session_region(uint32_t address,uint32_t actor){
     if(fc_wide_running())return;
     if(run || writer.thread){
         region=address;
-        candidate=MEM32(region+PC_REGION_SCRIPT);
+        candidate=fc_get_u32(region+PC_REGION_SCRIPT);
         contact_actor=actor;
     }
 }
@@ -342,10 +335,10 @@ void fc_session_region_script(uint32_t script,uint32_t actor){
     if(fc_wide_running())return;
     if(!candidate || candidate!=script)return;
     if(writer.thread && contact_actor==tape_player)
-        tape_row('E',"tick=%u kind=contact id=%u actor=%u",tape_tick,MEM16(region+PC_REGION_ID),actor);
+        tape_row('E',"tick=%u kind=contact id=%u actor=%u",tape_tick,fc_get_u16(region+PC_REGION_ID),actor);
     if(run)
         fprintf(stderr,"contact %u region=%u actor=%u script=%x entity=%x\n",
-                updates,MEM16(region+PC_REGION_ID),actor,candidate,contact_actor);
+                updates,fc_get_u16(region+PC_REGION_ID),actor,candidate,contact_actor);
     candidate=0;
 }
 #endif

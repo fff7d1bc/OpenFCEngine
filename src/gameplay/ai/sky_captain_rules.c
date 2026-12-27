@@ -133,8 +133,9 @@ bool fc_sky_wounded(int16_t player_health, int16_t maximum) {
 
 /* Keep aim on the selected player, Dreadnought or tank. Read the scan
    slots in that order and stop at the first match. */
-bool fc_sky_keep_aim(uint32_t aim, uint32_t player, uint32_t (*candidate)(FcSkyChoice key)) {
-    return aim && (aim == player || aim == candidate(FC_SKY_OP_28) || aim == candidate(FC_SKY_OP_5));
+bool fc_sky_keep_aim(uint32_t aim, uint32_t player, const FcSkyRank *ranks,
+                     uint32_t (*candidate)(const FcSkyRank *ranks,FcSkyChoice key)) {
+    return aim && (aim == player || aim == candidate(ranks,FC_SKY_OP_28) || aim == candidate(ranks,FC_SKY_OP_5));
 }
 
 /* First qualifying rank wins, even if a later actor is closer. Scores
@@ -241,12 +242,13 @@ bool fc_sky_defense_special(uint32_t funds,uint32_t random) {
 /* Stock level 10 is stored as 9. This alert uses stricter thresholds
    than the initial home scan. The caller still checks capacity and
    funds. Consult the tank only if no Dreadnought qualifies. */
-bool fc_sky_ground_alert(int32_t difficulty,FcSkyRank (*read_rank)(FcSkyChoice key)) {
+bool fc_sky_ground_alert(int32_t difficulty,const FcSkyRank *ranks,
+                         FcSkyRank (*read_rank)(const FcSkyRank *ranks,FcSkyChoice key)) {
     enum { ALERT_LEVEL=9, DREADNOUGHT_LIMIT=0x24000, TANK_LIMIT=0x20000 };
     if (difficulty < ALERT_LEVEL) return false;
-    FcSkyRank dreadnought = read_rank(FC_SKY_HOME_28);
+    FcSkyRank dreadnought = read_rank(ranks,FC_SKY_HOME_28);
     if (dreadnought.handle && dreadnought.score < DREADNOUGHT_LIMIT) return true;
-    FcSkyRank tank = read_rank(FC_SKY_HOME_5);
+    FcSkyRank tank = read_rank(ranks,FC_SKY_HOME_5);
     return tank.handle && tank.score < TANK_LIMIT;
 }
 

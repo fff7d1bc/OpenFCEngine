@@ -47,8 +47,8 @@ enum {
     PC_LINKED_DEF_YAW=38, PC_LINKED_DEF_HEIGHT=40   /* i16, i32 */
 };
 
-/* A linked model has its own clip state. fc_guest_linkinit clears its
-   parent. component_links installs both ends of a live attachment. */
+/* A linked model has its own clip state. fc_initialize_link clears its
+   parent. build_base installs both ends of a live attachment. */
 enum {
     PC_LINKED_ANIMATION=160,
     PC_LINKED_ANIM_FRAME=PC_LINKED_ANIMATION+PC_ANIM_FRAME,

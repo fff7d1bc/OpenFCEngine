@@ -28,7 +28,7 @@ static void store(uint32_t offset,uint32_t value) {
     record(WRITE,offset,value);
     words[offset/4]=value;
 }
-static const FcGeometry vectors={load,store};
+static const FcImpulseOps vectors={load,store};
 
 static void expect(unsigned i,enum Access access,uint32_t offset,uint32_t value) {
     assert(i<count && logbook[i].access==access);
@@ -62,7 +62,7 @@ static void stationary_shove(void) {
         count=0;
         words[PUSH_X/4]=pushes[i];
         words[FORCE/4]=idle.force_x;
-        FcImpulseForce axis=fc_impulse_force(&vectors,PUSH_X,FORCE,0);
+        FcImpulseForce axis=fc_impulse_force(&vectors,PUSH_X,&words[FORCE/4],0);
         assert(!axis.before && axis.sum==pushes[i]);
         assert((int32_t)fc_shift_signed(axis.sum,8)==dx[i]);
     }
@@ -111,10 +111,9 @@ static void reductions(void) {
     expect(2,READ,PUSH_Z,UINT32_MAX);
     expect(3,WRITE,PUSH_Y,3);
     expect(4,WRITE,PUSH_Z,UINT32_MAX);
-    FcImpulseForce axis=fc_impulse_force(&vectors,PUSH_X,FORCE,1);
+    FcImpulseForce axis=fc_impulse_force(&vectors,PUSH_X,&words[FORCE/4],1);
     expect(5,READ,PUSH_X,0u-3);
-    expect(6,READ,FORCE,100);
-    assert(count==7 && axis.before==100 && axis.contribution==0u-2 && axis.sum==98);
+    assert(words[FORCE/4]==100 && count==6 && axis.before==100 && axis.contribution==0u-2 && axis.sum==98);
     assert(words[PUSH_X/4]==0u-3);
 
     static const int32_t samples[][3]={
@@ -127,7 +126,7 @@ static void reductions(void) {
                 count=0;
                 words[PUSH_X/4]=(uint32_t)samples[i][0];
                 if (airborne) fc_impulse_airborne(&vectors,PUSH_X,words[PUSH_X/4]);
-                axis=fc_impulse_force(&vectors,PUSH_X,FORCE,reduced);
+                axis=fc_impulse_force(&vectors,PUSH_X,&words[FORCE/4],reduced);
                 assert((int32_t)words[PUSH_X/4]==samples[i][airborne]);
                 assert((int32_t)axis.contribution==samples[i][airborne+reduced]);
             }
@@ -145,16 +144,16 @@ static void overlap(void) {
     const uint32_t expected[]={7,23,41};
     for (unsigned i=0;i<3;i++) {
         uint32_t dst=PUSH_Y+4*i;
-        FcImpulseForce axis=fc_impulse_force(&vectors,PUSH_X+4*i,dst,1);
+        FcImpulseForce axis=fc_impulse_force(&vectors,PUSH_X+4*i,&words[dst/4],1);
         assert(axis.sum==expected[i]);
         store(dst,axis.sum);
     }
-    assert(count==9);
-    expect(3,READ,PUSH_Y,7);
-    expect(6,READ,PUSH_Z,23);
+    assert(count==6);
+    expect(2,READ,PUSH_Y,7);
+    expect(4,READ,PUSH_Z,23);
 
     words[PUSH_X/4]=(uint32_t)INT32_MIN;
-    FcImpulseForce same=fc_impulse_force(&vectors,PUSH_X,PUSH_X,0);
+    FcImpulseForce same=fc_impulse_force(&vectors,PUSH_X,&words[PUSH_X/4],0);
     assert(same.before==0x80000000u && same.contribution==same.before && same.sum==0);
 }
 

@@ -5,6 +5,22 @@
 typedef struct { uint32_t z,x,y; } FcZxy;
 typedef struct { uint32_t low,high; } FcWallSpan;
 typedef struct { uint32_t metric; int rotated; } FcRayRange;
+
+/* Each player footprint starts with the last admitted wall preferred.
+   A diagonal supplies a new signed distance limit even if the ray
+   subsequently misses that diagonal. Keep it across cells and rays. */
+typedef struct { int32_t limit; } FcWallSelection;
+static inline FcWallSelection fc_begin_footprint(void) {
+    return (FcWallSelection){0};
+}
+static inline void fc_wall_diagonal(FcWallSelection *walls,uint32_t end_side) {
+    walls->limit=(int32_t)end_side;
+}
+static inline int fc_wall_nearer(FcWallSelection *walls,uint32_t metric) {
+    if ((int32_t)metric>=walls->limit) return 0;
+    walls->limit=(int32_t)metric;
+    return 1;
+}
 uint32_t fc_ray_midpoint(uint32_t first,uint32_t last);
 uint32_t fc_ray_divide(uint32_t numerator,uint32_t divisor);
 FcZxy fc_plane_basis(uint32_t a,uint32_t b,uint32_t c,uint32_t u,uint32_t v,uint32_t t);

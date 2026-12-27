@@ -11,7 +11,8 @@
    Keep unsigned address arithmetic even though equipped slots stop at 2. */
 enum {
     PC_AMMO_BANK_BYTES=6, PC_WEAPON_PENDING=152, PC_WEAPON_GENERATION=156,
-    PC_WEAPON_LATCH=165, PC_WEAPON_HEAVY_TIMER=372 /* two i16, one per socket */
+    PC_WEAPON_LATCH=165, PC_WEAPON_HEAVY_TIMER=372, /* two i16, one per socket */
+    PC_SHOT_PLAYER_MODEL=376, PC_SHOT_PLAYER_MODEL_BYTES=76
 };
 static inline uint32_t pc_weapon_option(uint32_t session, unsigned side) {
     return session+(side ? PC_SESSION_OPTION_TWO : PC_SESSION_OPTION_ONE);
@@ -29,7 +30,7 @@ static inline uint32_t pc_weapon_burst(uint32_t player, uint32_t slot) {
     return player+147+slot;
 }
 
-/* fc_guest_load_player_weapon appends up to six shared definitions. The menu ID
+/* fc_load_player_weapon appends up to six shared definitions. The menu ID
    stored by pc_weapon_id selects a row by its first byte, even when the
    rows are out of order. Each variant has its own projectile kind.
    Activation and depletion swap the first and last descriptor words. */

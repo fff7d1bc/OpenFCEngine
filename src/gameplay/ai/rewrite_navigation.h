@@ -2,23 +2,18 @@
 #define FC_REWRITE_NAVIGATION_H
 #include <stdint.h>
 
-void fc_guest_routecorner(void);
-void fc_guest_resume_routecorner_0(void);
-void fc_guest_routerise(void);
-void fc_guest_routenode(void);
-void fc_guest_routepick(void);
-void fc_guest_resume_routepick_0(void);
-void fc_guest_resume_routepick_1(void);
-void fc_guest_resume_routepick_2(void);
-void fc_guest_resume_routepick_3(void);
-void fc_guest_resume_routepick_4(void);
-void fc_guest_resume_routepick_5(void);
-void fc_guest_resume_routepick_6(void);
-void fc_guest_resume_routepick_7(void);
-void fc_guest_resume_routepick_8(void);
-void fc_guest_routestep(void);
-void fc_guest_resume_routestep_0(void);
-void fc_guest_resume_routestep_1(void);
-void fc_guest_resume_routestep_2(void);
-void fc_guest_routestart(void);
+void fc_start_route(uint32_t config,uint32_t route,uint32_t graph_entry,uint32_t actor);
+void fc_plan_route_segment(uint32_t route,uint32_t actor,int approaching);
+void fc_sample_route_corner(uint32_t route,uint32_t distance,uint32_t actor);
+int fc_update_route_altitude(uint32_t route,uint32_t elapsed,uint32_t actor);
+
+#ifdef FC_TEST_ROUTE
+void fc_test_route_corner(uint32_t route,uint32_t actor);
+void fc_test_route_pick(uint32_t route,uint32_t actor,uint32_t junction,int complete);
+void fc_test_route_plan(int approaching);
+#endif
+#ifdef FC_TEST_JUNCTION
+void fc_test_route_draw(unsigned exit,unsigned leader);
+void fc_test_route_scores(const int32_t scores[4]);
+#endif
 #endif

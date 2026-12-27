@@ -7,12 +7,13 @@
    the game state and the order of these calls. The session owns input
    devices, playback, recording, and the connection to the display. */
 void fc_session_pump(void);
-void fc_session_window_message(uint32_t window,uint32_t message);
+int fc_session_pause(void);
+void fc_session_window_close(void);
 /* Return the code the window service should pass to the exit handler. */
 uint32_t fc_session_request_exit(uint32_t requested);
 void fc_session_start(void);
 void fc_session_map(int active);
-void fc_session_seed(void);
+uint32_t fc_session_seed(uint32_t seed);
 void fc_session_tick(void);
 void fc_session_clock(void);
 void fc_session_sample_input(void);
@@ -36,7 +37,6 @@ void fc_session_phase(void);
 void fc_session_mission_result(void);
 void fc_session_load_failure(void);
 void fc_session_return_to_menu(void);
-void fc_session_wait_for_resource(void);
 void fc_session_check_pixel_format(void);
 void fc_session_pad_contact(uint32_t device,uint32_t actor);
 void fc_session_signal(uint32_t number,uint32_t message,uint32_t value);

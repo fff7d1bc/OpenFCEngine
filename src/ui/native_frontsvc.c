@@ -44,3 +44,39 @@ const int32_t fc_menu_item_row[FC_MENU_GROUPS][FC_MENU_IDS]={
     {0,-1,1,2,3,4},
     {0,2,1,3,4,-1}
 };
+
+FcMenuButtonState fc_menu_button_step(uint32_t type,uint32_t flags,uint16_t choice,
+                                      int16_t count,int inside,int down) {
+    FcMenuButtonState state={flags,choice,0};
+    if (flags&(FC_BUTTON_DISABLED|FC_BUTTON_HIDDEN)) return state;
+    if (fc_button_tracks_hover(type)) {
+        if (inside) state.flags|=FC_BUTTON_HOVER;
+        else state.flags&=~(unsigned)(FC_BUTTON_HOVER|FC_BUTTON_DOWN);
+    }
+    if (!inside) return state;
+    if (!down) {
+        if (type==0 || type==3) {
+            state.activate=type==0 && (flags&FC_BUTTON_DOWN);
+            state.flags&=~(unsigned)FC_BUTTON_DOWN;
+        }
+        return state;
+    }
+    switch (type) {
+    case 0:
+        state.flags|=FC_BUTTON_DOWN;
+        break;
+    case 1:
+    case 4:
+        state.flags|=FC_BUTTON_DOWN;
+        state.activate=1;
+        break;
+    case 3:
+        if (!(flags&FC_BUTTON_DOWN)) {
+            state.choice=fc_menu_cycle((int16_t)(choice+1),count);
+            state.flags|=FC_BUTTON_DOWN;
+            state.activate=1;
+        }
+        break;
+    }
+    return state;
+}

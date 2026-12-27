@@ -13,6 +13,9 @@
 #include "platform/win_output.h"
 #else
 #include <limits.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #define MAX_PATH PATH_MAX
 #define FC_OUTPUT_CAP PATH_MAX
 #endif

@@ -1,6 +1,35 @@
 #ifndef FC_NATIVE_SCORE_H
 #define FC_NATIVE_SCORE_H
-#include <stdint.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+
+/* The board borrows sixteen bytes. Either score panel has thirty-two.
+   The original long values are signed 32-bit on every host. */
+static inline void fc_score_number(char *out,int32_t value) {
+    snprintf(out,16,"%" PRId32,value);
+}
+static inline void fc_score_clock(char *out,uint32_t ticks) {
+    /* Add half a second before dividing. Preserve 32-bit wrap and
+       division towards zero for both the minutes and the remainder. */
+    int32_t seconds=(int32_t)(ticks+150u)/300;
+    snprintf(out,16,"%02" PRId32 ":%02" PRId32,seconds/60,seconds%60);
+}
+static inline void fc_score_points(char *out,int32_t points) {
+    snprintf(out,32,"%03" PRId32,points);
+}
+static inline void fc_score_pair(char *out,int32_t first,int32_t second) {
+    snprintf(out,32,"%02" PRId32 "/%02" PRId32,first,second);
+}
+static inline void fc_score_captain(char *out,int32_t level) {
+    snprintf(out,32,"L%02" PRId32,level);
+}
+static inline void fc_score_level(char *out,int32_t level) {
+    /* A 12-byte title starts with "LEVEL ". Limit the suffix to its slot. */
+    char digits[16];
+    int n=snprintf(digits,sizeof digits,"%02" PRId32,level);
+    if (n>=0 && n<6) memcpy(out,digits,(size_t)n+1);
+}
 
 /* The points array uses a signed byte index. The displayed side uses a
    later sample of the same byte and only distinguishes zero from nonzero. */

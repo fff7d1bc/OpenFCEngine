@@ -4,6 +4,7 @@
 
 typedef struct { uint32_t x,y,z,height; } FcViewOffset;
 typedef struct { uint32_t radius,side,front,along_x,along_z; } FcViewOrbit;
+void fc_shake_view(uint32_t actor,uint32_t impulse);
 uint32_t fc_view_kick(uint32_t impulse);
 uint32_t fc_view_gap(uint32_t position,uint32_t center,uint32_t margin);
 FcViewOffset fc_view_offset(uint32_t anchor_y,uint32_t x,uint32_t y,uint32_t z,

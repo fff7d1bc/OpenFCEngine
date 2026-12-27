@@ -1,8 +1,8 @@
 #ifndef FC_KEYBOARD_STATE_H
 #define FC_KEYBOARD_STATE_H
 
+#include "input/desktop_events.h"
 #include <SDL3/SDL.h>
-#include "win32hle.h"
 
 /* Preserve the side-specific virtual keys used by controls.txt. The
    presenter still sends ordinary generic Shift and Ctrl key messages.
@@ -23,14 +23,14 @@ static inline void fc_keyboard_binding_state(int scancode,int down,SDL_Keymod mo
     case SDL_SCANCODE_HELP: vk=0x2f;break;
     default:return;
     }
-    hle_input_key_state(vk,down);
+    fc_set_held_key(vk,down);
 }
 
 /* A release of either side clears the generic key in the presenter.
    Restore it at the next gameplay sample while the other side is held.
    Leave a directly supplied generic key alone when neither side is down. */
 static inline void fc_keyboard_held_modifiers(void){
-    if((hle_input_vk(0xa0)|hle_input_vk(0xa1))&0x80)hle_input_key_state(0x10,1);
-    if((hle_input_vk(0xa2)|hle_input_vk(0xa3))&0x80)hle_input_key_state(0x11,1);
+    if((fc_key_bits(0xa0)|fc_key_bits(0xa1))&0x80)fc_set_held_key(0x10,1);
+    if((fc_key_bits(0xa2)|fc_key_bits(0xa3))&0x80)fc_set_held_key(0x11,1);
 }
 #endif

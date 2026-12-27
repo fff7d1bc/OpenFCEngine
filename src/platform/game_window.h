@@ -8,6 +8,8 @@
 void fc_bind_game_window(SDL_Window *window);
 SDL_Window *fc_game_window(void);
 SDL_WindowID fc_game_window_id(void);
+#include "input/desktop_events.h"
+void fc_main_window_init(uint32_t width,uint32_t height);
 static inline bool fc_is_window_event(Uint32 type){
     return type>=SDL_EVENT_WINDOW_FIRST && type<=SDL_EVENT_WINDOW_LAST;
 }

@@ -13,16 +13,13 @@ import sys
 import tempfile
 
 import sources
-from sources import ROOT, TOOLS
+from sources import ROOT
 
 
 def cases():
     for test, support in sources.checks():
         name = Path(test).name.removesuffix('_test.c')
-        if name == 'rewrite_transfer_rules':
-            for trace in (0, 1):
-                yield name+f'_{trace}', test, support, [f'-DTEST_TRACE={trace}']
-        elif name == 'profile':
+        if name == 'profile':
             yield name, test, support, ['-DFC_PROFILE_TESTING']
         else:
             yield name, test, support, []
@@ -45,11 +42,9 @@ def raster_samples():
 def synthetic_input(folder):
     """Test the actual loader with invented file contents and separate expected bytes."""
     import startup
-    (folder/'win32hle.h').write_text('/* Host doubles are in compiled_boot_test.c. */\n')
-    (folder/'boot_data.h').write_bytes(startup.header())
 
     source = bytearray(hashlib.shake_256(b'boot fixture').digest(startup.IMAGE_SIZE))
-    expected = bytearray(startup.pause_template())
+    expected = bytearray()
     for i, (start, n) in enumerate(startup.SOUNDS):
         clip = hashlib.shake_256(bytes([i])).digest(n)
         source[start:start+n] = clip
@@ -98,7 +93,13 @@ def mission_index(records, actors, locations):
 
 def actor_index(output, mission=False):
     """Resolve initial callback IDs using this checkout's build inputs."""
-    registry = sources.entries()
+    routes = (sources.ROOT/'src/gameplay/actors/rewrite_schedsvc.h').read_text(encoding='ascii')
+    setup_routes = {int(number): name for number, name in
+                    re.findall(r'^\s*X\((\d+),(fc_load_\w+)\)', routes, re.M)}
+    table = (sources.ROOT/'src/gameplay/actors/actor_catalog.h').read_text(encoding='ascii')
+    handlers = re.findall(r'^\s*X\(FC_ACTOR_\w+,(fc_\w+)\)', table, re.M)
+    if not handlers or len(set(handlers)) != len(handlers):
+        raise ValueError('Missing or duplicate actor handlers')
     actors = []
     loaders = {}
     index, marker, inventory = output.partition('\nmission\n')
@@ -111,15 +112,15 @@ def actor_index(output, mission=False):
     for row in rows:
         number, slot, address, *tokens = row.split()
         pc = int(address, 16)
-        if pc not in registry:
-            raise ValueError(f'Class {number} uses an unknown callback {address}')
-        name = 'fc_guest_'+registry[pc][1]
         if slot == 'setup':
-            if len(tokens) != 1 or tokens[0] not in (f'FC_ENTRY({name})', f'sub_{pc:08X}'):
-                raise ValueError(f'Cact {number} should load via {name}, got {tokens}')
+            name = setup_routes.get(int(number))
+            if pc != int(number) or not name or tokens != [name]:
+                raise ValueError(f'Cact {number} should load via {name}, got {address} {tokens}')
             loaders[int(number)] = tokens[0]
-        elif tokens:
-            raise ValueError(f'Unexpected loader for class {number}')
+        else:
+            if not 1 <= pc <= len(handlers) or tokens != [handlers[pc-1]]:
+                raise ValueError(f'Class {number} uses an unknown handler {address} {tokens}')
+            name = handlers[pc-1]
         actors.append((int(number), slot, address, name))
     slots = [slot for _, slot, *_ in actors if slot not in ('direct', 'setup')]
     if (slots != list(map(str, range(int(catalog)))) or len(loaders) != int(setup)
@@ -133,14 +134,17 @@ def actor_index(output, mission=False):
     if mission:
         records = mission_records(inventory, loaders)
     trivia = re.compile(r"""/\*.*?\*/|//(?:\\\n|[^\n])*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
-    definition = re.compile(r'^[ \t]*void\s+(fc_guest_\w+)\s*\(\s*(?:void\s*)?\)\s*\{', re.M)
+    definition = re.compile(
+        r'^[ \t]*(?:(?:static\s+)?int\s+(fc_load_\w+)\s*\(\s*const\s+FcActorResource\s*\*\s*\w+\s*\)'
+        r'|uint32_t\s+(fc_\w+)\s*\(\s*FcActorMessage\s+\w+\s*\))\s*\{', re.M)
     for file in sources.engine():
         source = (ROOT/file).read_text(encoding='utf-8')
         text = trivia.sub(lambda m: ' ' + '\n' * m[0].count('\n'), source)
         for match in definition.finditer(text):
-            if match[1] in locations:
-                line = text.count('\n', 0, match.start(1)) + 1
-                locations[match[1]].append(f'{file}:{line}')
+            name = match[1] or match[2]
+            if name in locations:
+                line = text.count('\n', 0, match.start(1 if match[1] else 2)) + 1
+                locations[name].append(f'{file}:{line}')
     for name, found in locations.items():
         if len(found) != 1:
             raise ValueError(f'Expected one definition of {name}, found {found}')
@@ -150,7 +154,7 @@ def actor_index(output, mission=False):
     lines = [f"Class    Slot  Callback  {'Handler':<{width}}  Definition"]
     for number, slot, address, name in sorted(actors):
         lines.append(f'{number:>5}  {slot:>6}  {address}  {name:<{width}}  {locations[name][0]}')
-    lines.append('direct = factory request. For linked models see component_links in src/gameplay/actors/rewrite_compound.c.')
+    lines.append('direct = factory request. For linked models see build_base in src/gameplay/actors/component.c.')
     lines.append('setup = Cact data loader. These entries do not identify live actors.')
     return '\n'.join(lines)
 
@@ -191,21 +195,23 @@ def run(case, work, cc, mission=None):
     program = folder/'check'
     if name == 'compiled_boot':
         synthetic_input(folder)
-        flags = ['-DFC_INSTALLED_DATA', '-I', folder]
-    if name in ('rewrite_selector', 'rewrite_route_policy', 'rewrite_flight_strategy',
-                'rewrite_flight_motion', 'rewrite_turret', 'rewrite_prison_turret', 'rewrite_paid_order'):
-        # Exercise the actual adapters with synthetic memory and
-        # the same callback declarations as the desktop player.
-        header = sources.entry_points.named_declarations(sources.entries())
-        (folder/'recomp_funcs.h').write_text(header, encoding='ascii')
-        flags = ['-fno-strict-aliasing', '-I', folder, '-I', ROOT/'vendor/pcrecomp/runtime/recomp32']
-        if name in ('rewrite_flight_motion', 'rewrite_turret', 'rewrite_prison_turret', 'rewrite_paid_order'):
-            # The actor adapters also define other classes. Link the
-            # selected methods and their children into the synthetic test.
-            discard = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
-            flags.extend(('-ffunction-sections', '-fdata-sections', discard))
+    # Some actor fixtures exercise a subset of a production file. Leave
+    # unrelated systems out of the link, as in the actual player.
+    if name in ('rewrite_route_policy','rewrite_paid_order','rewrite_prison_turret','capture_scores'):
+        discard = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
+        flags = [*flags, '-ffunction-sections', '-fdata-sections', discard]
+    switches = {
+        'rewrite_selector': ('ACTOR_MESSAGE',),
+        'rewrite_route_policy': ('ROUTE','COMPACT'),
+        'rewrite_flight_motion': ('FLIGHT','STEERING'),
+        'rewrite_flight_strategy': ('FLIGHT',),
+        'rewrite_turret': ('COMPACT',),
+        'rewrite_paid_order': ('MISSION_SCRIPT',),
+        'rewrite_prison_turret': ('MISSION_SCRIPT','ORDERED'),
+    }
+    flags = [*flags, *('-DFC_TEST_'+key for key in switches.get(name,()))]
     command = [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-UNDEBUG',
-               *flags, '-I', ROOT/'src', ROOT/test, *(ROOT/c for c in support), '-lm', '-o', program]
+               *flags, '-I', ROOT/'src', '-I', ROOT/'tests', ROOT/test, *(ROOT/c for c in support), '-lm', '-o', program]
     catalog = name == 'rewrite_actor_callbacks'
     exercise = [program, '--list'] if catalog else [program]
     if mission:

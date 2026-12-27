@@ -2,7 +2,7 @@
    voice pool have separate lifetimes. No audio device is needed here. */
 #include <assert.h>
 #include "audio/native_soundsvc.h"
-#include "audio/rewrite_voice_layout.h"
+#include "audio/voice_pool.h"
 
 static void aliases(void) {
     assert(FC_SOUND_EVENT_LIMIT==69 && FC_SOUND_REQUEST_LIMIT==71);
@@ -13,8 +13,6 @@ static void aliases(void) {
         else assert(group==FC_SOUND_SHARED);
     }
     assert(fc_sound_alias(UINT32_MAX)==FC_SOUND_SKIP);
-    assert(PC_SOUND_EVENT_ALIASES==0x4a1c00 && PC_SOUND_REQUEST_ALIASES==0x4a1488);
-    assert(PC_SOUND_SHARED_ALIASES==0x4a1bb0 && PC_SOUND_GROUP_COUNT==0x4a1cc0);
     for (unsigned raw=0;raw<256;raw++) {
         uint32_t expected=raw==0?1:raw>10?10:raw;
         assert(fc_sound_header_priority(raw)==expected);
@@ -22,13 +20,8 @@ static void aliases(void) {
 }
 
 static void pools(void) {
-    assert(PC_VOICE_POOL==0x50e900 && PC_VOICE_BYTES==48 && PC_VOICE_CAPACITY==24);
-    assert(FC_SOUND_GROUPS==130 && PC_SAMPLE_VARIANT_CAPACITY==4);
-    assert(pc_sound_descriptor(0)==0x50ed80 && pc_sound_descriptor(129)==0x50ed80+129*60);
-    assert(PC_SAMPLE_VARIANTS==48 && PC_SAMPLE_PRIORITY==51 && PC_SAMPLE_HEAD==56);
-    assert(PC_ASSOC_CAPACITY==30 && FC_SOUND_BUDGET==8);
-    assert(pc_sound_association(29)==0x4a1578+29*52);
-    assert(PC_ASSOC_VOICE==40 && PC_ASSOC_NEXT==44 && PC_ASSOC_PREV==48);
+    assert(FC_VOICE_CAPACITY==24 && FC_VARIANT_CAPACITY==4);
+    assert(FC_SOUND_GROUPS==130 && FC_SOUND_BUDGET==8);
 }
 
 static void channel_clock(void) {
@@ -52,6 +45,9 @@ static void channel_clock(void) {
 }
 
 int main(void) {
+    assert(fc_sound_volume(INT32_MIN)==0 && fc_sound_volume(INT32_MAX)==127);
+    for (int level=-1;level<=255;level++)
+        assert(fc_sound_volume(level)==(level<0 ? 0 : level<128 ? level : 127));
     aliases();
     pools();
     channel_clock();

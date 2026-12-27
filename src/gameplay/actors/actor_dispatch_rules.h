@@ -27,7 +27,7 @@ static inline bool fc_component_builds_link(uint32_t actor_class) {
     return actor_class==FC_CLASS_TURRET || actor_class==33 || actor_class==FC_CLASS_CAPTURE;
 }
 
-/* Keep the selector order used by fc_guest_linked_model_method. */
+/* Keep the selector order used by fc_linked_model_method. */
 enum FcLinkedModelAction {
     FC_LINK_SIZE, FC_LINK_INIT, FC_LINK_TICK, FC_LINK_PACKET,
     FC_LINK_PAIR_QUERY, FC_LINK_CONTACT, FC_LINK_IMPACT, FC_LINK_COMMON

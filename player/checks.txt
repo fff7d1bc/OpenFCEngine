@@ -1,4 +1,4 @@
-tests/core/compiled_boot_test.c
+tests/core/compiled_boot_test.c src/platform/game_memory.c
 tests/core/visit_timing_test.c
 tests/core/window_close_test.c
 tests/audio/final_mix_test.c
@@ -20,23 +20,23 @@ tests/rendering/effects/native_cloud_rules_test.c src/rendering/effects/native_c
 tests/gameplay/combat/native_combat_rules_test.c src/gameplay/combat/native_combat.c src/gameplay/actors/native_compound.c
 tests/gameplay/scripts/native_commands_rules_test.c src/gameplay/scripts/native_commands.c
 tests/gameplay/physics/native_contact_rules_test.c src/gameplay/physics/native_contact.c src/gameplay/player/native_locomotion.c src/gameplay/physics/native_support.c src/math/native_vector.c
+tests/input/keyboard_actions_test.c
 tests/input/native_controls_rules_test.c src/input/native_action.c src/gameplay/player/native_locomotion.c src/math/native_vector.c
-tests/ui/native_dialogsvc_rules_test.c
+tests/ui/frontend_actions_test.c
 tests/gameplay/weapons/native_dispatchsvc_rules_test.c src/gameplay/weapons/native_dispatchsvc.c
 tests/platform/native_display_policy_rules_test.c
-tests/platform/native_displaydrv_rules_test.c
-tests/platform/native_displayframe_rules_test.c
-tests/platform/native_displayinit_rules_test.c
+tests/platform/surface_test.c src/platform/surface.c
+tests/resources/bitmap_decode_test.c src/resources/bitmap_decode.c src/platform/surface.c
+tests/input/desktop_events_test.c src/input/desktop_events.c
 tests/rendering/software/native_drawpacket_rules_test.c
 tests/gameplay/ai/native_economy_rules_test.c src/math/native_vector.c src/gameplay/ai/sky_captain_rules.c
 tests/rendering/effects/native_effectsvc_rules_test.c src/rendering/effects/native_effectsvc.c
-tests/platform/runtime/native_envsvc_rules_test.c
+tests/math/native_geometry_rules_test.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c
 tests/math/native_euler_rules_test.c src/math/native_euler.c
-tests/platform/runtime/native_fatalmsg_rules_test.c
+tests/math/native_rotation_rules_test.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c
+tests/platform/game_memory_test.c src/platform/game_memory.c
+tests/rendering/software/polygon_test.c src/rendering/software/polygon.c src/rendering/software/raster.c src/rendering/software/native_rastersvc.c
 tests/gameplay/weapons/native_field_rules_test.c src/gameplay/weapons/native_field.c src/math/native_vector.c
-tests/platform/runtime/native_fileops_rules_test.c
-tests/platform/runtime/native_filesize_rules_test.c
-tests/platform/runtime/native_filesvc_rules_test.c
 tests/gameplay/ai/native_flight_rules_test.c src/gameplay/ai/native_flight.c src/math/native_vector.c
 tests/gameplay/missions/native_frame_wait_rules_test.c
 tests/ui/native_frontsvc_rules_test.c src/ui/native_frontsvc.c
@@ -45,17 +45,17 @@ tests/rendering/effects/native_generation_rules_test.c src/rendering/effects/nat
 tests/rendering/effects/native_genservice_rules_test.c src/rendering/effects/native_genservice.c src/math/native_vector.c
 tests/rendering/effects/native_glow_rules_test.c
 tests/gameplay/combat/native_health_rules_test.c src/gameplay/player/native_playerbody.c src/gameplay/actors/actor_dispatch_rules.c src/gameplay/actors/native_schedsvc.c
-tests/platform/runtime/native_heapsvc_rules_test.c
 tests/gameplay/actors/native_hinge_rules_test.c src/gameplay/actors/native_hinge.c src/math/native_vector.c
 tests/rendering/hud/native_hudsvc_rules_test.c src/rendering/hud/native_hudsvc.c
 tests/math/native_integer_rules_test.c src/math/native_vector.c src/math/native_angles.c
 tests/rendering/effects/native_lighting_rules_test.c src/rendering/effects/native_lighting.c src/math/native_vector.c
 tests/resources/native_loadsvc_rules_test.c src/resources/native_loadsvc.c
-tests/ui/native_localsvc_rules_test.c
+tests/ui/local_play_test.c
 tests/gameplay/combat/native_lock_rules_test.c src/gameplay/combat/native_lock.c src/math/native_vector.c
 tests/math/native_math_rules_test.c src/math/native_math.c
-tests/platform/runtime/native_mathinit_rules_test.c
+tests/platform/mission_clock_test.c src/platform/mission_clock.c
 tests/resources/native_mediaops_rules_test.c
+tests/resources/native_pool_rules_test.c src/resources/native_pool.c
 tests/ui/native_menu_clock_rules_test.c
 tests/ui/native_menucallback_rules_test.c
 tests/ui/native_menuops_rules_test.c
@@ -64,16 +64,18 @@ tests/gameplay/scripts/rewrite_selector_test.c src/gameplay/scripts/native_expre
 tests/gameplay/missions/native_missionlife_rules_test.c
 tests/rendering/models/native_modelsvc_rules_test.c src/rendering/models/native_modelsvc.c src/gameplay/physics/native_segment.c src/math/native_vector.c
 tests/gameplay/player/native_movement_rules_test.c src/gameplay/player/native_movement.c src/math/native_vector.c src/gameplay/physics/native_contact.c src/gameplay/physics/native_contactpose.c
-tests/video/native_movieops_rules_test.c
+tests/video/installed_movie_test.c src/ui/install_settings.c src/ui/profile.c
 tests/gameplay/actors/native_moving_platform_rules_test.c src/gameplay/combat/native_combat.c
 tests/audio/native_music_rules_test.c
-tests/platform/runtime/native_processinit_rules_test.c
+tests/core/world_defaults_test.c src/platform/game_memory.c
 tests/gameplay/missions/native_progression_rules_test.c
 tests/gameplay/weapons/native_projectile_rules_test.c src/gameplay/weapons/native_projectile.c
 tests/rendering/view/native_projection_rules_test.c src/math/native_vector.c
 tests/gameplay/actors/native_props_rules_test.c src/gameplay/actors/native_props.c
 tests/rendering/software/native_rasterdispatch_rules_test.c
 tests/rendering/software/native_rastersvc_rules_test.c src/rendering/software/native_rastersvc.c
+tests/rendering/software/raster_test.c src/rendering/software/raster.c src/rendering/software/native_rastersvc.c
+tests/platform/game_files_test.c src/platform/game_files.c src/resources/archive_io.c
 tests/resources/native_readersvc_rules_test.c
 tests/gameplay/missions/native_region_rules_test.c src/rendering/view/native_view.c src/math/native_vector.c src/rendering/effects/native_generation.c src/resources/native_lifetime.c
 tests/gameplay/actors/native_retirement_rules_test.c src/gameplay/actors/native_compound.c src/gameplay/actors/native_linkstate.c
@@ -84,7 +86,6 @@ tests/gameplay/actors/native_schedsvc_rules_test.c src/gameplay/actors/native_sc
 tests/gameplay/scripts/native_schedule_rules_test.c src/gameplay/scripts/native_timer.c src/gameplay/scripts/native_schedule.c src/gameplay/scripts/native_expression.c
 tests/rendering/hud/native_score_rules_test.c
 tests/gameplay/physics/native_segment_rules_test.c src/gameplay/physics/native_segment.c src/math/native_vector.c
-tests/platform/runtime/native_sehsvc_rules_test.c
 tests/gameplay/actors/native_setupsvc_rules_test.c src/gameplay/actors/native_setupsvc.c
 tests/audio/native_soundsvc_rules_test.c src/audio/native_soundsvc.c
 tests/rendering/software/native_spansvc_rules_test.c
@@ -96,13 +97,12 @@ tests/rendering/effects/native_sprites_rules_test.c src/rendering/effects/native
 tests/platform/native_startupsvc_rules_test.c
 tests/rendering/effects/native_strand_rules_test.c src/rendering/effects/native_strand.c src/math/native_vector.c
 tests/gameplay/ai/native_strategy_rules_test.c src/math/native_vector.c src/gameplay/ai/sky_captain_rules.c
-tests/gameplay/ai/rewrite_flight_strategy_test.c src/gameplay/combat/rewrite_aircraft.c src/gameplay/combat/native_combat.c src/gameplay/ai/rewrite_flight.c src/gameplay/ai/native_flight.c src/gameplay/ai/sky_captain.c src/gameplay/ai/sky_captain_rules.c src/math/native_vector.c
-tests/gameplay/ai/rewrite_flight_motion_test.c src/gameplay/combat/rewrite_aircraft.c src/gameplay/combat/native_combat.c src/gameplay/ai/rewrite_flight.c src/gameplay/ai/native_flight.c src/math/rewrite_adapter.c src/math/rewrite_vector.c src/math/rewrite_geometry.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/native_bank.c src/resources/native_lifetime.c
-tests/platform/runtime/native_streamlife_rules_test.c
+tests/math/native_bank_rules_test.c src/math/native_bank.c
+tests/gameplay/ai/rewrite_flight_strategy_test.c src/gameplay/combat/rewrite_aircraft.c src/gameplay/combat/native_combat.c src/gameplay/ai/rewrite_flight.c src/gameplay/ai/native_flight.c src/gameplay/ai/sky_captain.c src/gameplay/ai/sky_captain_rules.c src/math/native_vector.c src/math/normalization.c src/math/native_bank.c src/gameplay/actors/actor_lookup.c
+tests/gameplay/ai/rewrite_flight_motion_test.c src/gameplay/combat/rewrite_aircraft.c src/gameplay/combat/native_combat.c src/gameplay/ai/rewrite_flight.c src/gameplay/ai/native_flight.c src/math/normalization.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/native_bank.c src/resources/native_lifetime.c src/gameplay/actors/actor_lookup.c
 tests/resources/native_streamsvc_rules_test.c src/resources/native_streamsvc.c
 tests/rendering/view/native_terrain_rules_test.c
-tests/platform/runtime/native_threadsvc_rules_test.c
-tests/rendering/view/native_viewclip_rules_test.c
+tests/rendering/view/native_viewclip_rules_test.c src/rendering/view/clip_line.c
 tests/gameplay/native_viewloop_rules_test.c
 tests/rendering/view/native_viewsvc_rules_test.c src/rendering/view/native_viewsvc.c src/math/native_vector.c
 tests/audio/native_voices_rules_test.c src/audio/native_voices.c src/math/native_vector.c
@@ -116,19 +116,85 @@ tests/replay/replay_menu_test.c
 tests/gameplay/actors/rewrite_actor_callbacks_test.c src/gameplay/actors/actor_dispatch_rules.c src/maps/custom_validate.c
 tests/gameplay/ai/rewrite_aircraft_layout_test.c
 tests/gameplay/combat/rewrite_cadence_rules_test.c src/gameplay/combat/native_combat.c
-tests/gameplay/combat/rewrite_turret_test.c src/gameplay/actors/rewrite_compound.c src/gameplay/combat/rewrite_combat.c src/rendering/models/rewrite_anim.c src/gameplay/combat/native_combat.c src/gameplay/actors/native_compound.c
-tests/gameplay/combat/rewrite_prison_turret_test.c src/gameplay/combat/rewrite_combat.c src/gameplay/actors/rewrite_actorsvc.c src/gameplay/actors/native_actorsvc.c src/gameplay/actors/rewrite_hinge.c src/gameplay/actors/native_hinge.c src/gameplay/actors/rewrite_linkstate.c src/gameplay/actors/native_linkstate.c src/gameplay/actors/rewrite_schedsvc.c src/gameplay/actors/native_schedsvc.c src/gameplay/scripts/rewrite_schedule.c src/gameplay/scripts/native_schedule.c src/gameplay/scripts/rewrite_expression.c src/gameplay/scripts/native_expression.c src/gameplay/missions/rewrite_spawns.c src/gameplay/missions/native_spawns.c src/math/native_vector.c
+tests/gameplay/combat/rewrite_turret_test.c src/gameplay/actors/component.c src/gameplay/actors/aiming.c src/gameplay/combat/cadence.c src/gameplay/combat/native_combat.c src/gameplay/actors/native_compound.c src/platform/game_memory.c src/gameplay/actors/native_linkstate.c
+tests/gameplay/combat/rewrite_prison_turret_test.c src/gameplay/missions/region_contact.c src/gameplay/combat/cadence.c src/gameplay/combat/native_combat.c src/gameplay/actors/rewrite_actorsvc.c src/gameplay/actors/native_actorsvc.c src/gameplay/actors/mounted_part.c src/gameplay/actors/native_hinge.c src/gameplay/actors/rewrite_linkstate.c src/gameplay/actors/native_linkstate.c src/gameplay/actors/rewrite_schedsvc.c src/gameplay/actors/native_schedsvc.c src/gameplay/scripts/rewrite_schedule.c src/gameplay/scripts/native_schedule.c src/gameplay/scripts/rewrite_expression.c src/gameplay/scripts/native_expression.c src/gameplay/missions/rewrite_spawns.c src/gameplay/missions/native_spawns.c src/math/native_vector.c
 tests/gameplay/ai/rewrite_capture_layout_test.c
 tests/platform/rewrite_display_layout_test.c
 tests/rendering/rewrite_draw_layout_test.c
-tests/platform/runtime/rewrite_file_layout_test.c
 tests/gameplay/scripts/rewrite_message_layout_test.c
-tests/resources/rewrite_reader_shutdown_test.c
+tests/resources/archive_reader_test.c src/resources/archive_reader.c
 tests/gameplay/ai/rewrite_route_layout_test.c
-tests/gameplay/ai/rewrite_route_policy_test.c src/gameplay/ai/rewrite_navigation.c src/gameplay/ai/rewrite_travel.c src/gameplay/ai/native_navigation.c src/gameplay/ai/native_travel.c src/math/native_vector.c
+tests/gameplay/ai/rewrite_route_policy_test.c src/gameplay/ai/rewrite_navigation.c src/gameplay/ai/rewrite_travel.c src/gameplay/ai/native_navigation.c src/gameplay/ai/native_travel.c src/math/native_vector.c src/gameplay/actors/native_linkstate.c
 tests/gameplay/actors/rewrite_teleport_layout_test.c
-tests/core/abi/rewrite_transfer_rules_test.c
 tests/gameplay/weapons/rewrite_weapon_layout_test.c
 tests/replay/tape_observations_test.c src/ui/profile.c
 tests/rendering/opengl/texture_scale_test.c
 tests/rendering/opengl/texture_source_test.c src/rendering/opengl/texture_source.c src/resources/native_streamsvc.c
+tests/math/native_rng_rules_test.c src/math/native_rng.c src/math/game_rng.c
+tests/ui/install_settings_test.c src/ui/install_settings.c src/ui/profile.c
+tests/math/native_normalization_rules_test.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/resources/native_lifetime.c
+tests/rendering/software/packet_test.c src/rendering/software/packet.c
+tests/gameplay/actors/native_actor_dispatch_rules_test.c src/gameplay/actors/actor_dispatch.c
+tests/platform/window_events_test.c src/platform/window_events.c
+tests/rendering/effects/native_effect_dispatch_rules_test.c src/rendering/effects/effect_dispatch.c
+tests/audio/mixer_levels_test.c
+tests/audio/resample_test.c
+tests/audio/voice_pool_test.c src/audio/voice_pool.c src/audio/sample_bank.c src/audio/native_soundsvc.c src/audio/native_voices.c src/math/native_vector.c
+tests/platform/native_screen_rules_test.c
+tests/resources/game_pool_test.c src/resources/game_pool.c src/resources/native_pool.c src/resources/descriptor_list.c src/platform/game_memory.c
+tests/rendering/models/packed_projection_test.c src/rendering/models/native_packed.c src/rendering/models/native_modelsvc.c src/rendering/models/glow.c src/rendering/view/project_points.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/math/native_vector.c
+tests/gameplay/player/vitals_test.c src/gameplay/weapons/ammunition.c src/gameplay/player/vitals.c src/gameplay/player/native_playerbody.c src/platform/game_memory.c
+tests/resources/mission_data_test.c src/resources/mission_data.c src/resources/level_terrain.c src/resources/game_pool.c src/resources/native_pool.c src/resources/descriptor_list.c src/resources/native_lifetime.c src/platform/game_memory.c src/math/native_math.c src/math/native_vector.c src/math/native_rng.c src/math/game_rng.c
+tests/rendering/view/terrain_view_test.c src/rendering/view/terrain.c src/rendering/view/terrain_table.c src/rendering/view/terrain_lighting.c src/rendering/view/native_viewsvc.c src/rendering/effects/native_lighting.c src/rendering/models/native_modelsvc.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c
+tests/gameplay/combat/targeting_test.c src/gameplay/combat/targeting.c src/gameplay/combat/native_lock.c src/math/native_math.c src/platform/game_memory.c
+tests/gameplay/physics/floor_test.c src/gameplay/physics/floor.c src/gameplay/physics/native_support.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/resources/native_lifetime.c
+tests/rendering/models/wide_draw_test.c src/rendering/view/terrain.c src/rendering/view/terrain_table.c src/rendering/view/terrain_lighting.c src/rendering/view/native_viewsvc.c src/rendering/effects/native_lighting.c src/rendering/models/native_modelsvc.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/rendering/opengl/wide.c src/platform/game_memory.c src/rendering/models/model_pose.c src/rendering/models/model_packets.c src/rendering/models/model_material.c src/rendering/models/native_packed.c src/rendering/view/project_points.c src/rendering/models/glow.c src/gameplay/physics/native_segment.c
+tests/resources/mission_catalogue_test.c src/resources/mission_catalogue.c src/resources/model_data.c src/resources/native_loadsvc.c src/resources/game_pool.c src/resources/native_pool.c src/resources/descriptor_list.c src/resources/native_lifetime.c src/platform/game_memory.c src/math/native_rng.c src/math/game_rng.c src/gameplay/actors/actor_dispatch_rules.c
+tests/gameplay/physics/terrain_ray_test.c src/gameplay/physics/terrain_ray.c src/gameplay/physics/native_segment.c src/gameplay/physics/native_support.c src/gameplay/combat/actor_search.c src/gameplay/combat/targeting.c src/gameplay/combat/native_lock.c src/math/native_math.c src/math/native_rng.c src/math/game_rng.c src/platform/game_memory.c
+tests/gameplay/combat/damage_test.c src/gameplay/combat/damage.c src/rendering/effects/native_effectsvc.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c
+tests/resources/actor_data_test.c src/resources/actor_data.c src/resources/effect_catalogue.c src/resources/mission_catalogue.c src/resources/native_loadsvc.c src/resources/native_lifetime.c src/resources/descriptor_list.c src/resources/game_pool.c src/resources/native_pool.c src/platform/game_memory.c src/math/native_rng.c src/math/game_rng.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/rendering/effects/native_cloud.c src/gameplay/actors/actor_dispatch_rules.c
+tests/gameplay/physics/model_contact_test.c src/gameplay/physics/model_contact.c src/gameplay/physics/native_contactpose.c src/gameplay/physics/floor.c src/gameplay/physics/native_support.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/resources/native_lifetime.c
+tests/rendering/hud/hud_display_test.c src/platform/game_memory.c src/rendering/hud/native_hudsvc.c src/rendering/hud/hud_font.c src/rendering/hud/hud_radio.c src/rendering/hud/hud_meters.c src/rendering/hud/hud_results.c src/input/native_action.c src/rendering/hud/hud_radar.c src/rendering/hud/hud_tactical.c src/rendering/hud/native_tactical.c src/rendering/models/glow.c src/rendering/models/native_modelsvc.c src/rendering/models/native_packed.c src/math/native_angles.c src/math/native_vector.c src/math/native_math.c src/math/rotation.c src/math/native_euler.c
+tests/gameplay/weapons/loadout_test.c src/gameplay/weapons/loadout.c src/gameplay/weapons/ammunition.c src/rendering/effects/record_pool.c src/rendering/effects/dome.c src/rendering/effects/native_ribbon.c src/rendering/effects/native_shape.c src/resources/game_pool.c src/resources/native_pool.c src/resources/native_loadsvc.c src/resources/native_lifetime.c src/platform/game_memory.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c
+tests/gameplay/actors/actor_factory_test.c src/gameplay/actors/actor_factory.c src/gameplay/actors/native_actorsvc.c src/gameplay/actors/native_linkstate.c
+tests/resources/level_sections_test.c src/rendering/effects/animation_channels.c src/resources/level_sections.c src/resources/game_pool.c src/resources/native_pool.c src/resources/descriptor_list.c src/rendering/effects/native_lighting.c src/rendering/view/native_buffer.c src/platform/game_memory.c src/math/native_rng.c src/math/game_rng.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/math/native_vector.c
+tests/gameplay/player/player_ground_test.c src/gameplay/player/player_ground.c src/gameplay/player/native_locomotion.c src/platform/game_memory.c src/math/native_angles.c src/math/native_vector.c src/math/rotation.c src/math/native_euler.c
+tests/gameplay/player/player_camera_test.c src/gameplay/player/player_setup.c src/rendering/view/camera.c src/rendering/view/native_camera.c src/rendering/view/native_view.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_angles.c src/math/rotation.c src/math/native_euler.c src/math/native_vector.c src/math/native_math.c src/math/normalization.c
+tests/gameplay/player/player_forces_test.c src/gameplay/player/player_forces.c src/gameplay/player/native_movement.c src/resources/native_lifetime.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_math.c src/math/normalization.c src/math/native_vector.c
+tests/rendering/effects/effect_pose_test.c src/rendering/effects/effect_pose.c src/rendering/models/sockets.c src/rendering/models/native_sockets.c src/rendering/effects/native_cloud.c src/platform/game_memory.c src/math/native_rng.c src/math/game_rng.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/math/native_vector.c src/math/native_geometry.c src/math/native_math.c src/math/normalization.c
+tests/gameplay/weapons/projectile_launch_test.c src/gameplay/weapons/projectile_launch.c src/gameplay/actors/native_attachment.c src/gameplay/weapons/native_field.c src/math/native_vector.c src/math/native_math.c src/math/native_geometry.c src/math/normalization.c src/math/native_angles.c src/math/rotation.c src/math/native_euler.c
+tests/gameplay/physics/player_surface_test.c src/gameplay/physics/player_surface.c src/gameplay/physics/native_mover.c src/math/native_vector.c src/math/native_math.c src/platform/game_memory.c
+tests/rendering/effects/sprite_grid_test.c src/rendering/effects/sprite_grid.c src/rendering/effects/sprite_palette.c src/rendering/effects/sprite_draw.c src/rendering/effects/native_sprites.c src/rendering/effects/native_sprite_draw.c src/rendering/effects/native_ribbon.c src/rendering/models/native_modelsvc.c src/rendering/models/native_packed.c src/rendering/view/project_points.c src/gameplay/actors/native_props.c src/gameplay/missions/native_initsvc.c src/resources/game_pool.c src/resources/native_pool.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/math/native_rng.c src/math/game_rng.c
+tests/rendering/effects/particles_test.c src/rendering/effects/particles.c src/rendering/effects/particle_color.c src/rendering/effects/effect_state.c src/rendering/effects/native_generation.c src/rendering/effects/native_effects.c src/rendering/models/native_modelsvc.c src/rendering/models/native_packed.c src/rendering/view/native_projectsvc.c src/resources/game_pool.c src/resources/native_pool.c src/resources/native_lifetime.c src/rendering/effects/effect_pose.c src/rendering/models/sockets.c src/rendering/models/native_sockets.c src/rendering/effects/native_cloud.c src/platform/game_memory.c src/math/native_rng.c src/math/game_rng.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/math/native_vector.c src/math/native_geometry.c src/math/native_math.c src/math/normalization.c
+tests/rendering/effects/ring_test.c src/rendering/effects/ring.c src/rendering/effects/native_shape.c src/rendering/effects/effect_pose.c src/rendering/models/sockets.c src/rendering/models/native_sockets.c src/rendering/effects/native_cloud.c src/platform/game_memory.c src/math/native_rng.c src/math/game_rng.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/math/native_vector.c src/math/native_geometry.c src/math/native_math.c src/math/normalization.c
+tests/gameplay/weapons/player_fire_test.c src/resources/actor_data.c src/gameplay/weapons/loadout.c src/gameplay/weapons/ammunition.c src/gameplay/weapons/player_fire.c src/resources/native_loadsvc.c src/gameplay/weapons/native_projectile.c
+tests/rendering/opengl/shadow_test.c src/rendering/opengl/shadow.c
+tests/rendering/models/player_draw_test.c src/rendering/models/player_draw.c src/rendering/view/scene_effects.c src/rendering/view/clip_line.c src/rendering/view/native_projectsvc.c src/gameplay/player/native_playerbody_actors.c src/rendering/models/native_packed.c src/rendering/models/native_modelsvc.c src/rendering/models/glow.c src/rendering/view/project_points.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/math/native_vector.c src/math/native_geometry.c src/math/native_math.c src/math/normalization.c
+tests/gameplay/player/player_motion_test.c src/gameplay/player/hover.c src/gameplay/player/walk.c src/gameplay/player/native_locomotion.c src/gameplay/player/native_movement.c src/gameplay/player/player_ground.c src/gameplay/player/player_forces.c src/gameplay/physics/native_mover.c src/platform/game_memory.c src/resources/native_lifetime.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/math/native_bank.c src/math/native_euler.c src/math/native_angles.c src/math/rotation.c
+tests/rendering/effects/effect_request_test.c src/rendering/effects/effect_request.c src/rendering/effects/effect_create.c src/rendering/effects/native_effectsvc.c src/rendering/effects/native_ribbon.c src/rendering/effects/record_pool.c src/resources/effect_catalogue.c src/resources/game_pool.c src/resources/native_pool.c src/rendering/effects/effect_pose.c src/rendering/models/sockets.c src/rendering/models/native_sockets.c src/rendering/effects/native_cloud.c src/platform/game_memory.c src/math/native_rng.c src/math/game_rng.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/math/native_vector.c src/math/native_geometry.c src/math/native_math.c src/math/normalization.c src/gameplay/view_fade.c
+tests/rendering/effects/breakup_test.c src/rendering/effects/breakup.c src/rendering/effects/native_generation.c src/rendering/effects/native_fragment.c src/rendering/effects/native_cloud.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/native_angles.c src/math/native_euler.c src/math/normalization.c src/math/rotation.c
+tests/rendering/effects/ribbon_test.c src/rendering/effects/ribbon.c src/rendering/effects/ribbon_draw.c src/rendering/effects/record_pool.c src/rendering/effects/native_ribbon.c src/rendering/effects/native_strand.c src/rendering/models/native_packed.c src/rendering/view/project_points.c src/rendering/effects/effect_pose.c src/rendering/models/sockets.c src/rendering/models/native_sockets.c src/rendering/effects/native_cloud.c src/platform/game_memory.c src/math/native_rng.c src/math/game_rng.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/math/native_vector.c src/math/native_geometry.c src/math/native_math.c src/math/normalization.c
+tests/gameplay/actors/active_roster_test.c src/gameplay/actors/active_roster.c src/rendering/effects/native_generation.c src/platform/game_memory.c
+tests/rendering/effects/strand_test.c src/rendering/effects/strand.c src/rendering/effects/effect_links.c src/rendering/effects/native_fragment.c src/rendering/effects/native_genservice.c src/rendering/effects/native_strand.c src/rendering/effects/native_generation.c src/rendering/effects/effect_state.c src/rendering/models/native_modelsvc.c src/rendering/models/native_packed.c src/rendering/view/native_projectsvc.c src/resources/game_pool.c src/resources/native_pool.c src/resources/native_lifetime.c src/rendering/effects/effect_pose.c src/rendering/models/sockets.c src/rendering/models/native_sockets.c src/rendering/effects/native_cloud.c src/platform/game_memory.c src/math/native_rng.c src/math/game_rng.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/math/native_vector.c src/math/native_geometry.c src/math/native_math.c src/math/normalization.c
+tests/gameplay/player/player_form_test.c src/gameplay/player/player_form.c src/gameplay/player/native_form.c src/math/native_vector.c src/platform/game_memory.c
+tests/gameplay/missions/mission_rules_test.c src/gameplay/missions/mission_rules.c src/gameplay/missions/native_initsvc.c src/rendering/effects/effect_lifetime.c src/rendering/effects/effect_links.c src/rendering/effects/record_pool.c src/rendering/effects/native_ribbon.c src/rendering/models/sockets.c src/rendering/models/native_sockets.c src/resources/game_pool.c src/resources/native_pool.c src/platform/game_memory.c src/math/native_vector.c src/math/native_geometry.c src/math/native_math.c src/math/normalization.c src/math/game_rng.c src/math/native_rng.c
+tests/gameplay/actors/interactions_test.c src/gameplay/actors/interactions.c src/gameplay/actors/pickups.c src/gameplay/actors/actor_lookup.c src/gameplay/actors/native_setupsvc.c src/gameplay/actors/native_hinge.c src/gameplay/actors/actor_dispatch_rules.c src/math/native_vector.c src/gameplay/view_fade.c src/gameplay/actors/native_linkstate.c
+tests/gameplay/player/player_mounts_test.c src/gameplay/player/player_mounts.c src/gameplay/actors/native_attachment.c src/rendering/models/native_packed.c src/rendering/models/model_socket.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/math/native_euler.c src/math/native_angles.c src/math/rotation.c
+tests/rendering/effects/effect_update_test.c src/rendering/effects/actor_effects.c src/rendering/effects/effect_update.c src/rendering/effects/native_effectsvc.c src/rendering/effects/native_genservice.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c
+tests/gameplay/actors/platforms_test.c src/gameplay/actors/platforms.c src/gameplay/actors/actor_draw.c src/gameplay/actors/video_surfaces.c src/gameplay/actors/native_world.c src/gameplay/combat/native_combat.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/native_angles.c src/math/native_euler.c src/math/normalization.c src/math/rotation.c
+tests/gameplay/player/player_update_test.c src/gameplay/player/player_update.c src/gameplay/player/native_playerbody_actors.c src/platform/game_memory.c
+tests/gameplay/weapons/area_pulse_test.c src/gameplay/weapons/area_pulse.c src/gameplay/combat/native_areasvc.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/math/native_rng.c src/math/game_rng.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c
+tests/rendering/effects/fragment_faces_test.c src/rendering/effects/fragment_emit.c src/rendering/effects/fragment_motion.c src/rendering/effects/fragment_draw.c src/rendering/effects/native_generation.c src/rendering/effects/native_fragment.c src/rendering/models/model_material.c src/rendering/models/native_modelsvc.c src/rendering/models/native_packed.c src/rendering/view/project_points.c src/math/native_geometry.c src/math/native_angles.c src/math/rotation.c src/math/native_euler.c src/math/native_vector.c src/math/native_math.c src/math/normalization.c
+tests/rendering/effects/effect_tick_test.c src/rendering/effects/effect_tick.c src/rendering/effects/native_genservice.c src/platform/game_memory.c src/math/native_vector.c
+tests/gameplay/weapons/impact_test.c src/gameplay/weapons/impact.c src/gameplay/actors/actor_end.c src/gameplay/weapons/native_projectile.c src/gameplay/actors/native_compound.c
+tests/gameplay/weapons/actor_fire_test.c src/gameplay/weapons/actor_fire.c src/gameplay/weapons/weapon_beam.c src/gameplay/weapons/special_shot.c src/gameplay/weapons/native_dispatchsvc.c src/gameplay/weapons/native_projectile.c src/math/native_vector.c src/math/normalization.c src/math/native_angles.c src/math/rotation.c src/math/native_euler.c
+tests/gameplay/weapons/projectile_motion_test.c src/gameplay/weapons/projectile_motion.c src/gameplay/weapons/projectile_methods.c src/gameplay/weapons/native_field.c src/gameplay/actors/actor_dispatch_rules.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/math/native_rng.c src/math/game_rng.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c
+tests/gameplay/actors/force_field_test.c src/gameplay/actors/force_field.c src/gameplay/combat/native_combat.c src/platform/game_memory.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/math/native_geometry.c src/math/native_bank.c
+tests/gameplay/weapons/guided_shot_test.c src/gameplay/weapons/guided_shot.c src/gameplay/weapons/native_projectile.c src/gameplay/actors/native_actorsvc.c src/platform/game_memory.c src/math/native_bank.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/math/native_angles.c src/math/native_euler.c src/math/rotation.c src/gameplay/actors/native_linkstate.c
+tests/gameplay/actors/prop_script_test.c src/gameplay/actors/prop_script.c src/platform/game_memory.c
+tests/gameplay/actors/patrol_test.c src/gameplay/actors/patrol.c src/gameplay/actors/native_compound.c src/gameplay/actors/native_setupsvc.c src/math/native_vector.c src/math/normalization.c src/math/native_angles.c src/math/rotation.c src/math/native_euler.c src/math/native_geometry.c src/math/native_math.c
+tests/gameplay/ai/aircraft_methods_test.c src/gameplay/ai/aircraft_methods.c src/gameplay/actors/actor_dispatch_rules.c src/gameplay/actors/native_setupsvc.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/math/native_rng.c src/math/game_rng.c
+tests/gameplay/weapons/ribbon_contacts_test.c src/gameplay/weapons/ribbon_contacts.c src/gameplay/combat/native_areasvc.c src/platform/game_memory.c src/math/native_geometry.c src/math/native_math.c src/math/native_vector.c src/math/normalization.c src/resources/native_lifetime.c
+tests/gameplay/actors/deploy_test.c src/gameplay/actors/deploy.c src/gameplay/actors/native_compound.c src/math/native_vector.c src/math/normalization.c src/math/native_angles.c src/math/rotation.c src/math/native_euler.c src/math/native_geometry.c src/math/native_math.c
+tests/gameplay/actors/actor_setup_test.c src/gameplay/actors/rewrite_schedsvc.c src/gameplay/actors/native_schedsvc.c src/gameplay/actors/actor_dispatch_rules.c src/math/native_vector.c
+tests/gameplay/actors/capture_scores_test.c src/gameplay/actors/component.c src/gameplay/ai/rewrite_travel.c src/gameplay/actors/native_compound.c src/gameplay/ai/native_travel.c src/math/native_vector.c src/platform/game_memory.c src/gameplay/actors/actor_lookup.c

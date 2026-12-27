@@ -67,7 +67,4 @@ static inline uint32_t fc_span_slope(uint32_t delta,uint32_t reciprocal) {
        comes after that truncation, including for descending edges. */
     return fc_span_weight(delta<<16,reciprocal);
 }
-static inline uint32_t fc_span_al(uint32_t reg,uint32_t low) {
-    return (reg&0xffffff00u)|(low&255u);
-}
 #endif

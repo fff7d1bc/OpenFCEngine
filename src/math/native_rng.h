@@ -25,4 +25,11 @@ uint32_t fc_draw_slot(uint32_t cursor);
 uint32_t fc_draw_lag(uint32_t index);
 FcDraw fc_mix_draw(uint32_t index,uint32_t previous,uint32_t lag);
 FcDraw fc_draw(FcRandomStream *stream);
+
+/* The desktop player has one shared world, including split screen.
+   Simulation, script and rendering requests advance it in call order. */
+void fc_random_seed(uint32_t seed);
+uint32_t fc_random_primary(void);
+uint32_t fc_random_secondary(void);
+const FcRandomState *fc_random_state(void);
 #endif

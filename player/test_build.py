@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(TOOLS.parent/"tools"))
 import build
 import check
 import sources
@@ -45,74 +46,36 @@ class SourceInputs(unittest.TestCase):
                 git.side_effect = ['', commit+' 12345\n']
                 self.assertEqual(build.source_version(), (commit, 12345))
 
-    def check_callbacks(self, rows, units):
-        self.assertEqual(len(rows), 3128)
-        self.assertEqual(len(units), 44)
-        calls = units['recomp_dispatch.c']
-        expected = [f'{pc:08X}' for pc in sorted(rows)]
-        self.assertEqual(re.findall(r'0x([0-9A-F]{8})u, sub_\1 \}', calls), expected)
-        self.assertEqual(re.findall(r'void sub_([0-9A-F]{8})\(void\);',
-                                    units['recomp_funcs.h']), expected)
-        header = units['recomp_funcs.h']
-        self.assertEqual(header.count('#define FC_ENTRY(fn) fc_entry_ ## fn\n'), 1)
-        self.assertEqual(re.findall(r'^#define fc_entry_fc_guest_(\w+) sub_([A-F0-9]{8})$',
-                                    header, re.M),
-                         [(rows[pc][1], f'{pc:08X}') for pc in sorted(rows)])
-        # Check each observer and callee together. A group can contain more
-        # than a hundred callbacks, so testing membership misses swapped calls.
-        wrappers = {0x4280a0: ('fc_project_stock_entry', 'fc_wide_model'),
-                    0x453360: ('fc_view_stock_entry', 'fc_wide_terrain')}
-        for group in range(42):
-            body = units[f'recomp_{group:04d}.c']
-            actual = re.findall(r'void (\w+)\(void\) \{\n'
-                                r'(    fc_shadow_begin\(g_esp\);\n)?'
-                                r'    uint32_t _flag_a, _flag_b, _flag_k, _cf;\n'
-                                r'    RECOMP_ENTER\(0x([A-F0-9]{8})u\);\n'
-                                r'    fc_guest_(\w+)\(\);\n    return;\n\}', body)
-            targets = []
-            for pc, (unit, target) in sorted(rows.items()):
-                if group != unit:
-                    continue
-                symbol = f'sub_{pc:08X}'
-                if pc in wrappers:
-                    method, wrapper = wrappers[pc]
-                    self.assertIn(f'void {symbol}(void) {{ {wrapper}({method}); }}', body)
-                    symbol = method
-                shadow = '    fc_shadow_begin(g_esp);\n' if pc == 0x453360 else ''
-                targets.append((symbol, shadow, f'{pc:08X}', target))
-            self.assertEqual(body.count('RECOMP_ENTER('), len(targets))
-            self.assertEqual(actual, targets, f'Callback mismatch in group {group}')
-
-    def test_native_callbacks(self):
-        self.check_callbacks(sources.entries(), sources.adapters())
-
-    def test_swapped_callbacks(self):
-        rows, units = sources.entries(), sources.adapters()
-        for filename, suffix in (('recomp_0001.c', '();'), ('recomp_funcs.h', ' ')):
-            body = units[filename]
-            left, right = ('fc_guest_'+name+suffix for name in ('openmission', 'runmission'))
-            self.assertEqual((body.count(left), body.count(right)), (1, 1))
-            swapped = body.replace(left, '@swap@').replace(right, left).replace('@swap@', right)
-            with self.assertRaises(AssertionError):
-                self.check_callbacks(rows, {**units, filename: swapped})
+    def test_plain_c_sources(self):
+        # The desktop player links C directly. No generated game code or
+        # external runtime is needed to configure a source archive.
+        with patch.object(sys, 'stdout', new_callable=StringIO) as output:
+            build.plan()
+        self.assertEqual(output.getvalue().split(), ['set(engine', *sources.engine(), ')'])
+        self.assertEqual(set(sources.engine()),
+                         {str(p.relative_to(sources.ROOT).as_posix()) for p in (sources.ROOT/'src').rglob('*.c')
+                          if p.name != 'scene_gpu.c'})
 
     def test_actor_index_links(self):
         # A shared callback can have many classes but only one implementation.
-        rows = '1 0 00421090\n2 direct 00421090\n3 1 00421090\nchecked 2 1 0\n'
+        rows = '1 0 00000015 fc_sky_captain_method\n2 direct 00000015 fc_sky_captain_method\n3 1 00000015 fc_sky_captain_method\nchecked 2 1 0\n'
         with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'ROOT', Path(tmp)), \
                 patch.object(sources, 'engine', return_value=['src/ai/example.c']):
             file = Path(tmp)/'src/ai/example.c'
             file.parent.mkdir(parents=True)
-            body = 'void fc_guest_sky_captain_method(void) {}\n'
-            comments = ('void fc_guest_sky_captain_method(void);\n/*\n' + body + '*/\n//' + body
-                        + 'char *s = "void fc_guest_sky_captain_method(void) {";\n')
-            file.write_text(comments + 'void /* example */\nfc_guest_sky_captain_method(void)\n{\n}\n')
+            body = 'uint32_t fc_sky_captain_method(FcActorMessage message) {}\n'
+            comments = ('uint32_t fc_sky_captain_method(FcActorMessage message);\n/*\n' + body + '*/\n//' + body
+                        + 'char *s = "uint32_t fc_sky_captain_method(FcActorMessage message) {";\n')
+            file.write_text(comments + 'uint32_t /* example */\nfc_sky_captain_method(FcActorMessage message)\n{\n}\n')
             index = check.actor_index(rows)
             self.assertEqual(index.count('src/ai/example.c:8'), 3)
             lines = index.splitlines()
             self.assertEqual(lines[0].index('Definition'), lines[1].index('src/ai/example.c:8'))
             for bad in ('', rows.split('\n', 1)[1], rows.replace('3 1', '1 1'),
-                        rows.replace('00421090', '00000000', 1), rows.replace('direct', '1')):
+                        rows.replace('00000015', '00000000', 1), rows.replace('direct', '1'),
+                        rows.replace('fc_sky_captain_method', 'fc_player_mech_method', 1),
+                        rows.replace('00000015', '00000020', 1),
+                        rows.replace('00000015', '00000016', 1)):
                 with self.assertRaises(ValueError):
                     check.actor_index(bad)
             for wrong in ('', comments, body+body):
@@ -120,48 +83,45 @@ class SourceInputs(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'one definition'):
                     check.actor_index(rows)
 
-    def test_callback_build_options(self):
-        for number in range(42):
-            options = sources.options(f'recomp_{number:04d}.c')
-            if number == 12:
-                self.assertEqual(options, ['-DFC_MUZZLE_POLICY=1', '-DFC_MUZZLE_DIAGNOSTICS=0', '-O2'])
-            elif number == 37:
-                self.assertEqual(options, [])
-            else:
-                self.assertEqual(options, ['-O2'])
-        for name in ('recomp_dispatch.c', 'recomp_0042.c', 'rewrite_flight.c'):
-            self.assertEqual(sources.options(name), [])
+    def test_view_calls(self):
+        views = sources.ROOT/'src/rendering/view'
+        terrain = (views/'terrain.c').read_text()
+        wide = (sources.ROOT/'src/rendering/opengl/wide.c').read_text()
+        self.assertIn('fc_wide_terrain(', (views/'scene_view.c').read_text())
+        self.assertIn('fc_draw_terrain(z,x,table,basis);', wide)
+        self.assertIn('fc_shadow_begin(z,x,table);', terrain)
+        self.assertIn('fc_admit_model(source,attributes,groups);', wide)
 
     def test_mission_index(self):
-        catalog = ('37 0 00421090\n18 direct 00421090\n'
-                   '98 setup 0044eb80 FC_ENTRY(fc_guest_load_actor_fire_config)\nchecked 1 1 1\n')
-        records = ('mission\nCact 4 98 FC_ENTRY(fc_guest_load_actor_fire_config)\nCsac 4 98 catalog\n'
+        catalog = ('37 0 00000015 fc_sky_captain_method\n18 direct 00000015 fc_sky_captain_method\n'
+                   '98 setup 00000062 fc_load_actor_fire_config\nchecked 1 1 1\n')
+        records = ('mission\nCact 4 98 fc_load_actor_fire_config\nCsac 4 98 catalog\n'
                    'Cact 6 100 catalog\nCact 7 18 catalog\nCact 6 37 catalog\nscanned 5')
         with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'ROOT', Path(tmp)), \
                 patch.object(sources, 'engine', return_value=['src/rules.c']):
             (Path(tmp)/'src').mkdir()
-            (Path(tmp)/'src/rules.c').write_text('void fc_guest_load_actor_fire_config(void) {}\n'
-                                                'void fc_guest_sky_captain_method(void) {}\n')
+            (Path(tmp)/'src/rules.c').write_text('static int fc_load_actor_fire_config(const FcActorResource *item) {}\n'
+                                                'uint32_t fc_sky_captain_method(FcActorMessage message) {}\n')
             lines = check.actor_index(catalog + records, mission=True).splitlines()
-            self.assertEqual(lines[1].split(), ['Cact', '4', '98', 'setup', '0044eb80',
-                                                 'fc_guest_load_actor_fire_config', 'src/rules.c:1'])
+            self.assertEqual(lines[1].split(), ['Cact', '4', '98', 'setup', '00000062',
+                                                 'fc_load_actor_fire_config', 'src/rules.c:1'])
             self.assertEqual(lines[2].split()[:3], ['Csac', '4', '98'])
             for line in lines[2:5]:
                 self.assertIn('no catalog callback', line)
             self.assertEqual(lines[3].split()[1], '6*')
-            self.assertEqual(lines[5].split(), ['Cact', '6*', '37', '0', '00421090',
-                                                 'fc_guest_sky_captain_method', 'src/rules.c:2'])
+            self.assertEqual(lines[5].split(), ['Cact', '6*', '37', '0', '00000015',
+                                                 'fc_sky_captain_method', 'src/rules.c:2'])
             for row in (1, 5):
-                self.assertEqual(lines[0].index('Callback'), lines[row].index('004'))
-                self.assertEqual(lines[0].index('Entry'), lines[row].index('fc_guest_'))
+                self.assertEqual(lines[0].index('Callback'), lines[row].index('00'))
+                self.assertEqual(lines[0].index('Entry'), lines[row].index('fc_'))
                 self.assertEqual(lines[0].index('Definition'), lines[row].index('src/rules.c:'))
             self.assertIn('Repeated', lines[6])
-            self.assertIn('0044eb80  fc_guest_load_actor_fire_config', check.actor_index(catalog))
-            for wrong in ('FC_ENTRY(fc_guest_load_player_weapon)', 'sub_00458C60', ''):
+            self.assertIn('00000062  fc_load_actor_fire_config', check.actor_index(catalog))
+            for wrong in ('fc_load_player_weapon', 'fc_load_visual_effect', ''):
                 with self.assertRaisesRegex(ValueError, 'Cact 98'):
-                    check.actor_index(catalog.replace('FC_ENTRY(fc_guest_load_actor_fire_config)', wrong))
+                    check.actor_index(catalog.replace('fc_load_actor_fire_config', wrong))
             for bad in ('', records[:-1], records.replace('Cact 4', 'Csac 4'), records.replace('load_actor_fire_config', 'missing'),
-                        records.replace('98 FC_ENTRY', '99 FC_ENTRY'),
+                        records.replace('98 fc_load_', '99 fc_load_'),
                         records.replace(' 7 ', ' 0 '), records.replace(' 18 ', ' 256 ')):
                 with self.assertRaises(ValueError):
                     check.actor_index(catalog + bad, mission=True)
@@ -190,22 +150,22 @@ class SourceInputs(unittest.TestCase):
         listing = subprocess.check_output(command + ['native_lock'], text=True)
         self.assertEqual(listing.split(), ['native_lock_rules', 'tests/gameplay/combat/native_lock_rules_test.c',
                                            'src/gameplay/combat/native_lock.c', 'src/math/native_vector.c'])
-        listing = subprocess.check_output(command + ['rewrite_transfer_rules'], text=True)
+        listing = subprocess.check_output(command + ['capture'], text=True)
         self.assertEqual([line.split()[0] for line in listing.splitlines()],
-                         ['rewrite_transfer_rules_0', 'rewrite_transfer_rules_1'])
+                         ['native_capture_policy_rules', 'rewrite_capture_layout', 'capture_scores'])
         missing = subprocess.run(command + ['does-not-match'], capture_output=True, text=True)
         self.assertEqual(missing.returncode, 2)
         self.assertIn('No matching tests', missing.stderr)
 
-    def test_formatter_requires_fixed_captions(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(build, 'ROOT', Path(tmp)):
-            header = Path(tmp)/'src/core/startup/rewrite_formatter.h'
-            header.parent.mkdir(parents=True)
-            include = '#include "native_initial_labels.h"\n'
-            for body in ('', '#ifdef FC_NATIVE_INITIAL_VALUES\n'+include+'#endif\n'):
-                header.write_text(body)
-                with self.assertRaisesRegex(ValueError, 'fixed engine labels'):
-                    build.engine_inputs()
+    def test_fixed_captions(self):
+        for file, captions in (
+            ('core/startup/native_initial_geometry.h', ('FC_GEOMETRY_TITLE', 'FC_GEOMETRY_CONSOLE')),
+            ('core/startup/native_initial_language.h', ('FC_MENU_CONNECTION',)),
+        ):
+            body = (sources.ROOT/'src'/file).read_text()
+            self.assertIn('#include "native_initial_labels.h"', body)
+            for caption in captions:
+                self.assertIn(caption, body)
 
     def test_engine_and_standalone_inputs(self):
         modules, headers = sources.engine(), sources.includes()
@@ -223,8 +183,8 @@ class SourceInputs(unittest.TestCase):
         files = build.engine_inputs()
         self.assertIn('vendor/pcrecomp/LICENSE', files)
         self.assertIn('src/platform/posix_digest.h', headers)
-        runtime = set(sources.runtime())
-        self.assertTrue({'win32hle/winport.c', 'win32hle/winport_posix.c'} <= runtime)
+        self.assertEqual([p for p in files if 'pcrecomp' in p], ['vendor/pcrecomp/LICENSE'])
+        self.assertIn('src/audio/menu_sound_layout.h', headers)
         self.assertEqual(len(files), len(set(files)))
         self.assertTrue(all('port/notices/'+n in files for n in build.NOTICE_FILES))
         self.assertFalse(any(n.endswith(('.exe', '.o', '.dll', '.a', 'boot_data.h')) for n in files))
@@ -255,11 +215,6 @@ class SourceInputs(unittest.TestCase):
                 (Path(tmp)/'checks.txt').write_text(bad)
                 with self.assertRaises(ValueError):
                     list(sources.checks())
-            for bad in ('00401000 00 sample\n00401000 00 again\n', '00401020 42 bad\n',
-                        '00401000 00 bad-name\n'):
-                (Path(tmp)/'entries.txt').write_text(bad)
-                with self.assertRaisesRegex(ValueError, 'callback'):
-                    sources.entries()
 
 
 class StartupPlan(unittest.TestCase):
@@ -270,36 +225,26 @@ class StartupPlan(unittest.TestCase):
                 startup.plan()
 
     def test_data_map(self):
-        parts, effects, reads, pause, total = startup.plan()
-        self.assertEqual(len(startup.services()), 200)
-        self.assertEqual([len(parts), len(effects), len(reads), len(pause), total],
-                         [1, 9, 9, 222, 19569])
-        self.assertEqual(sum(n for _, n in effects), 19347)
-        self.assertEqual(sum(n for _, _, n in parts), 222)
-        self.assertEqual(parts,[(0x400000+startup.DIALOG_RVA,0,len(pause))])
+        reads, total = startup.plan()
+        self.assertEqual((len(reads), total), (9, 19347))
         self.assertEqual([(i,n) for i,_,n in reads],list(startup.SOUNDS))
-        self.assertEqual(startup.contract(startup.plan(), startup.services()), startup.IDENTITY)
-        # Every asset byte is read once. No asset may touch the command window.
-        counts = bytearray(total)
-        for src, start, n in reads:
-            self.assertTrue(0 <= src < src+n <= startup.IMAGE_SIZE)
-            for i in range(start, start+n):
-                counts[i] += 1
-        self.assertEqual(counts.count(0), len(pause))
-        self.assertEqual(max(counts), 1)
-        self.assertEqual(counts[parts[-1][1]:effects[0][0]], bytes(len(pause)))
-        self.assertEqual(effects[-1][0]+effects[-1][1], total)
+        dest = end = 0
+        for src, offset, size in reads:
+            self.assertTrue(end <= src < src + size <= startup.IMAGE_SIZE)
+            self.assertEqual(offset, dest)
+            dest += size
+            end = src + size
+        self.assertEqual(dest, total)
 
     def test_startup_header(self):
         header = startup.header().decode('ascii')
         self.assertEqual([line for line in header.splitlines() if 'initial_data' in line],
-                         ['static unsigned char initial_data[19569];'])
+                         ['static unsigned char initial_data[19347];'])
         self.assertIn('data_reads[] = {', header)
         self.assertIn(startup.MENU_SHA256, header)
-        self.assertIn('#ifndef FC_INSTALLED_DATA', header)
-        members = re.findall(r'^#define FC_ENTRY_(\w+) (0x[0-9a-f]+)u$', header, re.M)
-        self.assertEqual([(int(pc, 16), name) for name, pc in members],
-                         [(pc, name) for pc, (_, name) in sources.entries().items()])
+        reads = [(int(s, 16), int(o), int(n)) for s,o,n in
+                 re.findall(r'\{(0x[0-9a-f]+),\s*(\d+),\s*(\d+)\}', header)]
+        self.assertEqual(reads, startup.plan()[0])
 
     def test_invalid_audio_ranges(self):
         for ranges in (((0,0),), ((-1,4),), ((100,10),(105,10)), ((startup.IMAGE_SIZE-2,3),)):
@@ -307,27 +252,8 @@ class StartupPlan(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Invalid menu audio range'):
                     startup.plan()
 
-    def test_invalid_services(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(startup, 'TOOLS', Path(tmp)):
-            for bad in ('00514425 bad', '00514424 bad\n00514424 bad', '00514424 %%'):
-                (Path(tmp)/'services.txt').write_text(bad+'\n')
-                with self.assertRaisesRegex(ValueError, 'Invalid'):
-                    startup.services()
-
 
 class BuildBoundary(unittest.TestCase):
-    def test_partial_or_misdirected_registries(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(sources, 'TOOLS', Path(tmp)):
-            entries = (TOOLS/'entries.txt').read_text(encoding='ascii').splitlines(True)
-            (Path(tmp)/'entries.txt').write_text(''.join(entries[1:]))
-            with self.assertRaisesRegex(ValueError, 'registry'):
-                sources.entries()
-        services = startup.services()
-        services[0] = (services[0][0], services[1][1])
-        with patch.object(startup, 'services', return_value=services):
-            with self.assertRaisesRegex(ValueError, 'mapping'):
-                startup.header()
-
     def test_vendor_import(self):
         for tree, pin in vendor_sources.TREES.items():
             value, count, size = vendor_sources.tree_digest(sources.ROOT/'vendor'/tree)

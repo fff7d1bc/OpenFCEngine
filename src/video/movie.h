@@ -1,9 +1,9 @@
 #ifndef FC_MOVIE_H
 #define FC_MOVIE_H
 
-/* The Windows movie request after both stock path probes or a successful
-   open and close. A null path means neither root contained the file. */
-void fc_movie_request(unsigned path,unsigned file,unsigned x,unsigned y,unsigned w,unsigned h);
+/* Playback returns after the clip, a skip, an error or a close request.
+   The presenter handles Help and missing briefings before repainting. */
+void fc_movie_request(const char *name,unsigned x,unsigned y,unsigned w,unsigned h);
 int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
                   int volume,int (*drive)(void),const char *captures);
 int fc_movie_audio_open(int hz);

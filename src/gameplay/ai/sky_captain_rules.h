@@ -37,8 +37,7 @@ typedef enum {
     FC_SKY_ESCORT_GROUND, FC_SKY_ESCORT_AIR, FC_SKY_PATROL_GROUND,
     FC_SKY_PATROL_HOME, FC_SKY_PATROL_AIR
 } FcSkyDraw;
-/* Shared policy for complete requests and for resuming a partial decision.
-   Scores preserve the signed bits of guest distances. */
+/* Ranks retain signed distance and priority scores for one decision. */
 typedef struct { uint32_t handle; int32_t score; } FcSkyRank;
 /* The scan runs in roster order. Weight is added on an improvement
    for friends, and on every qualifying class 8 sighting at home. */
@@ -80,7 +79,8 @@ typedef struct { uint32_t balance; bool paid; } FcSkyPatrolOrder;
 FcSkyPatrolOrder fc_sky_patrol_special(uint32_t funds);
 bool fc_sky_defense_special(uint32_t funds,uint32_t random);
 /* An unoccupied slot has no score to read. Only inspect the ranks needed. */
-bool fc_sky_ground_alert(int32_t difficulty,FcSkyRank (*read_rank)(FcSkyChoice key));
+bool fc_sky_ground_alert(int32_t difficulty,const FcSkyRank *ranks,
+                         FcSkyRank (*read_rank)(const FcSkyRank *ranks,FcSkyChoice key));
 FcSkyPostDefense fc_sky_post_defense(uint32_t random,int32_t count,int32_t funds);
 /* Keep signed comparisons and modulo-word arithmetic distinct. */
 static inline int32_t fc_sky_signed(uint32_t bits) {
@@ -104,7 +104,8 @@ enum {
 };
 bool fc_sky_wounded(int16_t player_health, int16_t maximum);
 FcSkyPursuit fc_sky_pursuit(const FcSkyRank *ranks, bool player_wounded);
-bool fc_sky_keep_aim(uint32_t aim, uint32_t player, uint32_t (*candidate)(FcSkyChoice key));
+bool fc_sky_keep_aim(uint32_t aim, uint32_t player, const FcSkyRank *ranks,
+                     uint32_t (*candidate)(const FcSkyRank *ranks,FcSkyChoice key));
 int32_t fc_sky_capacity(int32_t count);
 int32_t fc_sky_limit(int32_t requested, int32_t count);
 FcSkyBatch fc_sky_batch(FcSkyDraw kind, int32_t difficulty, uint32_t random, uint32_t event);

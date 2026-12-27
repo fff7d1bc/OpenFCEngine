@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* The guest continues to see one of its six PA archives. All player maps
+/* The mission loader sees one of its six PA archives. All player maps
    use the same compatible setup slot. Never change the stock path. */
 enum { FC_CUSTOM_SLOT=4 };
 

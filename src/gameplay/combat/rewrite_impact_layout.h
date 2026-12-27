@@ -9,8 +9,7 @@
    The class map chooses only one link to inspect for the effect bank.
    On class 2, +192 is a saved target identity, never an owner pointer. */
 enum {
-    PC_IMPACT_BRANCHES=0x42bfac, PC_IMPACT_CATEGORIES=PC_IMPACT_BRANCHES+6*4,
-    PC_IMPACT_CLASSES=18, PC_IMPACT_SELECTOR=PC_ACTOR_BANDS, /* u8 */
+    PC_IMPACT_SELECTOR=PC_ACTOR_BANDS, /* u8 */
     PC_IMPACT_OWNER=192,            /* class 7 only */
     PC_IMPACT_SOURCE=200, PC_IMPACT_SOURCE_ID=204, /* classes 2 and 15 */
     PC_IMPACT_POLICY=24, PC_IMPACT_ALTERNATE=26 /* u8 in aggregate */
@@ -27,7 +26,6 @@ static inline uint32_t pc_impact_channel(uint32_t channel) {
    of this projectile and the lead estimate of its target both use the
    actor's direction vector and scalar at +120 and +132. */
 enum {
-    PC_FLIGHT_BRANCHES=0x423a7c,
     PC_FLIGHT_FORWARD=PC_ACTOR_BASIS+24,       /* third column */
     PC_FLIGHT_FRAME=112,                      /* i16 */
     PC_FLIGHT_CHILD_EFFECT=115,               /* u8 */

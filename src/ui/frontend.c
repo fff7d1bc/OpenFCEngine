@@ -1,5 +1,8 @@
-/* Replace selected UI imports before the guest can create a virtual popup.
-   Only dialog 166 still needs the old procedure (mission teardown). */
+/* Player profiles, display, input and pause panels. */
+#include <stdlib.h>
+#include "audio/game_audio.h"
+#include "frontend_actions.h"
+#include "menu.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "rewrite_menu_layout.h"
 #include "replay/replay_session.h"
@@ -9,14 +12,18 @@
 #include "platform/game_window.h"
 #include "audio/audio_device.h"
 #include <SDL3/SDL.h>
-#include "win32hle.h"
+#include "platform/fc_screen.h"
+#include "platform/records.h"
 #include "frontend.h"
 #include "core/live_report.h"
 #include "gameplay/missions/mission_slots.h"
 #include "rewrite_setup_layout.h"
 #include "maps/custom.h"
 #include "video/movie.h"
+#include "video/installed_movie.h"
+#include "audio/menu_audio.h"
 #include "profile.h"
+#include "install_settings.h"
 #include "platform/display_mode.h"
 #include "developer.h"
 #include "rendering/scene.h"
@@ -41,15 +48,13 @@ static const char *scales[]={"sharp","smooth","crt","nearest","integer"};
 static void select_setup(int developer,const uint8_t *progress) {
     assisted=developer;
     int all=developer && fc_all_options_available(progress);
-    MEM8(pc_pa_fusion_flag())=all;
-    MEM8(pc_pa_plasma_flag())=all;
+    fc_set_u8(pc_pa_fusion_flag(),all);
+    fc_set_u8(pc_pa_plasma_flag(),all);
 }
-
-enum { PC_GEAR_COMMIT=0x40c2d0, PC_RESTORE_MENU=0x40c7b0 };
 
 /* Custom temporarily borrows a PA slot. Keep the shared CW/PA record
    from entry for Save Game and restore it before the stock PA -> CW
-   callback runs. It must survive menu redraws, teardown and retries. */
+   transition. It must survive menu redraws, teardown and retries. */
 static struct {
     uint8_t progress[FC_PROFILE_PROGRESS_BYTES],fusion,plasma;
     uint32_t carry[FC_CARRY_COUNT],level,second_option;
@@ -63,19 +68,19 @@ static const uint8_t *pre_custom_progress(const uint8_t *live){
 }
 static void restore_draft(int redraw){
     if(!draft.valid)return;
-    uint32_t w=MEM32(PC_SESSION);
-    uint8_t *p=hle_ptr(PC_PROGRESS);
+    uint32_t w=fc_get_u32(PC_SESSION);
+    uint8_t *p=fc_game_pointer(PC_PROGRESS);
     memcpy(p,pre_custom_progress(p),sizeof draft.progress);
-    MEM8(pc_pa_fusion_flag())=draft.fusion;
-    MEM8(pc_pa_plasma_flag())=draft.plasma;
+    fc_set_u8(pc_pa_fusion_flag(),draft.fusion);
+    fc_set_u8(pc_pa_plasma_flag(),draft.plasma);
     assisted=draft.assisted;
-    for(unsigned i=0;i<FC_CARRY_COUNT;i++)MEM32(pc_session_carry(w,i))=draft.carry[i];
-    MEM32(w+PC_SESSION_LEVEL)=draft.level;
-    MEM32(w+PC_SESSION_OPTION_TWO)=draft.second_option;
-    for(unsigned i=0;i<3;i++)MEM32(w+PC_SESSION_REWARDS+i*4)=p[FC_SAVE_REWARDS+i];
+    for(unsigned i=0;i<FC_CARRY_COUNT;i++)fc_set_u32(pc_session_carry(w,i),draft.carry[i]);
+    fc_set_u32(w+PC_SESSION_LEVEL,draft.level);
+    fc_set_u32(w+PC_SESSION_OPTION_TWO,draft.second_option);
+    for(unsigned i=0;i<3;i++)fc_set_u32(w+PC_SESSION_REWARDS+i*4,p[FC_SAVE_REWARDS+i]);
     draft.valid=0;
     fc_custom_leave();
-    if(redraw)hle_call_guest(PC_RESTORE_MENU,0,NULL);
+    if(redraw)fc_menu_restore();
     fprintf(stderr,"custom restored pa=%u level=%u assisted=%d\n",p[FC_SAVE_PA],p[FC_SAVE_SELECTED+p[FC_SAVE_PA]]+1,assisted);
 }
 int fc_custom_cycle(void){
@@ -83,27 +88,28 @@ int fc_custom_cycle(void){
         restore_draft(1);
         return 0;
     }
-    if(MEM8(PC_SAVE_MODE))return 0;
-    uint32_t w=MEM32(PC_SESSION);
-    uint8_t *p=hle_ptr(PC_PROGRESS);
+    if(fc_get_u8(PC_SAVE_MODE))return 0;
+    uint32_t w=fc_get_u32(PC_SESSION);
+    uint8_t *p=fc_game_pointer(PC_PROGRESS);
     /* Like the PC Save handler, collect the current selector positions.
        MAP may have reset them since the previous progress publication. */
-    p[FC_SAVE_PLAYERS]=MEM32(PC_PLAYER_COUNT);
-    for(uint32_t player=0;player<2;player++)hle_call_guest(PC_GEAR_COMMIT,1,&player);
+    p[FC_SAVE_PLAYERS]=fc_get_u32(PC_PLAYER_COUNT);
+    for(uint32_t player=0;player<2;player++)fc_menu_commit_gear(player);
     memcpy(draft.progress,p,sizeof draft.progress);
-    draft.fusion=MEM8(pc_pa_fusion_flag());
-    draft.plasma=MEM8(pc_pa_plasma_flag());
+    draft.fusion=fc_get_u8(pc_pa_fusion_flag());
+    draft.plasma=fc_get_u8(pc_pa_plasma_flag());
     draft.assisted=assisted;
-    for(unsigned i=0;i<FC_CARRY_COUNT;i++)draft.carry[i]=MEM32(pc_session_carry(w,i));
-    draft.level=MEM32(w+PC_SESSION_LEVEL);
-    draft.second_option=MEM32(w+PC_SESSION_OPTION_TWO);
+    for(unsigned i=0;i<FC_CARRY_COUNT;i++)draft.carry[i]=fc_get_u32(pc_session_carry(w,i));
+    draft.level=fc_get_u32(w+PC_SESSION_LEVEL);
+    draft.second_option=fc_get_u32(w+PC_SESSION_OPTION_TWO);
     draft.valid=1;
     fc_custom_enter();
     _Static_assert((int)FC_CUSTOM_SLOT<FC_ASSAULT_SLOTS,"Custom slot");
     fc_prepare_custom_slot(p,FC_CUSTOM_SLOT);
-    MEM8(pc_pa_fusion_flag())=MEM8(pc_pa_plasma_flag())=1;
+    fc_set_u8(pc_pa_plasma_flag(),1);
+    fc_set_u8(pc_pa_fusion_flag(),1);
     assisted=0;
-    hle_call_guest(PC_RESTORE_MENU,0,NULL);
+    fc_menu_restore();
     fc_custom_focus();
     fprintf(stderr,"custom entered players=%u\n",p[FC_SAVE_PLAYERS]);
     return 1;
@@ -115,14 +121,14 @@ int fc_custom_blocks_button(uint32_t address){
            (address==PC_MENU_START_BUTTON && !fc_custom_count());
 }
 void fc_custom_result(void){
-    if(!fc_custom_active() || MEM8(PC_SAVE_MODE) || MEM8(PC_SAVE_PA)!=FC_CUSTOM_SLOT)return;
+    if(!fc_custom_active() || fc_get_u8(PC_SAVE_MODE) || fc_get_u8(PC_SAVE_PA)!=FC_CUSTOM_SLOT)return;
     /* A PA win has already incremented the live Sky Captain level. Holding
        the selected difficulty here bypasses the stock progression branch
        and victory movies without touching the result or reload request. */
-    uint32_t w=MEM32(PC_SESSION);
-    if(w && MEM8(PC_SAVE_PLAYERS)==1){
-        MEM32(w+PC_SESSION_LEVEL)=MEM8(PC_SAVE_SELECTED+FC_CUSTOM_SLOT);
-        fprintf(stderr,"custom result level=%u\n",MEM32(w+PC_SESSION_LEVEL)+1);
+    uint32_t w=fc_get_u32(PC_SESSION);
+    if(w && fc_get_u8(PC_SAVE_PLAYERS)==1){
+        fc_set_u32(w+PC_SESSION_LEVEL,fc_get_u8(PC_SAVE_SELECTED+FC_CUSTOM_SLOT));
+        fprintf(stderr,"custom result level=%u\n",fc_get_u32(w+PC_SESSION_LEVEL)+1);
     }
 }
 
@@ -154,7 +160,7 @@ static int confirm_recording(int continuation){
     /* Only a manual start asks. Retries and the second half of LAX
        retain the answer, and replay tools keep their own input stream. */
     if(continuation || automatic || fc_record_policy()!=FC_RECORD_ASK)return 1;
-    if(fc_custom_active() && MEM32(PC_PLAYER_COUNT)!=1){
+    if(fc_custom_active() && fc_get_u32(PC_PLAYER_COUNT)!=1){
         fc_record_answer(0);
         return 1;
     }
@@ -165,19 +171,19 @@ static int confirm_recording(int continuation){
     fc_record_answer(choice==0);
     return 1;
 }
-/* Cancel Start before leaving setup. A later guest open failure would
+/* Cancel Start before leaving setup. A later archive failure would
    also run the previous mission's result handler. */
 int fc_mission_start_ok(int continuation){
-    unsigned campaign=!!MEM8(PC_SAVE_MODE);
-    const char *name=continuation?"Lax2":fc_slot_file(campaign,MEM8(PC_SAVE_PA+campaign));
+    unsigned campaign=!!fc_get_u8(PC_SAVE_MODE);
+    const char *name=continuation?"Lax2":fc_slot_file(campaign,fc_get_u8(PC_SAVE_PA+campaign));
     if(fc_custom_active() || fc_custom_digest(name)){
-        const char *reason=campaign || continuation || MEM8(PC_SAVE_PA)!=FC_CUSTOM_SLOT?
+        const char *reason=campaign || continuation || fc_get_u8(PC_SAVE_PA)!=FC_CUSTOM_SLOT?
             "INVALID CUSTOM SELECTION.":fc_custom_prepare();
         if(!reason){
             if(!confirm_recording(continuation)){fc_custom_release();return 0;}
-            /* MODE updates the live player count first. The guest would
-               publish it to the save block only after the archive opens. */
-            if(fc_custom_active())MEM8(PC_SAVE_PLAYERS)=MEM32(PC_PLAYER_COUNT);
+            /* MODE updates the live player count first. The normal flow copies
+               it to the save block only after the archive opens. */
+            if(fc_custom_active())fc_set_u8(PC_SAVE_PLAYERS,fc_get_u32(PC_PLAYER_COUNT));
             return 1;
         }
         fprintf(stderr,"custom unavailable reason=%s\n",reason);
@@ -230,24 +236,21 @@ static int help_page(int campaign,int video){
 static const char *help_movie,*movie_captures;
 static int (*movie_input)(void);
 void fc_help_requested(int campaign) {
-    help_movie=campaign?"cwrules.mpg":"multibrf.mpg";
+    help_movie=campaign?FC_CRIME_RULES_MOVIE:FC_ASSAULT_RULES_MOVIE;
 }
-void fc_movie_request(unsigned path,unsigned file,unsigned x,unsigned y,unsigned w,unsigned h) {
+static void present_movie(const char *path,const char *name,unsigned x,unsigned y,unsigned w,unsigned h) {
     if(fc_watching())return;
-    const char *name=hle_ptr(file);
-    int help=!automatic && w==512 && h==288 && help_movie && name && !SDL_strcasecmp(name,help_movie);
+    int help=!automatic && fc_movie_panel(w,h) && help_movie && name && !SDL_strcasecmp(name,help_movie);
     help_movie=NULL;
-    /* A close during the logo queues WM_CLOSE. The guest can request the
-       intro before the message pump gets a chance to dispatch it. */
+    /* A close during the logo may still be queued when the intro starts. */
     if(!name || fc_window_close_requested())return;
-    char host[2048];
-    int found=path && hle_host_path(hle_ptr(path),host,sizeof host);
-    int campaign=help && !SDL_strcasecmp(name,"cwrules.mpg");
+    int found=path!=NULL;
+    int campaign=help && !SDL_strcasecmp(name,FC_CRIME_RULES_MOVIE);
     if(help && found && !help_page(campaign,1))return;
-    if(found && fc_movie_play(name,host,x,y,w,h,MEM32(0x4a1d38),movie_input,movie_captures))return;
+    if(found && fc_movie_play(name,path,x,y,w,h,fc_movie_volume(),movie_input,movie_captures))return;
     fprintf(stderr,"movie unavailable=%s reason=%s\n",name,found?"playback":"missing");
     /* Automatic logos and debriefs must never add a modal. */
-    if(automatic || w!=512 || h!=288)return;
+    if(automatic || !fc_movie_panel(w,h))return;
     if(help){
         fprintf(stderr,"help missing=%s guide=%s\n",name,campaign?"cw":"pa");
         help_page(campaign,0);
@@ -258,6 +261,15 @@ void fc_movie_request(unsigned path,unsigned file,unsigned x,unsigned y,unsigned
         notice("BRIEFING",body);
     }
 }
+void fc_movie_request(const char *name,unsigned x,unsigned y,unsigned w,unsigned h) {
+    char path[FC_GAME_PATH_CAPACITY];
+    SDL_Delay(200);
+    fc_play_menu_sound(0);
+    int found=fc_installed_movie(name,path,sizeof path);
+    present_movie(found?path:NULL,name,x,y,w,h);
+    fc_window_invalidate();
+}
+
 static const char *pa_maps[]={"PROVING GROUND","URBAN JUNGLE","HOLLYWOOD KEYS","VENICE BEACH","LA CANTINA","BUG HUNT"};
 static const char *cw_maps[]={"GRIFFITH PARK","ZUMA BEACH","LA BREA TAR PITS","VENICE BEACH","HELL'S GATE PRISON","STUDIO CITY","LAX SPACEPORT","LONG BEACH"};
 const char *fc_district_label(int campaign,unsigned slot){
@@ -299,8 +311,8 @@ static const char *layout_name(const fc_pad_layout *layout){
 static char mission[56];
 int fc_appearance(void){return appearance;}
 void fc_visit_label(unsigned difficulty){
-    unsigned pa=MEM8(PC_SAVE_PA),cw=MEM8(PC_SAVE_CW);
-    if(MEM8(PC_SAVE_MODE))
+    unsigned pa=fc_get_u8(PC_SAVE_PA),cw=fc_get_u8(PC_SAVE_CW);
+    if(fc_get_u8(PC_SAVE_MODE))
         snprintf(mission,sizeof mission,"CRIME WAR    %s",cw<FC_CAMPAIGN_SLOTS?cw_maps[cw]:"");
     else if(fc_custom_digest(fc_slot_file(0,pa))){
         const char *name=fc_custom_name(fc_custom_index());
@@ -309,10 +321,10 @@ void fc_visit_label(unsigned difficulty){
             snprintf(short_name,sizeof short_name,"MAP %d",fc_custom_index()+1);
             name=short_name;
         }
-        if(MEM8(PC_SAVE_PLAYERS)==1)
+        if(fc_get_u8(PC_SAVE_PLAYERS)==1)
             snprintf(mission,sizeof mission,"CUSTOM  %.22s  SKY CAPTAIN LEVEL %u",name?name:"",difficulty+1);
         else snprintf(mission,sizeof mission,"CUSTOM  %.32s  2 PLAYER",name?name:"");
-    }else if(MEM8(PC_SAVE_PLAYERS)==2)
+    }else if(fc_get_u8(PC_SAVE_PLAYERS)==2)
         snprintf(mission,sizeof mission,"%s    2 PLAYER",pa<FC_ASSAULT_SLOTS?pa_maps[pa]:"PRECINCT ASSAULT");
     else
         snprintf(mission,sizeof mission,"%s    SKY CAPTAIN LEVEL %u",pa<FC_ASSAULT_SLOTS?pa_maps[pa]:"PRECINCT ASSAULT",difficulty+1);
@@ -484,7 +496,7 @@ static void developer_tools(void){
     for(;;){
         int active=fc_record_status()==1;
         char record[40];
-        menu.inactive=(MEM8(PC_SAVE_MODE)?2u:0);
+        menu.inactive=(fc_get_u8(PC_SAVE_MODE)?2u:0);
         snprintf(record,sizeof record,"RECORD MATCHES    %s",record_label(fc_record_policy()));
         menu.labels[2]=active?"ADD REPLAY BOOKMARK":record;
         int choice=choose(menu);
@@ -514,7 +526,7 @@ int fc_leave_mission(void) {
     fc_panel_pause_begin();
     for(;;){
         int status=fc_record_status();
-        const char *body=fc_custom_active() && MEM8(PC_SAVE_PLAYERS)!=1?"RECORDING REQUIRES ONE PLAYER.":
+        const char *body=fc_custom_active() && fc_get_u8(PC_SAVE_PLAYERS)!=1?"RECORDING REQUIRES ONE PLAYER.":
             status<0?"RECORDING STOPPED. CHECK FREE SPACE AND PERMISSIONS.":
             status?"RECORDING THIS MATCH. BOOKMARK IN DEVELOPER TOOLS.":
             fc_record_policy()==FC_RECORD_ASK?"NOT RECORDING THIS MATCH. ASK IS ON.":
@@ -542,36 +554,39 @@ int fc_leave_mission(void) {
         else {fc_panel_pause_end();return action==1;}
     }
 }
-static void message(void) {
-    const char *title=ASTR(2)?ASTR(2):"";
-    const char *body=ASTR(1)?ASTR(1):"";
-    uint32_t buttons=A32(3)&15;
-    fprintf(stderr,"[MessageBox] %s: %s\n",title,body);
-    int is_new=!strcmp(title,"New Game");
-    int is_quit=!strcmp(title,"Quit FutureCop");
-    int value=1;
-    if(automatic) {
-        value=(buttons==4 || buttons==3)?(is_quit?6:7):(buttons?2:1);
-    } else if(buttons==4 || buttons==3 || buttons==1 || buttons==5 || buttons==2) {
-        const char *accept=is_new?"NEW GAME":is_quit?"QUIT":buttons==5?"RETRY":buttons==1?"OK":"YES";
-        const char *text=is_new?"RESET SETUP? THEN CHOOSE START TO PLAY.":is_quit?"EXIT FUTURE COP?":body;
-        int ok=choose((fc_panel){title,text,2,1,{accept,"CANCEL"},0})==0;
-        if(buttons==4 || buttons==3) value=ok?6:7;
-        else if(buttons==2) value=ok?4:3;
-        else value=ok?(buttons==5?4:1):2;
-    } else {
-        notice(title,body);
-    }
-    if(is_new && value==6){restore_draft(0);select_setup(0,NULL);}
-    fprintf(stderr,"message result=%d\n",value);
-    RET(value,4);
+int fc_confirm_action(enum FcPrompt prompt) {
+    int quit=prompt==FC_QUIT_GAME;
+    const char *title=quit?"Quit FutureCop":"New Game";
+    const char *text=quit?"EXIT FUTURE COP?":"RESET SETUP? THEN CHOOSE START TO PLAY.";
+    const char *accept=quit?"QUIT":"NEW GAME";
+    fprintf(stderr,"[MessageBox] %s: %s\n",title,
+            quit?"Exit Future Cop?":"Start a new game from the beginning?");
+    int selection=automatic?-1:choose((fc_panel){title,text,2,1,{accept,"CANCEL"},0});
+    int ok=fc_prompt_accepted(prompt,automatic,selection);
+    if(ok && !quit){restore_draft(0);select_setup(0,NULL);}
+    fprintf(stderr,"message result=%d\n",ok?6:7);
+    return ok;
+}
+
+void fc_explain(enum FcNotice reason) {
+    static const struct { const char *title, *body; } notices[]={
+        [FC_MISSING_MISSION]={"Help","Mission missing."},
+        [FC_DISPLAY_FAILED]={"Display","Display failed. Try a smaller size or windowed mode."},
+        [FC_3D_FAILED]={"3D display","3D mode failed. Try a lower resolution."},
+        [FC_LOADED]={"Load","Progress loaded."},
+        [FC_SAVED]={"Save","Progress saved."}
+    };
+    if ((unsigned)reason>=sizeof notices/sizeof *notices) return;
+    const char *title=notices[reason].title, *text=notices[reason].body;
+    fprintf(stderr,"[MessageBox] %s: %s\n",title,text);
+    if(!automatic) notice(title,text);
+    fprintf(stderr,"message result=1\n");
 }
 static int scale_index(const char *scale) {
     for(int i=0;i<5;i++) if(!strcmp(scale,scales[i])) return i;
     return 0;
 }
 static int video_probe;
-extern void (*fc_window_toggle)(void);
 static void report_display(int saved,int index,int bars,int mode){
     fprintf(stderr,"display saved=%d fullscreen=%d scaling=%s bars=%d mode=%s\n",
             saved,mode==FC_FULLSCREEN,scales[index],bars,fc_window_name(mode));
@@ -587,10 +602,10 @@ static void remember(const char *scale,int bars,int fullscreen){
 static void toggle_display(void){
     if(fc_watching())return;
     int bars;
-    hle_screen_settings_hook=NULL;
+    fc_screen_player.settings_changed=NULL;
     fc_window_shortcut();
-    hle_screen_settings_hook=remember;
-    const char *scale=hle_screen_settings(&bars,NULL);
+    fc_screen_player.settings_changed=remember;
+    const char *scale=fc_screen_settings(&bars,NULL);
     remember(scale,bars,0);
 }
 void fc_display_close(void){fc_panel_close();fc_window_close();}
@@ -658,21 +673,19 @@ void fc_display_restore(void) {
     int effects,music;
     restore_mix();
     if(writable && fc_profile_read_audio(&profile,&effects,&music)==FC_PROFILE_OK) {
-        const char *path="SOFTWARE\\Electronic Arts\\Future Cop\\Settings";
-        hle_reg_set_dword(0x80000002,path,"SfxVolume",effects);
-        hle_reg_set_dword(0x80000002,path,"MusicVolume",music);
+        fc_install_restore_audio((uint8_t)effects,(uint8_t)music);
         fprintf(stderr,"audio restored effects=%d music=%d\n",effects,music);
     }
     if(writable && fc_profile_read_display(&profile,&fs,&s,&bars)==FC_PROFILE_OK) {
-        hle_screen_scale(scales[s]);
-        hle_screen_bars(bars);
+        fc_screen_scale(scales[s]);
+        fc_screen_bars(bars);
         fprintf(stderr,"display restored fullscreen=%d scaling=%s bars=%d mode=%s\n",
                 fs==FC_FULLSCREEN,scales[s],bars,fc_window_name(fs));
     }
     fc_window_init(writable && !video_probe?&profile:NULL,fs,applied_height,applied_aspect);
     if(fc_watching())fc_window_read_only();
-    fc_window_toggle=toggle_display;
-    hle_screen_settings_hook=remember;
+    fc_screen_player.toggle=toggle_display;
+    fc_screen_player.settings_changed=remember;
 }
 /* Linked recordings compare the complete progress record on every retry.
  * A pause edit is local to the player. Update the mixer now, and publish
@@ -680,8 +693,8 @@ void fc_display_restore(void) {
 static struct { int pending,effects,music; } pause_volume;
 void fc_preferences_return_to_menu(void){
     if(!pause_volume.pending)return;
-    MEM8(PC_SAVE_EFFECTS)=pause_volume.effects;
-    MEM8(PC_SAVE_MUSIC)=pause_volume.music;
+    fc_set_u8(PC_SAVE_EFFECTS,pause_volume.effects);
+    fc_set_u8(PC_SAVE_MUSIC,pause_volume.music);
     pause_volume.pending=0;
 }
 static void audio_apply(uint32_t effects,uint32_t music,int paused){
@@ -689,9 +702,9 @@ static void audio_apply(uint32_t effects,uint32_t music,int paused){
     pause_volume.music=music;
     pause_volume.pending=1;
     if(!paused)fc_preferences_return_to_menu();
-    hle_call_guest(0x4329f0,1,&effects);
-    hle_call_guest(0x432a20,1,&music);
-    fprintf(stderr,"audio applied effects=%u music=%u\n",MEM32(0x4a1d30),MEM32(0x4a1d34));
+    fc_set_effects_volume(effects);
+    fc_set_music_volume(music);
+    fprintf(stderr,"audio applied effects=%d music=%d\n",fc_effects_volume(),fc_music_volume());
 }
 static int volume_percent(int value){
     return (value*100+63)/127;
@@ -856,13 +869,13 @@ static int save_options(const options *o,const options *initial,int reset,int pa
     }
     if(edits.save_display){
         report_display(1,o->scale,o->bars,o->mode);
-        hle_screen_scale(scales[o->scale]);
-        hle_screen_bars(o->bars);
+        fc_screen_scale(scales[o->scale]);
+        fc_screen_bars(o->bars);
     }
     if(paused)return 1;
-    hle_screen_settings_hook=NULL;
+    fc_screen_player.settings_changed=NULL;
     fc_window_set(o->mode,o->height,o->aspect);
-    hle_screen_settings_hook=remember;
+    fc_screen_player.settings_changed=remember;
     if(restart(o))display_restart_notice(o);
     else if(!o->height && enabling_aa)
         notice("MSAA NEEDS HD",fc_scene_can_switch()?
@@ -958,7 +971,7 @@ static void test_controller(pad_draft *d){
 }
 static fc_key_binding gameplay_key(unsigned player,unsigned index){
     uint32_t row=0x511c20+128*player+8*index;
-    return (fc_key_binding){MEM32(row),MEM32(row+4)};
+    return (fc_key_binding){fc_get_u32(row),fc_get_u32(row+4)};
 }
 int fc_gameplay_uses_f8(int split){
     for(unsigned p=0;p<(split?2u:1u);p++)for(unsigned i=0;i<FC_KEY_ROWS;i++){
@@ -984,11 +997,7 @@ static void keyboard_guide(int split){
         fputc('\n',stderr);
     }
     char caption[96];
-#if FC_KEY_IMPORT
     fc_key_caption(caption,players,fc_key_sources);
-#else
-    fc_key_caption(caption,players,NULL);
-#endif
     fc_control_view view={.page=FC_CONTROLS_KEYBOARD,.keyboard=&guide,.report_f9=fc_gameplay_uses_f8(split)};
     fc_panel p={"KEYBOARD",caption,1,0,{"BACK TO CONTROLS"},0};
     fc_panel_controls(&p,&view,NULL,NULL);
@@ -1004,7 +1013,7 @@ static void controls_in_pause(void){
     snprintf(body,sizeof body,"KEYBOARD ACTIVE    /    GAMEPAD %s",
              !fc_pad_enabled()?"OFF":pad.direct?layout_name(&layout):"LEGACY KEYS");
     fc_panel guide={"CONTROLS",body,2,0,{"KEYBOARD","BACK TO PAUSE"},0};
-    while(fc_panel_controls(&guide,&view,NULL,NULL)==0)keyboard_guide(MEM8(PC_SAVE_PLAYERS)==2);
+    while(fc_panel_controls(&guide,&view,NULL,NULL)==0)keyboard_guide(fc_get_u8(PC_SAVE_PLAYERS)==2);
 }
 static void choose_pad_preset(fc_pad_layout *layout){
     fc_panel menu={"BUTTON PRESET","PREVIEW THE BUTTONS BEFORE CHOOSING A LAYOUT.",
@@ -1082,7 +1091,7 @@ static void edit_pad_buttons(fc_pad_layout *layout,SDL_JoystickID device){
             preview_label(result,fc_pad_action_name(other));
             preview_label(result,binding_label(layout,other));
         }else if(other==FC_PAD_UNUSED && (control==FC_PAD_L3 || control==FC_PAD_R3)){
-            preview_label(result,fc_gameplay_uses_f8(MEM32(PC_PLAYER_COUNT)==2)?
+            preview_label(result,fc_gameplay_uses_f8(fc_get_u32(PC_PLAYER_COUNT)==2)?
                           "/ F9 FOR FRAME REPORTS":"/ F8 FOR FRAME REPORTS");
         }
         fprintf(stderr,"controller draft action=%d control=%d via=%s\n",
@@ -1185,7 +1194,7 @@ static void controller_settings(options *o){
             else if(choice==2)edit_pad_buttons(&o->layout,o->device);
             else stick_movement(&o->layout);
         }else if(choice==3)test_controller(&d);
-        else if(choice==6)keyboard_guide(MEM32(PC_PLAYER_COUNT)==2);
+        else if(choice==6)keyboard_guide(fc_get_u32(PC_PLAYER_COUNT)==2);
         else if(choice==5)gamepad_options(o);
     }
 }
@@ -1500,9 +1509,9 @@ static void home_settings(const options *o,int focus,int dirty,int paused,displa
 }
 static void edit_preferences(int paused){
     int bars;
-    int scale=scale_index(hle_screen_settings(&bars,NULL));
+    int scale=scale_index(fc_screen_settings(&bars,NULL));
     options o={fc_window_mode(),scale,bars,scene_height,scene_aspect,
-               appearance,fc_scene_texture(),pad_requested,fc_record_policy(),MEM8(PC_SAVE_EFFECTS),MEM8(PC_SAVE_MUSIC),
+               appearance,fc_scene_texture(),pad_requested,fc_record_policy(),fc_get_u8(PC_SAVE_EFFECTS),fc_get_u8(PC_SAVE_MUSIC),
                fc_pad_direct(),fc_pad_choice(),FC_PAD_LAYOUT_DEFAULT,speech_level,peak_limiter,
                {fc_camera_get(0),fc_camera_get(1)}};
     if(paused){
@@ -1614,42 +1623,14 @@ static void preferences(int paused){
     if(!pad_requested && !controller_override())fc_pad_shutdown();
     fc_pad_scan_end();
 }
-static void progress_slots(void);
-#include "rewrite_dialog.h"
-static void ui_dialog(void) {
-    unsigned id=A32(1);
-    if(!fc_dialog_pair(id,A32(3))) {
-        fprintf(stderr,"frontend rejected dialog=%u callback=%08x\n",id,(unsigned)A32(3));
-        RET(0,5);
-    }
-    if(id==166) {
-        for(const win32hle_shim *s=win32hle_user32;s->name;s++)
-            if(!strcmp(s->name,"DialogBoxParamA")) {s->fn(); return;}
-        hle_fatal("missing pause dialog handler");
-    }
-    fprintf(stderr,"frontend dialog=%u\n",id);
-    if(id==163) {
-        extern int fc_replay_load(void);
-        if(fc_replay_load()){ RET(0,5); }
-        MEM8(0x499628)=0;
-        if(!automatic) progress_slots();
-    } else if(id==101) {
-        if(!automatic)preferences(0);
-    } else if(id==167 || id==168) {
-        if(!automatic) notice("NETWORK PLAY","OPENFCENGINE SUPPORTS LOCAL PLAY ONLY.");
-    } else {
-        fprintf(stderr,"unsupported frontend id=%u\n",id);
-        if(!automatic) notice("FUTURE COP","THIS OPTION IS UNAVAILABLE.");
-    }
-    RET(0,5);
+void fc_edit_preferences(void) {
+    fprintf(stderr,"frontend dialog=101\n");
+    if(!automatic)preferences(0);
 }
-static const win32hle_shim ui_shims[]={
-    {"MessageBoxA",message},{"DialogBoxParamA",ui_dialog},{NULL,NULL}
-};
-static uint32_t local_dialog;
-int fc_dialog_bound(void) {
-    return local_dialog && local_dialog==hle_resolve("DialogBoxParamA") &&
-           local_dialog==MEM32(0x514654);
+
+void fc_network_notice(int host) {
+    fprintf(stderr,"frontend dialog=%u\n",host?168u:167u);
+    if(!automatic) notice("NETWORK PLAY","OPENFCENGINE SUPPORTS LOCAL PLAY ONLY.");
 }
 void fc_register_ui(int automated,int (*input)(void),const char *logs) {
     automatic=automated;
@@ -1666,36 +1647,25 @@ void fc_register_ui(int automated,int (*input)(void),const char *logs) {
     restore_camera();
     fc_mainmenu_init(logs);
     fc_panel_init(logs!=NULL,input,logs);
-    /* The compiled import must resolve to this host before the guest starts.
-       Keep the existing registration order and all synthetic addresses. */
-    local_dialog=0;
-    if(!hle_resolve("DialogBoxParamA") && ui_shims[1].fn==ui_dialog &&
-       !strcmp(ui_shims[1].name,"DialogBoxParamA") && win32hle_register(ui_shims)==2)
-        local_dialog=hle_resolve("DialogBoxParamA");
 }
-
-/* The guest gathered the active setup. In Custom only the snapshot from
-   entry belongs in a save. Never enter WM_INITDIALOG for resource 163
-   because even Load can truncate the old save.cfg. */
-static void progress_slots(void){
-    if(!writable || MEM32(0x498d00)!=PC_PROGRESS || MEM8(0x498d10)>1){
+static int choose_progress(int load){
+    if(!writable){
         notice("PROFILE","PLAYER PROFILE UNAVAILABLE.");
-        return;
+        return 0;
     }
-    int load=MEM8(0x498d10);
     int from_custom=!load && fc_custom_active();
     if(from_custom && !draft.valid){
         notice("PROFILE","SAVED PROGRESS UNAVAILABLE.");
-        return;
+        return 0;
     }
-    uint8_t *guest=hle_ptr(PC_PROGRESS);
+    uint8_t *live_progress=fc_game_pointer(PC_PROGRESS);
     int dev=draft.valid?draft.assisted:assisted;
     fc_panel menu={load?"LOAD GAME":"SAVE GAME","",load?8:6,0,
                    {NULL,NULL,NULL,NULL,NULL,"BACK",NULL,"UNLOCK ALL FOR TESTING"},0};
     unsigned page=0;
     for(;;){
         fc_profile_store *store=dev?&development:&profile;
-        if(dev && !dev_store){notice("DEVELOPER SAVES","DEVELOPER PROFILE UNAVAILABLE.");return;}
+        if(dev && !dev_store){notice("DEVELOPER SAVES","DEVELOPER PROFILE UNAVAILABLE.");return 0;}
         menu.labels[6]=dev?"SHOW ORDINARY SAVES":"SHOW DEVELOPER SAVES";
         menu.title=dev?(load?"LOAD DEVELOPER SAVE":"SAVE DEVELOPER GAME"):(load?"LOAD GAME":"SAVE GAME");
         char labels[4][96],pages[40];
@@ -1728,17 +1698,17 @@ static void progress_slots(void){
                   from_custom?"SAVE CRIME WAR AND PRECINCT ASSAULT PROGRESS.":
                   "SAVE PROGRESS AND EQUIPMENT IN A SLOT.";
         int selected=fc_panel_show(&menu);
-        if(selected==FC_BACK || selected==5) return;
+        if(selected==FC_BACK || selected==5) return 0;
         if(load && selected==6){dev=!dev;page=0;menu.focus=0;continue;}
         if(load && selected==7){
-            if(!dev_store || !fc_profile_progress_supported(guest)){
+            if(!dev_store || !fc_profile_progress_supported(live_progress)){
                 notice("DEVELOPER TOOLS","DEVELOPER SETUP UNAVAILABLE.");continue;
             }
             if(choose((fc_panel){"UNLOCK ALL","ALL MAPS, LEVELS AND WEAPONS.\nUSE SEPARATE DEVELOPER SAVES?",2,1,{"UNLOCK","CANCEL"},0})!=0)continue;
             restore_draft(0);
-            fc_dev_unlock(guest); select_setup(1,guest); MEM8(0x499628)=1;
+            fc_dev_unlock(live_progress); select_setup(1,live_progress);
             fprintf(stderr,"development unlocked all\n");
-            return;
+            return 1;
         }
         if(selected>=FC_REVERSE || selected==4){
             if(selected>=FC_REVERSE)fc_panel_click();
@@ -1748,30 +1718,37 @@ static void progress_slots(void){
         }
         unsigned slot=page*4+selected+1;
         fc_profile_status result;
-        const uint8_t *record=guest;
+        const uint8_t *record=live_progress;
         if(load){
             fc_profile_data current;
             result=fc_profile_load(store,slot,&current);
             if(result==FC_PROFILE_OK){
                 restore_draft(0);
-                memcpy(guest,current.progress,sizeof current.progress);
+                memcpy(live_progress,current.progress,sizeof current.progress);
             }
         }else{
             int replace=status[selected]==FC_PROFILE_OK;
             if(replace && choose((fc_panel){"OVERWRITE","REPLACE THE SAVED PROGRESS IN THIS SLOT?",
                         2,1,{"OVERWRITE","CANCEL"},0})!=0) continue;
-            if(from_custom)record=pre_custom_progress(guest);
+            if(from_custom)record=pre_custom_progress(live_progress);
             result=fc_profile_save(store,slot,record,replace);
         }
         if(result!=FC_PROFILE_OK) {
             fprintf(stderr,"profile failure slot=%u reason=%s\n",slot,fc_profile_status_string(result));
             notice("PROFILE",load?"CANNOT LOAD THIS SLOT.":"COULD NOT SAVE PROGRESS.");
-            return;
+            return 0;
         }
-        if(load)select_setup(dev,guest);
-        MEM8(0x499628)=1;
+        if(load)select_setup(dev,live_progress);
+
         fprintf(stderr,"progress %s slot=%u mode=%d pa=%d cw=%d\n",
             load?"loaded":"saved",slot,record[3],record[0],record[1]);
-        return;
+        return 1;
     }
+}
+
+int fc_progress_slots(int load) {
+    fprintf(stderr,"frontend dialog=163\n");
+    int done=(load && fc_replay_load()) || (!automatic && choose_progress(load));
+    if(done)fc_explain(load?FC_LOADED:FC_SAVED);
+    return done;
 }

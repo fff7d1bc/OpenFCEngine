@@ -1,4 +1,4 @@
-/* PC pickup records and the award call's reused argument words. */
+/* PC pickup records and authored definitions. */
 #ifndef FC_REWRITE_PICKUP_LAYOUT_H
 #define FC_REWRITE_PICKUP_LAYOUT_H
 #include "gameplay/player/rewrite_form_layout.h"
@@ -18,12 +18,4 @@ enum {
     PC_PICKUP_DEF_HEADING=56, PC_PICKUP_DEF_ROTATION=58
 };
 
-/* Relative to the frame after saving the four registers and the
-   immediate bit. The last three aliases are live across child calls. */
-enum {
-    PC_AWARD_IMMEDIATE=16, PC_AWARD_ACTOR=24, PC_AWARD_PAYLOAD=28,
-    PC_AWARD_AMOUNT=32, PC_AWARD_ELAPSED=36, PC_AWARD_PERIOD=40,
-    PC_AWARD_CURSOR=PC_AWARD_ACTOR, PC_AWARD_RECIPIENT=PC_AWARD_ELAPSED,
-    PC_AWARD_COUNT=PC_AWARD_PERIOD
-};
 #endif

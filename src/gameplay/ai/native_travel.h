@@ -3,7 +3,8 @@
 #include <stdint.h>
 
 typedef struct {
-    uint32_t difference,distance,raw;
+    uint32_t distance; /* Unwrapped separation for the dead zone. */
+    uint32_t raw;      /* Next heading before the caller wraps it. */
 } FcTravelTurn;
 
 FcTravelTurn fc_travel_turn(uint32_t from,uint32_t to,uint32_t elapsed);

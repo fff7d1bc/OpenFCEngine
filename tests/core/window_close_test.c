@@ -5,10 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "gameplay/rewrite_session_layout.h"
-#include "platform/native_windowsvc.h"
 
-enum { WM_CLOSE=WV_CLOSE, MAIN=0x100, OTHER=0x101 };
-static uint32_t main_window,phase;
+static uint32_t phase;
 static int intent,wide,probe,closing,phase_reads;
 static struct { int close_posted; const char *close_reason; } reader;
 static struct { int thread,failed; } writer;
@@ -17,10 +15,9 @@ static unsigned tape_tick,tape_dialog_tick;
 static int tape_input,tape_closed_paused;
 
 static int fc_wide_running(void){return wide;}
-static uint32_t hle_first_hwnd(void){return main_window;}
 static int fc_window_close_requested(void){return intent;}
 static int tape_running(void){return writer.thread || reader.close_posted;}
-static uint32_t MEM32(uint32_t address){
+static uint32_t observe_read(uint32_t address){
     assert(address==PC_PHASE);
     ++phase_reads;
     return phase;
@@ -29,12 +26,14 @@ static void SDL_SetAtomicInt(int *flag,int value){
     assert(flag==&writer.failed && writer.thread && value==1);
     *flag=value;
 }
+#include "platform/records.h"
+#define fc_get_u32 observe_read
 #include "core/window_close.h"
+#undef fc_get_u32
 
 static void reset(void){
     window_close=FC_CLOSE_IDLE;
     window_exit_reason=NULL;
-    main_window=MAIN;
     intent=visit.active=visit.live=writer.thread=1;
     wide=probe=closing=phase_reads=visit.leaving=writer.failed=reader.close_posted=0;
     reader.close_reason=NULL;
@@ -51,39 +50,32 @@ static void unchanged(uint32_t code){
 static void dispatch(void){
     reset();
     unchanged(UINT32_MAX); /* SDL intent alone is insufficient. */
-    fc_session_window_message(OTHER,WM_CLOSE);
-    unchanged(UINT32_MAX);
-    fc_session_window_message(MAIN,WV_DESTROY);
-    unchanged(UINT32_MAX);
-    main_window=0;
-    fc_session_window_message(0,WM_CLOSE);
-    unchanged(UINT32_MAX);
 
     reset();
     intent=0;
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     intent=1;
     unchanged(UINT32_MAX);
     probe=1;
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     unchanged(UINT32_MAX);
 
     reset();
     wide=1;
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     wide=0;
     unchanged(UINT32_MAX);
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     wide=1;
     unchanged(UINT32_MAX);
     wide=0;
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     assert(!fc_session_request_exit(UINT32_MAX));
     assert(window_exit_reason && !strcmp(window_exit_reason,"window-close"));
     assert(phase_reads==1 && !writer.failed && !tape_closed_paused);
     /* A repeated dispatch cannot validate another exit or change the tape. */
     tape_input=1;
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     assert(fc_session_request_exit(UINT32_MAX)==UINT32_MAX);
     assert(phase_reads==1 && !writer.failed);
 }
@@ -92,12 +84,12 @@ static void unrelated_exit(void){
     const uint32_t codes[]={0,1,UINT32_MAX-1,0x80000000u};
     for(unsigned i=0;i<sizeof codes/sizeof *codes;i++){
         reset();
-        fc_session_window_message(MAIN,WM_CLOSE);
+        fc_session_window_close();
         unchanged(codes[i]);
         unchanged(UINT32_MAX);
     }
     reset();
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     closing=1;
     unchanged(UINT32_MAX);
     closing=0;
@@ -106,7 +98,7 @@ static void unrelated_exit(void){
 
 static void finish(int failed,int paused){
     unsigned tick=tape_tick;
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     assert(!fc_session_request_exit(UINT32_MAX));
     assert(writer.failed==failed && tape_closed_paused==paused && phase_reads==1);
     assert(tape_tick==tick);
@@ -127,7 +119,7 @@ static void recording(void){
 
     reset();
     writer.thread=0; /* Menu close without an active tape. */
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     assert(!fc_session_request_exit(UINT32_MAX));
     assert(!phase_reads && !writer.failed && window_exit_reason);
 
@@ -135,9 +127,8 @@ static void recording(void){
     writer.thread=intent=0;
     probe=reader.close_posted=1;
     reader.close_reason="exit"; /* Keep a legacy recorded reason. */
-    fc_session_window_message(OTHER,WM_CLOSE);
     unchanged(UINT32_MAX);
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     assert(!fc_session_request_exit(UINT32_MAX));
     assert(window_exit_reason==reader.close_reason && !tape_closed_paused && phase_reads==1);
 
@@ -146,7 +137,7 @@ static void recording(void){
     probe=reader.close_posted=1;
     reader.close_reason="window-close";
     phase=FC_PHASE_PAUSE;
-    fc_session_window_message(MAIN,WM_CLOSE);
+    fc_session_window_close();
     assert(!fc_session_request_exit(UINT32_MAX));
     assert(window_exit_reason==reader.close_reason && tape_closed_paused && phase_reads==1);
 }

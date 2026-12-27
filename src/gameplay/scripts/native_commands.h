@@ -25,14 +25,15 @@ typedef enum { FC_SCAN_ACTOR, FC_SCAN_PROCESS, FC_SCAN_REMOVE, FC_SCAN_RETAIN,
                FC_SCAN_MORE, FC_SCAN_NEXT } FcCommandStep;
 
 typedef struct {
-    int (*begin_actor)(void);
-    int (*next_actor)(void);
-    uint8_t (*current)(void);
-    uint8_t (*argument)(void);
-    void (*apply)(FcActorCommand cmd,uint8_t value);
-    void (*compact)(void);
-    void (*advance)(void);
-    int (*has_more)(void);
+    void *context;
+    int (*begin_actor)(void *ctx);
+    int (*next_actor)(void *ctx);
+    uint8_t (*current)(void *ctx);
+    uint8_t (*argument)(void *ctx);
+    void (*apply)(void *ctx,FcActorCommand cmd,uint8_t value);
+    void (*compact)(void *ctx);
+    void (*advance)(void *ctx);
+    int (*has_more)(void *ctx);
 } FcCommandPass;
 
 int fc_common_command(uint8_t code);

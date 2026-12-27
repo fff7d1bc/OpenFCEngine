@@ -65,12 +65,6 @@ FLIGHT(anim,ANIM);
 FLIGHT(anim.clip,CLIP);
 FLIGHT(anim.frame,ANIM_FRAME);
 
-typedef struct { uint32_t value,count; } Draw;
-static uint32_t draw(void *context) {
-    Draw *d=context;
-    ++d->count;
-    return d->value++;
-}
 /* Why can two shots with different sources select different effects? */
 static void player_impact(void) {
     assert(fc_impact_lookup(FC_CLASS_PLAYER).relation==FC_IMPACT_DIRECT);
@@ -85,17 +79,21 @@ static void player_impact(void) {
     /* Check the original branch slots independently of the names.
        Unlisted classes take slot 5 whenever the table is entered. */
     static const uint8_t slots[]={5,0,1,5,5,5,5,2,5,5,5,5,5,5,5,3,5,5,4};
+    static const enum FcImpactRelation routes[]={
+        FC_IMPACT_DIRECT, FC_IMPACT_SHOT_OR_MINE_LINK, FC_IMPACT_SPLIT_LINK,
+        FC_IMPACT_SHOT_OR_MINE_LINK, FC_IMPACT_DIRECT, FC_IMPACT_NONE
+    };
+    assert(FC_CLASS_PLAYER_PROXY==18 && sizeof slots==FC_CLASS_PLAYER_PROXY+1);
     for (unsigned kind=0;kind<=UINT8_MAX;kind++) {
         FcImpactLookup lookup=fc_impact_lookup(kind);
         unsigned slot=kind<sizeof slots?slots[kind]:5;
         assert(lookup.slot==slot);
-        assert((lookup.relation==FC_IMPACT_NONE)==(slot==5));
+        assert(lookup.relation==routes[slot]);
         assert(fc_impact_link_matches(kind)==(kind==18));
     }
 }
 
 static void impact_routes(void) {
-    assert(PC_IMPACT_CATEGORIES==0x42bfc4 && PC_IMPACT_CLASSES==18);
     assert(PC_IMPACT_OWNER==192 && PC_IMPACT_SOURCE==200);
     assert(PC_IMPACT_SELECTOR==32);
     assert(pc_impact_aggregate(0x100)==0x4a0f70);
@@ -115,83 +113,12 @@ static void impact_routes(void) {
             assert(fc_impact_damage_mask((uint8_t)(hit.mark|low))==(kind&30));
     }
     for (unsigned flags=0;flags<256;flags++) {
-        for (unsigned bits=0;bits<8;++bits) {
+        for (unsigned bits=0;bits<4;++bits) {
             uint32_t channel=0x100+(bits&1),variant=0x100+(bits&2);
-            Draw d={0x80000000u+(bits>>2),0};
             int eligible=(flags%2==0) && !(bits&1) && (bits&2);
             assert(fc_impact_alternate(flags,channel,variant)==eligible);
-            assert(fc_impact_choose(flags,channel,variant,draw,&d)==(eligible && (bits&4)));
-            assert(d.count==(unsigned)eligible);
         }
     }
-}
-
-typedef struct {
-    uint16_t mask,ids;
-    uint8_t slot;
-    int had_id,checked,retries,random,skip;
-    unsigned n;
-    uint8_t visited[6];
-    Draw draw;
-} Surface;
-static void attempt(void *context,enum FcImpactPass pass) {
-    Surface *s=context;
-    assert(s->n<sizeof s->visited);
-    unsigned channel;
-    if (pass==FC_IMPACT_SELECTED) {
-        assert(!s->checked && s->slot<5);
-        channel=s->slot;
-    } else {
-        assert(s->checked && !s->had_id && s->retries==0);
-        s->retries++;
-        channel=0;
-    }
-    s->visited[s->n++]=(uint8_t)channel;
-    int alt=fc_impact_choose(0,channel,s->random,draw,&s->draw);
-    if (alt || (s->ids&(1u<<channel))) s->had_id=1;
-    if (s->skip && !channel) s->slot=2;
-}
-static FcImpactCursor advance(void *context) {
-    Surface *s=context;
-    assert(!s->checked && s->slot<5);
-    ++s->slot;
-    s->mask>>=1;
-    return (FcImpactCursor){s->mask,s->slot};
-}
-static int had_id(void *context) {
-    Surface *s=context;
-    assert(s->slot==5 && !s->checked);
-    s->checked=1;
-    return s->had_id;
-}
-static void impact_channels(void) {
-    for (unsigned mask=0;mask<32;mask++) {
-        for (unsigned ids=0;ids<32;ids++) {
-            Surface s={.mask=mask|0xffe0,.ids=ids};
-            FcImpactChannels ops={&s,attempt,advance,had_id};
-            fc_impact_channels(s.mask,&ops);
-            assert(s.checked && s.retries==!(mask&ids));
-            unsigned count=0;
-            for (unsigned bit=0;bit<5;bit++)
-                if (mask&(1u<<bit)) assert(s.visited[count++]==bit);
-            if (!(mask&ids)) assert(s.visited[count++]==0);
-            assert(s.n==count);
-        }
-    }
-    /* Channel zero initially chooses its empty regular ID. On retry
-       the second draw chooses a populated alternate. */
-    Surface retry={.mask=1,.random=1};
-    FcImpactChannels ops={&retry,attempt,advance,had_id};
-    fc_impact_channels(1,&ops);
-    assert(retry.n==2 && retry.retries==1 && retry.had_id);
-    assert(retry.draw.count==2);
-
-    /* A callback edits the caller's cursor. The mask still shifts once. */
-    Surface edited={.mask=7,.ids=1,.skip=1};
-    ops.context=&edited;
-    fc_impact_channels(7,&ops);
-    assert(edited.n==3 && !edited.retries);
-    assert(edited.visited[0]==0 && edited.visited[1]==3 && edited.visited[2]==4);
 }
 
 static void split_and_guidance(void) {
@@ -345,7 +272,6 @@ static void requests(void) {
 int main(void) {
     player_impact();
     impact_routes();
-    impact_channels();
     split_and_guidance();
     movement();
     projectile_kinds();

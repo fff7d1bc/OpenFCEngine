@@ -456,7 +456,7 @@ static int compare_loop(int *look,int *texture,int replay,int (*abort_check)(voi
         if(!panel_wait(&e))continue;
         if(panel_hint_change(&e))redraw=1;
         if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
-            hle_post_message(hle_first_hwnd(),0x10,0,0);break;
+            fc_post_close();break;
         }
         if(e.type==SDL_EVENT_WINDOW_RESIZED || e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
            e.type==SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || e.type==SDL_EVENT_WINDOW_EXPOSED ||

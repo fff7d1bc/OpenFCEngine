@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include "platform/game_window.h"
 #include <SDL3/SDL.h>
-#include "win32hle.h"
+#include "platform/fc_screen.h"
 #include "window_mode.h"
 #include "display_mode.h"
 
@@ -118,7 +118,7 @@ static void apply_mode(int mode,SDL_DisplayID monitor,int restore,int opening){
         mode=FC_FULLSCREEN;
     }
     if(SDL_GetWindowFlags(window)&SDL_WINDOW_MAXIMIZED)SDL_RestoreWindow(window);
-    if(current==FC_FULLSCREEN)hle_screen_fullscreen(0);
+    if(current==FC_FULLSCREEN)fc_screen_fullscreen(0);
     if(current==FC_BORDERLESS){
         SDL_SetWindowBordered(window,true);
         SDL_SetWindowResizable(window,true);
@@ -133,7 +133,7 @@ static void apply_mode(int mode,SDL_DisplayID monitor,int restore,int opening){
         SDL_SetWindowResizable(window,false);
         SDL_SetWindowBordered(window,false);
         request_bounds(bounds.x,bounds.y,bounds.w,bounds.h);
-    }else if(mode==FC_FULLSCREEN)hle_screen_fullscreen(1);
+    }else if(mode==FC_FULLSCREEN)fc_screen_fullscreen(1);
     fprintf(stderr,"window mode=%s screen=%u\n",fc_window_name(current),monitor);
 }
 

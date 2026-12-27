@@ -1,5 +1,4 @@
-/* Value-level checks. The PC fixtures additionally enforce record,
-   stack, callback and continuation order. */
+/* Deployment limits, pad rewards, aiming and firing decisions. */
 #include "gameplay/actors/native_hinge.h"
 #include <assert.h>
 

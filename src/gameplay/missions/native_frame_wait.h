@@ -22,8 +22,8 @@ static inline int fc_frame_can_wait(FcWaitSamples samples,int live,int leaving,i
 }
 
 /* Learn the actual wake time from waits the front end already needs.
-   A slow scheduler or contention on the guest lock disables further
-   gameplay waits until a new series of timely front-end samples. */
+   A late wake disables gameplay waits until the front end observes
+   another full series of timely waits. */
 static inline void fc_frame_wait_observed(FcWaitSamples *samples,uint64_t ticks,uint64_t hz,int gameplay) {
     /* A positive interval can be shorter than a whole microsecond.
        Allow a single such return during calibrated play. Keep requiring

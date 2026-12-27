@@ -1,4 +1,4 @@
-/* Binary64 guest clock arithmetic. Never set the host floating-point mode. */
+/* Binary64 game clock arithmetic. Never set the host floating-point mode. */
 #ifndef FC_NATIVE_CLOCKSVC_H
 #define FC_NATIVE_CLOCKSVC_H
 #include <stdint.h>

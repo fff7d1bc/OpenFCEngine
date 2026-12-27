@@ -1,4 +1,6 @@
+#include "input/desktop_events.h"
 #include <math.h>
+#include <stdlib.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -6,7 +8,7 @@
 #include <ctype.h>
 #include "platform/game_window.h"
 #include <SDL3/SDL.h>
-#include "win32hle.h"
+#include "platform/fc_screen.h"
 #include "panel.h"
 #include "core/play_session.h"
 #include "gameplay/missions/native_progression.h"
@@ -70,10 +72,9 @@ static int panel_alt_shortcut(const SDL_KeyboardEvent *key){
 }
 /* A panel can consume both sides of a focus change. Complete the same
    ordered cleanup as the window pump before handing back fresh input. */
-extern int (*fc_input_filter)(const SDL_Event *,int);
 static int panel_wait_ms(SDL_Event *event,int ms){
     if(!SDL_WaitEventTimeout(event,ms) || !fc_game_event(event))return 0;
-    if(fc_is_window_event(event->type) && fc_input_filter)fc_input_filter(event,0);
+    if(fc_is_window_event(event->type) && fc_screen_player.input_filter)fc_screen_player.input_filter(event,0);
     return 1;
 }
 static int panel_wait(SDL_Event *event){return panel_wait_ms(event,12);}
@@ -314,7 +315,7 @@ static int panel_canvas(SDL_Renderer *r,const SDL_Rect *fit){
     ui.fit=*fit;
     return 1;
 }
-/* Never change the guest framebuffer. Dialogs and Pause draw the same
+/* Never change the software framebuffer. Dialogs and Pause draw the same
    controls above different pictures, each with a single veil. */
 static int draw(SDL_Renderer *r,const SDL_Rect *fit,const SDL_FRect *shade,Uint32 tint){
     painted=0;
@@ -462,7 +463,7 @@ int fc_panel_pause_image(SDL_Surface *frame,int hd){
     int integer=0;
     SDL_ScaleMode scale=SDL_SCALEMODE_LINEAR;
     if(!hd){
-        const char *filter=hle_screen_settings(NULL,NULL);
+        const char *filter=fc_screen_settings(NULL,NULL);
         integer=!strcmp(filter,"integer");
         if(integer || !strcmp(filter,"nearest"))scale=SDL_SCALEMODE_NEAREST;
     }
@@ -516,11 +517,11 @@ static int draw_pause(SDL_Window *win){
     return ok;
 }
 /* The replay owns the simulation clock. Reuse its last presented image,
-   including the HD vertical flip, without pumping guest messages or drawing
+   including the HD vertical flip, without pumping game messages or drawing
    a second game frame. The ordinary panel pad gate waits for neutral. */
 int fc_panel_inspect_frame(int (*abort_check)(void *),Uint64 until){
     SDL_Window *win=fc_game_window();
-    if(!win || !backdrop.scene || backdrop.inspecting || active || hle_screen_overlay_hook)return -1;
+    if(!win || !backdrop.scene || backdrop.inspecting || active)return -1;
     if(fc_window_close_requested())return 0;
     backdrop.inspecting=1;
     int cursor=SDL_CursorVisible(),redraw=1,result=0;
@@ -540,7 +541,7 @@ int fc_panel_inspect_frame(int (*abort_check)(void *),Uint64 until){
             continue;
         }
         if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
-            hle_post_message(hle_first_hwnd(),0x10,0,0);
+            fc_post_close();
             break;
         }
         if(e.type==SDL_EVENT_WINDOW_RESIZED || e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
@@ -636,7 +637,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
                 const fc_control_view *view,fc_pad_capture *capture,const fc_panel_values *values,
                 note_editor *note){
     /* A nested panel may already have posted WM_CLOSE. Unwind to the
-       guest message pump instead of opening the parent panel again. */
+       game loop instead of opening the parent panel again. */
     if(fc_window_close_requested())return FC_BACK;
     int guide=p==&pc_guide;
     fc_audio_view *audio=values && values->page==FC_SETTINGS_AUDIO?values->audio:NULL;
@@ -665,9 +666,9 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
     row_y=top+78+extra;
     /* The panel consumes SDL_EVENT_KEY_UP events, including the release of the
        key that opened Pause. Clear the host device state on the change of
-       focus or the guest keeps seeing held controls after Resume. */
+       focus or the game keeps seeing held controls after Resume. */
     for(unsigned key=1;key<256;key++) {
-        if(hle_input_vk(key)&0x80) hle_input_key_state(key,0);
+        if(fc_key_bits(key)&0x80) fc_set_held_key(key,0);
     }
     active=p;
     columns=setting_layout(p,values);
@@ -697,7 +698,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
                 pc_topic=p->focus;
             }
             capture_requested=scripted && captures && !note;
-            if(!draw_pause(win))hle_screen_present();
+            if(!draw_pause(win))fc_screen_present();
             capture_requested=0;
             if(!painted) { fprintf(stderr,"panel unavailable\n"); break; }
             seen=1;
@@ -713,7 +714,7 @@ static int show(fc_panel *p,int (*refresh)(void *),void *context,
         if(!panel_wait(&e))continue;
         panel_hint_change(&e);
         if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
-            hle_post_message(hle_first_hwnd(),0x10,0,0);
+            fc_post_close();
             break;
         }
         if(note && note_event(note,p,&e))continue;

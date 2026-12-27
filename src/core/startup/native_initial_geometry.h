@@ -4,13 +4,14 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
+#include "platform/game_memory.h"
 
 #include "native_initial_labels.h"
 
-/* The caller provides a zeroed, little-endian 32-bit address space based at
-   0x400000. Use byte addressing even for naturally aligned guest words. */
+/* Field keys select bytes within the world records. Use memcpy for packed
+   fields even if a particular table happens to align them. */
 static inline unsigned char *fc_geo_at(unsigned char *image, unsigned address) {
-    return image + (address - 0x400000u);
+    return image + (address - FC_WORLD_START);
 }
 static inline void fc_geo_word(unsigned char *image, unsigned address, uint32_t value) {
     memcpy(fc_geo_at(image, address), &value, sizeof value);
@@ -424,44 +425,22 @@ static inline void fc_geo_captions(unsigned char *image) {
     fc_geo_word(image, 0x48b7fc, 0x48b7e0);
     FC_GEO_TEXT(0x48c8c4, 21, FC_GEOMETRY_TITLE);
     FC_GEO_TEXT(0x48c8f8, 35, FC_GEOMETRY_CONSOLE);
-    FC_GEO_TEXT(0x48c924, 54, "Insert the Future Cop LAPD CD, then select OK.");
     FC_GEO_TEXT(0x48c95c, 4, "Ace"); /* fallback session name */
 #undef FC_GEO_NOTICE
 #undef FC_GEO_TEXT
 }
 
-/* Device, status and display fields sharing the geometry block. */
+/* The HUD still reads the camera captions here. The mixer and
+   on-screen counters own their settings and formatting directly. */
 static inline void fc_geo_settings(unsigned char *image) {
-    *fc_geo_at(image, 0x48b7b4) = 100; /* audio prefix counter */
-    memcpy(fc_geo_at(image, 0x48b7b8), "Primary", sizeof "Primary");
-    memcpy(fc_geo_at(image, 0x48b7c0), "Direct", sizeof "Direct");
-    fc_geo_word(image, 0x48b7c8, 1); /* first voice serial */
-    /* Two pairs of feedback signals are suppressed in the other view. */
-    for (unsigned channel = 0; channel < 2; ++channel) {
-        fc_geo_word(image, 0x48b7d0 + 4 * channel, 7 + channel);
-        fc_geo_word(image, 0x48b7d8 + 4 * channel, 13 + channel);
-    }
-
     fc_geo_captions(image);
-    memcpy(fc_geo_at(image, 0x48b890), "L%02d", sizeof "L%02d");
-    memcpy(fc_geo_at(image, 0x48b898), "%02ld/%02ld", sizeof "%02ld/%02ld");
-    memcpy(fc_geo_at(image, 0x48b8a4), "%03ld", sizeof "%03ld");
-
-    fc_geo_word(image, 0x48c83c, 1); /* old driver starts suspended */
     fc_geo_word(image, 0x48c890, UINT32_MAX); /* no display selected */
-    fc_geo_word(image, 0x48c894, UINT32_MAX); /* window colour / movie sentinel */
     memcpy(fc_geo_at(image, 0x48c8a0), "Legal_e.bmp", sizeof "Legal_e.bmp");
-    memcpy(fc_geo_at(image, 0x48c8ac), "intro.mpg", sizeof "intro.mpg");
-    memcpy(fc_geo_at(image, 0x48c8b8), "ea_logo.mpg", sizeof "ea_logo.mpg");
-    memcpy(fc_geo_at(image, 0x48c8dc), "%sa.dll", sizeof "%sa.dll");
-    memcpy(fc_geo_at(image, 0x48c8e4), "3Dfx", sizeof "3Dfx");
-    memcpy(fc_geo_at(image, 0x48c8ec), "credits.mpg", sizeof "credits.mpg");
     memcpy(fc_geo_at(image, 0x48c91c), "slim", sizeof "slim"); /* initial archive */
 }
 
 static inline void fc_init_geometry(unsigned char *image) {
     fc_geo_math(image);
-    fc_geo_word(image, 0x48c288, 0x89696798u); /* initial random seed */
     fc_geo_surface_damage(image);
     fc_geo_views(image);
     fc_geo_effects(image);

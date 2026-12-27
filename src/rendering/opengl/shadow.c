@@ -1,11 +1,11 @@
 /* Windows PC actor shadows. Observe the source terrain stencils and the
-   already-admitted 00427960 fan, then bind its footprint to the HD terrain
+   already-admitted model fan, then bind its footprint to the HD terrain
    triangles. The stock emitter, sorting, lighting and software draw stay
    intact. No per-pixel search of the full scene. */
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include "win32hle.h"
+#include "platform/records.h"
 #include "wide.h"
 #include "rendering/scene.h"
 #include "rendering/rewrite_draw_layout.h"
@@ -52,12 +52,12 @@ static struct {
 
 /* A stock 5x5 window starts a new frame. All auxiliary windows contribute
    to one separate contiguous list in the same order as the wide merge. */
-void fc_shadow_begin(uint32_t stack){
+void fc_shadow_begin(uint32_t z,uint32_t x,uint32_t table){
     int auxiliary=fc_wide_running();
     if(!auxiliary){
         /* Each local camera consumes these tags before the next stock
            terrain call resets them, even though they reuse the same arena. */
-        capture.active=fc_scene_capturing() && MEM32(0x511fb8)==4;
+        capture.active=fc_scene_capturing() && fc_get_u32(0x511fb8)==4;
         capture.n=0;
         capture.lights.count=capture.fire.count=capture.tips=0;
         capture.weapons.shots.count=capture.weapons.count=0;
@@ -67,8 +67,8 @@ void fc_shadow_begin(uint32_t stack){
     }
     if(!capture.active)return;
     capture.current=auxiliary?&capture.expanded:&capture.stock;
-    capture.z=MEM32(stack+4);capture.x=MEM32(stack+8);
-    capture.table=MEM32(stack+12);
+    capture.z=z;capture.x=x;
+    capture.table=table;
     capture.points=0;
     if(capture.z>511 || capture.x>511)capture.current->failed=1;
 }
@@ -84,24 +84,24 @@ void fc_light_emit(enum fc_light_kind kind,struct fc_light_position position,
 /* trail_packets has already admitted a live tip to the original PC
    draw list. Measure the wreck's plume only in world coordinates. */
 void fc_light_trail(uint32_t owner,struct fc_light_position tip,uint32_t color,uint32_t first){
-    if(!capture.active || (MEM16(owner+PC_FX_POLICY)&RIBBON_LOCAL_POLICY))return;
+    if(!capture.active || (fc_get_u16(owner+PC_FX_POLICY)&RIBBON_LOCAL_POLICY))return;
     int rise=0;
-    uint32_t def=MEM32(owner+PC_FX_DEFINITION);
-    if(def && !(MEM8(owner+PC_FX_MODE)&FC_FX_MODE_BANK) &&
-       MEM8(def+PC_FX_DEF_ID)==FC_LIGHT_BURNING_DEBRIS){
+    uint32_t def=fc_get_u32(owner+PC_FX_DEFINITION);
+    if(def && !(fc_get_u8(owner+PC_FX_MODE)&FC_FX_MODE_BANK) &&
+       fc_get_u8(def+PC_FX_DEF_ID)==FC_LIGHT_BURNING_DEBRIS){
         /* Only the two accepted halves of a live debris tip can share
            the first leaf's fade. A rejected second half rewinds the cursor. */
-        uint32_t leaf=MEM32(owner+PC_RIBBON_FIRST_LEAF);
-        unsigned flags=MEM16(owner+PC_RIBBON_FLAGS);
+        uint32_t leaf=fc_get_u32(owner+PC_RIBBON_FIRST_LEAF);
+        unsigned flags=fc_get_u16(owner+PC_RIBBON_FLAGS);
         if(first && leaf && (flags&FC_RIBBON_SPRITES) && (flags&FC_RIBBON_SPLIT) &&
-           MEM32(FC_DRAW_CURSOR)-first==2*PACKET && capture.tips<FC_FIRE_LIMIT){
-            capture.tip[capture.tips].node=MEM32(leaf+PC_LEAF_SPRITE);
+           fc_get_u32(FC_DRAW_CURSOR)-first==2*PACKET && capture.tips<FC_FIRE_LIMIT){
+            capture.tip[capture.tips].node=fc_get_u32(leaf+PC_LEAF_SPRITE);
             capture.tip[capture.tips++].packet=first;
         }
         /* Stop at the same marker as trail_points. */
-        for(uint32_t leaf=MEM32(owner+PC_RIBBON_FIRST_LEAF);leaf;leaf=MEM32(leaf+PC_LEAF_NEXT)){
-            if(MEM8(leaf+PC_LEAF_FLAGS)&FC_LEAF_MARKED)break;
-            rise=fc_light_plume_rise(rise,tip.y,(int32_t)MEM32(leaf+PC_LEAF_Y));
+        for(uint32_t leaf=fc_get_u32(owner+PC_RIBBON_FIRST_LEAF);leaf;leaf=fc_get_u32(leaf+PC_LEAF_NEXT)){
+            if(fc_get_u8(leaf+PC_LEAF_FLAGS)&FC_LEAF_MARKED)break;
+            rise=fc_light_plume_rise(rise,tip.y,(int32_t)fc_get_u32(leaf+PC_LEAF_Y));
             if(rise==FC_LIGHT_PLUME_LIMIT)break;
         }
     }
@@ -112,19 +112,19 @@ void fc_light_trail(uint32_t owner,struct fc_light_position tip,uint32_t color,u
    after all trail tips have been collected for this camera. */
 void fc_light_sprite(uint32_t node,uint32_t row,uint32_t column){
     if(!capture.active || capture.sprites==PC_SPRITE_CAPACITY ||
-       !fc_sprite_animated((int16_t)MEM16(node+PC_SPRITE_KEY)))return;
-    uint32_t color=MEM32(node+PC_SPRITE_FLAGS)&0xffffff00u;
+       !fc_sprite_animated((int16_t)fc_get_u16(node+PC_SPRITE_KEY)))return;
+    uint32_t color=fc_get_u32(node+PC_SPRITE_FLAGS)&0xffffff00u;
     if(!(color&0xf8f8f800u))return;
     flame_sprite *s=&capture.visible[capture.sprites++];
     s->node=node;
     /* sprite_billboard reserved the draw immediately before this callback. */
-    uint32_t end=MEM32(FC_DRAW_CURSOR);
+    uint32_t end=fc_get_u32(FC_DRAW_CURSOR);
     s->packet=end>PACKET?end-PACKET:0;
     s->color=color;
-    s->center.x=(int32_t)((row<<FC_SPRITE_CELL_SHIFT)+(int16_t)MEM16(node+PC_SPRITE_X)*16);
-    s->center.y=(int16_t)MEM16(node+PC_SPRITE_Y)*16;
-    s->center.z=(int32_t)((column<<FC_SPRITE_CELL_SHIFT)+(int16_t)MEM16(node+PC_SPRITE_Z)*16);
-    s->radius=(int16_t)MEM16(node+PC_SPRITE_WIDTH)*8;
+    s->center.x=(int32_t)((row<<FC_SPRITE_CELL_SHIFT)+(int16_t)fc_get_u16(node+PC_SPRITE_X)*16);
+    s->center.y=(int16_t)fc_get_u16(node+PC_SPRITE_Y)*16;
+    s->center.z=(int32_t)((column<<FC_SPRITE_CELL_SHIFT)+(int16_t)fc_get_u16(node+PC_SPRITE_Z)*16);
+    s->radius=(int16_t)fc_get_u16(node+PC_SPRITE_WIDTH)*8;
 }
 static void visible_flame(uint32_t node,enum fc_light_kind kind,int emit){
     if(!node)return;
@@ -146,27 +146,27 @@ static void fire_lights(void){
     /* PC effect definitions, independent of the mission's texture order.
        The injury chain interleaves two burning layers with dark smoke. */
     enum { BURN_FIRST=191, BURN_SECOND=192 };
-    for(uint32_t owner=MEM32(pc_fx_bucket(FC_BUCKET_SPRITE));owner;owner=MEM32(owner+PC_FX_NEXT)){
-        if(MEM8(owner+PC_FX_FLAGS)&FC_FX_DEFER)continue;
-        uint32_t def=MEM32(owner+PC_FX_DEFINITION);
-        if(!def || (MEM8(owner+PC_FX_MODE)&FC_FX_MODE_BANK))continue;
-        unsigned id=MEM8(def+PC_FX_DEF_ID);
+    for(uint32_t owner=fc_get_u32(pc_fx_bucket(FC_BUCKET_SPRITE));owner;owner=fc_get_u32(owner+PC_FX_NEXT)){
+        if(fc_get_u8(owner+PC_FX_FLAGS)&FC_FX_DEFER)continue;
+        uint32_t def=fc_get_u32(owner+PC_FX_DEFINITION);
+        if(!def || (fc_get_u8(owner+PC_FX_MODE)&FC_FX_MODE_BANK))continue;
+        unsigned id=fc_get_u8(def+PC_FX_DEF_ID);
         if(id==BURN_FIRST || id==BURN_SECOND)
-            visible_flame(MEM32(owner+PC_FX_AUXILIARY),FC_LIGHT_BURN,1);
+            visible_flame(fc_get_u32(owner+PC_FX_AUXILIARY),FC_LIGHT_BURN,1);
     }
-    for(uint32_t owner=MEM32(pc_fx_bucket(FC_BUCKET_RIBBON));owner;owner=MEM32(owner+PC_FX_NEXT)){
-        if(MEM8(owner+PC_FX_FLAGS)&FC_FX_DEFER)continue;
-        uint32_t def=MEM32(owner+PC_FX_DEFINITION);
-        unsigned flags=MEM16(owner+PC_RIBBON_FLAGS);
-        if(!def || !(flags&FC_RIBBON_SPRITES) || (MEM16(owner+PC_FX_POLICY)&RIBBON_LOCAL_POLICY))continue;
-        unsigned id=MEM8(def+PC_FX_DEF_ID);
-        int second_bank=MEM8(owner+PC_FX_MODE)&FC_FX_MODE_BANK;
+    for(uint32_t owner=fc_get_u32(pc_fx_bucket(FC_BUCKET_RIBBON));owner;owner=fc_get_u32(owner+PC_FX_NEXT)){
+        if(fc_get_u8(owner+PC_FX_FLAGS)&FC_FX_DEFER)continue;
+        uint32_t def=fc_get_u32(owner+PC_FX_DEFINITION);
+        unsigned flags=fc_get_u16(owner+PC_RIBBON_FLAGS);
+        if(!def || !(flags&FC_RIBBON_SPRITES) || (fc_get_u16(owner+PC_FX_POLICY)&RIBBON_LOCAL_POLICY))continue;
+        unsigned id=fc_get_u8(def+PC_FX_DEF_ID);
+        int second_bank=fc_get_u8(owner+PC_FX_MODE)&FC_FX_MODE_BANK;
         int emit=fc_light_flame_leaves(id,second_bank,flags&FC_RIBBON_NO_EMISSION);
         /* A wreck's visible leaves can cross a ramp while the tip still
            owns the light. Keep that existing choice of source. */
         if(!emit && (second_bank || id!=FC_LIGHT_BURNING_DEBRIS))continue;
-        for(uint32_t leaf=MEM32(owner+PC_RIBBON_FIRST_LEAF);leaf;leaf=MEM32(leaf+PC_LEAF_NEXT))
-            visible_flame(MEM32(leaf+PC_LEAF_SPRITE),FC_LIGHT_FLAME,emit);
+        for(uint32_t leaf=fc_get_u32(owner+PC_RIBBON_FIRST_LEAF);leaf;leaf=fc_get_u32(leaf+PC_LEAF_NEXT))
+            visible_flame(fc_get_u32(leaf+PC_LEAF_SPRITE),FC_LIGHT_FLAME,emit);
     }
 }
 const struct fc_light_pass *fc_lights_prepare(void){
@@ -178,13 +178,16 @@ const struct fc_light_pass *fc_lights_prepare(void){
     }
     fc_light_arcs(&capture.lights,&capture.weapons);
     if(!capture.lights.count)return NULL;
-    uint32_t camera=MEM32(PC_VIEW);
+    uint32_t camera=fc_get_u32(PC_VIEW);
     if(!camera)return NULL;
-    capture.lights.eye=fc_light_position_at(camera+PC_VIEW_EYE);
+    uint32_t eye=camera+PC_VIEW_EYE;
+    capture.lights.eye=(struct fc_light_position){
+        (int32_t)fc_get_u32(eye),(int32_t)fc_get_u32(eye+4),(int32_t)fc_get_u32(eye+8)
+    };
     /* A rotation's inverse is its transpose. Keep the original display
        basis, never the temporary transform of the last model drawn. */
     for(unsigned i=0;i<3;i++)for(unsigned j=0;j<3;j++)
-        capture.lights.basis[i][j]=(int32_t)MEM32(camera+PC_VIEW_MATRIX+i*12+j*4)/65536.f;
+        capture.lights.basis[i][j]=(int32_t)fc_get_u32(camera+PC_VIEW_MATRIX+i*12+j*4)/65536.f;
     return &capture.lights;
 }
 const struct fc_fire_pass *fc_fire_prepare(int expanded){
@@ -200,15 +203,15 @@ const struct fc_fire_pass *fc_fire_prepare(int expanded){
     }
     return &wide;
 }
-void fc_shadow_section(uint32_t stack){
+void fc_shadow_section(uint32_t samples,uint32_t points,uint32_t origin){
     if(!capture.active)return;
-    uint32_t offset=MEM32(stack+12)-capture.table-8;
+    uint32_t offset=origin-capture.table-8;
     if(offset%20 || offset>=500){capture.current->failed=1;return;}
     unsigned section=offset/20;
     capture.origin_x=(int)(capture.x+section/5)*16;
     capture.origin_z=(int)(capture.z+section%5)*16;
-    capture.points=MEM32(stack+8);
-    capture.heights=MEM32(stack+4)+12;
+    capture.points=points;
+    capture.heights=samples+12;
 }
 void fc_shadow_face(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_t d){
     if(!capture.active)return;
@@ -223,40 +226,40 @@ void fc_shadow_face(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_t d)
         uint32_t offset=points[j]-capture.points;
         if(offset%8 || offset>=8*SAMPLES){t->failed=1;return;}
         unsigned index=offset/8;
-        int height=(int8_t)MEM8(capture.heights+index);
-        int depth=(int16_t)MEM16(points[j]+4);
+        int height=(int8_t)fc_get_u8(capture.heights+index);
+        int depth=(int16_t)fc_get_u16(points[j]+4);
         if(height==-128 || depth<=0){f->count=0;return;}
         f->p[j]=(point){(capture.origin_x+(int)(index/51))*TILE,height*256,
                         (capture.origin_z+(int)(index/3%17))*TILE,depth};
     }
 }
 
-/* At 00427B54 the source has finished projection and admission. Its five
-   original world points and the chosen support height still exist on the
-   stack. Observing them avoids rerunning terrain queries or actor callbacks. */
-void fc_shadow_cast(uint32_t stack,uint32_t intensity){
+/* The fan has passed projection. Reuse its original world points and
+   support height without issuing another terrain query or actor callback. */
+void fc_shadow_cast(uint32_t model,const uint32_t world[5][3],
+                    uint32_t floor,uint32_t support,uint32_t intensity){
+    (void)floor;
     if(!capture.active || !intensity || intensity>97 || capture.n==FC_SHADOW_MAX || fc_wide_running())return;
-    uint32_t model=MEM32(stack+0xbc),p=stack+0x7c;
     /* The support query can identify a moving object. The object mesh
        is not in this section stencil, so retain its original fan. */
-    if((MEM8(model+0x4a)&0x20) && MEM32(stack+0x78))return;
-    float x=(int32_t)MEM32(p+48),z=(int32_t)MEM32(p+56);
-    float ax=(int32_t)MEM32(p)-x,az=(int32_t)MEM32(p+8)-z;
-    float bx=(int32_t)MEM32(p+12)-x,bz=(int32_t)MEM32(p+20)-z;
+    if(support)return;
+    float x=(int32_t)world[4][0],z=(int32_t)world[4][2];
+    float ax=(int32_t)world[0][0]-x,az=(int32_t)world[0][2]-z;
+    float bx=(int32_t)world[1][0]-x,bz=(int32_t)world[1][2]-z;
     float det=ax*bz-az*bx;
     if(fabsf(det)<1024 || fabsf(ax)+fabsf(bx)>4*TILE || fabsf(az)+fabsf(bz)>4*TILE)return;
     caster *s=capture.casters+capture.n++;
-    s->first=MEM32(FC_DRAW_CURSOR);
-    s->x=x;s->z=z;s->y=(int32_t)MEM32(model+0x2c);
+    s->first=fc_get_u32(FC_DRAW_CURSOR);
+    s->x=x;s->z=z;s->y=(int32_t)fc_get_u32(model+0x2c);
 #ifdef FC_SHADOW_TRACE
-    s->floor=(int32_t)MEM32(stack+0x3c);
+    s->floor=(int32_t)floor;
 #endif
     s->rx=fabsf(ax)+fabsf(bx);s->rz=fabsf(az)+fabsf(bz);
     s->inverse[0]=bz/det;s->inverse[1]=-bx/det;
     s->inverse[2]=-az/det;s->inverse[3]=ax/det;
     /* Retain the selected backend's base. Fade each fragment by the
        height to its own surface, not by the caster center's sample. */
-    s->strength=(int32_t)MEM32(0x511f90)>0?96.f/128.f:64.f/128.f;
+    s->strength=(int32_t)fc_get_u32(0x511f90)>0?96.f/128.f:64.f/128.f;
 }
 
 typedef struct {
@@ -388,7 +391,7 @@ const struct fc_shadow_pass *fc_shadow_prepare(int expanded,unsigned tick){
     memset(work.heads,0,sizeof work.heads);
     for(unsigned i=0;i<t->count;i++){
         /* Authenticated original or auxiliary terrain prior to merge. */
-        if(MEM8(t->start+PACKET*i+4)&8)continue;
+        if(fc_get_u8(t->start+PACKET*i+4)&8)continue;
         /* A wall triangle can share a quad with a receiving triangle. */
         memset(work.vertices[i],0,sizeof work.vertices[i]);
         collect(t->faces+i,i);
@@ -413,7 +416,7 @@ const struct fc_shadow_pass *fc_shadow_prepare(int expanded,unsigned tick){
 #ifdef FC_SHADOW_TRACE
         if(tick>=1427 && tick<=1437){
             fprintf(stderr,"shadow tick=%u i=%u va=%x x=%.0f y=%.0f z=%.0f floor=%d xy=%d,%d terrain=%u hits=%u complete=%d\n",
-                tick,i,first,s->x,s->y,s->z,s->floor,(int16_t)MEM16(first+40),(int16_t)MEM16(first+42),work.count,n,complete);
+                tick,i,first,s->x,s->y,s->z,s->floor,(int16_t)fc_get_u16(first+40),(int16_t)fc_get_u16(first+42),work.count,n,complete);
         }
 #endif
         if(!n || !complete)continue;

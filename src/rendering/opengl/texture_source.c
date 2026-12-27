@@ -113,11 +113,11 @@ void fc_texture_capture(unsigned slot,uint32_t bank,uint32_t asset,uint32_t size
     s->serial=next_serial;
 }
 
-uint64_t fc_texture_original(unsigned slot,uint32_t guest_pixels,const uint8_t *indices,
+uint64_t fc_texture_original(unsigned slot,uint32_t pixels_key,const uint8_t *indices,
                              const uint8_t *palette,uint64_t known,uint16_t *out) {
     if (slot>=SHEETS || !indices || !palette) return 0;
     const Sheet *s=&sheets[slot];
-    if (!s->serial || guest_pixels!=s->pixels ||
+    if (!s->serial || pixels_key!=s->pixels ||
         memcmp(indices,s->indices,PIXELS) || memcmp(palette,s->palette,PALETTE_BYTES)) return 0;
     if (s->serial!=known && out) memcpy(out,s->source,sizeof s->source);
     return s->serial;

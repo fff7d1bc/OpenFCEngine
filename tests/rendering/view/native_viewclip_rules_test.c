@@ -46,7 +46,34 @@ static ViewClipCrossings clip(int x,int y,int x2,int y2,int single) {
     return v;
 }
 
+static void packed_endpoints(void) {
+    unsigned char left[6],right[6];
+    for (unsigned split=0;split<2;++split) {
+        FcClipPoint a={-4,120},b={2690,120};
+        memset(left,0x99,sizeof left);
+        memset(right,0x55,sizeof right);
+        memcpy(left+1,&a,sizeof a);
+        memcpy(right+1,&b,sizeof b);
+        assert(fc_clip_packed_line(left+1,right+1,split));
+        memcpy(&a,left+1,sizeof a);
+        memcpy(&b,right+1,sizeof b);
+        assert(a.x==0 && b.x==(split?1279:2559) && a.y==120 && b.y==120);
+        assert(left[0]==0x99 && left[5]==0x99 && right[0]==0x55 && right[5]==0x55);
+        a=(FcClipPoint){20,-60};
+        b=(FcClipPoint){20,2300};
+        assert(fc_clip_line(&a,&b,split) && a.y==0 && b.y==1919);
+        a=(FcClipPoint){-200,400};
+        b=(FcClipPoint){400,-200};
+        assert(fc_clip_line(&a,&b,split));
+        assert(a.x==0 && a.y==200 && b.x==200 && b.y==0);
+        a=(FcClipPoint){-1,-1};
+        b=(FcClipPoint){-2,600};
+        assert(!fc_clip_line(&a,&b,split));
+    }
+}
+
 int main(void) {
+    packed_endpoints();
     int mode=fegetround();
     for (unsigned i=0;i<256;i++)
         assert(viewclip_limit((uint8_t)i)==(i?1279:2559));

@@ -3,7 +3,30 @@
 
 #include "gameplay/missions/native_progression.h"
 
-/* The startup tables, original button callbacks and live overlay all read
+/* A panel can add a caption from the bitmap atlas. Button actions live
+   in separate records, even though their field has the same offset. */
+typedef enum {
+    FC_MENU_CAPTION_NONE, FC_MENU_CAPTION_LEFT, FC_MENU_CAPTION_RIGHT
+} FcMenuCaption;
+enum { PC_MENU_PANEL_CAPTION=32 };
+
+/* Buttons store a game action. No pointer is stored in the packed record. */
+typedef enum {
+    FC_MENU_NONE, FC_MENU_NEW, FC_MENU_LOAD, FC_MENU_SAVE,
+    FC_MENU_HOST, FC_MENU_JOIN, FC_MENU_SETTINGS, FC_MENU_HELP, FC_MENU_QUIT,
+    FC_MENU_PLAYERS, FC_MENU_MODE, FC_MENU_MOVIE, FC_MENU_START, FC_MENU_LEAVE,
+    FC_MENU_GEAR_ONE, FC_MENU_GEAR_TWO, FC_MENU_DIFFICULTY_ONE,
+    FC_MENU_DIFFICULTY_TWO, FC_MENU_MAP, FC_MENU_BRIEF, FC_MENU_LEVEL
+} FcMenuAction;
+
+enum {
+    PC_MENU_ACTION=0x499aa8,
+    PC_MENU_BUTTON_BACKING=28, PC_MENU_BUTTON_ACTION=32, PC_MENU_BUTTON_DIRTY=40,
+    PC_MENU_PANEL_BUTTONS=12, PC_MENU_PANEL_BUTTON_COUNT=16,
+    PC_MENU_PANEL_ROWS=20, PC_MENU_PANEL_ROW_COUNT=24, PC_MENU_PANEL_BACKINGS=28
+};
+
+/* The startup tables, menu actions and live overlay all read
    these records. A page picks four panels. A button embeds a picture row
    eight bytes in, so its flags are at byte 24. */
 enum {

@@ -33,28 +33,12 @@ add_compile_options("-ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}=/build"
 include(cmake/Dependencies.cmake)
 include(cmake/EngineSources.cmake)
 
-add_library(openfc_callbacks OBJECT ${adapters})
-option(OPENFC_TRACE_CALLS "Collect diagnostic game function entry counts" OFF)
-if(OPENFC_TRACE_CALLS)
-    target_compile_definitions(openfc_callbacks PRIVATE RECOMP_TRACE)
-endif()
-target_compile_options(openfc_callbacks PRIVATE -O0 -fwrapv -fno-strict-aliasing -include recomp_funcs.h)
-
-# The on-demand archive matters here. Audio captures include the mixer
-# implementation directly and must not also link a second copy.
-if(WIN32)
-    list(REMOVE_ITEM runtime vendor/pcrecomp/runtime/win32hle/winport_posix.c)
-else()
-    list(REMOVE_ITEM runtime vendor/pcrecomp/runtime/win32hle/winport.c)
-endif()
-add_library(openfc_runtime STATIC ${runtime})
-
 # Apple's linker can resolve the static FreeType/HarfBuzz cycle in one pass.
 if(APPLE AND POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
 endif()
 
-add_executable(OpenFCEngine WIN32 ${engine} $<TARGET_OBJECTS:openfc_callbacks> "${generated}/boot_data.h")
+add_executable(OpenFCEngine WIN32 ${engine})
 add_dependencies(OpenFCEngine openfc_title)
 # Cross-builds use the host GLSL compiler. Apple builds embed reviewed
 # Metal source directly, without a translator or an SDK download.
@@ -110,32 +94,27 @@ set_source_files_properties(src/rendering/opengl/wide.c PROPERTIES COMPILE_DEFIN
 # picture is also drawn when the HD renderer supplies the displayed scene.
 set_source_files_properties(src/rendering/software/native_rastersvc.c PROPERTIES
     COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>")
-target_compile_definitions(OpenFCEngine PRIVATE FC_COMPILED_BOOT FC_INSTALLED_DATA FC_HAS_BUILD_TITLE)
-target_link_libraries(OpenFCEngine PRIVATE openfc_runtime)
-foreach(target openfc_callbacks openfc_runtime OpenFCEngine)
-    set_target_properties(${target} PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS YES)
-    target_compile_options(${target} PRIVATE -UNDEBUG)
-    target_include_directories(${target} PRIVATE src vendor/pl_mpeg "${generated}"
-        vendor/pcrecomp/runtime/recomp32 vendor/pcrecomp/runtime/win32hle)
-    if(NOT WIN32)
-        target_compile_definitions(${target} PRIVATE _THREAD_SAFE)
-        target_compile_options(${target} PRIVATE -fwrapv -fno-strict-aliasing -ffp-contract=off)
-    endif()
-endforeach()
-foreach(target openfc_runtime OpenFCEngine)
-    target_link_libraries(${target} PRIVATE openfc_media)
-    target_compile_definitions(${target} PRIVATE SDL_MAIN_HANDLED FC_DESKTOP_PLAYER)
-    target_compile_options(${target} PRIVATE -O1 -include winport.h)
-    if(APPLE)
-        target_compile_definitions(${target} PRIVATE GL_SILENCE_DEPRECATION)
-    elseif(NOT WIN32)
-        target_compile_definitions(${target} PRIVATE _GNU_SOURCE=)
-    endif()
-endforeach()
+target_compile_definitions(OpenFCEngine PRIVATE FC_HAS_BUILD_TITLE)
+set_target_properties(OpenFCEngine PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS YES)
+target_compile_options(OpenFCEngine PRIVATE -UNDEBUG)
+target_include_directories(OpenFCEngine PRIVATE src vendor/pl_mpeg "${generated}")
+if(NOT WIN32)
+    target_compile_definitions(OpenFCEngine PRIVATE _THREAD_SAFE)
+    target_compile_options(OpenFCEngine PRIVATE -fwrapv -fno-strict-aliasing -ffp-contract=off)
+endif()
+target_link_libraries(OpenFCEngine PRIVATE openfc_media)
+target_compile_definitions(OpenFCEngine PRIVATE SDL_MAIN_HANDLED FC_DESKTOP_PLAYER)
+target_compile_options(OpenFCEngine PRIVATE -O1)
+if(APPLE)
+    target_compile_definitions(OpenFCEngine PRIVATE GL_SILENCE_DEPRECATION)
+elseif(NOT WIN32)
+    target_compile_definitions(OpenFCEngine PRIVATE _GNU_SOURCE=)
+endif()
+
 
 if(WIN32)
     target_link_options(OpenFCEngine PRIVATE -static -static-libgcc -Wl,--no-insert-timestamp
-        -Wl,--undefined=fc_pl_mpeg_notice)
+        -Wl,--undefined=fc_pl_mpeg_notice -Wl,-Map=OpenFCEngine.map)
     target_link_libraries(OpenFCEngine PRIVATE winpthread m usp10 gdi32 rpcrt4 dinput8 dxguid dxerr8
         user32 winmm imm32 ole32 oleaut32 shell32 setupapi version uuid bcrypt psapi opengl32)
     if(CMAKE_BUILD_TYPE STREQUAL "Release")
@@ -180,6 +159,9 @@ if(NOT CMAKE_CROSSCOMPILING AND CMAKE_HOST_UNIX)
         add_test(NAME ${name} COMMAND ${name}_test)
     endfunction()
     desktop_test(game_window src/platform/game_window.c)
+    desktop_test(screen_input "src/platform/game_window.c;src/input/desktop_events.c;src/platform/screen.c;src/platform/screen_input.c;src/platform/screen_pixels.c")
+    target_link_libraries(screen_input_test PRIVATE m)
+    set_tests_properties(screen_input PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 20)
     desktop_test(audio_device src/audio/audio_device.c)
     desktop_test(gpu_program "")
     add_test(NAME gpu_shaders COMMAND "${Python3_EXECUTABLE}" -B

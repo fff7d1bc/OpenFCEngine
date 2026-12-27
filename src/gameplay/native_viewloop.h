@@ -2,8 +2,8 @@
 #define FC_NATIVE_VIEWLOOP_H
 #include <stdint.h>
 
-/* Arithmetic is in the guest's 32-bit modular domain. Sign comparisons
-   explicitly select the signed width of each operand. */
+/* Arithmetic wraps at 32 bits. Each signed comparison uses the width
+   of its operands in the original records. */
 static inline uint32_t vl_low(uint32_t old,uint32_t byte) {
     return (old&~255u)|(byte&255u);
 }

@@ -1,4 +1,4 @@
-/* Range, capacity and periodic candidate decisions without PC registers. */
+/* Range, capacity and periodic candidate selection. */
 #include <assert.h>
 #include "gameplay/actors/native_actor_selection.h"
 #include "rendering/effects/native_generation.h"

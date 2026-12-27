@@ -80,7 +80,8 @@ static void reservations(void) {
 
 static FcSkyRank dreadnought,tank;
 static unsigned reads;
-static FcSkyRank read_home(FcSkyChoice key) {
+static FcSkyRank read_home(const FcSkyRank *ranks,FcSkyChoice key) {
+    assert(!ranks);
     assert(reads<2 && key==(reads?FC_SKY_HOME_5:FC_SKY_HOME_28));
     ++reads;
     return key==FC_SKY_HOME_28?dreadnought:tank;
@@ -92,21 +93,21 @@ static void ground_alerts(void) {
     dreadnought=(FcSkyRank){1,0x23fff};
     tank=(FcSkyRank){2,0x1ffff};
     reads=0;
-    assert(!fc_sky_ground_alert(8,read_home) && reads==0);
-    assert(fc_sky_ground_alert(9,read_home) && reads==1);
+    assert(!fc_sky_ground_alert(8,0,read_home) && reads==0);
+    assert(fc_sky_ground_alert(9,0,read_home) && reads==1);
     dreadnought.score++;
     reads=0;
-    assert(fc_sky_ground_alert(9,read_home) && reads==2);
+    assert(fc_sky_ground_alert(9,0,read_home) && reads==2);
     tank.score++;
     reads=0;
-    assert(!fc_sky_ground_alert(9,read_home) && reads==2);
+    assert(!fc_sky_ground_alert(9,0,read_home) && reads==2);
     /* An empty rank cannot qualify even with a small leftover score. */
     dreadnought=tank=(FcSkyRank){0,0};
     reads=0;
-    assert(!fc_sky_ground_alert(9,read_home) && reads==2);
+    assert(!fc_sky_ground_alert(9,0,read_home) && reads==2);
     tank=(FcSkyRank){2,-1};
     reads=0;
-    assert(fc_sky_ground_alert(10,read_home) && reads==2);
+    assert(fc_sky_ground_alert(10,0,read_home) && reads==2);
 }
 
 static void defenses(void) {

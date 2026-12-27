@@ -19,7 +19,7 @@ static inline unsigned fc_dev_recorded_action(const char *digits) {
     }
     return id;
 }
-/* UI/update calls must hold the guest machine lock, on its gameplay thread.
+/* Run UI actions and updates on the game thread between simulation steps.
  * Player actions address local slot zero. No assist is persisted. */
 int fc_dev_apply(unsigned action);
 int fc_dev_on(unsigned action);

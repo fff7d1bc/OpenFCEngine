@@ -22,8 +22,8 @@ uint32_t fc_use_team_mask(uint32_t target,uint8_t team) {
     return target & (1u<<(team&31));
 }
 
-int fc_use_proxy_shot(uint8_t actor_class,uint8_t (*source_class)(void)) {
-    return actor_class==FC_CLASS_SHOT && source_class()==FC_CLASS_PLAYER_PROXY;
+int fc_use_proxy_shot(uint8_t actor_class,uint32_t actor,uint8_t (*source_class)(uint32_t)) {
+    return actor_class==FC_CLASS_SHOT && source_class(actor)==FC_CLASS_PLAYER_PROXY;
 }
 
 int fc_use_players_ready(uint32_t actor,uint8_t actor_class,const FcUsePlayers *players) {

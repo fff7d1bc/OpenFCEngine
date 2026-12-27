@@ -410,7 +410,7 @@ static const char *pin(int i,const char *recorded_sha){
     if(!problem && recorded_sha)
         problem=fseek(f,0,SEEK_SET)?"CANNOT READ MAP FILE.":fc_custom_problem(f);
     if(problem){fclose(f);return problem;}
-    /* Keep this read share until the menu returns. Every guest open gets
+    /* Keep this read share until the menu returns. Each game stream gets
        an independent file position, including automatic scoreboard reloads. */
     pinned=f;
     bound=i;

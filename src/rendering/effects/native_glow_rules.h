@@ -2,12 +2,9 @@
 #define FC_NATIVE_GLOW_RULES_H
 #include <stdint.h>
 
-/* The five command outcomes also identify the branches observed by the
-   effect dispatcher. A saved start can resume partway through its work. */
 enum FcGlowAction {
     FC_GLOW_START=0, FC_GLOW_IGNORE=1, FC_GLOW_ACCEPT=2,
-    FC_GLOW_RELEASE=3, FC_GLOW_RELAY=4,
-    FC_GLOW_RESUME_TRANSFORM
+    FC_GLOW_RELEASE=3, FC_GLOW_RELAY=4
 };
 enum { FC_GLOW_RELEASE_COMMAND=10 };
 

@@ -1,4 +1,4 @@
-/* Pure boundary rules, independent of the sparse x86 fixture transport. */
+/* Mission timing, loading progress and input boundaries. */
 #include "gameplay/missions/native_missionlife.h"
 #include <assert.h>
 #include <stdio.h>

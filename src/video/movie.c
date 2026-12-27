@@ -1,11 +1,12 @@
-/* Host playback for the PC MPEG program streams. The guest owns
+/* Host playback for the PC MPEG program streams. The game owns
    clip selection, mission progress and repaint. No codecs or child windows
    are required from the Windows installation. */
+#include "input/desktop_events.h"
 #include <stdio.h>
 #include <stdint.h>
 #include "platform/game_window.h"
 #include <SDL3/SDL.h>
-#include "win32hle.h"
+#include "platform/fc_screen.h"
 #include "movie.h"
 #include "input/pad.h"
 
@@ -34,15 +35,13 @@ const char fc_pl_mpeg_notice[] =
     "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE "
     "SOFTWARE.\n";
 
-typedef int (*paint_fn)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
-extern paint_fn fc_menu_paint;
 
 typedef struct {
     SDL_Renderer *renderer;
     SDL_Texture *texture;
     SDL_Rect logical;
     const char *name,*captures;
-    paint_fn background;
+    FcScreenPaint background;
     int shown,error;
     unsigned frames;
     float gain;
@@ -97,10 +96,10 @@ static int render(movie *m){
     int before=m->shown;
     if(m->logical.w==512){
         in_menu=m;
-        m->background=fc_menu_paint;
-        fc_menu_paint=inset;
-        hle_screen_present();
-        fc_menu_paint=m->background;
+        m->background=fc_screen_player.paint;
+        fc_screen_player.paint=inset;
+        fc_screen_present();
+        fc_screen_player.paint=m->background;
         in_menu=NULL;
     }else{
         /* Start/end clips occupy the original 640 by 398 box. Center at
@@ -160,7 +159,7 @@ int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
     if(!sound)plm_set_audio_enabled(decoder,0);
     fprintf(stderr,"movie open=%s source=%dx%d box=%d,%d,%d,%d rate=%d sound=%d volume=%d\n",
             file,width,height,x,y,w,h,rate,sound,volume);
-    for(unsigned key=1;key<256;key++)if(hle_input_vk(key)&128)hle_input_key_state(key,0);
+    for(unsigned key=1;key<256;key++)if(fc_key_bits(key)&128)fc_set_held_key(key,0);
     int cursor=SDL_CursorVisible();
     SDL_HideCursor();
     Uint32 start=SDL_GetTicks(),last=start-1,progress=start;
@@ -187,7 +186,7 @@ int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
         SDL_Event e;
         if(!SDL_WaitEventTimeout(&e,5) || !fc_game_event(&e))continue;
         if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
-            hle_post_message(hle_first_hwnd(),0x10,0,0);
+            fc_post_close();
             reason="quit";
             break;
         }

@@ -1,5 +1,4 @@
-/* Rules with no dependence on the lifted PC machine or original files.
-   The paired call fixtures separately exercise their register adapters. */
+/* Actor interaction and award rules. */
 #include "gameplay/actors/native_setupsvc.h"
 #include "gameplay/physics/native_contact_bounds.h"
 #include "gameplay/weapons/native_weapon.h"
@@ -48,19 +47,20 @@ static void use_team_masks(void) {
 
 static unsigned source_reads;
 static uint8_t source_class;
-static uint8_t use_shot_source(void) {
+static uint8_t use_shot_source(uint32_t shot) {
+    assert(shot==0x3721);
     source_reads++;
     return source_class;
 }
 
 static void use_projectiles(void) {
     source_class=18;
-    assert(!fc_use_proxy_shot(1,use_shot_source) && !source_reads);
-    assert(fc_use_proxy_shot(2,use_shot_source) && source_reads==1);
+    assert(!fc_use_proxy_shot(1,0x3721,use_shot_source) && !source_reads);
+    assert(fc_use_proxy_shot(2,0x3721,use_shot_source) && source_reads==1);
     source_class=1;
-    assert(!fc_use_proxy_shot(2,use_shot_source) && source_reads==2);
+    assert(!fc_use_proxy_shot(2,0x3721,use_shot_source) && source_reads==2);
     source_class=0;
-    assert(!fc_use_proxy_shot(2,use_shot_source) && source_reads==3);
+    assert(!fc_use_proxy_shot(2,0x3721,use_shot_source) && source_reads==3);
 }
 
 typedef struct {

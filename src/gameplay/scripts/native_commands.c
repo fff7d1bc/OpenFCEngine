@@ -59,16 +59,16 @@ int fc_command_hits(uint16_t amount) {
 static void drain(const FcCommandPass *p,FcCommandStep step) {
     for (;;) {
         if (step==FC_SCAN_PROCESS) {
-            uint8_t code=p->current();
-            uint8_t arg=p->argument();
+            uint8_t code=p->current(p->context);
+            uint8_t arg=p->argument(p->context);
             if (fc_common_command(code)) {
-                p->apply((FcActorCommand)code,arg);
+                p->apply(p->context,(FcActorCommand)code,arg);
                 step=FC_SCAN_REMOVE;
             } else step=FC_SCAN_RETAIN;
         }
-        if (step==FC_SCAN_REMOVE) p->compact();
-        if (step==FC_SCAN_RETAIN) p->advance();
-        if (!p->has_more()) return;
+        if (step==FC_SCAN_REMOVE) p->compact(p->context);
+        if (step==FC_SCAN_RETAIN) p->advance(p->context);
+        if (!p->has_more(p->context)) return;
         step=FC_SCAN_PROCESS;
     }
 }
@@ -79,8 +79,8 @@ void fc_process_commands(const FcCommandPass *p,FcCommandStep start) {
      * actor leaves its remaining commands eligible for this pass. */
     do {
         if (start==FC_SCAN_ACTOR) {
-            if (p->begin_actor()) drain(p,FC_SCAN_PROCESS);
+            if (p->begin_actor(p->context)) drain(p,FC_SCAN_PROCESS);
         } else if (start!=FC_SCAN_NEXT) drain(p,start);
         start=FC_SCAN_ACTOR;
-    } while (p->next_actor());
+    } while (p->next_actor(p->context));
 }

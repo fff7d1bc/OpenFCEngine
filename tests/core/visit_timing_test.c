@@ -8,16 +8,11 @@
 #include "core/play_refresh.h"
 
 typedef uint32_t Uint32;
-static unsigned updates,samples,start,g_eax;
+static unsigned updates,samples,start;
 static Uint32 SDL_GetTicks(void){return 0;}
-static uint32_t MEM32(uint32_t address){return address==PC_PHASE?FC_PHASE_PLAY:0;}
-#define MEM8 MEM32
-#define MEM16 MEM32
-#define ASTR(index) "missions/M2c"
-static void open_file(void){g_eax=1;}
-typedef struct {const char *name; void (*fn)(void);} win32hle_shim;
-static const win32hle_shim win32hle_kernel32_ext[]={{"CreateFileA",open_file},{NULL,NULL}};
-static void hle_fatal(const char *msg){(void)msg; abort();}
+#include "platform/records.h"
+static uint8_t session[65536];
+FcRecordPage fc_record_pages[FC_RECORD_PAGES]={[0x51]={session,sizeof session}};
 #include "core/diagnostics/missions.h"
 
 static void step(void){
@@ -28,7 +23,7 @@ static void step(void){
 }
 
 static void tactical_map(void){
-    observe_file();
+    fc_visit_archive("M2c");
     step();
     visit_frame(10000,FC_PHASE_PLAY,7900,8000);
     assert(visit.frame_update_draw_us==100 && !visit.intervals);
@@ -61,7 +56,7 @@ static void tactical_map(void){
 }
 
 static void pause_and_wrap(void){
-    observe_file();
+    fc_visit_archive("M2c");
     step();
     visit_frame(UINT_MAX-900,FC_PHASE_PLAY,UINT_MAX-1500,UINT_MAX-1200);
     step();
@@ -162,6 +157,8 @@ static void completed_picture(void){
 }
 
 int main(void){
+    fc_set_u32(PC_SESSION,0x510000);
+    fc_set_u32(PC_PHASE,FC_PHASE_PLAY);
     completed_picture();
     tactical_map();
     pause_and_wrap();

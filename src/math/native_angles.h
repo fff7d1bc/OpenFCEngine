@@ -7,8 +7,13 @@
 typedef struct { uint32_t sine,cosine; } FcSinCos;
 FcSinCos fc_orient_wave(uint32_t sine,uint32_t cosine,unsigned quadrant);
 
-/* Each bearing uses a different octant layout and precision. Preserve
- * the remainder and final operands as well as the angle in the PC ABI. */
+/* Samples in the quarter-wave table are magnitudes at half scale.
+   Both destinations may name the same word. Publish cosine last. */
+void fc_sincos(uint32_t phase,const volatile uint16_t *quarter,
+               volatile uint32_t *sine,volatile uint32_t *cosine);
+uint32_t fc_sine_value(uint32_t phase,const volatile uint16_t *quarter);
+
+/* Short and fine bearings use different octant layouts and precision. */
 typedef struct {
     uint32_t quotient,remainder;
 } FcShortRatio;
@@ -21,6 +26,11 @@ uint32_t fc_angle_magnitude(uint32_t value);
 int fc_steeper(uint32_t x,uint32_t y);
 FcShortRatio fc_short_ratio(uint32_t minor,uint32_t major);
 FcBearingRatio fc_bearing_ratio(uint32_t x,uint32_t y);
-uint32_t fc_bearing_high(uint32_t first,uint32_t second);
 uint32_t fc_bearing_sector(unsigned sector,uint32_t offset);
+
+/* A full turn spans 256 coarse units or 2^24 fine units. The signed
+   interpolation index can land beyond either end of the central knots.
+   The anchor must point inside the larger table, including its neighbors. */
+uint32_t fc_coarse_heading(uint32_t x,uint32_t y);
+uint32_t fc_heading(uint32_t x,uint32_t y,const volatile uint32_t *knots);
 #endif

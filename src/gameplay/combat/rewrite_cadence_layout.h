@@ -10,7 +10,7 @@ enum {
     PC_CADENCE_SCRIPT=PC_ACTOR_EVENT_SCRIPT
 };
 
-/* fc_guest_load_actor_fire_config fills these 48-byte records. The two signed intervals have
+/* fc_load_actor_fire_config fills these 48-byte records. The two signed intervals have
    already been converted from authored units into simulation ticks. */
 enum {
     PC_FIRE_KEY=0, PC_FIRE_ACTION=1,               /* u8 */

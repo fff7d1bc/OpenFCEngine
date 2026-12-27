@@ -14,17 +14,4 @@ enum {
     PC_CARRIER_DEF_BANDS=77, PC_SQUAD_DEF_BANDS=80,
     PC_SQUAD_DEF_CADENCE=68, PC_SQUAD_CADENCE_STRIDE=16 /* used from slot 1 */
 };
-
-/* The factory lays a 16-byte request and a class 21 definition together
-   on the stack. The socket position and hinge fields are also read by
-   initsocket. The remaining fields below feed the common actor setup. */
-enum {
-    PC_PART_REQUEST_METHOD=0, PC_PART_REQUEST_HOOKS=12, PC_PART_REQUEST_BYTES=16,
-    PC_PART_FACTORY_BYTES=PC_PART_REQUEST_BYTES+PC_HINGE_DEF_PARENT+4,
-    PC_PART_DEF_NUMBER=0, PC_PART_DEF_CLASS=4,
-    PC_PART_DEF_ACTOR_FLAGS=20, PC_PART_DEF_HEALTH=24, PC_PART_DEF_CONTACT_DAMAGE=26,
-    PC_PART_DEF_TEAM=28, PC_PART_DEF_GROUP=29, PC_PART_DEF_BYTE_30=30,
-    PC_PART_DEF_DAMAGE_KIND=31, PC_PART_DEF_BANDS=32, PC_PART_DEF_CHANNEL=33,
-    PC_PART_DEF_ROUTE_FIRST=34, PC_PART_DEF_ROUTE_SECOND=35
-};
 #endif

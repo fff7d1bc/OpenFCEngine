@@ -1,4 +1,4 @@
-/* Standalone checks for the six motion classes. No actor, image or stack. */
+/* Direction changes, limits and timing for the six motion classes. */
 #include <assert.h>
 #include <limits.h>
 #include "gameplay/actors/native_moving_platform.h"

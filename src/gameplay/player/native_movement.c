@@ -62,7 +62,7 @@ uint32_t fc_vertical_drag(uint32_t v) {
 }
 uint32_t fc_velocity_loss(uint32_t v) { return divide(v,8); }
 
-void fc_impulse_airborne(const FcGeometry *io,uint32_t pending,uint32_t x) {
+void fc_impulse_airborne(const FcImpulseOps *io,uint32_t pending,uint32_t x) {
     uint32_t y=io->read(pending+4);
     io->write(pending,fc_shift_signed(x,1));
     uint32_t z=io->read(pending+8);
@@ -70,14 +70,14 @@ void fc_impulse_airborne(const FcGeometry *io,uint32_t pending,uint32_t x) {
     io->write(pending+8,fc_shift_signed(z,1));
 }
 
-FcImpulseForce fc_impulse_force(const FcGeometry *io,uint32_t pending,uint32_t force,
-                                int reduced) {
+FcImpulseForce fc_impulse_force(const FcImpulseOps *io,uint32_t pending,
+                                const volatile uint32_t *force,int reduced) {
     uint32_t contribution=fc_shift_signed(io->read(pending),reduced?1:0);
-    uint32_t before=io->read(force);
+    uint32_t before=*force;
     return (FcImpulseForce){before,contribution,before+contribution};
 }
 
-FcImpulseZ fc_impulse_damp(const FcGeometry *io,uint32_t pending,uint32_t velocity) {
+FcImpulseZ fc_impulse_damp(const FcImpulseOps *io,uint32_t pending,uint32_t velocity) {
     /* Loss is one eighth rounded toward zero. The PC publishes even
        the positive Y values it immediately clears in a second store. */
     uint32_t x=io->read(velocity);

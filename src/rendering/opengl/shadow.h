@@ -2,12 +2,12 @@
 #define FC_PC_SHADOW_H
 #include <stdint.h>
 
-/* Observe real terrain samples and actor footprint submissions. None of the
-   observers runs guest code or writes guest state. */
-void fc_shadow_begin(uint32_t stack);
-void fc_shadow_section(uint32_t stack);
+/* Track the source section and projected points for each terrain face. */
+void fc_shadow_begin(uint32_t z,uint32_t x,uint32_t table);
+void fc_shadow_section(uint32_t samples,uint32_t points,uint32_t origin);
 void fc_shadow_face(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_t d);
-void fc_shadow_cast(uint32_t stack,uint32_t intensity);
+void fc_shadow_cast(uint32_t model,const uint32_t world[5][3],
+                    uint32_t floor,uint32_t support,uint32_t intensity);
 
 /* Soft Glows uses terrain edges to fade seams. Dynamic Lights uses the
    same corners to test which triangles a source can illuminate. Both

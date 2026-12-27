@@ -1,0 +1,15 @@
+#ifndef FC_ANIMATION_CHANNELS_H
+#define FC_ANIMATION_CHANNELS_H
+#include <stdint.h>
+
+/* Lists share the lifetime of the loaded models and map sections. */
+enum {
+    PC_MODEL_PALETTES=0x4a057c, PC_MODEL_SURFACES=0x4a0580,
+    PC_TERRAIN_MATERIALS=0x50dc50, PC_CHANNEL_BYTES=16,
+    PC_GRID_REMAINING=0x4a3b08, PC_GRID_PEAKS=0x4a3c08,
+    PC_GRID_CLOCK=0x4a3d08, PC_GRID_DYNAMIC=0x4a3d09
+};
+
+void fc_tick_materials(uint32_t elapsed);
+void fc_tick_surfaces(uint32_t elapsed);
+#endif

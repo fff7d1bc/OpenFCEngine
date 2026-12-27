@@ -8,7 +8,6 @@ typedef struct {
 } FcPalettePulse;
 
 FcPalettePulse fc_actor_pulse(uint32_t clock);
-uint32_t fc_actor_signal_channel(uint32_t prior, uint8_t damage_kind);
 
 /* A selected actor can receive at most one event here. Negative
    health suppresses both the pending signal and its flag read. */
@@ -22,7 +21,7 @@ FcActiveUpdate fc_active_update(uint16_t health,uint32_t flags);
 /* A request checks the CPU first, then each matching player in order.
    Release checks just the first candidate and infers the other side. */
 enum FcOrderOwner { FC_ORDER_NONE, FC_ORDER_CPU, FC_ORDER_FIRST, FC_ORDER_SECOND };
-enum FcOrderOwner fc_request_owner(int cpu_matches,int (*player_matches)(unsigned));
+enum FcOrderOwner fc_request_owner(int cpu_matches,void *context,int (*player_matches)(void *,unsigned));
 enum FcOrderOwner fc_release_owner(int cpu_present,int first_match);
 enum { FC_ORDER_CATEGORIES=4 };
 

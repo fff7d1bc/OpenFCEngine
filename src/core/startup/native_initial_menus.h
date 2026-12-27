@@ -4,14 +4,13 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "platform/game_memory.h"
 #include "ui/rewrite_menu_layout.h"
 
-/* Use the fixed text slots filled by fc_init_language and the callback
-   identifiers from the player registry. Guest addresses are offsets in
-   the simulated image. Unused fields, indices and alignment gaps start
-   at zero. Several records may refer to the same caption. */
+/* Captions share the text slots filled by fc_init_language. Each button
+   stores a menu action alongside the bitmap and layout data. */
 static inline unsigned char *fc_mn_at(unsigned char *image, unsigned address) {
-    return image + (address - 0x400000u);
+    return image + (address - FC_WORLD_START);
 }
 static inline void fc_mn_word(unsigned char *image, unsigned address, uint32_t value) {
     memcpy(fc_mn_at(image,address),&value,sizeof value);
@@ -164,47 +163,9 @@ static inline void fc_mn_display(unsigned char *image) {
     }
 }
 
-/* Paths, key names and format contracts used by the configuration services.
-   Software and the product key are also referenced as visible captions. */
+/* Startup captions, save modes and menu messages. */
 static inline void fc_mn_config(unsigned char *image) {
-    enum { cd=0x4875a4, product=0x486900, install=0x487598 };
     fc_mn_text(image,0x4863ec,"Software");
-    fc_mn_text(image,product,"Future Cop");
-    fc_mn_text(image,0x4875ac,"Electronic Arts");
-    fc_mn_text(image,cd,"FCOP_CD");
-    fc_mn_text(image,install,"Install Dir");
-    fc_mn_word(image,0x487438,cd);
-    fc_mn_word(image,0x48743c,product);
-    fc_mn_word(image,0x487440,install);
-
-    /* Each settings key occupies a multiple of eight bytes, at least 16. */
-    static const char *const fields[]={
-        "Settings","Resolution","FullScreen","Interlaced","ShowDebugText",
-        "SoftwareRendering","FailRecovery","ProcessorType","PlayerName","ColoringIsOff",
-        "SfxVolume","MusicVolume","MovieVolume"
-    };
-    unsigned key=0x487448;
-    for (unsigned i=0;i<sizeof fields/sizeof *fields;i++) {
-        fc_mn_text(image,key,fields[i]);
-        unsigned bytes=((unsigned)strlen(fields[i])+8u)&~7u;
-        key+=bytes<16?16:bytes;
-    }
-
-    /* Resource kinds 0 and 5 have no directory prefix. The following
-       identifiers serve the registry backend and device lookups. */
-    unsigned limit=install, roots=0x487520, backend=0x487538;
-    fc_mn_word(image,roots+4,fc_mn_prepend(image,&limit,"Missions\\"));
-    fc_mn_word(image,roots+8,fc_mn_prepend(image,&limit,"Movies\\"));
-    fc_mn_word(image,roots+12,fc_mn_prepend(image,&limit,"FCopLAPD\\Missions\\"));
-    fc_mn_word(image,roots+16,fc_mn_prepend(image,&limit,"Video\\"));
-    fc_mn_word(image,backend,fc_mn_prepend(image,&limit,"Group"));
-    fc_mn_word(image,backend+4,fc_mn_prepend(image,&limit,"Thrash Driver"));
-    fc_mn_word(image,backend+8,fc_mn_prepend(image,&limit,"D3D Device"));
-    fc_mn_text(image,0x4875c8,".\\");
-    fc_mn_text(image,0x4875cc,"%s\\");
-    fc_mn_text(image,0x4875d0,"%s\\%s");
-    fc_mn_text(image,0x4875d8,"%s\\%s%s");
-
     fc_mn_text(image,0x486794,"rt");
     fc_mn_text(image,0x4867d4,"rb");
     fc_mn_text(image,0x4867d8,"%s\\save.cfg");
@@ -217,7 +178,6 @@ static inline void fc_mn_config(unsigned char *image) {
     fc_mn_text(image,0x487428,"%ld");
     fc_mn_text(image,0x48742c,"%02ld:%02ld");
 
-    fc_mn_text(image,0x488c08,"cwrules.mpg");
     fc_mn_text(image,0x488c50,"LdLax2.bmp");
     fc_mn_text(image,0x488c5c,"Lax2");
     fc_mn_text(image,0x488c80,"febmp.bin");
@@ -334,17 +294,17 @@ static inline void fc_mn_row(unsigned char *image, unsigned row, unsigned x, uns
 }
 static inline unsigned fc_mn_button(unsigned char *image, unsigned list, unsigned id,
                                     unsigned x, unsigned y, unsigned faces,
-                                    uint32_t callback) {
+                                    FcMenuAction action) {
     unsigned record=list+PC_MENU_BUTTON_BYTES*id;
     fc_mn_word(image,record,id);
     fc_mn_row(image,record+PC_MENU_BUTTON_ROW,x,y,faces,1,0);
-    fc_mn_word(image,record+32,callback);
+    fc_mn_word(image,record+PC_MENU_BUTTON_ACTION,action);
     return record;
 }
 static inline void fc_mn_panel(unsigned char *image, unsigned panel, unsigned x, unsigned y,
                                unsigned background, unsigned buttons, unsigned nbuttons,
                                unsigned rows, unsigned nrows, unsigned backings,
-                               uint32_t callback) {
+                               FcMenuCaption caption) {
     fc_mn_word(image,panel,x);
     fc_mn_word(image,panel+4,y);
     fc_mn_word(image,panel+8,background);
@@ -353,7 +313,7 @@ static inline void fc_mn_panel(unsigned char *image, unsigned panel, unsigned x,
     fc_mn_word(image,panel+20,rows);
     fc_mn_word(image,panel+24,nrows);
     fc_mn_word(image,panel+28,backings);
-    fc_mn_word(image,panel+32,callback);
+    fc_mn_word(image,panel+PC_MENU_PANEL_CAPTION,caption);
 }
 
 /* Graphic IDs refer to the installed front-end atlas. The third, hover,
@@ -367,27 +327,6 @@ static inline void fc_mn_arrow(unsigned char *image, unsigned faces, unsigned no
     fc_mn_faces(image,faces,normal,normal+1);
 }
 
-/* menuchime reads the low halfword of a four-byte event slot.
-   Resource IDs identify PCM samples in the menu sound bank. */
-static inline void fc_mn_chime(unsigned char *image, unsigned event, uint16_t sample) {
-    fc_mn_count(image,0x4875e8+4*event,sample);
-}
-static inline void fc_mn_chimes(unsigned char *image) {
-    enum {
-        pressed, start, level, rejected, option, weapon, mode, players, unchanged
-    };
-    enum { click=154 };
-    fc_mn_chime(image,pressed,click);
-    fc_mn_chime(image,start,157);
-    fc_mn_chime(image,level,161);
-    fc_mn_chime(image,rejected,155);
-    fc_mn_chime(image,option,156);
-    fc_mn_chime(image,weapon,162);
-    fc_mn_chime(image,mode,159);
-    fc_mn_chime(image,players,click);
-    fc_mn_chime(image,unchanged,160);
-}
-
 static inline void fc_mn_home(unsigned char *image) {
     enum {
         new_game, load, save, host, join, preferences, help, quit,
@@ -395,20 +334,20 @@ static inline void fc_mn_home(unsigned char *image) {
     };
     /* The connected page reuses the ordinary button faces, except Leave.
        Keep the linked controls at their original coordinates. */
-    static const struct { unsigned x,y,graphic; uint32_t callback; } actions[]={
-        [new_game]={68,32,82,FC_ENTRY_menunew},
-        [load]={68,62,63,FC_ENTRY_menuload},
-        [save]={68,92,135,FC_ENTRY_menusave},
-        [host]={68,147,43,FC_ENTRY_menuhost},
-        [join]={68,177,50,FC_ENTRY_menujoin},
-        [preferences]={68,229,92,FC_ENTRY_menusettings},
-        [help]={68,259,35,FC_ENTRY_menuhelp},
-        [quit]={68,289,98,FC_ENTRY_menuquit},
-        [players]={465,62,76,FC_ENTRY_menuplayers},
-        [mode]={465,32,69,FC_ENTRY_menumode},
-        [briefing]={275,291,7,FC_ENTRY_menumovie},
-        [start]={420,291,130,FC_ENTRY_menustart},
-        [leave]={68,147,174,FC_ENTRY_menuleave}
+    static const struct { unsigned x,y,graphic; FcMenuAction action; } actions[]={
+        [new_game]={68,32,82,FC_MENU_NEW},
+        [load]={68,62,63,FC_MENU_LOAD},
+        [save]={68,92,135,FC_MENU_SAVE},
+        [host]={68,147,43,FC_MENU_HOST},
+        [join]={68,177,50,FC_MENU_JOIN},
+        [preferences]={68,229,92,FC_MENU_SETTINGS},
+        [help]={68,259,35,FC_MENU_HELP},
+        [quit]={68,289,98,FC_MENU_QUIT},
+        [players]={465,62,76,FC_MENU_PLAYERS},
+        [mode]={465,32,69,FC_MENU_MODE},
+        [briefing]={275,291,7,FC_MENU_MOVIE},
+        [start]={420,291,130,FC_MENU_START},
+        [leave]={68,147,174,FC_MENU_LEAVE}
     };
     static const unsigned linked[]={leave,preferences,mode,start};
     const unsigned mode_art=0x4876b0, player_art=0x4876b8;
@@ -434,10 +373,9 @@ static inline void fc_mn_home(unsigned char *image) {
                 fc_mn_faces(image,faces,normal,normal+(action==start?2:1));
             }
             fc_mn_button(image,buttons,i,actions[action].x,actions[action].y,
-                         faces,actions[action].callback);
+                         faces,actions[action].action);
         }
-        fc_mn_panel(image,panel,0,0,65,buttons,count,rows,2,0,
-                    network?FC_ENTRY_menunames:0);
+        fc_mn_panel(image,panel,0,0,65,buttons,count,rows,2,0,FC_MENU_CAPTION_NONE);
     }
 }
 
@@ -531,7 +469,7 @@ static inline void fc_mn_loadout(unsigned char *image, unsigned player) {
             unsigned lower=bank==0?30:bank==1?46:125;
             if (!player) fc_mn_arrow(image,faces,lower+(down?0:2));
             fc_mn_button(image,buttons,id,dx+153,y+31*down,faces,
-                         player?FC_ENTRY_weapontwo:FC_ENTRY_weaponone);
+                         player?FC_MENU_GEAR_TWO:FC_MENU_GEAR_ONE);
         }
     }
     fc_mn_row(image,rows+6*PC_MENU_ROW_BYTES,dx+18,453,FC_MN_DIFFICULTY,3,0);
@@ -540,11 +478,11 @@ static inline void fc_mn_loadout(unsigned char *image, unsigned player) {
         unsigned faces=FC_MN_ARROWS+(7-left)*FC_MN_FACE_SLOT;
         if (!player) fc_mn_arrow(image,faces,left?3:5);
         fc_mn_button(image,buttons,PC_MENU_WEAPON_ARROWS+left,dx+(left?3:83),453,faces,
-                     player?FC_ENTRY_cycle_p2_difficulty:FC_ENTRY_cycle_p1_difficulty);
+                     player?FC_MENU_DIFFICULTY_TWO:FC_MENU_DIFFICULTY_ONE);
     }
     fc_mn_panel(image,player?FC_MN_RIGHT:FC_MN_LEFT,320*player,324,66+player,
                 buttons,PC_MENU_GEAR_PER_PLAYER,rows,11,0,
-                player?FC_ENTRY_rightcaption:FC_ENTRY_leftcaption);
+                player?FC_MENU_CAPTION_RIGHT:FC_MENU_CAPTION_LEFT);
 }
 
 /* A mission owns its archive and media names. Its title and its map
@@ -597,7 +535,7 @@ static inline void fc_mn_maps(unsigned char *image) {
             fc_mn_word(image,titles+4*title,maps[map].title);
             fc_mn_faces(image,faces,0,maps[map].marker);
             unsigned button=fc_mn_button(image,buttons,i,maps[map].x,maps[map].y,
-                                         faces,FC_ENTRY_menumap);
+                                         faces,FC_MENU_MAP);
             fc_mn_word(image,button+4,4); /* map markers do not track hover */
             fc_mn_word(image,button+PC_MENU_BUTTON_FLAGS,map==griffith || map==jungle);
             *fc_mn_at(image,button+28)=1; /* redraw panel backing */
@@ -619,9 +557,9 @@ static inline void fc_mn_maps(unsigned char *image) {
             fc_mn_word(image,row+16,fc_mn_prepend(image,&files,name));
             fc_mn_count(image,row+20,(uint16_t)title);
         }
-        unsigned movie=fc_mn_button(image,buttons,count,300,98,movie_faces,FC_ENTRY_menubrief);
+        unsigned movie=fc_mn_button(image,buttons,count,300,98,movie_faces,FC_MENU_BRIEF);
         fc_mn_count(image,movie+20,2);
-        fc_mn_panel(image,panel,296,95,background,buttons,count+1,rows,2,backing,0);
+        fc_mn_panel(image,panel,296,95,background,buttons,count+1,rows,2,backing,FC_MENU_CAPTION_NONE);
     }
 }
 
@@ -638,14 +576,14 @@ static inline void fc_mn_levels(unsigned char *image) {
         fc_mn_row(image,rows+PC_MENU_ROW_BYTES*side,side?335:394,side?348:453,list,levels,0);
         unsigned faces=arrows+FC_MN_FACE_SLOT*side;
         fc_mn_arrow(image,faces,side?3:5);
-        unsigned button=fc_mn_button(image,buttons,side,side?329:416,453,faces,FC_ENTRY_menulevel);
+        unsigned button=fc_mn_button(image,buttons,side,side?329:416,453,faces,FC_MENU_LEVEL);
         *fc_mn_at(image,button+28)=1;
     }
-    fc_mn_panel(image,FC_MN_LEVEL,320,324,68,buttons,2,rows,2,0,0);
+    fc_mn_panel(image,FC_MN_LEVEL,320,324,68,buttons,2,rows,2,0,FC_MENU_CAPTION_NONE);
 }
 
 static inline void fc_mn_pages(unsigned char *image) {
-    fc_mn_panel(image,FC_MN_EMPTY,320,324,15,0,0,0,0,0,0);
+    fc_mn_panel(image,FC_MN_EMPTY,320,324,15,0,0,0,0,0,FC_MENU_CAPTION_NONE);
     /* Each local mode has solo and two-player pages. Network pages both
        show two loadouts and have their mode order reversed. */
     for (unsigned page=0;page<6;page++) {
@@ -666,7 +604,6 @@ static inline void fc_init_menus(unsigned char *image) {
     fc_mn_display(image);
     fc_mn_config(image);
     fc_mn_results(image);
-    fc_mn_chimes(image);
     fc_mn_home(image);
     fc_mn_weapons(image);
     fc_mn_preview(image);

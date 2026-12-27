@@ -39,7 +39,7 @@ static void modes(void) {
         default: assert(action==FC_POSE_HOLD); break;
         }
     }
-    /* A resumed disable carries the mask in the caller's register. */
+    /* Disabling applies the entire supplied mask. */
     assert(fc_pose_enable(0x20,0,0x84)==0xa4);
 }
 

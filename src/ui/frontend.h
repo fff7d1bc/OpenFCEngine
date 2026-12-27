@@ -2,7 +2,6 @@
 #define FC_FRONTEND_H
 #include "panel.h"
 void fc_register_ui(int automated, int (*input)(void),const char *logs);
-int fc_dialog_bound(void);
 void fc_video_start(int probe,const char *logs);
 void fc_display_restore(void);
 void fc_display_close(void);

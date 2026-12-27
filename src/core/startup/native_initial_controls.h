@@ -4,12 +4,13 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "platform/game_memory.h"
 
-/* All addresses belong to the zeroed little-endian player image. In
-   particular, shared device names point into the front-end label slots,
+/* All keys refer to the same set of world records. Shared device
+   names point into the front-end label slots,
    never into a host string or another copy of the same word. */
 static inline unsigned char *fc_ci_at(unsigned char *image, unsigned address) {
-    return image + (address - 0x400000u);
+    return image + (address - FC_WORLD_START);
 }
 static inline void fc_ci_word(unsigned char *image, unsigned address, uint32_t value) {
     memcpy(fc_ci_at(image,address),&value,sizeof value);
@@ -28,13 +29,6 @@ enum {
 };
 
 static inline void fc_ci_services(unsigned char *image) {
-    /* DirectInput nominal force ranges up to 10000. Release restores
-       the same initial level. These three messages go to the debugger. */
-    fc_ci_word(image,0x4897c0,7500);
-    FC_CI_SLOT(0x4897c4,0x4897fc,"DirectInput could not enable force feedback.\n");
-    FC_CI_SLOT(0x4897fc,0x48981c,"Force feedback is available.\n");
-    FC_CI_SLOT(0x48981c,0x48983c,"Releasing input devices.\n");
-
     *fc_ci_at(image,0x489920)=1; /* hardware display initially available */
     fc_ci_word(image,0x489924,0x48aedc);
     *fc_ci_at(image,0x489928)=1; /* legacy display driver flag */
@@ -49,9 +43,7 @@ static inline void fc_ci_services(unsigned char *image) {
     FC_CI_SLOT(0x48af60,0x48af68,"OFC2");
     FC_CI_SLOT(0x48af68,0x48af78,"Thrash Window");
 
-    FC_CI_SLOT(0x48af78,FC_CI_SEPARATOR,"ExitThread");
     FC_CI_SLOT(FC_CI_SEPARATOR,0x48af88,"\\");
-    FC_CI_SLOT(0x48af88,0x48af98,"AsyncReadWait");
     FC_CI_SLOT(0x48b2d8,FC_CI_KEY_NAMES,"GlblData");
     FC_CI_SLOT(0x48b758,0x48b760,"%s: %c");
     FC_CI_SLOT(0x48b760,0x48b768,"%s: %s");
@@ -129,8 +121,6 @@ static inline void fc_ci_presets(unsigned char *image) {
             fc_ci_pair(image,pad+8*target,1,alternate?6:5);
         }
     }
-    for (unsigned key=0;key<6;key++)
-        *fc_ci_at(image,0x48b288+key)=(unsigned char)(FC_CI_F1+key);
 }
 
 #undef FC_CI_SLOT
@@ -203,7 +193,7 @@ static inline void fc_ci_names(unsigned char *image) {
     fc_ci_key(image,&cursor,&key,"]",0xdb);
     fc_ci_key(image,&cursor,&key,"[",0xdd);
     fc_ci_key(image,&cursor,&key,"'",0xde);
-    fc_ci_pair(image,key,FC_CI_SEPARATOR,0xdc); /* shared with the directory reader */
+    fc_ci_pair(image,key,FC_CI_SEPARATOR,0xdc);
     key+=8;
     fc_ci_key(image,&cursor,&key,"/",0xbf);
     fc_ci_key(image,&cursor,&key,";",0xba);
@@ -220,7 +210,7 @@ static inline void fc_ci_names(unsigned char *image) {
     fc_ci_pair(image,FC_CI_UNKNOWN,FC_CI_UNKNOWN_NAME,'0');
 }
 
-/* RGB555 guest inks. The stream initializer converts only entries 0..15
+/* RGB555 menu inks. The stream initializer converts only entries 0..15
    on a 565 surface. The four remaining colors stay in their initial form. */
 static inline void fc_ci_ink(unsigned char *image, unsigned index,
                              unsigned red, unsigned green, unsigned blue) {

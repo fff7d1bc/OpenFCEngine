@@ -1,3 +1,4 @@
+#include "input/desktop_events.h"
 #include "platform/display_mode.h"
 
 /* Exercise the normal SDL event path at logical menu coordinates. */
@@ -18,12 +19,12 @@ static void inject(unsigned vk, unsigned state, unsigned scan) {
     if(vk>0x100) { FC_TEST_INPUT(vk,state,scan); return; }
 #endif
     if (!window_probe) {
-        if(vk==0x100) hle_input_mouse(0x200,state,scan);
+        if(vk==0x100) fc_pointer_event(0x200,state,scan);
         else if(vk==1) {
             int x,y;
-            hle_input_position(&x,&y);
-            hle_input_mouse(state?0x201:0x202,x,y);
-        } else hle_input_key(state,vk,scan);
+            fc_pointer_position(&x,&y);
+            fc_pointer_event(state?0x201:0x202,x,y);
+        } else fc_keyboard_event(vk,state);
         return;
     }
     static int x, y;

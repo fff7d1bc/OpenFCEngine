@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-/* Return NULL for unreadable spans. The decoder never writes guest memory. */
+/* Return NULL for unreadable spans. The decoder only reads the game records. */
 typedef const uint8_t *(*hd_read)(void *opaque,uint32_t address,size_t bytes);
 /* Resolve a PC bitmap only while decoding the live frame. Pause, capture
    and comparison must use owned snapshots, even across a camera change. */
@@ -24,7 +24,7 @@ typedef struct hd_frame {
     void *opaque;
     uint32_t head;
     uint32_t world_begin;             /* zero, or first admitted arena packet */
-    /* Exclusive guest arena address. Zero draws every packet. Nonzero
+    /* Exclusive packet list limit. Zero draws every packet. Nonzero
        excludes packets at/after this cursor (normally the HUD boundary). */
     uint32_t world_end;
     int width,height;                 /* physical output pixels */

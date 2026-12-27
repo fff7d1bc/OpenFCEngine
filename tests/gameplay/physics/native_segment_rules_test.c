@@ -1,4 +1,4 @@
-/* Actor search without PC records, geometry or a random number generator. */
+/* Player footprint selection and actor search without PC records. */
 #include <assert.h>
 #include "gameplay/actors/native_actor_selection.h"
 #include "gameplay/physics/native_segment.h"
@@ -70,7 +70,40 @@ static void priority(void) {
     }
 }
 
+static void footprint_walls(void) {
+    /* At an axis-only corner the default is the last admitted wall,
+       even when the first contact is right at the start. */
+    FcWallSelection walk=fc_begin_footprint();
+    assert(!fc_wall_nearer(&walk,544));
+    assert(!fc_wall_nearer(&walk,0));
+
+    /* A rejected diagonal in a previous cell still contributes its
+       end side. A later diagonal supersedes it, including a negative
+       or zero limit. Only strict improvements win a reverse scan. */
+    fc_wall_diagonal(&walk,0x1cf1);
+    assert(!fc_wall_nearer(&walk,0x1cf1));
+    assert(fc_wall_nearer(&walk,544));
+    assert(!fc_wall_nearer(&walk,544));
+    assert(!fc_wall_nearer(&walk,545));
+    assert(fc_wall_nearer(&walk,0));
+    assert(!fc_wall_nearer(&walk,0));
+    fc_wall_diagonal(&walk,8192);
+    fc_wall_diagonal(&walk,0u-2u);
+    assert(!fc_wall_nearer(&walk,0));
+    fc_wall_diagonal(&walk,8192);
+    fc_wall_diagonal(&walk,0);
+    assert(!fc_wall_nearer(&walk,0));
+
+    /* Different players and the next sweep cannot inherit the last
+       sweep's nearest-wall limit. */
+    fc_wall_diagonal(&walk,8192);
+    FcWallSelection other=fc_begin_footprint();
+    assert(!fc_wall_nearer(&other,0));
+    assert(fc_wall_nearer(&walk,0));
+}
+
 int main(void) {
+    footprint_walls();
     first_pass();
     random_populations();
     priority();

@@ -20,8 +20,8 @@ uint32_t fc_body_mesh_mask(uint32_t blend,int proxy) {
 }
 
 uint32_t fc_body_glow_level(uint32_t count,uint32_t current,uint32_t phase) {
-    /* count and current come from animation bytes. Match the private
-       runtime's guarded division if the animation has no frames. */
+    /* The frame count and index are animation bytes.
+       An empty animation contributes no glow. */
     return count?((current+phase)%count)*127/count:0;
 }
 

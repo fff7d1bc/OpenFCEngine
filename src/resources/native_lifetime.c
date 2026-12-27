@@ -39,9 +39,8 @@ int32_t fc_section_peak(FcHeightByte read,uint32_t source) {
     return peak;
 }
 
-/* Clamp rows in the caller, duplicate the border column here. Sampling
-   order matters to the guest access log. Keep the unfiltered peak if the
-   separable [1 2 1] filter would lower it. */
+/* Clamp rows in the caller, duplicate the border column here. Keep the
+   unfiltered peak if the separable [1 2 1] filter would lower it. */
 FcFieldSample fc_field_sample(FcHeightByte read,uint32_t previous,uint32_t row,
                               uint32_t next,int edge) {
     int center,sum;

@@ -14,7 +14,7 @@ static inline uint32_t pc_rule_field(uint32_t table,uint32_t row,FcRuleField fie
     };
     return table+row*PC_RULE_BYTES+offsets[field];
 }
-/* The loader and its resumptions carry a cursor to the period word. */
+/* The cursor points to the period word, four bytes into the rule. */
 static inline uint32_t pc_rule_from_period(uint32_t cursor,FcRuleField field) {
     return pc_rule_field(cursor-PC_RULE_PERIOD,0,field);
 }

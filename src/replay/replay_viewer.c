@@ -3,6 +3,7 @@
    the selected catalog entry to our own child and new observations back. */
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#include "input/desktop_events.h"
 #include <windows.h>
 #else
 #include <errno.h>
@@ -23,7 +24,9 @@
 #include <string.h>
 #include "platform/game_window.h"
 #include <SDL3/SDL.h>
-#include "win32hle.h"
+#include "platform/desktop_paths.h"
+#include "platform/fc_screen.h"
+#include "platform/player_exit.h"
 #include "replay_session.h"
 #include "replay_bookmarks.h"
 #include "replay_frames.h"
@@ -38,7 +41,6 @@
 #include "input/pad.h"
 
 int fc_file_identity(const char *,char [65]);
-extern int (*fc_opening_input)(const SDL_Event *);
 
 /* Shared memory only. FVW3 widens the note arrays in both directions. */
 enum { SIGNATURE=0x46565733 };
@@ -99,7 +101,7 @@ static void poll_owner(watch_session *s){
     while(SDL_PollEvent(&e)){
         if(!fc_game_event(&e))continue;
         if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
-            if(!cancel_child(s))hle_post_message(hle_first_hwnd(),0x10,0,0);
+            if(!cancel_child(s))fc_post_close();
         }
     }
     if(fc_window_close_requested())cancel_child(s);
@@ -209,7 +211,7 @@ static int owner_closed(void){return viewer->cancel || getppid()!=viewer->owner_
 
 static int start_child(int channel,pid_t *pid){
     char image[PATH_MAX];
-    if(!winport_exe_path(image,sizeof image))return 0;
+    if(!fc_executable_path(image,sizeof image))return 0;
     char *args[]={image,"--watch","3",NULL};
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
@@ -473,7 +475,7 @@ static void leave_viewer(int result){
     stopping=1;
     viewer->result=result;
     fprintf(stderr,"viewer leaving result=%d marks=%u\n",result,viewer->edits.count);
-    hle_exit(0);
+    fc_exit_player(0);
 }
 static int owner_check(void *unused){
     (void)unused;
@@ -766,14 +768,14 @@ void fc_watch_poll(unsigned tick){
     if(!started){
         started=1;
         viewer->result=FC_WATCH_FAILED;
-        fc_opening_input=viewer_input;
+        fc_screen_player.opening_input=viewer_input;
     }
     if(finished)leave_viewer(viewer->result);
     if(cancel_loading || owner_closed() || fc_window_close_requested())leave_viewer(FC_WATCH_STOPPED);
     /* Input polling precedes the throttled swap. Flush the complete
        picture, or let its unlock below satisfy the pause request. */
     if(tick && pause_requested && tick==history.latest && !omitted){
-        hle_screen_present();
+        fc_screen_present();
         pause_viewer(tick,0);
     }
 }
@@ -789,11 +791,11 @@ void fc_watch_picture(unsigned tick,const uint8_t *pixels){
     if(!pause_requested && preview_only(tick)){
         /* The HD image is ready now. Classic presents its primary
            surface at the ordinary flip after this unlock. */
-        if(fc_scene_active())hle_screen_present();
+        if(fc_scene_active())fc_screen_present();
         next_preview=SDL_GetTicks()+PREVIEW_MS;
     }
     if(!pause_requested && !fc_watch_picture_due(tick,target,selected_mark || comparing))return;
-    if(fc_scene_active())hle_screen_present();
+    if(fc_scene_active())fc_screen_present();
     else fc_panel_game_frame(pixels,640,480,1280,16);
     pause_viewer(tick,!pause_requested);
 }
@@ -803,7 +805,7 @@ void fc_watch_step(unsigned tick,unsigned delta){
        If that input has no picture, pause before consuming another one.
        Bookmarks and comparisons must stop on their exact input. */
     if(target && tick>1 && ((pause_requested && !omitted) || ((selected_mark || comparing) && tick>target))){
-        hle_screen_present();
+        fc_screen_present();
         pause_viewer(tick-1,!pause_requested);
     }
     elapsed+=delta;
@@ -824,7 +826,7 @@ void fc_watch_finish(int completed){
     if(!viewer || stopping)return;
     discard_recent();
     if(completed){
-        /* This can run inside ExitProcess. Never open a modal window here. */
+        /* This can run during shutdown. Never open a modal window here. */
         finished=1;
         viewer->result=target?FC_WATCH_NO_PICTURE:FC_WATCH_ENDED;
         /* End normally reaches the last input. If the recording ended

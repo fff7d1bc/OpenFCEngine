@@ -41,7 +41,7 @@ static int actor_type(const uint8_t *type){
 }
 
 static const char *inspect_actor(Mission *m,const Resource *r){
-    /* fc_guest_chunkbody matches both type and ID. The setup and
+    /* fc_chunk_body matches both type and ID. The setup and
        template loaders dispatch on the first byte of that body. */
     if(!nested(r,"tACT",28))return "EXPECTED A LEADING tACT RECORD.";
     if(!r->id || word(r->prefix+8)!=r->id)return "ZERO OR MISMATCHED ACTOR ID.";
@@ -132,7 +132,7 @@ static const char *scan_mission(FILE *f,Mission *mission){
     if(!f || fread(block,1,CTRL,f)!=CTRL || !tag(block,"CTRL") || word(block+4)!=CTRL)
         return "EXPECTED A COMPILED PC MISSION.";
 #ifdef _WIN32
-    /* long is 32 bits on Windows. Measure before narrowing for guest I/O. */
+    /* long is 32 bits on Windows. Measure before narrowing a file offset. */
     int64_t length=_filelengthi64(_fileno(f));
 #else
     if(fseek(f,0,SEEK_END))return "CANNOT READ MISSION FILE.";

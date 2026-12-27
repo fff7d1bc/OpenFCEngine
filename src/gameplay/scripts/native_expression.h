@@ -87,6 +87,7 @@ typedef struct {
     uint32_t (*operand)(unsigned index);
     uint32_t (*empty_result)(void);
     void (*push)(unsigned index, uint32_t value);
+    /* Optional observers for instruction-level checks. */
     void (*decoded)(const FcExpression *, unsigned opcode);
     uint32_t (*resolve)(FcExprBank bank, uint32_t index, int indirect, unsigned opcode);
     uint32_t (*read)(uint32_t slot);

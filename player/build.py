@@ -56,13 +56,8 @@ def source_version():
 
 
 def engine_inputs():
-    """Keep the original inventory and fixed-caption checks before compilation."""
-    formatter = (ROOT/'src/core/startup/rewrite_formatter.h').read_bytes()
-    require(b'#include "native_initial_labels.h"' in formatter and
-            b'FC_NATIVE_INITIAL_VALUES' not in formatter,
-            'Expected the independent source checkout with fixed engine labels')
     files = sources.engine()+sources.includes()+['src/platform/notices.rc']
-    files += ['vendor/pcrecomp/runtime/'+name for name in sources.runtime()]
+    startup.header()
     files += ['LICENSE', 'NOTICE', 'vendor/pcrecomp/LICENSE']
     files += ['port/notices/'+name for name in NOTICE_FILES]
     for name in files:
@@ -78,26 +73,10 @@ def save(path, data):
 
 def plan():
     engine_inputs()
-    for variable, names in [('engine', sources.engine()), ('runtime', sources.runtime())]:
-        print(f'set({variable}')
-        for name in names:
-            if name.endswith('.c'):
-                prefix = 'vendor/pcrecomp/runtime/' if variable == 'runtime' else ''
-                print('    '+prefix+name)
-        print(')')
-    for name in sources.adapters():
-        path = '"${generated}/'+name+'"'
-        if name.endswith('.c'):
-            print('list(APPEND adapters '+path+')')
-        if flags := sources.options(name):
-            print('set_source_files_properties('+path+' PROPERTIES COMPILE_OPTIONS "'+';'.join(flags)+'")')
-
-
-def generate(folder):
-    folder.mkdir(exist_ok=True, parents=True)
-    save(folder/'boot_data.h', startup.header())
-    for name, text in sources.adapters().items():
-        save(folder/name, text.encode('ascii'))
+    print('set(engine')
+    for name in sources.engine():
+        print('    '+name)
+    print(')')
 
 
 def title(folder):
@@ -127,20 +106,18 @@ def windows_receipt(folder, configuration):
     info = dict(schema=4, title=title, stripped=configuration=='Release', input='installed',
                 source_commit=None if revision=='local' else revision, source_date=epoch,
                 menu_sha256=None, notices=notices, bytes=len(binary), sha256=sha256(binary).hexdigest(),
-                startup_header=digest(folder/'generated/boot_data.h'))
+                startup_header=sha256(startup.header()).hexdigest())
     save(folder/'build.json', (json.dumps(info, indent=2, sort_keys=True)+'\n').encode())
 
 
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['plan','generate','title','windows-receipt'])
+    parser.add_argument('mode', choices=['plan','title','windows-receipt'])
     parser.add_argument('folder', type=Path)
     parser.add_argument('--config', default='')
     args = parser.parse_args()
     if args.mode == 'plan':
         plan()
-    elif args.mode == 'generate':
-        generate(args.folder)
     elif args.mode == 'title':
         title(args.folder)
     else:

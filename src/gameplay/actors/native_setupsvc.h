@@ -26,7 +26,7 @@ static inline int fc_use_checks_players(uint32_t request) {
 
 /* A projectile test takes the place of both the value comparison and
    the player check. A missing source supplies class zero. */
-int fc_use_proxy_shot(uint8_t actor_class,uint8_t (*source_class)(void));
+int fc_use_proxy_shot(uint8_t actor_class,uint32_t actor,uint8_t (*source_class)(uint32_t));
 
 /* Slot identities are live. A matching player can change before we
    inspect the slot again. The second reader treats an empty slot as clear. */

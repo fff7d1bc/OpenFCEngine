@@ -58,23 +58,28 @@ static void note(char c) {
     scan.log[scan.events++]=c;
 }
 static uint8_t *current(void) { return &scan.inbox[scan.index][scan.slots[scan.index]]; }
-static int begin(void) {
+static int begin(void *ctx) {
+    assert(ctx==&scan);
     note('b');
     return *current()!=0;
 }
-static int next(void) {
+static int next(void *ctx) {
+    assert(ctx==&scan);
     note('n');
     return ++scan.index<scan.count;
 }
-static uint8_t command(void) {
+static uint8_t command(void *ctx) {
+    assert(ctx==&scan);
     note('c');
     return *current();
 }
-static uint8_t argument(void) {
+static uint8_t argument(void *ctx) {
+    assert(ctx==&scan);
     note('v');
     return 17;
 }
-static void apply(FcActorCommand cmd,uint8_t v) {
+static void apply(void *ctx,FcActorCommand cmd,uint8_t v) {
+    assert(ctx==&scan);
     note('a');
     assert(cmd==*current() && v==17);
     if (cmd==FC_CMD_RETIRE) {
@@ -85,22 +90,25 @@ static void apply(FcActorCommand cmd,uint8_t v) {
         scan.inbox[2][0]=FC_CMD_REQUEST;
     }
 }
-static void compact(void) {
+static void compact(void *ctx) {
+    assert(ctx==&scan);
     note('x');
     memmove(current(),current()+1,3-scan.slots[scan.index]);
     scan.inbox[scan.index][3]=0;
 }
-static void advance(void) {
+static void advance(void *ctx) {
+    assert(ctx==&scan);
     note('k');
     scan.slots[scan.index]++;
 }
-static int more(void) {
+static int more(void *ctx) {
+    assert(ctx==&scan);
     note('?');
     return scan.slots[scan.index]<4 && *current();
 }
 
 static void live_inbox(void) {
-    FcCommandPass pass={begin,next,command,argument,apply,compact,advance,more};
+    FcCommandPass pass={&scan,begin,next,command,argument,apply,compact,advance,more};
     scan.count=1;
     scan.inbox[0][0]=35;
     scan.inbox[0][1]=FC_CMD_RETIRE;

@@ -1,7 +1,15 @@
 /* Scalar policy checks independent of CPU fixture transport. */
 #include <assert.h>
+#include <stddef.h>
 #include <stdio.h>
 #include "resources/native_readersvc.h"
+#include "resources/archive_reader.h"
+
+_Static_assert(PC_READ_NEXT==0,"next");
+_Static_assert(PC_READ_POSITION==4,"position");
+_Static_assert(PC_READ_REFERENCES==12,"references");
+_Static_assert(PC_READ_PAYLOAD==16,"payload");
+_Static_assert(sizeof(FcReadBlock)==0x6014,"block stride");
 
 /* Track skipped reads and their order. A guard may be the last thing
    keeping a stale owner from being observed after shutdown. */
@@ -64,15 +72,17 @@ int main(void) {
     check_completion();
     check_markers();
     for (unsigned i=0;i<65536;i++) {
-        assert(rdr_enabled(i));
-        assert(rdr_enabled(0x7fffffffu-i));
-        assert(!rdr_enabled(0x80000000u+i));
-        assert(!rdr_enabled(0xffffffffu-i));
-        uint32_t length=0xffffffffu-i;
-        assert(rdr_wrapped_size(length)==(uint32_t)(4ull+length));
         uint32_t index=i&3;
-        assert(rdr_slot(0x4a03f0,index)==0x4a03f0+index*4);
-        assert(rdr_slot(0x4a0320,index)==0x4a0320+index*4);
+        FcReadQueue queue={.head=index,.tail=index};
+        for (unsigned j=1;j<=RDR_CAPACITY;j++) {
+            rdr_push(&queue,i+j);
+            assert(rdr_count(&queue)==j);
+        }
+        for (unsigned j=1;j<=RDR_CAPACITY;j++) {
+            assert(rdr_pop(&queue)==i+j);
+            assert(rdr_count(&queue)==RDR_CAPACITY-j);
+        }
+        assert(!rdr_pop(&queue) && queue.head==index && queue.tail==index);
         unsigned status=i&255,phase=i>>8;
         assert(rdr_shared_end(phase,status)==(i==0));
         for (unsigned n=0;n<8;n++) {
@@ -86,6 +96,6 @@ int main(void) {
             assert(rdr_delivery_limit(count,limit)==stop);
         }
     }
-    puts("65536 ownership, ring, size and EOF probes, 524288 reads, 64 delivery probes");
+    puts("65536 ring and EOF probes, 524288 reads, 64 delivery probes");
     return 0;
 }

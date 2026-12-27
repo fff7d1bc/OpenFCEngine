@@ -2,9 +2,7 @@
 #define FC_NATIVE_BANK_H
 #include <stdint.h>
 
-/* One component of the per-call filter shared by movement and guidance.
-   The adapter also needs the weighted prior value and shift carry. */
-typedef struct { uint32_t value, weighted, carry; } FcBankStep;
-FcBankStep fc_bank_step(uint32_t history, uint32_t request);
-
+/* Blend a three-component request into the existing history. The arrays
+   may overlap. Each updated component is visible to the next read. */
+void fc_smooth_vector_history(const volatile uint32_t request[3],volatile uint32_t history[3]);
 #endif

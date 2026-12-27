@@ -2,33 +2,9 @@
 #define FC_REWRITE_PROPS_H
 #include <stdint.h>
 
-void fc_guest_propcreate(void);
-void fc_guest_resume_propcreate_0(void);
-void fc_guest_resume_propcreate_1(void);
-void fc_guest_resume_propcreate_2(void);
-void fc_guest_resume_propcreate_3(void);
-void fc_guest_resume_propcreate_4(void);
-void fc_guest_resume_propcreate_5(void);
-void fc_guest_resume_propcreate_6(void);
-void fc_guest_resume_propcreate_7(void);
-void fc_guest_resume_propcreate_8(void);
-void fc_guest_propupdate(void);
-void fc_guest_resume_propupdate_0(void);
-void fc_guest_resume_propupdate_1(void);
-void fc_guest_resume_propupdate_2(void);
-void fc_guest_resume_propupdate_3(void);
-void fc_guest_resume_propupdate_4(void);
-void fc_guest_resume_propupdate_5(void);
-void fc_guest_resume_propupdate_6(void);
-void fc_guest_resume_propupdate_7(void);
-void fc_guest_resume_propupdate_8(void);
-void fc_guest_resume_propupdate_9(void);
-void fc_guest_propvoice(void);
-void fc_guest_propsound(void);
-void fc_guest_proplinks(void);
-void fc_guest_pooltake(void);
-void fc_guest_platformregister(void);
-void fc_guest_platforminit(void);
-void fc_guest_resume_platforminit_0(void);
-void fc_guest_platformlink(void);
+/* Definition points into a mission file or an immediate wreckage record.
+   A supplied pose replaces the authored transform and scaling. */
+int fc_create_prop(const void *definition,uint32_t model,uint32_t duration,uint32_t pose);
+void fc_update_prop_voices(uint32_t elapsed);
+void fc_update_props(uint32_t z,uint32_t x,uint32_t fields);
 #endif

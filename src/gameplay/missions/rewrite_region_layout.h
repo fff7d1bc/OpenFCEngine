@@ -1,5 +1,5 @@
 /* PC class 95 regions. Byte offsets are relative to the live record
-   unless otherwise noted. Its link and script are guest addresses. */
+   unless otherwise noted. Its link and script are 32-bit record keys. */
 #ifndef FC_REWRITE_REGION_LAYOUT_H
 #define FC_REWRITE_REGION_LAYOUT_H
 enum {

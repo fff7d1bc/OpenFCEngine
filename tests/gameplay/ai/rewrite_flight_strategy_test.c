@@ -1,27 +1,38 @@
-/* Start at the tick calls in fly_command and lead_command. Use the actual
+/* Start at the aircraft and Sky Captain tick calls. Use the actual
    search clock, home selection, strategy scan, setters and shared flight.
    Hold speed at zero and observe the destination before steering. */
+#include "gameplay/weapons/impact.h"
+#include "gameplay/physics/model_contact.h"
+#include "gameplay/combat/actor_search.h"
+#include "rendering/models/animation.h"
+#include "gameplay/physics/floor.h"
+#include "platform/records.h"
+#include "rendering/models/native_packed.h"
+#include "gameplay/scripts/rewrite_expression.h"
+#include "gameplay/actors/actor_lifecycle.h"
+#include "gameplay/actors/actor_callbacks.h"
+#include "math/native_rng.h"
+#include "math/native_math.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "recomp_types.h"
-#include "recomp_funcs.h"
+#include "math/native_geometry.h"
+#include "math/rewrite_angles.h"
 #include "gameplay/ai/native_flight.h"
 #include "gameplay/ai/rewrite_aircraft_layout.h"
 #include "gameplay/ai/rewrite_flight.h"
 #include "gameplay/ai/sky_captain.h"
-#include "gameplay/combat/rewrite_combat.h"
+#include "gameplay/combat/cadence.h"
 #include "gameplay/physics/rewrite_contact_layout.h"
 #include "gameplay/rewrite_session_layout.h"
 
-uint32_t g_eax,g_ebx,g_ecx,g_edx,g_esp,g_ebp,g_esi,g_edi,g_cur_func;
-ptrdiff_t g_mem_base;
+FcRecordPage fc_record_pages[FC_RECORD_PAGES];
 static uint32_t memory[PC_CAPTAIN_ACTOR/4+1];
 enum {
     SESSION=0x1000, CAPTAIN=0x1200, AIRCRAFT=0x1400, MODEL=0x1600, BOXES=0x1700,
     PLAYER=0x1800, PLAYER_STATE=0x1a00, DREADNOUGHT=0x2000, SECOND=0x2200,
-    TURRETS=0x2400, STACK=0x5000, TEAM=2, OPPONENT=1, ELAPSED=8,
+    TURRETS=0x2400, TEAM=2, OPPONENT=1, ELAPSED=8,
     GUN=AIRCRAFT+PC_AIRCRAFT_CADENCE, TARGET=AIRCRAFT+PC_AIRCRAFT_TARGET,
     SAVED_ID=AIRCRAFT+PC_AIRCRAFT_TARGET_ID, MOVEMENT=AIRCRAFT+PC_AIRCRAFT_MOVEMENT,
     SEARCH=AIRCRAFT+PC_AIRCRAFT_SEARCH_TIMER, CHANGE=AIRCRAFT+PC_AIRCRAFT_MOVEMENT_TIMER,
@@ -33,145 +44,153 @@ static uint32_t search_result,destination[3];
 
 static void setup(unsigned kind) {
     memset(memory,0,sizeof memory);
-    g_mem_base=(ptrdiff_t)memory;
-    g_esp=STACK;
-    MEM32(STACK+4)=FC_ACTOR_TICK_METHOD;
-    MEM32(STACK+8)=AIRCRAFT;
-    MEM32(STACK+12)=ELAPSED;
+    for (unsigned i=0;i*65536<sizeof memory;i++)
+        fc_record_pages[i]=(FcRecordPage){(uint8_t *)memory+i*65536,sizeof memory-i*65536};
     draws=searches=homes=decisions=services=vectors=poses=0;
-    MEM32(PC_SESSION)=SESSION;
-    MEM32(AIRCRAFT+PC_ACTOR_ID)=1;
-    MEM8(AIRCRAFT+PC_ACTOR_CLASS)=kind;
-    MEM32(AIRCRAFT+PC_ACTOR_MODEL)=MODEL;
-    MEM32(MODEL+PC_MODEL_CONTACT_BOXES)=BOXES;
-    MEM32(AIRCRAFT+PC_AIRCRAFT_UP_Y)=0x10000;
-    MEM32(GOAL)=0x30000;
-    MEM32(PLAYER+PC_ACTOR_ID)=LIVE_ID;
-    MEM32(PLAYER+PC_ACTOR_X)=0x10000;
-    MEM8(PLAYER+PC_ACTOR_CLASS)=FC_CLASS_PLAYER;
+    fc_set_u32(PC_SESSION,SESSION);
+    fc_set_u32(AIRCRAFT+PC_ACTOR_ID,1);
+    fc_set_u8(AIRCRAFT+PC_ACTOR_CLASS,kind);
+    fc_set_u32(AIRCRAFT+PC_ACTOR_MODEL,MODEL);
+    fc_set_u32(MODEL+PC_MODEL_CONTACT_BOXES,BOXES);
+    fc_set_u32(AIRCRAFT+PC_AIRCRAFT_UP_Y,0x10000);
+    fc_set_u32(GOAL,0x30000);
+    fc_set_u32(PLAYER+PC_ACTOR_ID,LIVE_ID);
+    fc_set_u32(PLAYER+PC_ACTOR_X,0x10000);
+    fc_set_u8(PLAYER+PC_ACTOR_CLASS,FC_CLASS_PLAYER);
 }
 
 /* Home selection draws X then Z. The fifth word is a delay when a mode
    change picks another point. A search or a strategy reload uses word 1. */
-void FC_ENTRY(fc_guest_rng_draw_primary)(void) {
+uint32_t fc_random_primary(void) {
     static const uint32_t words[]={1025,1022,1027,1020,128};
     assert(draws<sizeof words/sizeof *words);
-    g_eax=words[draws++];
-    g_esp+=4;
+    return words[draws++];
 }
-void FC_ENTRY(fc_guest_selectactor)(void) {
-    assert(MEM8(AIRCRAFT+PC_ACTOR_CLASS)==FC_CLASS_AIRCRAFT);
-    assert(!searches && draws==1 && MEM16(SEARCH)==901);
+uint32_t fc_find_target(uint32_t source,FcTargetQuery query) {
+    assert(fc_get_u8(AIRCRAFT+PC_ACTOR_CLASS)==FC_CLASS_AIRCRAFT);
+    assert(!searches && draws==1 && fc_get_u16(SEARCH)==901);
     ++searches;
-    assert(MEM32(g_esp+4)==AIRCRAFT && MEM32(g_esp+8)==4);
-    assert(MEM32(g_esp+12)==OPPONENT && MEM32(g_esp+16)==2);
-    assert(MEM32(g_esp+20)==0x30000 && MEM32(g_esp+24)==0xffff0000u && !MEM32(g_esp+28));
-    g_eax=search_result;
-    g_esp+=4;
+    assert(source==AIRCRAFT && query.field==4);
+    assert(query.value==OPPONENT && query.mode==2);
+    assert(query.range==0x30000 && query.cutoff==0xffff0000u && !query.prefer_priority);
+    return search_result;
 }
-void FC_ENTRY(fc_guest_homepoint)(void) {
-    assert(MEM32(g_esp+4)==AIRCRAFT && homes<2 && draws==2*homes);
-    assert(MEM32(TARGET)==(homes?0:PLAYER) && MEM32(SAVED_ID)==OLD_ID);
-    assert(MEM8(MOVEMENT)==FC_FLIGHT_NORMAL);
-    fc_guest_homepoint();
+void fc_test_home_goal(uint32_t actor,int complete) {
+    assert(actor==AIRCRAFT && homes<2);
+    if (!complete) {
+        assert(draws==2*homes);
+        assert(fc_get_u32(TARGET)==(homes?0:PLAYER) && fc_get_u32(SAVED_ID)==OLD_ID);
+        assert(fc_get_u8(MOVEMENT)==FC_FLIGHT_NORMAL);
+        return;
+    }
     ++homes;
-    assert(draws==2*homes && MEM32(GOAL+4)==0x2000);
-    assert(MEM32(GOAL)==(homes==1?0x1000+10:0x1000+30));
-    assert(MEM32(GOAL+8)==(homes==1?0x3000-40:0x3000-80));
+    assert(draws==2*homes && fc_get_u32(GOAL+4)==0x2000);
+    assert(fc_get_u32(GOAL)==(homes==1?0x1000+10:0x1000+30));
+    assert(fc_get_u32(GOAL+8)==(homes==1?0x3000-40:0x3000-80));
 }
 
 /* Observe the actual vector input. A returning aircraft can have both a
    target pointer and a stored goal, so the pointer alone is insufficient. */
-void FC_ENTRY(fc_guest_ground_separation)(void) {
-    uint32_t point=MEM32(g_esp+4);
-    assert(!vectors && MEM32(g_esp+8)==AIRCRAFT+PC_ACTOR_X);
+uint32_t fc_ground_distance(const volatile uint32_t point[3],const volatile uint32_t origin[3]) {
+    assert(!vectors && origin==fc_game_pointer(AIRCRAFT+PC_ACTOR_X));
     ++vectors;
-    for (unsigned i=0;i<3;i++) destination[i]=MEM32(point+4*i);
-    g_eax=0x10000;
-    g_esp+=4;
+    for (unsigned i=0;i<3;i++) destination[i]=point[i];
+    return 0x10000;
 }
 static void check_destination(uint32_t point) {
-    assert(g_esp==STACK+4 && vectors==1 && poses==1);
-    for (unsigned i=0;i<3;i++) assert(destination[i]==MEM32(point+4*i));
+    assert(vectors==1 && poses==1);
+    for (unsigned i=0;i<3;i++) assert(destination[i]==fc_get_u32(point+4*i));
 }
 
 static void ordinary(void) {
     setup(FC_CLASS_AIRCRAFT);
     search_result=PLAYER;
-    MEM32(TARGET)=PLAYER;
-    MEM32(SAVED_ID)=OLD_ID;
-    MEM16(SEARCH)=ELAPSED;
-    MEM16(CHANGE)=2*ELAPSED;
-    MEM16(AIRCRAFT+PC_AIRCRAFT_HOME_INTERVAL)=1024;
-    MEM32(ORIGIN)=0x1000;
-    MEM32(ORIGIN+4)=0x2000;
-    MEM32(ORIGIN+8)=0x3000;
-    MEM16(AIRCRAFT+PC_AIRCRAFT_LIMIT_X)=80;
-    MEM16(AIRCRAFT+PC_AIRCRAFT_LIMIT_Z)=160;
-    MEM8(AIRCRAFT+PC_AIRCRAFT_SEARCH_FIELD)=4;
-    MEM16(AIRCRAFT+PC_AIRCRAFT_SEARCH_VALUE)=OPPONENT;
-    MEM8(AIRCRAFT+PC_AIRCRAFT_SEARCH_MODE)=2;
-    MEM16(AIRCRAFT+PC_AIRCRAFT_SEARCH_RANGE)=0x3000;
+    fc_set_u32(TARGET,PLAYER);
+    fc_set_u32(SAVED_ID,OLD_ID);
+    fc_set_u16(SEARCH,ELAPSED);
+    fc_set_u16(CHANGE,2*ELAPSED);
+    fc_set_u16(AIRCRAFT+PC_AIRCRAFT_HOME_INTERVAL,1024);
+    fc_set_u32(ORIGIN,0x1000);
+    fc_set_u32(ORIGIN+4,0x2000);
+    fc_set_u32(ORIGIN+8,0x3000);
+    fc_set_u16(AIRCRAFT+PC_AIRCRAFT_LIMIT_X,80);
+    fc_set_u16(AIRCRAFT+PC_AIRCRAFT_LIMIT_Z,160);
+    fc_set_u8(AIRCRAFT+PC_AIRCRAFT_SEARCH_FIELD,4);
+    fc_set_u16(AIRCRAFT+PC_AIRCRAFT_SEARCH_VALUE,OPPONENT);
+    fc_set_u8(AIRCRAFT+PC_AIRCRAFT_SEARCH_MODE,2);
+    fc_set_u16(AIRCRAFT+PC_AIRCRAFT_SEARCH_RANGE,0x3000);
 }
 
 static void reused_slot(void) {
     ordinary();
-    MEM32(SAVED_ID)=LIVE_ID;
-    fc_guest_flightstep();
+    fc_set_u32(SAVED_ID,LIVE_ID);
+    fc_update_aircraft(AIRCRAFT,ELAPSED);
     check_destination(PLAYER+PC_ACTOR_X);
-    assert(!draws && !MEM16(SEARCH) && MEM16(CHANGE)==ELAPSED);
+    assert(!draws && !fc_get_u16(SEARCH) && fc_get_u16(CHANGE)==ELAPSED);
 
     ordinary();
-    fc_guest_flightstep();
+    fc_update_aircraft(AIRCRAFT,ELAPSED);
     check_destination(GOAL);
-    assert(!MEM32(TARGET) && MEM32(SAVED_ID)==OLD_ID);
-    assert(MEM8(MOVEMENT)==FC_FLIGHT_RETURNING && MEM16(CHANGE)==1200);
+    assert(!fc_get_u32(TARGET) && fc_get_u32(SAVED_ID)==OLD_ID);
+    assert(fc_get_u8(MOVEMENT)==FC_FLIGHT_RETURNING && fc_get_u16(CHANGE)==1200);
     assert(homes==1 && draws==2 && !searches);
     printf("Reused slot, same low 16 bits -> home while old target is set, then clear, %u draws\n",draws);
 
     ordinary();
-    MEM16(CHANGE)=ELAPSED-1;
-    fc_guest_flightstep();
+    fc_set_u16(CHANGE,ELAPSED-1);
+    fc_update_aircraft(AIRCRAFT,ELAPSED);
     check_destination(GOAL);
-    assert(homes==2 && draws==5 && MEM16(CHANGE)==1152);
-    assert(!MEM32(TARGET) && MEM32(SAVED_ID)==OLD_ID && MEM8(MOVEMENT)==FC_FLIGHT_RETURNING);
-    printf("Movement also expires -> second home after clearing, %u draws, %u ticks\n",draws,MEM16(CHANGE));
+    assert(homes==2 && draws==5 && fc_get_u16(CHANGE)==1152);
+    assert(!fc_get_u32(TARGET) && fc_get_u32(SAVED_ID)==OLD_ID && fc_get_u8(MOVEMENT)==FC_FLIGHT_RETURNING);
+    printf("Movement also expires -> second home after clearing, %u draws, %u ticks\n",draws,fc_get_u16(CHANGE));
+}
+
+static void malformed_movement(void) {
+    const uint8_t invalid[]={2,6,255};
+    for (unsigned i=0;i<sizeof invalid;i++) {
+        ordinary();
+        fc_set_u32(SAVED_ID,LIVE_ID);
+        fc_set_u8(MOVEMENT,invalid[i]);
+        fc_update_aircraft(AIRCRAFT,ELAPSED);
+        check_destination(GOAL);
+        assert(!draws && !homes && !searches && fc_get_u32(TARGET)==PLAYER);
+    }
 }
 
 static void search(void) {
     ordinary();
-    MEM16(SEARCH)=ELAPSED-1;
-    fc_guest_flightstep();
+    fc_set_u16(SEARCH,ELAPSED-1);
+    fc_update_aircraft(AIRCRAFT,ELAPSED);
     check_destination(PLAYER+PC_ACTOR_X);
-    assert(searches==1 && draws==1 && MEM32(TARGET)==PLAYER && MEM32(SAVED_ID)==LIVE_ID);
+    assert(searches==1 && draws==1 && fc_get_u32(TARGET)==PLAYER && fc_get_u32(SAVED_ID)==LIVE_ID);
 
     ordinary();
-    MEM16(SEARCH)=ELAPSED-1;
-    MEM8(MOVEMENT)=FC_FLIGHT_RETURNING;
-    fc_guest_flightstep();
+    fc_set_u16(SEARCH,ELAPSED-1);
+    fc_set_u8(MOVEMENT,FC_FLIGHT_RETURNING);
+    fc_update_aircraft(AIRCRAFT,ELAPSED);
     check_destination(GOAL);
-    assert(searches==1 && draws==1 && MEM32(TARGET)==PLAYER && MEM32(SAVED_ID)==LIVE_ID);
+    assert(searches==1 && draws==1 && fc_get_u32(TARGET)==PLAYER && fc_get_u32(SAVED_ID)==LIVE_ID);
 
     ordinary();
-    MEM16(SEARCH)=ELAPSED-1;
+    fc_set_u16(SEARCH,ELAPSED-1);
     search_result=0;
-    fc_guest_flightstep();
+    fc_update_aircraft(AIRCRAFT,ELAPSED);
     check_destination(GOAL);
-    assert(searches==1 && draws==1 && !MEM32(TARGET) && MEM32(SAVED_ID)==OLD_ID);
-    assert(MEM8(MOVEMENT)==FC_FLIGHT_RETURNING && MEM16(CHANGE)==1200);
+    assert(searches==1 && draws==1 && !fc_get_u32(TARGET) && fc_get_u32(SAVED_ID)==OLD_ID);
+    assert(fc_get_u8(MOVEMENT)==FC_FLIGHT_RETURNING && fc_get_u16(CHANGE)==1200);
 }
 
 /* The player is one unit away. Two opposing Dreadnoughts tie at two
    units on opposite sides. Ten friendly turrets at home allow patrol.
    No friendly Dreadnought competes with the special order. */
 static void add_actor(unsigned actor,unsigned kind,unsigned side,unsigned x,unsigned id) {
-    MEM32(pc_actor_link_after(MEM32(PC_ACTOR_TAIL)))=actor;
-    MEM32(PC_ACTOR_TAIL)=actor;
-    MEM32(PC_ACTIVE_COUNT)++;
-    MEM32(actor+PC_ACTOR_ID)=id;
-    MEM8(actor+PC_ACTOR_CLASS)=kind;
-    MEM8(actor+PC_ACTOR_TEAM)=side;
-    MEM32(actor+PC_ACTOR_X)=x;
+    fc_set_u32(pc_actor_link_after(fc_get_u32(PC_ACTOR_TAIL)),actor);
+    fc_set_u32(PC_ACTOR_TAIL,actor);
+    fc_set_u32(PC_ACTIVE_COUNT,fc_get_u32(PC_ACTIVE_COUNT)+1);
+    fc_set_u32(actor+PC_ACTOR_ID,id);
+    fc_set_u8(actor+PC_ACTOR_CLASS,kind);
+    fc_set_u8(actor+PC_ACTOR_TEAM,side);
+    fc_set_u32(actor+PC_ACTOR_X,x);
 }
 static void patrol(unsigned health,unsigned range,unsigned points) {
     setup(FC_CLASS_CAPTAIN);
@@ -180,80 +199,74 @@ static void patrol(unsigned health,unsigned range,unsigned points) {
     add_actor(DREADNOUGHT,FC_CLASS_SQUAD,OPPONENT,0x20000,0x40000003);
     add_actor(SECOND,FC_CLASS_SQUAD,OPPONENT,0u-0x20000,0x40000004);
     for (unsigned i=0;i<10;i++) add_actor(TURRETS+0x200*i,FC_CLASS_TURRET,TEAM,0x140000,5+i);
-    MEM32(PC_PLAYER_ACTORS)=PLAYER;
-    MEM32(PLAYER+PC_ACTOR_PLAYER)=PLAYER_STATE;
-    MEM16(PLAYER+PC_ACTOR_HEALTH)=health;
-    MEM16(PLAYER+PC_ACTOR_MAX_HEALTH)=100;
-    MEM32(PC_CAPTAIN_ACTOR)=AIRCRAFT;
-    MEM32(AIRCRAFT+PC_ACTOR_CAPTAIN_STATE)=CAPTAIN;
-    MEM16(AIRCRAFT+PC_ACTOR_HEALTH)=100;
-    MEM16(CAPTAIN+PC_CAPTAIN_THRESHOLD)=50;
-    MEM32(CAPTAIN+PC_CAPTAIN_HOME)=0x140000;
-    MEM8(CAPTAIN+PC_CAPTAIN_MODE)=FC_SKY_PATROL;
-    MEM8(CAPTAIN+PC_CAPTAIN_OTHER)=OPPONENT;
-    MEM32(GUN+PC_CADENCE_CONFIG)=1;
-    MEM8(GUN+PC_CADENCE_FIELD)=4;
-    MEM16(GUN+PC_CADENCE_RANGE)=range;
-    MEM32(PC_MISSION_CLOCK)=123;
-    MEM32(SESSION+PC_SESSION_LEVEL)=9;
-    MEM32(SESSION+PC_SESSION_CPU_AIR)=10;
-    MEM32(SESSION+PC_SESSION_CPU_POINTS)=points;
+    fc_set_u32(PC_PLAYER_ACTORS,PLAYER);
+    fc_set_u32(PLAYER+PC_ACTOR_PLAYER,PLAYER_STATE);
+    fc_set_u16(PLAYER+PC_ACTOR_HEALTH,health);
+    fc_set_u16(PLAYER+PC_ACTOR_MAX_HEALTH,100);
+    fc_set_u32(PC_CAPTAIN_ACTOR,AIRCRAFT);
+    fc_set_u32(AIRCRAFT+PC_ACTOR_CAPTAIN_STATE,CAPTAIN);
+    fc_set_u16(AIRCRAFT+PC_ACTOR_HEALTH,100);
+    fc_set_u16(CAPTAIN+PC_CAPTAIN_THRESHOLD,50);
+    fc_set_u32(CAPTAIN+PC_CAPTAIN_HOME,0x140000);
+    fc_set_u8(CAPTAIN+PC_CAPTAIN_MODE,FC_SKY_PATROL);
+    fc_set_u8(CAPTAIN+PC_CAPTAIN_OTHER,OPPONENT);
+    fc_set_u32(GUN+PC_CADENCE_CONFIG,1);
+    fc_set_u8(GUN+PC_CADENCE_FIELD,4);
+    fc_set_u16(GUN+PC_CADENCE_RANGE,range);
+    fc_set_u32(PC_MISSION_CLOCK,123);
+    fc_set_u32(SESSION+PC_SESSION_LEVEL,9);
+    fc_set_u32(SESSION+PC_SESSION_CPU_AIR,10);
+    fc_set_u32(SESSION+PC_SESSION_CPU_POINTS,points);
 }
 
 /* Trigger a real scan only when the strategy countdown goes negative.
    The two exact fixed-point lengths suffice for this roster. */
-void FC_ENTRY(fc_guest_strategy)(void) {
-    assert(!decisions && !services && draws==1 && MEM32(g_esp+4)==AIRCRAFT);
-    assert(MEM16(CAPTAIN+PC_CAPTAIN_COUNTDOWN)==129);
+void fc_test_captain_decision(uint32_t actor,int complete) {
+    assert(actor==AIRCRAFT && !services);
+    if (complete) { assert(decisions==1); return; }
+    assert(!decisions && draws==1 && fc_get_u16(CAPTAIN+PC_CAPTAIN_COUNTDOWN)==129);
     ++decisions;
-    fc_guest_strategy();
 }
-void FC_ENTRY(fc_guest_sqrt_q16)(void) {
-    uint32_t squared=MEM32(g_esp+4);
+uint32_t fc_root_q16(uint32_t squared) {
     assert(squared==0x10000 || squared==0x40000);
-    g_eax=squared==0x10000?0x10000:0x20000;
-    g_esp+=4;
+    return squared==0x10000?0x10000:0x20000;
 }
-void FC_ENTRY(fc_guest_set_sky_captain_goal)(void) { fc_guest_set_sky_captain_goal(); }
-void FC_ENTRY(fc_guest_weapon_target)(void) { fc_guest_weapon_target(); }
-void FC_ENTRY(fc_guest_move_target)(void) { fc_guest_move_target(); }
 
 /* Both extra weapons run before shared flight. The embedded gun runs
    after travel. All three must see the selected aim and its full ID. */
 static uint32_t expected_aim;
-void FC_ENTRY(fc_guest_cadenceupdate)(void) {
+uint8_t fc_update_cadence(uint32_t controller,uint32_t elapsed,uint32_t actor,
+                          uint32_t parent,uint32_t commit) {
     static const uint32_t order[]={CAPTAIN+PC_CAPTAIN_FIRST_WEAPON,CAPTAIN+PC_CAPTAIN_SECOND_WEAPON,GUN};
-    uint32_t controller=MEM32(g_esp+4);
     assert(services<3 && controller==order[services] && vectors==(services==2));
-    assert(MEM32(g_esp+8)==ELAPSED && MEM32(g_esp+12)==AIRCRAFT);
-    assert(!MEM32(g_esp+16) && MEM32(g_esp+20)==1);
-    assert(MEM32(controller+PC_CADENCE_TARGET)==expected_aim);
-    if (expected_aim) assert(MEM32(controller+PC_CADENCE_TARGET_ID)==MEM32(expected_aim+PC_ACTOR_ID));
+    assert(elapsed==ELAPSED && actor==AIRCRAFT);
+    assert(!parent && commit==1);
+    assert(fc_get_u32(controller+PC_CADENCE_TARGET)==expected_aim);
+    if (expected_aim) assert(fc_get_u32(controller+PC_CADENCE_TARGET_ID)==fc_get_u32(expected_aim+PC_ACTOR_ID));
     ++services;
-    g_esp+=4;
+    return 0;
 }
-void FC_ENTRY(fc_guest_flightstep)(void) {
-    assert(services==2 && MEM32(g_esp+4)==FC_ACTOR_TICK_METHOD);
-    assert(MEM32(g_esp+8)==AIRCRAFT && MEM32(g_esp+12)==ELAPSED);
-    fc_guest_flightstep();
+void fc_test_aircraft_step(uint32_t actor,uint32_t elapsed) {
+    assert(services==(fc_get_u8(AIRCRAFT+PC_ACTOR_CLASS)==FC_CLASS_CAPTAIN?2u:0u));
+    assert(actor==AIRCRAFT && elapsed==ELAPSED);
 }
 
 static void captain_tick(uint32_t course,uint32_t aim,unsigned event) {
     expected_aim=aim;
-    fc_guest_recovery();
+    fc_update_captain(AIRCRAFT,ELAPSED);
     check_destination(course?course+PC_ACTOR_X:GOAL);
-    assert(services==3 && !searches && !homes && !MEM16(SEARCH) && !MEM16(CHANGE));
-    assert(MEM8(MOVEMENT)==FC_FLIGHT_NORMAL && MEM8(CAPTAIN+PC_CAPTAIN_MODE)==FC_SKY_PATROL);
-    assert(MEM32(TARGET)==course && MEM32(SESSION+PC_SESSION_EVENT)==event);
+    assert(services==3 && !searches && !homes && !fc_get_u16(SEARCH) && !fc_get_u16(CHANGE));
+    assert(fc_get_u8(MOVEMENT)==FC_FLIGHT_NORMAL && fc_get_u8(CAPTAIN+PC_CAPTAIN_MODE)==FC_SKY_PATROL);
+    assert(fc_get_u32(TARGET)==course && fc_get_u32(SESSION+PC_SESSION_EVENT)==event);
     if (course) {
-        assert(MEM32(SAVED_ID)==MEM32(course+PC_ACTOR_ID));
+        assert(fc_get_u32(SAVED_ID)==fc_get_u32(course+PC_ACTOR_ID));
         assert(decisions==1 && draws==1);
-    } else assert(!decisions && !draws && !MEM16(CAPTAIN+PC_CAPTAIN_COUNTDOWN));
+    } else assert(!decisions && !draws && !fc_get_u16(CAPTAIN+PC_CAPTAIN_COUNTDOWN));
 }
 
 static void pursuit(void) {
     patrol(24,0x1800,0);
-    MEM16(CAPTAIN+PC_CAPTAIN_COUNTDOWN)=ELAPSED;
+    fc_set_u16(CAPTAIN+PC_CAPTAIN_COUNTDOWN,ELAPSED);
     captain_tick(0,0,0);
     patrol(24,0x1800,0);
     captain_tick(PLAYER,PLAYER,3);
@@ -272,51 +285,78 @@ static void pursuit(void) {
 static void spending(unsigned points,unsigned posts,unsigned balance,unsigned ordered) {
     patrol(25,0x1800,points);
     captain_tick(DREADNOUGHT,PLAYER,2);
-    for (unsigned i=0;i<4;i++) assert(MEM32(SESSION+PC_SESSION_OUTPOSTS+4*i)==(i<4-posts?0:TEAM));
-    assert(MEM32(CAPTAIN+PC_CAPTAIN_CLAIM_CLOCK)==123);
-    assert(MEM32(SESSION+PC_SESSION_CPU_POINTS)==balance);
-    assert(MEM32(SESSION+PC_SESSION_SPECIAL_QUEUE)==ordered);
-    assert(MEM32(PC_ACTIVE_COUNT)==14 && MEM32(PC_ACTOR_TAIL)==TURRETS+9*0x200);
+    for (unsigned i=0;i<4;i++) assert(fc_get_u32(SESSION+PC_SESSION_OUTPOSTS+4*i)==(i<4-posts?0:TEAM));
+    assert(fc_get_u32(CAPTAIN+PC_CAPTAIN_CLAIM_CLOCK)==123);
+    assert(fc_get_u32(SESSION+PC_SESSION_CPU_POINTS)==balance);
+    assert(fc_get_u32(SESSION+PC_SESSION_SPECIAL_QUEUE)==ordered);
+    assert(fc_get_u32(PC_ACTIVE_COUNT)==14 && fc_get_u32(PC_ACTOR_TAIL)==TURRETS+9*0x200);
     printf("%u points -> %u posts, %u left, %u Dreadnought orders, unchanged roster\n",
            points,posts,balance,ordered);
 }
 
 /* Zero speed, flat ground, no animation, and no model updates. */
-void FC_ENTRY(fc_guest_flightheight)(void) { g_eax=0; g_esp+=4; }
-void FC_ENTRY(fc_guest_normalize)(void) { g_esp+=4; }
-void FC_ENTRY(fc_guest_capvector)(void) { g_esp+=4; }
-void FC_ENTRY(fc_guest_smooth_vector_history)(void) { g_esp+=4; }
-void FC_ENTRY(fc_guest_scale_xyz)(void) { g_esp+=4; }
-void FC_ENTRY(fc_guest_forward_up)(void) { g_esp+=4; }
-void FC_ENTRY(fc_guest_model_point)(void) {
-    assert(MEM32(g_esp+4)==AIRCRAFT+PC_ACTOR_BASIS && MEM32(g_esp+8)==BOXES+8);
+uint32_t fc_flight_height(uint32_t position) { (void)position; return 0; }
+void fc_scale_point(volatile uint32_t *point,uint32_t factor,FcScaleAxes axes) {
+    assert(point && axes==FC_SCALE_XYZ);
+    (void)factor;
+}
+void fc_orientation(FcBasis kind,const volatile uint32_t axis[3],
+                    const volatile uint32_t *hint,volatile uint32_t out[9],
+                    const volatile uint16_t *roots) {
+    assert(kind==FC_FORWARD_UP && axis==fc_game_pointer(AIRCRAFT+PC_AIRCRAFT_DIRECTION));
+    assert(hint && out==fc_game_pointer(AIRCRAFT+PC_ACTOR_BASIS));
+    (void)roots;
+}
+void fc_model_point(const void *pose,const void *point,void *out) {
     ++poses;
-    g_esp+=4;
+    assert(pose==fc_game_pointer(AIRCRAFT+PC_ACTOR_BASIS));
+    assert(point==fc_game_pointer(BOXES+8));
+    assert(out==fc_game_pointer(AIRCRAFT+PC_ACTOR_BOUND_CENTER));
 }
 
 /* Initialization, recovery turns and landing are outside this update. */
-void FC_ENTRY(fc_guest_common_actor_method)(void) { abort(); }
-void FC_ENTRY(fc_guest_recoveryturn)(void) { abort(); }
-void FC_ENTRY(fc_guest_recoverycheck)(void) { abort(); }
-void FC_ENTRY(fc_guest_frame_bounds)(void) { abort(); }
-void FC_ENTRY(fc_guest_impactrequest)(void) { abort(); }
-void FC_ENTRY(fc_guest_healthrefresh)(void) { abort(); }
-void FC_ENTRY(fc_guest_clip_initialize)(void) { abort(); }
-void FC_ENTRY(fc_guest_clip_step)(void) { abort(); }
-void FC_ENTRY(fc_guest_sincos)(void) { abort(); }
-void FC_ENTRY(fc_guest_find_actor_by_id)(void) { abort(); }
-void FC_ENTRY(fc_guest_retireactor)(void) { abort(); }
-void FC_ENTRY(fc_guest_forward)(void) { abort(); }
-void FC_ENTRY(fc_guest_exponent)(void) { abort(); }
-void FC_ENTRY(fc_guest_cadenceinit)(void) { abort(); }
-void FC_ENTRY(fc_guest_floorquery)(void) { abort(); }
-void FC_ENTRY(fc_guest_mission_expression)(void) { abort(); }
-void FC_ENTRY(fc_guest_distance3)(void) { abort(); }
-void FC_ENTRY(fc_guest_advance_coarse)(void) { abort(); }
+uint32_t fc_common_actor_method(FcActorMessage message) { (void)message; abort(); }
+void fc_frame_bounds(uint32_t instance,uint32_t frame) {
+    (void)instance; (void)frame; abort();
+}
+void fc_emit_impact(uint8_t selector,uint32_t actor,const void *overrides,uint16_t mask,uint32_t mode) {
+    (void)selector; (void)actor; (void)overrides; (void)mask; (void)mode;
+    abort();
+}
+void fc_refresh_injury(uint32_t actor,int32_t previous) { (void)actor; (void)previous; abort(); }
+void fc_clip_initialize(uint32_t header,uint32_t state,int forward,uint32_t index) {
+    (void)header; (void)state; (void)forward; (void)index; abort();
+}
+uint32_t fc_clip_step(uint32_t actor,uint32_t state,uint32_t elapsed,uint32_t selector) {
+    (void)actor; (void)state; (void)elapsed; (void)selector; abort();
+}
+void fc_sincos(uint32_t phase,const volatile uint16_t *quarter,
+               volatile uint32_t *sine,volatile uint32_t *cosine) {
+    (void)phase; (void)quarter; (void)sine; (void)cosine;
+    abort();
+}
+void fc_retire_actor(uint32_t actor) { (void)actor; abort(); }
+void fc_init_cadence(uint32_t settings,uint32_t weapon) {
+    (void)settings; (void)weapon; abort();
+}
+uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t normal[3],
+                         volatile uint32_t *material,volatile uint32_t *support) {
+    (void)point; (void)normal; (void)material; (void)support;
+    abort();
+}
+uint32_t fc_run_expression(uint32_t program,uint32_t event,uint32_t initial,uint32_t owner) {
+    (void)program; (void)event; (void)initial; (void)owner; abort();
+}
+void fc_step(const volatile uint32_t base[3],const volatile uint32_t direction[3],
+             uint32_t factor,volatile uint32_t out[3],FcStepPrecision precision) {
+    (void)base; (void)direction; (void)factor; (void)out; (void)precision;
+    abort();
+}
 
 int main(void) {
     reused_slot();
     search();
+    malformed_movement();
     pursuit();
     spending(100,3,10,0);
     spending(169,4,49,0);

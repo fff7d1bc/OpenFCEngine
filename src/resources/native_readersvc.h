@@ -1,14 +1,38 @@
 #ifndef FC_NATIVE_READERSVC_H
 #define FC_NATIVE_READERSVC_H
 #include <stdint.h>
+#include <assert.h>
 
 /* Decisions common to streaming, setup and mission transitions. The
-   original comparisons use unsigned 32-bit words except for the negative
-   owner check. EOF here means equality, not crossing an endpoint. */
+   original EOF comparison tests unsigned 32-bit equality. */
 enum { RDR_CAPACITY=4, RDR_SHORT=5, RDR_STALE=0xdead, RDR_RVWS=0x53575652 };
-static inline int rdr_enabled(uint32_t owner) { return owner<0x80000000u; }
-static inline uint32_t rdr_slot(uint32_t base,uint32_t index) {
-    return base+index*4;
+/* A node is always on exactly one of the free, pending, ready, output
+   and held lists. A zero slot is empty, including after a cursor wraps. */
+typedef struct {
+    uint32_t nodes[RDR_CAPACITY];
+    unsigned head,tail;
+} FcReadQueue;
+
+static inline void rdr_push(FcReadQueue *queue,uint32_t node) {
+    assert(node && !queue->nodes[queue->tail]);
+    queue->nodes[queue->tail]=node;
+    queue->tail=(queue->tail+1)%RDR_CAPACITY;
+}
+
+static inline uint32_t rdr_pop(FcReadQueue *queue) {
+    uint32_t node=queue->nodes[queue->head];
+    if (node) {
+        queue->nodes[queue->head]=0;
+        queue->head=(queue->head+1)%RDR_CAPACITY;
+    }
+    return node;
+}
+
+static inline unsigned rdr_count(const FcReadQueue *queue) {
+    if (queue->head>=RDR_CAPACITY) return RDR_CAPACITY+1;
+    unsigned n=0;
+    while (n<RDR_CAPACITY && queue->nodes[(queue->head+n)%RDR_CAPACITY]) ++n;
+    return n;
 }
 static inline uint32_t rdr_status(uint32_t requested,uint32_t count,uint32_t status) {
     return requested==count ? status : RDR_SHORT;
@@ -16,9 +40,8 @@ static inline uint32_t rdr_status(uint32_t requested,uint32_t count,uint32_t sta
 static inline int rdr_shared_end(uint32_t phase,uint32_t status) {
     return phase==0 && status==0;
 }
-/* These are live observations, not a snapshot. Retirement can race a
-   completion. A stale position must not query the file length. A block
-   that misses the exact endpoint must not query the parser phase. */
+/* A seek can supersede an outstanding read. Check the current position
+   before consulting the archive length and the phase at exact EOF. */
 typedef struct {
     uint32_t (*file_size)(uint32_t next_position);
     uint32_t (*phase)(void);
@@ -56,11 +79,7 @@ static inline FcReadMarker rdr_marker(const FcReaderSession *live,int is_marker)
 }
 
 static inline int rdr_delivery_limit(unsigned delivered,unsigned limit) {
-    /* At four, continue the ordinary polling path. A new node can arrive
-       in a vacated slot while the current batch is being drained. */
+    /* Four allows the entire ready queue to drain. */
     return limit<RDR_CAPACITY && delivered==limit;
-}
-static inline uint32_t rdr_wrapped_size(uint32_t size) {
-    return size+4u;
 }
 #endif

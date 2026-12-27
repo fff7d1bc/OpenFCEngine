@@ -13,6 +13,10 @@ enum {
     FC_SOUND_MAX_ELAPSED=300
 };
 
+static inline int fc_sound_volume(int value) {
+    return value<0 ? 0 : value>127 ? 127 : value;
+}
+
 typedef enum { FC_SOUND_SKIP, FC_SOUND_LOCAL, FC_SOUND_SHARED } FcSoundAlias;
 FcSoundAlias fc_sound_alias(uint32_t event);
 uint32_t fc_sound_header_priority(uint32_t priority);

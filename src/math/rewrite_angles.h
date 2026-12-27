@@ -1,30 +1,14 @@
 #ifndef FC_REWRITE_ANGLES_H
 #define FC_REWRITE_ANGLES_H
-#include <stdint.h>
+#include "native_euler.h"
+#include "platform/game_memory.h"
 
-void fc_guest_sincos(void);
-void fc_guest_sine(void);
-void fc_guest_coarse(void);
-void fc_guest_heading(void);
-void fc_guest_resume_sincos_0(void);
-void fc_guest_resume_sincos_1(void);
-void fc_guest_resume_sincos_2(void);
-void fc_guest_resume_sincos_3(void);
-void fc_guest_resume_coarse_0(void);
-void fc_guest_resume_coarse_1(void);
-void fc_guest_resume_coarse_2(void);
-void fc_guest_resume_coarse_3(void);
-void fc_guest_resume_coarse_4(void);
-void fc_guest_resume_coarse_5(void);
-void fc_guest_resume_coarse_6(void);
-void fc_guest_resume_coarse_7(void);
-void fc_guest_resume_heading_0(void);
-void fc_guest_resume_heading_1(void);
-void fc_guest_resume_heading_2(void);
-void fc_guest_resume_heading_3(void);
-void fc_guest_resume_heading_4(void);
-void fc_guest_resume_heading_5(void);
-void fc_guest_resume_heading_6(void);
-void fc_guest_resume_heading_7(void);
-void fc_guest_resume_heading_8(void);
+/* The startup tables remain live parts of the world image. A signed
+   bearing index may reach neighboring words, including the wave tail. */
+static inline const volatile uint16_t *pc_quarter_wave(void) {
+    return fc_game_pointer(0x48b8c8);
+}
+static inline const volatile uint32_t *pc_bearing_knots(void) {
+    return fc_game_pointer(0x48c110);
+}
 #endif

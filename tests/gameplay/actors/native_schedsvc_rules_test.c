@@ -1,4 +1,5 @@
-/* Run the collision and scheduling rules without a guest or renderer. */
+/* Active actor selection, order accounting and contact rules. */
+#include "gameplay/weapons/native_projectile.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -89,12 +90,11 @@ static void active_events(void) {
         assert(event.event==(hp>32767?FC_ACTIVE_DEATH:FC_ACTIVE_NONE));
         assert(event.flags==0xffbb33aa);
     }
-    /* The next actor can inherit the upper half from a death callback.
-       Combine damage marks and ignore the unrelated low nibble. */
+    /* Combine damage marks and ignore the unrelated low nibble. */
     for (unsigned byte=0;byte<256;++byte)
-        assert(fc_actor_signal_channel(0x9fe5ffffu,byte)==0x9fe50000u+2*(byte/16));
+        assert(fc_impact_damage_mask(byte)==2*(byte/16));
     uint8_t marks=fc_hit_effect(2).mark|fc_hit_effect(16).mark;
-    assert(fc_actor_signal_channel(0x1234fedc,marks|15)==0x12340012);
+    assert(fc_impact_damage_mask(marks|15)==0x12);
 
     /* Death leaves the notice intact. If health subsequently reaches
        zero, consume it once and preserve all the other actor flags. */
@@ -106,14 +106,15 @@ static void active_events(void) {
 }
 
 static unsigned checks,match;
-static int player_matches(unsigned slot) {
+static int player_matches(void *context,unsigned slot) {
+    assert(context==&match);
     assert(slot==checks++);
     return (match>>slot)&1;
 }
 static void ownership(void) {
     for (match=0;match<8;match++) {
         checks=0;
-        enum FcOrderOwner recipient=fc_request_owner(match&4,player_matches);
+        enum FcOrderOwner recipient=fc_request_owner(match&4,&match,player_matches);
         assert(recipient==(match&4?FC_ORDER_CPU:match&1?FC_ORDER_FIRST:
                            match&2?FC_ORDER_SECOND:FC_ORDER_NONE));
         assert(checks==(match&4?0u:match&1?1u:2u));
@@ -177,8 +178,8 @@ static void commit(void) {
     s=(Spawn){.left=2,.mode=2};
     fc_commit_order(&ops,s.left);
     assert(!strcmp(s.log,"uimca") && s.left==1 && s.live==1);
-    /* A saved continuation at the creation stage must never account
-       for the actor twice or overwrite a previously consumed use. */
+    /* Finishing an order creates the actor and runs its action.
+       Accounting and consumption have already happened. */
     s=(Spawn){.left=9,.live=2,.mode=1};
     fc_finish_order(&ops);
     assert(!strcmp(s.log,"ca") && s.left==9 && s.live==2);
