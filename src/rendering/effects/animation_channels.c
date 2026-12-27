@@ -1,12 +1,13 @@
 /* Terrain and model channels select stored UV frames. Their timers use
    different units, and a surface wave can change the next channel's step. */
+#include "gameplay/rewrite_session_layout.h"
 #include "animation_channels.h"
 #include "native_lighting.h"
 #include "math/native_rng.h"
 #include "math/rewrite_angles.h"
 #include "platform/records.h"
 
-enum { SCENE_CLOCK=0x511ee4, FOUR_CORNERS=1, REVERSE=2, PAUSED=4 };
+enum { FOUR_CORNERS=1, REVERSE=2, PAUSED=4 };
 
 static void tick_palettes(uint32_t clock) {
     for (uint32_t node=fc_get_u32(PC_MODEL_PALETTES);node;node=fc_get_u32(node)) {
@@ -121,6 +122,6 @@ void fc_tick_materials(uint32_t elapsed) {
 }
 
 void fc_tick_surfaces(uint32_t elapsed) {
-    tick_palettes(fc_get_u32(SCENE_CLOCK));
+    tick_palettes(fc_get_u32(PC_MISSION_CLOCK));
     tick_channels(fc_get_u32(PC_MODEL_SURFACES),elapsed,1);
 }

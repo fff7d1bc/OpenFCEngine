@@ -8,7 +8,6 @@
    RECT. Centered fullscreen coordinates include their final pixel. */
 enum {
     PC_DISPLAY_MODES=0x487080,
-    PC_DISPLAY_USE_CLIENT=0x499a9c, /* u8 menu flag */
     PC_DISPLAY_SYSTEM=0x49fe98, /* u8, separate buffer */
     PC_DISPLAY_CLIENT=0x49fea0,
     PC_DISPLAY_LEFT=0x49feb0, PC_DISPLAY_TOP=0x49feb4, /* centered offsets */
@@ -19,6 +18,8 @@ enum {
     PC_DISPLAY_SOURCE_X=0x4a0048, PC_DISPLAY_SOURCE_Y=0x4a004c, /* pixels */
     PC_DISPLAY_FULL=0x4a0060, /* u8 */
     PC_DISPLAY_FOCUS=0x4c9874, /* u8 */
+    PC_DISPLAY_CLOSING=0x4c988c,
+    PC_DISPLAY_DEBUG_TEXT=0x511e50, PC_DISPLAY_DESATURATE=0x511f78, /* u8 */
     PC_DISPLAY_WIDTH=0x511d18, PC_DISPLAY_HEIGHT=0x511d1c, /* pixels */
     PC_DISPLAY_REQUEST=0x511e58, PC_DISPLAY_RGB565=0x511ee0, /* u8 */
     PC_DISPLAY_FRONT_BITS=0x511f4c, PC_DISPLAY_BACK_BITS=0x511f64,

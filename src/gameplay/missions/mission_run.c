@@ -50,8 +50,8 @@
 
 enum {
     MS_PATH=0x499668, MS_INPUT=0x4996c0, MS_RESULTS=0x4996d4,
-    MS_MENU_KEYS=0x4996e0, MS_EXIT_AGE=0x499730, MS_SCORE=0x511d20,
-    MS_SAMPLE_AUX=0x511e54, MS_SLOTS=0x511e60, MS_MAPPED=0x511fa8
+    MS_MENU_KEYS=0x4996e0, MS_EXIT_AGE=0x499730,
+    MS_SLOTS=0x511e60, MS_MAPPED=0x511fa8
 };
 
 static void reset_views(void) {
@@ -244,7 +244,7 @@ static void begin_mission_tick(void) {
     for (;;) {
         fc_set_u32(PC_MISSION_CLOCK,fc_play_ticks(&fc_mission_clock,fc_monotonic_us()));
         fc_session_clock();
-        fc_set_u32(MS_SAMPLE_AUX,fc_real_ticks(&fc_mission_clock,fc_monotonic_us()));
+        fc_set_u32(PC_MISSION_REAL_CLOCK,fc_real_ticks(&fc_mission_clock,fc_monotonic_us()));
         uint32_t sample=fc_get_u32(PC_MISSION_CLOCK);
         uint32_t previous=fc_get_u32(PC_MISSION_ACCOUNTED);
         elapsed=sample-previous;
@@ -390,7 +390,7 @@ static void play_mission(void) {
     fc_set_u32(PC_FRAME_SERIAL,0);
     fc_clock_seek(&fc_mission_clock,fc_monotonic_us(),0);
     fc_set_u32(PC_MISSION_ACCOUNTED,0u-fc_get_u32(PC_MISSION_DELTA));
-    fc_set_u32(MS_SAMPLE_AUX,0);
+    fc_set_u32(PC_MISSION_REAL_CLOCK,0);
     fc_set_u32(PC_MISSION_CLOCK,0);
     fc_set_u8(PC_SPLIT,fc_get_u32(PC_PLAYER_COUNT)==2);
     for (;;) {
@@ -403,7 +403,7 @@ static void play_mission(void) {
         fc_run_world_tick();
         update_audio();
         if (fc_get_u32(PC_PHASE)==FC_PHASE_BOARD) {
-            fc_set_u32(MS_SCORE,fc_get_u32(FC_LOCAL_ROLE)&15);
+            fc_set_u32(PC_CAMERA_INDEX,fc_get_u32(FC_LOCAL_ROLE)&15);
             fc_results_board();
             fc_submit_packets(1);
         }

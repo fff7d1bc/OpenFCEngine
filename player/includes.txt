@@ -294,6 +294,7 @@ src/rendering/models/rewrite_model_layout.h
 src/rendering/models/model_draw.h
 src/rendering/models/model_internal.h
 src/math/normal_table.h
+src/math/transform_layout.h
 src/rendering/models/rewrite_modelsvc_material.h
 src/rendering/models/rewrite_modelsvc_pose.h
 src/gameplay/physics/rewrite_motion_layout.h
@@ -357,6 +358,7 @@ src/platform/stock.h
 src/replay/tape.h
 src/replay/tape_io.h
 src/replay/tape_observations.h
+src/replay/tape_v1.h
 src/rendering/opengl/texture_cache.h
 src/rendering/opengl/texture_mode.h
 src/rendering/opengl/texture_scale.h

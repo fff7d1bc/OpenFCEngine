@@ -145,6 +145,11 @@ static void radio(void) {
         assert(fc_get_u16(fc_draw_y(p,0))==380+24*i);
     }
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
+    /* A world screen can own the portrait even with a zero low byte. */
+    fc_set_u32(0x511c10,256);
+    fc_draw_radio(0);
+    assert(fc_get_u32(FC_DRAW_CURSOR)==PACKETS);
+    fc_set_u32(0x511c10,0);
     fc_set_u32(PC_PLAYER_COUNT,2);
     fc_set_u8(PC_SPLIT,1);
     fc_draw_radio(0);

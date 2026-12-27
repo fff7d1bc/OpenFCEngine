@@ -1,5 +1,6 @@
 /* Adapt the packed PC settings and menu arguments to the desktop session.
    Profile files are owned by the frontend. */
+#include "platform/rewrite_display_layout.h"
 #include "audio/game_audio.h"
 #include "ui/frontend_actions.h"
 #include "install_settings.h"
@@ -12,9 +13,8 @@
 #include "platform/game_files.h"
 
 enum {
-    CFG_DEFAULT_NAME=0x4875bc, CFG_PERSON=0x511de0, CFG_COLOR=0x511f78,
-    CFG_RESOLUTION=0x511e58, CFG_FULLSCREEN=0x4a0060, CFG_DEBUG=0x511e50,
-    CFG_SOFTWARE=0x511f90, CFG_PROCESSOR=0x48ce0e,
+    CFG_DEFAULT_NAME=0x4875bc, CFG_PERSON=0x511de0,
+    CFG_PROCESSOR=0x48ce0e,
     CFG_SCRATCH=0x499760, CFG_PATH_CAPACITY=264,
     CFG_PRESETS=0x4a01b0, CFG_KEYS1=0x511c20, CFG_KEYS2=0x511ca0,
     CFG_KEYBOARD=0x48b2e8, CFG_JOYSTICK=0x48b498, CFG_DEVICES=0x48b488,
@@ -31,22 +31,22 @@ void fc_config_load_preferences(void) {
     } else {
         for (unsigned i=0;i<9;i++) fc_set_u8(CFG_PERSON+i,fc_get_u8(CFG_DEFAULT_NAME+i));
     }
-    fc_set_u8(CFG_COLOR,prefs->coloring_off);
-    fc_set_u32(CFG_SOFTWARE,(uint8_t)prefs->software);
-    fc_set_u32(CFG_RESOLUTION,prefs->resolution);
-    fc_set_u8(CFG_FULLSCREEN,prefs->fullscreen);
-    fc_set_u8(CFG_DEBUG,prefs->debug_text);
+    fc_set_u8(PC_DISPLAY_DESATURATE,prefs->coloring_off);
+    fc_set_u32(PC_DISPLAY_RENDERER,(uint8_t)prefs->software);
+    fc_set_u32(PC_DISPLAY_REQUEST,prefs->resolution);
+    fc_set_u8(PC_DISPLAY_FULL,prefs->fullscreen);
+    fc_set_u8(PC_DISPLAY_DEBUG_TEXT,prefs->debug_text);
     fc_set_u8(CFG_PROCESSOR,prefs->processor);
 }
 
 void fc_config_save_preferences(void) {
     /* Software is saved as a full word but read back as one byte. */
     FcInstallPreferences prefs;
-    prefs.coloring_off=fc_get_u8(CFG_COLOR);
-    prefs.resolution=fc_get_u32(CFG_RESOLUTION);
-    prefs.fullscreen=fc_get_u8(CFG_FULLSCREEN);
-    prefs.debug_text=fc_get_u8(CFG_DEBUG);
-    prefs.software=fc_get_u32(CFG_SOFTWARE);
+    prefs.coloring_off=fc_get_u8(PC_DISPLAY_DESATURATE);
+    prefs.resolution=fc_get_u32(PC_DISPLAY_REQUEST);
+    prefs.fullscreen=fc_get_u8(PC_DISPLAY_FULL);
+    prefs.debug_text=fc_get_u8(PC_DISPLAY_DEBUG_TEXT);
+    prefs.software=fc_get_u32(PC_DISPLAY_RENDERER);
     prefs.processor=fc_get_u8(CFG_PROCESSOR);
     for (unsigned i=0;i<sizeof prefs.player;i++) prefs.player[i]=fc_get_u8(CFG_PERSON+i);
     fc_install_save_preferences(prefs);
@@ -174,7 +174,7 @@ void fc_config_reset_progress(int restore_audio) {
         fc_set_effects_volume(levels.effects);
         fc_set_music_volume(levels.music);
         fc_set_movie_volume(levels.movie);
-        fc_set_u8(PC_PROGRESS+40,fc_get_u8(CFG_COLOR));
+        fc_set_u8(PC_PROGRESS+40,fc_get_u8(PC_DISPLAY_DESATURATE));
     }
 }
 

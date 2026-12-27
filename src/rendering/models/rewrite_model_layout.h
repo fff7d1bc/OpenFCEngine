@@ -5,6 +5,7 @@
 #define FC_REWRITE_MODEL_LAYOUT_H
 #include "native_modelsvc.h"
 #include "gameplay/physics/rewrite_contact_layout.h"
+#include "math/transform_layout.h"
 
 /* Instance byte following the signed frame. Packet submission reads
    this once for the depth bias and the camera-transform request. */
@@ -18,7 +19,6 @@ enum {
     MODEL_VERTEX_BASE=0x4a05b0, MODEL_NORMALS=0x4a05b4, MODEL_REFLECTION=0x4a05b8,
     MODEL_TRANSFORMS=0x4a05c0, MODEL_BASE_LIGHT=0x4a0740, MODEL_CLIP=0x4a074c,
     MODEL_POINTS=0x4a0f58, MODEL_LIGHT=0x4a0f60,
-    PC_MATRIX_X=36, PC_MATRIX_Y=40, PC_MATRIX_Z=44, PC_MATRIX_BYTES=48,
     MODEL_COMMAND_BYTES=12
 };
 

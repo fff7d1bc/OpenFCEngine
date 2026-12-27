@@ -84,6 +84,8 @@ static void terrain(uint32_t z,uint32_t x) {
     fc_set_u32(grid+24,4);
     fc_load_level_grid(record);
     assert(fc_get_u32(PC_TERRAIN_GRID)==grid);
+    assert(fc_get_u32(0x4a3038)==52 && fc_get_u32(0x4a303c)==60);
+    assert(fc_get_u32(0x4a31b0) && fc_get_u32(fc_get_u32(0x4a31b0)-4)>=52*60);
     assert(fc_get_u32(grid+12)==0u-x && !fc_get_u32(grid+16) && fc_get_u32(grid+20)==0u-z);
     assert(fc_get_u32(0x4a3ae8)==0x80000+z && fc_get_u32(0x4a3aec)==0x120000+z);
     assert(fc_get_u32(0x4a3af0)==0x80000+x && fc_get_u32(0x4a3af4)==0x160000+z);
@@ -155,7 +157,9 @@ static void visit(unsigned mode) {
     fc_reset_level_catalogues();
     fc_begin_level_math();
     fc_reset_fire_configs();
+    fc_set_u32(0x4a2910,0x76543200);
     fc_begin_level_data();
+    assert(fc_get_u32(0x4a2910)==0x76543201);
     assert(!fc_get_u32(PC_GRAPH_COUNT) && !fc_get_u32(PC_WEAPON_COUNT));
     assert(!fc_get_u32(PC_CADENCE_CONFIG_COUNT));
     assert(fc_get_u32(0x50e424)==(mode==1 ? 254u : mode==2 ? 300u : 200u));

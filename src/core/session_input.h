@@ -3,6 +3,9 @@
    player selection and visit state. */
 #ifndef FC_SESSION_INPUT_H
 #define FC_SESSION_INPUT_H
+#include "ui/rewrite_menu_layout.h"
+#include "rendering/view/rewrite_view_layout.h"
+#include "ui/local_play.h"
 #include "platform/records.h"
 #include "play_session.h"
 #include "gameplay/rewrite_session_layout.h"
@@ -27,7 +30,7 @@ static int local_player_input(void){
     /* Local missions always publish the pad to player one. The save
        count and split flag can still describe the last visit on load. */
     return !reader.file && visit.active && !visit.leaving &&
-           (int32_t)fc_get_u32(0x511fa0)<0;
+           (int32_t)fc_get_u32(FC_LOCAL_ROLE)<0;
 }
 static int direct_player_input(void){
     return fc_pad_direct() && local_player_input();
@@ -50,7 +53,7 @@ static void session_poll_input(void){
     /* Once Start is accepted, a D-pad press belongs to the coming
        map. Do not synthesize menu arrows into the keyboard sample.
        The global update count is already nonzero on later maps. */
-    else if(fc_pad_direct() && !visit.active && fc_get_u8(0x499a9c) && fc_get_u32(0x499a7c))
+    else if(fc_pad_direct() && !visit.active && fc_get_u8(PC_MENU_ACTIVE) && fc_get_u32(PC_MENU_CARD))
         mode=FC_PAD_LOADING;
     else if(direct_player_input() && !visit.live)
         mode=visit.play_input?FC_PAD_PLAY:FC_PAD_LOADING;
@@ -87,7 +90,7 @@ void fc_session_publish_input(void){
        selected tick, independently of any recorded button presses. */
     if(!reader.file){
         uint32_t buttons=fc_get_u32(pc_input_word(0));
-        if(fc_get_u8(0x511f54))buttons|=fc_get_u32(pc_input_word(1));
+        if(fc_get_u8(PC_SPLIT))buttons|=fc_get_u32(pc_input_word(1));
         fc_scene_compare_arm(fc_get_u32(PC_PHASE)==FC_PHASE_PLAY && (buttons&FC_INPUT_ESCAPE));
     }
 }

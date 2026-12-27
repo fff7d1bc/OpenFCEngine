@@ -116,15 +116,17 @@ void fc_menu_enable_controls(void) {
             enable_button(buttons+i*PC_MENU_BUTTON_BYTES,1);
     }
     enable_button(PC_MENU_MAIN_BUTTONS+9*PC_MENU_BUTTON_BYTES,1);
-    fc_set_u8(0x4875e4,1);
+    fc_set_u8(PC_MENU_MODE_ENABLED,1);
     enable_button(PC_MENU_MAIN_BUTTONS+8*PC_MENU_BUTTON_BYTES,1);
     show_button(PC_MENU_START_BUTTON,1);
 }
 
 void fc_menu_row_mask(int redraw) {
     /* The two status pictures are hidden on local pages. */
-    fc_set_u32(0x487d20,fc_get_u32(0x487d20)|FC_ROW_HIDDEN);
-    fc_set_u32(0x487e00,fc_get_u32(0x487e00)|FC_ROW_HIDDEN);
+    uint32_t first=pc_menu_status_row(0)+PC_MENU_ROW_FLAGS;
+    uint32_t second=pc_menu_status_row(1)+PC_MENU_ROW_FLAGS;
+    fc_set_u32(first,fc_get_u32(first)|FC_ROW_HIDDEN);
+    fc_set_u32(second,fc_get_u32(second)|FC_ROW_HIDDEN);
     if (redraw) fc_menu_redraw();
 }
 

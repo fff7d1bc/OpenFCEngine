@@ -1,9 +1,11 @@
 #ifndef FC_NATIVE_INITIAL_GEOMETRY_H
 #define FC_NATIVE_INITIAL_GEOMETRY_H
 
+#include "rendering/models/player_draw.h"
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
+#include "math/transform_layout.h"
 #include "platform/game_memory.h"
 
 #include "native_initial_labels.h"
@@ -70,7 +72,7 @@ static inline void fc_geo_math(unsigned char *image) {
     fc_geo_bearings(image);
     *fc_geo_at(image, 0x48c154) = 1; /* legacy texture filter */
     for (unsigned axis = 0; axis < 3; ++axis)
-        fc_geo_word(image, 0x48c158 + 16 * axis, 1u << 16); /* 3x3 identity */
+        fc_geo_word(image, PC_MODEL_IDENTITY + 16 * axis, 1u << 16); /* 3x3 identity */
 
     /* Highest set bit for each nonzero byte. The score for zero is zero. */
     unsigned char *magnitude = fc_geo_at(image, 0x48c188);
@@ -200,8 +202,8 @@ static inline void fc_geo_ribbon(unsigned char *image, unsigned frame, unsigned 
 
 static inline void fc_geo_effects(unsigned char *image) {
     /* The proxy glows start red. The two sockets share a live tint word. */
-    fc_geo_color(image, 0x48c4e0, 127, 0, 0);
-    unsigned char *sockets = fc_geo_at(image, 0x48c4e4);
+    fc_geo_color(image, PC_BEACON_COLOUR, 127, 0, 0);
+    unsigned char *sockets = fc_geo_at(image, PC_BEACON_SOCKETS);
     sockets[0] = 1;
     sockets[1] = 2;
 
@@ -209,27 +211,27 @@ static inline void fc_geo_effects(unsigned char *image) {
        player's direction arrow. Four shaft corners precede its triangle. */
     enum { half_width = 64, reach = 2 * half_width };
     for (unsigned corner = 0; corner < 4; ++corner) {
-        unsigned p = 0x48c4e8 + 8 * corner;
+        unsigned p = PC_PLAYER_ARROW + 8 * corner;
         int x = (corner == 1 || corner == 2) ? half_width : -half_width;
         fc_geo_half(image, p, (uint16_t)x);
         if (corner >= 2) fc_geo_half(image, p + 4, (uint16_t)-reach);
     }
-    fc_geo_half(image, 0x48c508, (uint16_t)-reach);
-    fc_geo_half(image, 0x48c514, reach);
-    fc_geo_half(image, 0x48c518, reach);
+    fc_geo_half(image, PC_PLAYER_ARROW + 4*8, (uint16_t)-reach);
+    fc_geo_half(image, PC_PLAYER_ARROW + 5*8 + 4, reach);
+    fc_geo_half(image, PC_PLAYER_ARROW + 6*8, reach);
 
     /* The beam has two independent endpoint colours and widths. The draw
        code overwrites its starting UV rectangle with a random flash frame. */
     for (unsigned end = 0; end < 2; ++end) {
-        fc_geo_color(image, 0x48c520 + 4 * end, 127, 127, 127);
-        fc_geo_word(image, 0x48c528 + 4 * end, 64);
+        fc_geo_color(image, PC_FLASH_STYLE + 4 * end, 127, 127, 127);
+        fc_geo_word(image, PC_FLASH_STYLE + 8 + 4 * end, 64);
     }
-    fc_geo_bounds(image, 0x48c530, 207, 177, 226, 240);
-    fc_geo_word(image, 0x48c534, 9); /* texture sheet */
-    fc_geo_word(image, 0x48c538, 3); /* beam flags */
-    fc_geo_bounds(image, 0x48c540, 215, 22, 227, 52);
-    fc_geo_bounds(image, 0x48c544, 229, 22, 240, 52);
-    fc_geo_bounds(image, 0x48c548, 242, 22, 254, 52);
+    fc_geo_bounds(image, PC_FLASH_UV, 207, 177, 226, 240);
+    fc_geo_word(image, PC_FLASH_STYLE + 20, 9); /* texture sheet */
+    fc_geo_word(image, PC_FLASH_STYLE + 24, 3); /* beam flags */
+    fc_geo_bounds(image, PC_FLASH_FRAMES, 215, 22, 227, 52);
+    fc_geo_bounds(image, PC_FLASH_FRAMES + 4, 229, 22, 240, 52);
+    fc_geo_bounds(image, PC_FLASH_FRAMES + 8, 242, 22, 254, 52);
 
     /* Static trail and four equal-width animation frames on the next atlas. */
     fc_geo_ribbon(image, 0, 9, 144, 84, 19, 64);

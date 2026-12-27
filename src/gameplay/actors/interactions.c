@@ -97,21 +97,21 @@ void fc_initialize_marker(FcActorMessage message) {
 }
 
 void fc_tick_video_surface(uint32_t actor) {
-    uint8_t state=fc_get_u8(actor+160);
+    uint8_t state=fc_get_u8(actor+VIDEO_FLAGS);
     if (!(state&1)) return;
     uint32_t frame=fc_get_u32(PC_RADIO_FRAME);
     int seen=state&2;
-    int same=seen && frame && (uint32_t)(int16_t)fc_get_u16(actor+164)==fc_get_u32(PC_RADIO_STREAM);
+    int same=seen && frame && (uint32_t)(int16_t)fc_get_u16(actor+VIDEO_STREAM)==fc_get_u32(PC_RADIO_STREAM);
     switch (fc_video_surface_action(seen,frame!=0,same)) {
     case FC_SURFACE_EXPIRE: {
         uint32_t flags=fc_get_u32(actor+PC_ACTOR_FLAGS);
-        fc_set_u16(actor+164,-10);
-        fc_set_u8(actor+160,state&~3u);
+        fc_set_u16(actor+VIDEO_STREAM,-10);
+        fc_set_u8(actor+VIDEO_FLAGS,state&~3u);
         fc_set_u32(actor+PC_ACTOR_FLAGS,flags&~8u);
-        fc_set_u32(0x511c10,fc_get_u32(0x511c10)-1);
+        fc_set_u32(PC_RADIO_SCREEN_COUNT,fc_get_u32(PC_RADIO_SCREEN_COUNT)-1);
         break;
     }
-    case FC_SURFACE_SHOW: fc_set_u8(actor+160,state|2); break;
+    case FC_SURFACE_SHOW: fc_set_u8(actor+VIDEO_FLAGS,state|2); break;
     case FC_SURFACE_WAIT: break;
     }
 }

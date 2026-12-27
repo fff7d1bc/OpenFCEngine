@@ -9,6 +9,7 @@
    the clock and write the end countdown through bound references. */
 enum {
     PC_MISSION_ACCOUNTED=0x511e4c, PC_MISSION_CLOCK=0x511ee4,
+    PC_MISSION_REAL_CLOCK=0x511e54, /* unpaused sample also recorded for spatial audio */
     PC_FRAME_SERIAL=0x511f40,
     PC_MISSION_DELTA=0x511f58, PC_MISSION_COUNTDOWN=0x511fc0
 };
@@ -69,6 +70,7 @@ enum {
    four pairs of outpost orders. Setup clears this range up to EVENT. */
 enum {
     PC_SESSION_CPU_POINTS=PC_SESSION_POINTS+4,
+    PC_SESSION_GROUND=108, PC_SESSION_AIR=112,
     PC_SESSION_CPU_GROUND=116, PC_SESSION_CPU_AIR=120,
     PC_SESSION_CPU_MODE=156, PC_SESSION_OUTPOSTS=160,
     PC_SESSION_HOME_QUEUE=176, PC_SESSION_SPECIAL_QUEUE=184,

@@ -1,4 +1,5 @@
 /* Map and terrain share one selected light grid and a packed UV offset. */
+#include "gameplay/rewrite_session_layout.h"
 #include "terrain.h"
 #include "rewrite_view_layout.h"
 #include "rewrite_terrain_packet.h"
@@ -7,7 +8,7 @@
 #include "math/rewrite_angles.h"
 #include "platform/records.h"
 
-enum { SCENE_CLOCK=0x511ee4, REMAINING=0x4a3b08, PEAKS=0x4a3c08 };
+enum { REMAINING=0x4a3b08, PEAKS=0x4a3c08 };
 
 static void folded_grid(uint32_t descriptor) {
     for (unsigned i=0;i<256;i+=4) {
@@ -22,7 +23,7 @@ static void folded_grid(uint32_t descriptor) {
 static void pulse_grid(uint32_t descriptor) {
     unsigned shift=8+((descriptor>>20)&15),base=(descriptor>>8)&255;
     uint32_t step=256u<<((descriptor>>16)&15);
-    uint32_t clock=(descriptor&255)*fc_get_u32(SCENE_CLOCK);
+    uint32_t clock=(descriptor&255)*fc_get_u32(PC_MISSION_CLOCK);
     uint32_t mask=16*step-1;
     for (unsigned row=0;row<16;row++) {
         uint32_t phase=clock+(15-row)*step*(((descriptor>>24)&15)!=0);
@@ -36,7 +37,7 @@ static void pulse_grid(uint32_t descriptor) {
 
 static uint32_t scroll(uint32_t field) {
     uint32_t speed=(uint32_t)(int8_t)fc_get_u8(field);
-    return speed?fc_uv_offset(speed,fc_get_u32(SCENE_CLOCK)).offset:0;
+    return speed?fc_uv_offset(speed,fc_get_u32(PC_MISSION_CLOCK)).offset:0;
 }
 
 void fc_terrain_section_effects(uint32_t section) {

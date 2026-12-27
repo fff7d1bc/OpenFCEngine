@@ -1,6 +1,8 @@
 /* The game thread consumes completed archive reads. Music borrows chunks
    until the device acknowledges them. Speech and portrait data live in
    dedicated buffers so repeated lines need no new read. */
+#include "rendering/hud/hud.h"
+#include "platform/rewrite_display_layout.h"
 #include "game_stream.h"
 #include "archive_reader.h"
 #include "game_pool.h"
@@ -10,6 +12,7 @@
 #include "audio/playback.h"
 #include "audio/audio_world.h"
 #include "gameplay/rewrite_session_layout.h"
+#include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/scripts/rewrite_expression.h"
 #include "rendering/hud/rewrite_radio_layout.h"
 #include "ui/install_settings.h"
@@ -216,11 +219,11 @@ int fc_stream_request(uint32_t key,uint32_t actor,int force) {
     int prepend=request==FC_SPEECH_INTERRUPT;
     if (prepend) fc_stream_interrupt();
     /* A world screen requests the same portrait as the radio HUD. */
-    if (fc_get_u8(actor+22)==34) {
-        fc_set_u32(actor+36,fc_get_u32(actor+36)|8);
-        fc_set_u32(0x511c10,fc_get_u32(0x511c10)+1);
-        fc_set_u8(actor+160,fc_get_u8(actor+160)|1);
-        fc_set_u16(actor+164,key);
+    if (fc_get_u8(actor+PC_ACTOR_CLASS)==34) {
+        fc_set_u32(actor+PC_ACTOR_FLAGS,fc_get_u32(actor+PC_ACTOR_FLAGS)|8);
+        fc_set_u32(PC_RADIO_SCREEN_COUNT,fc_get_u32(PC_RADIO_SCREEN_COUNT)+1);
+        fc_set_u8(actor+VIDEO_FLAGS,fc_get_u8(actor+VIDEO_FLAGS)|1);
+        fc_set_u16(actor+VIDEO_STREAM,key);
     }
     put_request((SpeechRequest){(int16_t)key,1,actor},prepend);
     return 1;
@@ -288,13 +291,13 @@ void fc_stream_colours(void) {
     static int converted;
     if (converted) return;
     converted=1;
-    if (fc_get_u8(0x511ee0) && !fc_get_u32(0x511f90))
+    if (fc_get_u8(PC_DISPLAY_RGB565) && !fc_get_u32(PC_DISPLAY_RENDERER))
         for (unsigned i=0;i<16;i++)
-            fc_set_u16(0x48b2b0+2*i,fc_stream_colour(fc_get_u16(0x48b2b0+2*i)));
+            fc_set_u16(PC_HUD_INKS+2*i,fc_stream_colour(fc_get_u16(PC_HUD_INKS+2*i)));
 }
 
 static void convert_portrait(uint32_t resource) {
-    if (fc_get_u32(0x511f90) || !fc_get_u8(0x511ee0)) return;
+    if (fc_get_u32(PC_DISPLAY_RENDERER) || !fc_get_u8(PC_DISPLAY_RGB565)) return;
     uint32_t palette=fc_get_u32(resource)+4;
     for (unsigned i=0;i<256;i++) {
         uint16_t rgb=fc_get_u16(palette+i*2);
@@ -453,7 +456,7 @@ void fc_stream_open(const char *mission) {
        publishes its own origin when the first frame becomes available. */
     stream.speech=fc_pool_alloc(0x25b42,2);
     stream.image=fc_pool_alloc(0x34a54,2);
-    fc_set_u32(0x511c10,0);
+    fc_set_u32(PC_RADIO_SCREEN_COUNT,0);
     stream.key=UINT32_MAX;
     stream.state=stream.replace=stream.stopped=0;
     stream.deadline=stream.resources=0;

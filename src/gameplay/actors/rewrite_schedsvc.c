@@ -592,10 +592,11 @@ void fc_prepare_contacts(void) {
     FcContactArea area;
     if (fc_get_u32(session+PC_SESSION_MODE)==FC_SESSION_ASSAULT) {
         uint32_t grid=fc_get_u32(PC_TERRAIN_GRID);
-        uint32_t width=fc_get_u32(0x4a3038);
+        uint32_t width=fc_get_u32(PC_GRID_FULL_WIDTH);
         uint32_t edge=fc_get_u32(grid+PC_TERRAIN_BORDER);
-        uint32_t height=fc_get_u32(0x4a303c);
+        uint32_t height=fc_get_u32(PC_GRID_FULL_HEIGHT);
         uint32_t border=4*edge-4;
+        /* Only the width loses two variable borders. */
         area=(FcContactArea){border,border,width-2*border,height-16};
     } else {
         uint32_t single=fc_get_u32(PC_PLAYER_COUNT);
@@ -625,8 +626,8 @@ void fc_prepare_contacts(void) {
 /* A Cact resource holds either a specialized record or a normal actor
    with a variable-length resource table. */
 int fc_setup_actor(uint32_t record) {
-    if (fc_get_u8(0x4a2910)) {
-        fc_set_u8(0x4a2910,0);
+    if (fc_get_u8(PC_FLIGHT_FIELD_PENDING)) {
+        fc_set_u8(PC_FLIGHT_FIELD_PENDING,0);
         fc_build_flight_field();
     }
     FcActorResource actor;

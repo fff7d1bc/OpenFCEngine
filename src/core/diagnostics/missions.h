@@ -1,5 +1,8 @@
 /* Session telemetry. Observe a successful archive open, not just the
    frontend selection. Global update numbers stay monotonic across missions. */
+#include "gameplay/weapons/rewrite_weapon_layout.h"
+#include "gameplay/actors/actor_class.h"
+#include "gameplay/actors/rewrite_actor_layout.h"
 #include "platform/records.h"
 #include "gameplay/missions/mission_slots.h"
 #include "platform/game_files.h"
@@ -106,14 +109,14 @@ static int visit_update(void) {
     if(!visit.active) return 0;
     visit.update_sample=samples;
     visit.has_update=1;
-    visit.phase=fc_get_u32(0x511fb8);
+    visit.phase=fc_get_u32(PC_PHASE);
     if(visit.live) return 0;
     visit.live=1;
     visit.first=updates;
-    uint32_t entity=fc_get_u32(0x511fd0),world=fc_get_u32(0x511f80);
+    uint32_t entity=fc_get_u32(PC_PLAYER_ACTORS),world=fc_get_u32(PC_SESSION);
 #ifdef FC_DESKTOP_PLAYER
     fc_scene_prepare_textures();
-    fc_visit_label(fc_get_u32(world+0x4c));
+    fc_visit_label(fc_get_u32(world+PC_SESSION_LEVEL));
     /* The archive can open before the final player count is published.
        Report shortcuts become active here, with the live bindings. */
     if(!reader.file){
@@ -124,16 +127,16 @@ static int visit_update(void) {
     }
 #endif
     fprintf(stderr,"visit-live id=%u tick=%u mode=%u pa=%u cw=%u difficulty=%u player=%x actor=%u state=",
-            visit.id,updates,fc_get_u8(0x511e03),fc_get_u8(0x511e00),fc_get_u8(0x511e01),fc_get_u32(world+0x4c),
-            entity,entity?fc_get_u16(entity+0x14)&32767:0);
-    for(unsigned i=0;i<68;i++) fprintf(stderr,"%02x",fc_get_u8(0x511e00+i));
+            visit.id,updates,fc_get_u8(PC_SAVE_MODE),fc_get_u8(PC_SAVE_PA),fc_get_u8(PC_SAVE_CW),fc_get_u32(world+PC_SESSION_LEVEL),
+            entity,entity?fc_get_u16(entity+PC_ACTOR_NUMBER)&32767:0);
+    for(unsigned i=0;i<FC_SAVE_BYTES;i++) fprintf(stderr,"%02x",fc_get_u8(PC_PROGRESS+i));
     fprintf(stderr,"\n");
     /* The menu record and the equipment assigned to the live player
        are separate. Check both on real starts and on replay. */
-    if(entity && fc_get_u8(entity+0x16)==1) {
-        uint32_t v=fc_get_u32(entity+0xac);
+    if(entity && fc_get_u8(entity+PC_ACTOR_CLASS)==FC_CLASS_PLAYER) {
+        uint32_t v=fc_get_u32(entity+PC_ACTOR_PLAYER);
         if(v) fprintf(stderr,"equipment visit=%u player=0 ids=%u,%u,%u\n",
-                      visit.id,fc_get_u8(v+0x90),fc_get_u8(v+0x91),fc_get_u8(v+0x92));
+                      visit.id,fc_get_u8(pc_weapon_id(v,0)),fc_get_u8(pc_weapon_id(v,1)),fc_get_u8(pc_weapon_id(v,2)));
     }
     visit_snapshot("live");
     return 1;

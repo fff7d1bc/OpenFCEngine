@@ -1,4 +1,5 @@
 /* Menu presentation and event pacing. */
+#include "platform/rewrite_display_layout.h"
 #include "menu_internal.h"
 #include "frontend_actions.h"
 #include "rewrite_configsvc.h"
@@ -14,7 +15,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { PC_MENU_GLIDE=0x511fa4, PC_MENU_THRASH=0x511fe4 };
 
 void fc_menu_init(void) {
     fc_config_reset_progress(1);
@@ -23,7 +23,7 @@ void fc_menu_init(void) {
 }
 
 static int hardware_selected(void) {
-    return fc_get_u8(PC_MENU_GLIDE) || fc_get_u8(PC_MENU_THRASH);
+    return fc_get_u8(PC_DISPLAY_GLIDE) || fc_get_u8(PC_DISPLAY_THRASH);
 }
 
 static void release_card(void) {
@@ -107,7 +107,7 @@ uint32_t fc_menu_run(void) {
     fc_session_load_failure();
     restore_progress();
     fc_game_audio_end();
-    fc_set_u8(PC_MENU_RESTORE,fc_get_u8(PC_MENU_FULL));
+    fc_set_u8(PC_MENU_RESTORE,fc_get_u8(PC_DISPLAY_FULL));
     fc_set_u8(PC_MENU_ACTIVE,1);
     if (hardware_selected() && fc_display_status()) fc_game_exit(UINT32_MAX);
     fc_menu_resize();

@@ -136,7 +136,7 @@ static inline unsigned fc_mn_prepend(unsigned char *image, unsigned *limit,
 static inline void fc_mn_display(unsigned char *image) {
     enum { software=0x4863ec, glide=0x4863e4, d3d=0x4863e0,
            automatic=0x4863d4, pentium=0x4863cc, pentium_ii=0x4863c0 };
-    *fc_mn_at(image,0x486248)=1; /* stay in the application until Quit */
+    *fc_mn_at(image,PC_MENU_RUNNING)=1; /* stay in the application until Quit */
     fc_mn_word(image,0x48624c,1); /* preserved adjacent default, no known reader */
     for (unsigned index=0;index<3;index++) {
         unsigned renderer=0x486250+12*index, cpu=0x486278+8*index;
@@ -352,7 +352,7 @@ static inline void fc_mn_home(unsigned char *image) {
     static const unsigned linked[]={leave,preferences,mode,start};
     const unsigned mode_art=0x4876b0, player_art=0x4876b8;
     *fc_mn_at(image,0x4875e0)=1; /* preserved adjacent default, no known reader */
-    *fc_mn_at(image,0x4875e4)=1; /* mode button initially enabled */
+    *fc_mn_at(image,PC_MENU_MODE_ENABLED)=1; /* mode button initially enabled */
     fc_mn_word(image,0x4876a8,66); /* shared animation countdown in ms */
     fc_mn_word(image,mode_art,86);
     fc_mn_word(image,mode_art+4,16);
@@ -473,7 +473,7 @@ static inline void fc_mn_loadout(unsigned char *image, unsigned player) {
         }
     }
     fc_mn_row(image,rows+6*PC_MENU_ROW_BYTES,dx+18,453,FC_MN_DIFFICULTY,3,0);
-    fc_mn_row(image,rows+10*PC_MENU_ROW_BYTES,dx+6,330,FC_MN_STATUS,3,animated);
+    fc_mn_row(image,pc_menu_status_row(player),dx+6,330,FC_MN_STATUS,3,animated);
     for (unsigned left=0;left<2;left++) {
         unsigned faces=FC_MN_ARROWS+(7-left)*FC_MN_FACE_SLOT;
         if (!player) fc_mn_arrow(image,faces,left?3:5);

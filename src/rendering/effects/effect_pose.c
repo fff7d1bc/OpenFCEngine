@@ -11,7 +11,7 @@
 #include "math/native_rng.h"
 #include "platform/records.h"
 
-enum { IDENTITY=0x48c158, ANCHOR=0x4a1390 };
+enum { ANCHOR=0x4a1390 };
 
 static void copy_words(volatile uint32_t *to,uint32_t from,unsigned count) {
     /* Overlapping poses use the value written by the preceding step. */
@@ -30,7 +30,7 @@ uint32_t fc_effect_source_pose(uint32_t owner) {
 void fc_init_effect(uint32_t effect,uint32_t definition) {
     fc_set_u8(effect+PC_FX_SUCCESSOR,fc_get_u8(definition+PC_FX_DEF_SUCCESSOR));
     fc_set_u8(effect+PC_FX_CUE,fc_get_u8(definition+22));
-    copy_words(fc_game_pointer(effect+PC_FX_POSE),IDENTITY,9);
+    copy_words(fc_game_pointer(effect+PC_FX_POSE),PC_MODEL_IDENTITY,PC_BASIS_WORDS);
     for (unsigned i=0;i<12;i+=4) fc_set_u32(effect+40+i,0);
     for (unsigned i=0;i<12;i+=4) fc_set_u32(effect+88+i,0);
     fc_set_u16(effect+22,fc_effect_duration(fc_get_u32(definition+32)));
@@ -90,7 +90,7 @@ static void axes(uint32_t definition,uint32_t parent,volatile uint32_t pose[12])
             return;
         }
     }
-    copy_words(pose,parent?parent+4:IDENTITY,9);
+    copy_words(pose,parent?parent+4:PC_MODEL_IDENTITY,PC_BASIS_WORDS);
 }
 
 static uint32_t radial_part(uint32_t word,uint32_t distance) {

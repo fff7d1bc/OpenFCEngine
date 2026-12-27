@@ -1,5 +1,6 @@
 /* Each visit owns both effect banks. Release notifications can still
    inspect every live bucket until the last owner has been visited. */
+#include "rewrite_sprite_layout.h"
 #include "effect_lifetime.h"
 #include "effect_links.h"
 #include "effect_callbacks.h"
@@ -21,7 +22,7 @@ void fc_begin_effects(void) {
     fc_set_u32(PC_FX_AGGREGATE_QUEUE,0);
     memset(fc_game_pointer(PC_FX_ACTIVE),0,4*FC_GENERATOR_HEADS);
     fc_set_u32(PC_FX_NEWEST,0);
-    fc_set_u32(0x4a13e0,0);
+    fc_set_u32(PC_SPRITE_OWNERS,0);
 }
 
 static void release_owners(uint32_t owner) {

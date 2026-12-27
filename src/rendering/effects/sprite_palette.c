@@ -10,7 +10,6 @@
 #include "gameplay/missions/native_initsvc.h"
 
 enum {
-    PYR_PALETTES=0x4a2c04, PYR_PAGE=0x50e2d8, PYR_PAGE2=0x50e2dc,
     PYR_COLORS=256, PYR_VARIANTS=64, PYR_LIGHT_BYTES=0x8004,
     PYR_NEUTRAL=0x4004, PYR_FRAME_BYTES=8
 };
@@ -54,9 +53,9 @@ static void lighting(uint32_t src,uint32_t table,uint32_t count) {
 
 static int load(uint32_t resource) {
     uint32_t page=fc_pool_alloc(0x20000,0);
-    fc_set_u32(PYR_PAGE,page);
+    fc_set_u32(PC_PYR_PAGE,page);
     if (!page) return 0;
-    fc_set_u32(PYR_PAGE2,page+0x10000);
+    fc_set_u32(PC_PYR_PAGE2,page+0x10000);
     uint32_t src=fc_get_u32(resource),count=fc_get_u32(src+8);
     if ((int32_t)count<1) return 0;
     fc_set_u32(PC_PYR_COUNT,count);
@@ -77,7 +76,7 @@ static int load(uint32_t resource) {
         src+=bytes;
     }
     uint32_t palettes=fc_pool_alloc(PYR_LIGHT_BYTES*count,2);
-    fc_set_u32(PYR_PALETTES,palettes);
+    fc_set_u32(PC_PYR_PALETTES,palettes);
     if (!palettes) return 0;
     lighting(src+8,palettes,count);
     src+=16+count*(4+2*PYR_COLORS);

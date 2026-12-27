@@ -128,6 +128,7 @@ tests/gameplay/ai/rewrite_route_policy_test.c src/gameplay/ai/rewrite_navigation
 tests/gameplay/actors/rewrite_teleport_layout_test.c
 tests/gameplay/weapons/rewrite_weapon_layout_test.c
 tests/replay/tape_observations_test.c src/ui/profile.c
+tests/replay/tape_v1_test.c
 tests/rendering/opengl/texture_scale_test.c
 tests/rendering/opengl/texture_source_test.c src/rendering/opengl/texture_source.c src/resources/native_streamsvc.c
 tests/math/native_rng_rules_test.c src/math/native_rng.c src/math/game_rng.c

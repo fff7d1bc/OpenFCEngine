@@ -8,6 +8,14 @@ enum {
     PC_RADIO_FRAME=0x50e8ec, PC_RADIO_STREAM=0x50e8f0
 };
 
+/* Each accepted world-screen request increments a 32-bit count. Expiry
+   releases one request. Any nonzero count suppresses the HUD portrait.
+   The class 34 actor keeps a state byte and the signed 16-bit stream ID. */
+enum {
+    PC_RADIO_SCREEN_COUNT=0x511c10,
+    VIDEO_FLAGS=160, VIDEO_STREAM=164
+};
+
 /* The stream image is a handle. Its data begins with a frame count
    and 256 two-byte palette entries, followed by 64x48 indexed frames. */
 enum {

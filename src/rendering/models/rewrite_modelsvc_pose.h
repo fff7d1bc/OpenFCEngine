@@ -12,9 +12,7 @@ enum {
     PC_PIECE_X=0, PC_PIECE_Y=2, PC_PIECE_Z=4,
     PC_PIECE_TURN_X=12, PC_PIECE_TURN_Y=14, PC_PIECE_MOTION_BYTES=20
 };
-enum {
-    PC_MODEL_IDENTITY=0x48c158, PC_MODEL_NORMAL_DATA=0x4a0758
-};
+enum { PC_MODEL_NORMAL_DATA=0x4a0758 };
 
 /* Slot n inherits from slot n-1, including a zero slot supplied by
    the caller. Keep the byte displacement for the child handoff. */

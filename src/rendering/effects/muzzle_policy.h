@@ -1,6 +1,9 @@
 #ifndef FC_MUZZLE_POLICY_H
 #define FC_MUZZLE_POLICY_H
 /* Muzzle appearance only. Frame selection and geometry are shared by all policies. */
+#include "rendering/models/player_draw.h"
+#include "rendering/view/rewrite_view_layout.h"
+#include "gameplay/rewrite_session_layout.h"
 #include "platform/records.h"
 #include <stdint.h>
 #include "rendering/rewrite_draw_layout.h"
@@ -34,7 +37,7 @@ static inline int fc_muzzle_viewport(uint32_t packet) {
         if(y>hi_y)hi_y=y;
     }
     /* Projection uses quarter pixels. The selected renderer clips the polygon. */
-    return hi_x>=0 && lo_x<(fc_get_u8(0x511f54)?1280:2560) && hi_y>=0 && lo_y<1920;
+    return hi_x>=0 && lo_x<(fc_get_u8(PC_SPLIT)?1280:2560) && hi_y>=0 && lo_y<1920;
 }
 static inline uint32_t fc_muzzle_half_rgb(uint32_t word) {
     /* Integer channels round down:127 becomes63. This is nominal half input;
@@ -66,13 +69,13 @@ static inline uint32_t fc_muzzle_rng_digest(void) {
 static inline unsigned fc_muzzle_begin(const uint32_t start[3],const uint32_t end[3],uint32_t descriptor) {
     if(!fc_muzzle_target(descriptor) || fc_muzzle_diagnostic_serial>=32) return 0;
     unsigned serial=++fc_muzzle_diagnostic_serial;
-    uint32_t camera=fc_get_u32(0x511f48);
+    uint32_t camera=fc_get_u32(PC_VIEW);
     fprintf(stderr,"muzzle begin serial=%u policy=%u phase=%u clock=%u split=%u arena=%x uv=%08x rgb=%08x,%08x width=%u,%u start=%d,%d,%d end=%d,%d,%d camera=%d,%d,%d rng=%08x\n",
-        serial,FC_MUZZLE_POLICY,fc_get_u32(0x511fb8),fc_get_u32(0x511ee4),fc_get_u8(0x511f54),fc_get_u32(FC_DRAW_CURSOR),
+        serial,FC_MUZZLE_POLICY,fc_get_u32(PC_PHASE),fc_get_u32(PC_MISSION_CLOCK),fc_get_u8(PC_SPLIT),fc_get_u32(FC_DRAW_CURSOR),
         fc_get_u32(descriptor+0x10),fc_get_u32(descriptor),fc_get_u32(descriptor+4),fc_get_u32(descriptor+8),fc_get_u32(descriptor+12),
         (int32_t)start[0],(int32_t)start[1],(int32_t)start[2],
         (int32_t)end[0],(int32_t)end[1],(int32_t)end[2],
-        camera?(int32_t)fc_get_u32(camera+0x7c):0,camera?(int32_t)fc_get_u32(camera+0x80):0,camera?(int32_t)fc_get_u32(camera+0x84):0,
+        camera?(int32_t)fc_get_u32(camera+PC_VIEW_EYE):0,camera?(int32_t)fc_get_u32(camera+PC_VIEW_EYE+4):0,camera?(int32_t)fc_get_u32(camera+PC_VIEW_EYE+8):0,
         fc_muzzle_rng_digest());
     return serial;
 }
@@ -89,7 +92,7 @@ static inline void fc_muzzle_end(unsigned serial,uint32_t base) {
     if(!serial)return;
     uint32_t end=fc_get_u32(FC_DRAW_CURSOR),bytes=end-base;
     fprintf(stderr,"muzzle end serial=%u bytes=%u uv=%08x source_rgb=%08x,%08x rng=%08x",
-        serial,bytes,fc_get_u32(0x48c530),fc_get_u32(0x48c520),fc_get_u32(0x48c524),fc_muzzle_rng_digest());
+        serial,bytes,fc_get_u32(PC_FLASH_UV),fc_get_u32(PC_FLASH_STYLE),fc_get_u32(PC_FLASH_STYLE+4),fc_muzzle_rng_digest());
     if(bytes==FC_DRAW_PACKET_BYTES)fprintf(stderr," packet_rgb=%08x,%08x,%08x,%08x flags=%02x class=%u bank=%u",
         fc_get_u32(base+0x18),fc_get_u32(base+0x1c),fc_get_u32(base+0x20),fc_get_u32(base+0x24),
         fc_get_u8(base+4),fc_get_u8(base+6),fc_get_u8(base+7));

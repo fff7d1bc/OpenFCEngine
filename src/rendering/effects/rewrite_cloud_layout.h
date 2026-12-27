@@ -2,11 +2,12 @@
    28-byte cells. Keep access widths and reads after callbacks local. */
 #ifndef FC_REWRITE_CLOUD_LAYOUT_H
 #define FC_REWRITE_CLOUD_LAYOUT_H
+#include "gameplay/rewrite_session_layout.h"
 #include "rewrite_effect_layout.h"
 #include "native_effectsvc.h"
 
 enum {
-    PC_CLOUD_TOTAL=0x511c00, PC_CLOUD_FRAME=0x511f40, PC_CLOUD_DEF_DURATION=32,
+    PC_CLOUD_TOTAL=0x511c00, PC_CLOUD_FRAME=PC_FRAME_SERIAL, PC_CLOUD_DEF_DURATION=32,
     PC_CLOUD_FREE=100, PC_CLOUD_ACTIVE=104, PC_CLOUD_STORAGE=108, PC_CLOUD_ACCELERATION=114,
     PC_CLOUD_TARGET_X=118, PC_CLOUD_TARGET_Y=120, PC_CLOUD_TARGET_Z=122,
     PC_CLOUD_DRAG=124, PC_CLOUD_MASS=126, PC_CLOUD_MIN_SPEED=128, PC_CLOUD_MAX_SPEED=130,

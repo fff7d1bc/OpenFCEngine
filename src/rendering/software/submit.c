@@ -1,5 +1,9 @@
 /* Reuse each packet's depth word for its next link. Insert from the
    tail so equal-depth records retain the order chosen by producers. */
+#include "ui/local_play.h"
+#include "rendering/view/rewrite_view_layout.h"
+#include "gameplay/rewrite_session_layout.h"
+#include "platform/rewrite_display_layout.h"
 #include "submit.h"
 #include "packet_store.h"
 #include "packet.h"
@@ -24,7 +28,7 @@ static void reset_buckets(void) {
 }
 
 static void setup_colors(void) {
-    unsigned shift=fc_get_u8(DP_WIDE)!=0;
+    unsigned shift=fc_get_u8(PC_DISPLAY_RGB565)!=0;
     for (unsigned level=0;level<128;level++)
         for (unsigned component=0;component<32;component++) {
             uint32_t lane=2*(128*component+level);
@@ -96,11 +100,11 @@ static void prefix_command(uint32_t head,uint8_t style,uint16_t x,uint16_t y) {
 }
 
 static int viewport_visible(void) {
-    uint32_t slot=0x487080+20*fc_get_u32(DP_SCALE);
-    fc_set_u32(DP_FRAME,fc_get_u32(DP_PIXELS));
-    dp_viewport(fc_get_u32(slot),fc_get_u32(slot+4));
-    uint32_t role=fc_get_u32(DP_ROLE);
-    return (int32_t)role<0 || fc_get_u8(DP_SPLIT) || fc_get_u32(DP_VIEW)==(role&15);
+    uint32_t slot=pc_display_mode(fc_get_u32(PC_DISPLAY_REQUEST));
+    fc_set_u32(DP_FRAME,fc_get_u32(PC_DISPLAY_BACK_BITS));
+    dp_viewport(fc_get_u32(slot+PC_MODE_WIDTH),fc_get_u32(slot+PC_MODE_HEIGHT));
+    uint32_t role=fc_get_u32(FC_LOCAL_ROLE);
+    return (int32_t)role<0 || fc_get_u8(PC_SPLIT) || fc_get_u32(PC_CAMERA_INDEX)==(role&15);
 }
 
 void fc_submit_packets(int full_width) {
@@ -110,7 +114,7 @@ void fc_submit_packets(int full_width) {
     uint32_t start=fc_get_u32(FC_DRAW_RECORDS),end=fc_get_u32(FC_DRAW_CURSOR);
     if (start==end) return;
     uint32_t head=order_packets(start,end);
-    if (fc_get_u8(DP_SPLIT) || full_width) {
+    if (fc_get_u8(PC_SPLIT) || full_width) {
         prefix_command(head,16,!full_width && fc_get_u32(DP_ROTATION)?320:0,0);
         prefix_command(head,8,full_width?640:320,480);
     }
@@ -125,8 +129,8 @@ void fc_submit_packets(int full_width) {
 }
 
 void fc_submit_view(uint32_t view) {
-    fc_set_u32(DP_VIEW,view);
+    fc_set_u32(PC_CAMERA_INDEX,view);
     fc_submit_packets(0);
     uint32_t next=fc_get_u32(DP_ROTATION)+1;
-    fc_set_u32(DP_ROTATION,(int32_t)next>=(int32_t)fc_get_u32(DP_PLAYERS)?0:next);
+    fc_set_u32(DP_ROTATION,(int32_t)next>=(int32_t)fc_get_u32(PC_PLAYER_COUNT)?0:next);
 }

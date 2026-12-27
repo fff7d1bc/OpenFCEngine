@@ -1,5 +1,9 @@
 /* Only the game thread reads the current world and its loaded resources.
    The mixer works from the resulting levels and sample bytes. */
+#include "math/rewrite_angles.h"
+#include "ui/local_play.h"
+#include "rendering/view/rewrite_view_layout.h"
+#include "gameplay/actors/rewrite_actor_layout.h"
 #include "audio_world.h"
 #include "game_audio.h"
 #include "voice_pool.h"
@@ -10,8 +14,8 @@
 #include "resources/game_pool.h"
 
 FcAudioView fc_audio_current_view(void) {
-    return (FcAudioView){!fc_get_u8(0x511f54) && fc_get_u32(PC_PLAYER_COUNT)==2,
-                         fc_get_u32(0x511fa0)&1};
+    return (FcAudioView){!fc_get_u8(PC_SPLIT) && fc_get_u32(PC_PLAYER_COUNT)==2,
+                         fc_get_u32(FC_LOCAL_ROLE)&1};
 }
 
 uint32_t fc_audio_player(unsigned slot) {
@@ -19,24 +23,24 @@ uint32_t fc_audio_player(unsigned slot) {
 }
 
 uint8_t fc_audio_side(uint32_t actor) {
-    return fc_get_u8(fc_get_u32(actor+0xac)+0xc1);
+    return fc_get_u8(fc_get_u32(actor+PC_ACTOR_PLAYER)+PC_PLAYER_INDEX);
 }
 
 FcAudioPoint fc_audio_position(uint32_t actor) {
-    return (FcAudioPoint){fc_get_u32(actor+0x50),fc_get_u32(actor+0x58)};
+    return (FcAudioPoint){fc_get_u32(actor+PC_ACTOR_X),fc_get_u32(actor+PC_ACTOR_Z)};
 }
 
 uint32_t fc_audio_generation(uint32_t actor) {
-    return fc_get_u32(actor+8);
+    return fc_get_u32(actor+PC_ACTOR_ID);
 }
 
 uint32_t fc_audio_now(void) {
-    return fc_get_u32(0x511e54);
+    return fc_get_u32(PC_MISSION_REAL_CLOCK);
 }
 
 uint32_t fc_audio_rotated_x(FcAudioPoint delta,uint32_t heading) {
     uint32_t sine,cosine;
-    fc_sincos(heading,fc_game_pointer(0x48b8c8),&sine,&cosine);
+    fc_sincos(heading,pc_quarter_wave(),&sine,&cosine);
     return fc_fixed_product(delta.x,cosine)-fc_fixed_product(delta.z,sine);
 }
 

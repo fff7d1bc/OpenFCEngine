@@ -5,7 +5,8 @@
 #include "native_view_grid.h"
 
 enum {
-    PC_VIEW=0x511f48, PC_SPLIT=0x511f54,
+    /* The results board also selects a player through the camera index. */
+    PC_CAMERA_INDEX=0x511d20, PC_VIEW=0x511f48, PC_SPLIT=0x511f54,
     PC_POINT_X=0, PC_POINT_Y=2, PC_POINT_Z=4, PC_POINT_MASK=7,
     PC_POINT_BYTES=8, PC_QUAD_WIDTH=8, PC_QUAD_HEIGHT=10
 };
@@ -45,11 +46,15 @@ static inline uint32_t pc_view_record(uint32_t view,uint32_t row,uint32_t column
     return PC_VIEW_FIELDS+PC_VIEW_STRIDE*view+pc_view_tile_offset(row,column);
 }
 
-/* The cameras share one grid. A cell holds the first node index in one
-   byte, zero for empty. Each node stores an actor and a full next pointer. */
+/* The cameras share one grid. The loader allocates four by four cells
+   per section and keeps the full extents for Precinct Assault. Each tick
+   uses the start of that allocation for its active rectangle. A cell
+   holds the first node index in one byte, zero for empty. Each node
+   stores an actor and a full next pointer. */
 enum {
     PC_GRID_NEXT=0x4a3024, PC_GRID_Z=0x4a3028, PC_GRID_X=0x4a302c,
     PC_GRID_WIDTH=0x4a3030, PC_GRID_HEIGHT=0x4a3034,
+    PC_GRID_FULL_WIDTH=0x4a3038, PC_GRID_FULL_HEIGHT=0x4a303c,
     PC_GRID_CELLS=0x4a31b0, PC_GRID_NODES=0x4a31b8, PC_GRID_NODE_BYTES=8
 };
 static inline uint32_t pc_grid_node(uint32_t index) {

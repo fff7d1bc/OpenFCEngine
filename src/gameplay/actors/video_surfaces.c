@@ -1,5 +1,6 @@
 /* A video surface projects a 3 by 5 grid into eight quads. A separate
    marker actor supplies the per-player screen settings. */
+#include "platform/rewrite_display_layout.h"
 #include "actor_callbacks.h"
 #include "interactions.h"
 #include "native_world.h"
@@ -18,7 +19,7 @@
 #include "resources/game_stream.h"
 
 enum {
-    VIDEO_FLAGS=160, VIDEO_SIDES=161, VIDEO_RADIUS=162, VIDEO_STREAM=164,
+    VIDEO_SIDES=161, VIDEO_RADIUS=162,
     VIDEO_POINTS=168, VIDEO_COLUMNS=3, VIDEO_ROWS=5, VIDEO_VERTICES=VIDEO_COLUMNS*VIDEO_ROWS,
     MARKER_VIEW=160, MARKER_PENDING=161, MARKER_GROUPS=164, MARKER_SETTINGS=168,
     PLAYER_MARKER=768
@@ -54,7 +55,7 @@ static void initialize_surface(FcActorMessage message) {
 }
 
 static void grid_uv(uint32_t packet,unsigned offset) {
-    int tiled=(int32_t)fc_get_u32(0x511f90)>0;
+    int tiled=(int32_t)fc_get_u32(PC_DISPLAY_RENDERER)>0;
     uint32_t u=tiled?offset&63:offset;
     uint32_t v=tiled?fc_grid_row(offset):0;
     /* In a single row the last right edge stops at 255. */

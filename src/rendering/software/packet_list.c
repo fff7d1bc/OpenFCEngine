@@ -1,5 +1,6 @@
 /* Depth buckets and draw commands share a linked list. The session sees
    the raw packets before software projection or material conversion. */
+#include "platform/rewrite_display_layout.h"
 #include "packet_store.h"
 #include "packet.h"
 #include "polygon.h"
@@ -10,7 +11,7 @@ static void set_clip(const FcDrawPacket *p,unsigned mode) {
     int32_t x=fc_packet_scale(p->xy[0].x,mode),y=fc_packet_scale(p->xy[0].y,mode);
     switch (p->style&31) {
     case 8: dp_viewport((uint32_t)x,(uint32_t)y); break;
-    case 16: fc_set_u32(DP_FRAME,fc_get_u32(DP_PIXELS)+(uint32_t)y*fc_get_u32(DP_PITCH)+2u*x); break;
+    case 16: fc_set_u32(DP_FRAME,fc_get_u32(PC_DISPLAY_BACK_BITS)+(uint32_t)y*fc_get_u32(PC_DISPLAY_BACK_PITCH)+2u*x); break;
     }
 }
 
@@ -27,8 +28,8 @@ static void polygon(FcRasterTarget target,const FcDrawPacket *p,const FcPacketBo
         .top=b->top,.bottom=b->bottom,.first=b->first,.count=b->count,
         .style=p->style,.format=p->format,.blend=p->blend,.wide=(uint8_t)wide
     };
-    face.target.width=(int32_t)fc_get_u32(0x48c988);
-    face.target.height=(int32_t)fc_get_u32(0x48c98c);
+    face.target.width=(int32_t)fc_get_u32(DP_FACE_WIDTH);
+    face.target.height=(int32_t)fc_get_u32(DP_FACE_HEIGHT);
     if (fc_dp_textured(p->style) && (p->format==3 || p->format==7)) {
         face.target.texture=fc_game_pointer(p->pixels);
         face.target.palette=fc_game_pointer(p->palette);
@@ -47,10 +48,10 @@ static void polygon(FcRasterTarget target,const FcDrawPacket *p,const FcPacketBo
 static void draw_packet(uint32_t address) {
     FcPacketBounds bounds;
     FcDrawPacket packet;
-    unsigned mode=fc_get_u32(DP_SCALE);
+    unsigned mode=fc_get_u32(PC_DISPLAY_REQUEST);
     int32_t height=(int32_t)fc_get_u32(DP_HEIGHT);
     memcpy(&packet,fc_game_pointer(address),sizeof packet);
-    if (!fc_packet_prepare(&packet,mode,fc_get_u8(DP_DESATURATE),height,&bounds)) return;
+    if (!fc_packet_prepare(&packet,mode,fc_get_u8(PC_DISPLAY_DESATURATE),height,&bounds)) return;
     memcpy(fc_game_pointer(address),&packet,sizeof packet);
     unsigned kind=packet.style&7;
     if (!kind) {
@@ -58,9 +59,9 @@ static void draw_packet(uint32_t address) {
         return;
     }
     if (kind==7) return;
-    unsigned wide=fc_get_u8(DP_WIDE);
+    unsigned wide=fc_get_u8(PC_DISPLAY_RGB565);
     FcRasterTarget target={
-        .pixels=fc_game_pointer(fc_get_u32(DP_FRAME)),.pitch=fc_get_u32(DP_PITCH),
+        .pixels=fc_game_pointer(fc_get_u32(DP_FRAME)),.pitch=fc_get_u32(PC_DISPLAY_BACK_PITCH),
         .width=(int32_t)fc_get_u32(DP_WIDTH),.height=height
     };
     if (bounds.count>=3) polygon(target,&packet,&bounds,wide);

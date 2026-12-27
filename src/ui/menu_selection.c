@@ -1,5 +1,6 @@
 /* Local profile selection, loadouts and map navigation. A change of page
    can redraw twice, once over the old layout and once over the new one. */
+#include "platform/rewrite_display_layout.h"
 #include "menu_internal.h"
 #include "core/play_session.h"
 #include "frontend_actions.h"
@@ -185,7 +186,7 @@ void fc_menu_restore(void) {
     }
     show_gear();
     select_level(0);
-    fc_set_u8(0x511f78,fc_get_u8(PC_PROGRESS+40));
+    fc_set_u8(PC_DISPLAY_DESATURATE,fc_get_u8(PC_PROGRESS+40));
     layout(1);
 }
 
@@ -218,7 +219,7 @@ void fc_menu_activate(FcMenuAction action,uint32_t id) {
     case FC_MENU_HELP:
         fc_session_help(0);
         fc_movie_request(fc_get_u8(PC_SAVE_MODE)==1?FC_CRIME_RULES_MOVIE:FC_ASSAULT_RULES_MOVIE,
-                         mc_media_top(fc_get_u8(PC_MENU_FULL)),30,512,288);
+                         mc_media_top(fc_get_u8(PC_DISPLAY_FULL)),30,512,288);
         break;
     case FC_MENU_QUIT:
         if (fc_confirm_action(FC_QUIT_GAME)) fc_set_u32(PC_MENU_ACTION,FC_PHASE_LEAVE);
@@ -235,7 +236,7 @@ void fc_menu_activate(FcMenuAction action,uint32_t id) {
         break;
     case FC_MENU_MOVIE: {
         uint32_t name=fc_get_u32(menu_map_row(menu_campaign())+8);
-        fc_movie_request(name?fc_game_pointer(name):NULL,mc_media_top(fc_get_u8(PC_MENU_FULL)),30,512,288);
+        fc_movie_request(name?fc_game_pointer(name):NULL,mc_media_top(fc_get_u8(PC_DISPLAY_FULL)),30,512,288);
         break;
     }
     case FC_MENU_START:

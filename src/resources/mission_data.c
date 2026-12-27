@@ -1,5 +1,8 @@
 /* Each visit creates the tables in game order. Later resources and
    even the release passes can retain references to earlier allocations. */
+#include "rendering/effects/rewrite_effect_layout.h"
+#include "rendering/effects/native_generation.h"
+#include "rendering/hud/hud.h"
 #include "mission_data.h"
 #include "descriptor_list.h"
 #include "game_pool.h"
@@ -8,27 +11,31 @@
 #include "native_lifetime.h"
 #include "platform/records.h"
 #include "gameplay/rewrite_session_layout.h"
+#include "gameplay/actors/active_roster.h"
+#include "gameplay/actors/rewrite_actor_order.h"
 #include "gameplay/actors/rewrite_prop_layout.h"
 #include "gameplay/ai/rewrite_route_layout.h"
 #include "gameplay/combat/rewrite_cadence_layout.h"
+#include "gameplay/missions/native_progression.h"
 #include "gameplay/missions/rewrite_region_layout.h"
+#include "gameplay/physics/rewrite_terrain_layout.h"
+#include "gameplay/scripts/rewrite_message_layout.h"
 #include "gameplay/scripts/rewrite_schedule_layout.h"
 #include "gameplay/weapons/rewrite_weapon_layout.h"
 #include "rendering/effects/rewrite_sprite_layout.h"
+#include "rendering/models/rewrite_model_layout.h"
+#include "rendering/models/rewrite_modelsvc_material.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "math/native_math.h"
 #include "math/native_rng.h"
 #include "math/native_vector.h"
+#include "math/normal_table.h"
 #ifdef FC_DESKTOP_PLAYER
 #include "core/play_session.h"
 #endif
 
 enum {
-    FONT_COUNT=0x4a28c0,
-    FRAGMENT_BASE=0x4a2900, FRAGMENT_HEAD=0x4a2904,
-    FRAGMENT_COUNT=200, FRAGMENT_BYTES=88, FRAGMENT_NEXT=0x48,
-    ROOT_TABLE=0x4a2b58, SPAWN_TABLE=0x4a2fbc,
-    MODEL_FLAGS=0x511c04, MODEL_VERTICES=0x4a0f58, MODEL_AUX=0x4a074c
+    MODEL_FLAGS=0x511c04
 };
 
 void fc_reset_level_catalogues(void) {
@@ -39,7 +46,7 @@ void fc_reset_level_catalogues(void) {
 
 void fc_begin_level_math(void) {
     uint32_t table=fc_pool_alloc(2*FC_ROOT_COUNT,2);
-    fc_set_u32(ROOT_TABLE,table);
+    fc_set_u32(PC_NORM_TABLE,table);
     for (unsigned i=0;i<FC_ROOT_COUNT;i++) {
         uint32_t root=fc_root_q16(fc_reciprocal(i));
         int scale=(int)fc_bit_index(root)-10;
@@ -59,7 +66,7 @@ static void release_if_present(uint32_t field) {
 }
 
 void fc_end_level_math(void) {
-    release_if_present(ROOT_TABLE);
+    release_if_present(PC_NORM_TABLE);
 }
 
 void fc_reset_fire_configs(void) {
@@ -67,25 +74,30 @@ void fc_reset_fire_configs(void) {
 }
 
 static void actor_palette(void) {
+    enum { ACTOR_PALETTE=0x50e384 };
     static const uint32_t colours[31]={
         0x00f800,0xf8000000,0x00f80000,0xf8f80000,0x00f8f800,0xf800f800,0xf8f8f800,0x0078f800,
         0x007800,0x78000000,0x00780000,0x78780000,0x00787800,0x78007800,0x78787800,0x00387800,
         0x00f800,0xf8000000,0x00f80000,0x8080f800,0xf8807000,0x80f88000,0x0000f800,0xf8000000,
         0x00f80000,0xf8f80000,0x00f8f800,0xf800f800,0xf8f8f800,0x0078f800,0x78787800
     };
-    static const uint32_t reset[]={0x4a2a9c,0x50e400,0x50e404,0x4a2914,PC_RPNS_BASE,0x50e420,0x50e380};
+    static const uint32_t reset[]={
+        PC_SELECTION_DEADLINE,PC_ACTOR_HEAD,PC_ACTOR_TAIL,PC_ACTOR_SERIAL,
+        PC_RPNS_BASE,PC_ACTIVE_COUNT,0x50e380
+    };
     for (unsigned i=0;i<sizeof reset/sizeof *reset;i++) fc_set_u32(reset[i],0);
     /* Preserve the order of the three colors written before palette reset. */
-    fc_set_u32(0x50e384+4*2,colours[2]);
-    fc_set_u32(0x50e384+4*18,colours[18]);
-    fc_set_u32(0x50e384+4*24,colours[24]);
-    fc_set_u32(0x4a2a98,0);
+    fc_set_u32(ACTOR_PALETTE+4*2,colours[2]);
+    fc_set_u32(ACTOR_PALETTE+4*18,colours[18]);
+    fc_set_u32(ACTOR_PALETTE+4*24,colours[24]);
+    fc_set_u32(PC_RETRY_MASK,0);
     for (unsigned i=0;i<31;i++)
-        if (i!=2 && i!=18 && i!=24) fc_set_u32(0x50e384+4*i,colours[i]);
-    fc_set_u8(0x4a2910,1);
+        if (i!=2 && i!=18 && i!=24) fc_set_u32(ACTOR_PALETTE+4*i,colours[i]);
+    fc_set_u8(PC_FLIGHT_FIELD_PENDING,1);
     uint32_t session=fc_get_u32(PC_SESSION);
-    uint32_t level=fc_get_u32(session+92)==1 ? 254 : fc_get_u32(session+12)==2 ? 300 : 200;
-    fc_set_u32(0x50e424,level);
+    uint32_t limit=fc_get_u32(session+PC_SESSION_MODE)==FC_SESSION_ASSAULT ? FC_SELECTION_PAIRED :
+                   fc_get_u32(session+PC_SESSION_PLAYERS)==2 ? FC_SELECTION_EXTENDED : FC_SELECTION_NORMAL;
+    fc_set_u32(PC_ACTIVE_LIMIT,limit);
 }
 
 static void reset_rules(void) {
@@ -94,7 +106,7 @@ static void reset_rules(void) {
 }
 
 void fc_begin_level_data(void) {
-    fc_set_u32(0x511f48,0);
+    fc_set_u32(PC_VIEW,0);
     fc_set_u32(PC_VIEW_HEAD,0);
     fc_set_u32(PC_VIEW_SERIAL,0);
     actor_palette();
@@ -102,26 +114,26 @@ void fc_begin_level_data(void) {
     fc_set_u32(0x4a05a8,0);
     reset_rules();
     uint32_t table=fc_pool_alloc(0x204,2);
-    fc_set_u32(SPAWN_TABLE,table);
+    fc_set_u32(PC_ORDER_TABLE,table);
     fc_set_u32(table,0);
     fc_set_u32(PC_GRAPH_COUNT,0);
     fc_set_u32(MODEL_FLAGS,fc_pool_alloc(1024,2));
-    fc_set_u32(MODEL_VERTICES,fc_pool_alloc(2048,2));
-    fc_set_u32(MODEL_AUX,fc_pool_alloc(256,2));
-    fc_set_u16(0x4a0750,0);
+    fc_set_u32(MODEL_POINTS,fc_pool_alloc(2048,2));
+    fc_set_u32(MODEL_CLIP,fc_pool_alloc(256,2));
+    fc_set_u16(FC_MODEL_UV_SHIFT,0);
     fc_begin_level_terrain();
 }
 
 static void begin_fragments(void) {
-    fc_set_u32(0x50e8d8,0);
-    uint32_t base=fc_pool_alloc(FRAGMENT_COUNT*FRAGMENT_BYTES,2);
-    fc_set_u32(FRAGMENT_HEAD,base);
+    fc_set_u32(FRAGMENT_COUNT,0);
+    uint32_t base=fc_pool_alloc(FC_FRAGMENT_CAPACITY*FRAGMENT_BYTES,2);
+    fc_set_u32(FRAGMENT_FREE,base);
     fc_set_u32(FRAGMENT_BASE,base);
     if (!base) return;
-    memset(fc_game_pointer(base),0,FRAGMENT_COUNT*FRAGMENT_BYTES);
-    for (unsigned i=0;i<FRAGMENT_COUNT-1;i++) {
+    memset(fc_game_pointer(base),0,FC_FRAGMENT_CAPACITY*FRAGMENT_BYTES);
+    for (unsigned i=0;i<FC_FRAGMENT_CAPACITY-1;i++) {
         uint32_t node=base+i*FRAGMENT_BYTES;
-        fc_set_u32(node+FRAGMENT_NEXT,node+FRAGMENT_BYTES);
+        fc_set_u32(node+PART_NEXT,node+FRAGMENT_BYTES);
     }
 }
 
@@ -134,8 +146,8 @@ void fc_begin_level_entities(void) {
     fc_set_u32(PC_SPRITE_ANIMATIONS,0);
     fc_set_u32(PC_SPRITE_POOL,sprites);
     fc_set_u32(PC_PYR_DEFINITIONS,0);
-    fc_set_u32(0x4a2c04,0);
-    fc_set_u32(0x50e2d8,0);
+    fc_set_u32(PC_PYR_PALETTES,0);
+    fc_set_u32(PC_PYR_PAGE,0);
     fc_set_u32(0x4a1404,0);
     fc_set_u32(PC_PROP_GRID,0);
     fc_set_u32(PC_PROP_POOL,fc_pool_create(250,PC_PROP_BYTES,2));
@@ -160,10 +172,10 @@ void fc_release_pyramid(void) {
         fc_set_u32(PC_PYR_DEFINITIONS,0);
     }
     fc_set_u32(PC_PYR_COUNT,0);
-    release_if_present(0x4a2c04);
-    fc_set_u32(0x4a2c04,0);
-    release_if_present(0x50e2d8);
-    fc_set_u32(0x50e2d8,0);
+    release_if_present(PC_PYR_PALETTES);
+    fc_set_u32(PC_PYR_PALETTES,0);
+    release_if_present(PC_PYR_PAGE);
+    fc_set_u32(PC_PYR_PAGE,0);
 }
 
 static void clear_chain(uint32_t head,unsigned link) {
@@ -192,24 +204,24 @@ void fc_end_level_entities(void) {
     release_if_present(PC_PROP_AUDIO);
     clear_chain(PC_REGION_HEAD,PC_REGION_NEXT);
     fc_pool_free(fc_get_u32(MODEL_FLAGS));
-    fc_pool_free(fc_get_u32(MODEL_VERTICES));
-    fc_pool_free(fc_get_u32(MODEL_AUX));
+    fc_pool_free(fc_get_u32(MODEL_POINTS));
+    fc_pool_free(fc_get_u32(MODEL_CLIP));
     fc_end_level_terrain();
-    for (uint32_t i=0;(int32_t)i<(int32_t)fc_get_u32(FONT_COUNT);i++)
+    for (uint32_t i=0;(int32_t)i<(int32_t)fc_get_u32(PC_HUD_FONT_COUNT);i++)
         fc_pool_free(fc_get_u32(0x4a1ff0+i*0x11c));
     clear_chain(PC_VIEW_HEAD,PC_VIEW_NEXT);
 }
 
 void fc_end_level_data(void) {
     fc_set_u32(PC_WEAPON_COUNT,0);
-    fc_pool_free(fc_get_u32(SPAWN_TABLE));
+    fc_pool_free(fc_get_u32(PC_ORDER_TABLE));
     fc_reset_fire_configs();
 }
 
 uint32_t fc_create_camera(void) {
     uint32_t camera=fc_pool_alloc(PC_VIEW_BYTES,2);
-    memcpy(fc_game_pointer(camera+PC_VIEW_MATRIX),fc_game_pointer(0x48c158),48);
-    memcpy(fc_game_pointer(camera+PC_VIEW_BASIS),fc_game_pointer(0x48c158),48);
+    memcpy(fc_game_pointer(camera+PC_VIEW_MATRIX),fc_game_pointer(PC_MODEL_IDENTITY),PC_MATRIX_BYTES);
+    memcpy(fc_game_pointer(camera+PC_VIEW_BASIS),fc_game_pointer(PC_MODEL_IDENTITY),PC_MATRIX_BYTES);
     uint32_t serial=fc_get_u32(PC_VIEW_SERIAL);
     fc_set_u32(camera+PC_VIEW_ID,serial);
     fc_set_u32(PC_VIEW_SERIAL,serial+1);

@@ -2,6 +2,9 @@
    already-admitted model fan, then bind its footprint to the HD terrain
    triangles. The stock emitter, sorting, lighting and software draw stay
    intact. No per-pixel search of the full scene. */
+#include "platform/rewrite_display_layout.h"
+#include "gameplay/missions/native_progression.h"
+#include "gameplay/rewrite_session_layout.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -57,7 +60,7 @@ void fc_shadow_begin(uint32_t z,uint32_t x,uint32_t table){
     if(!auxiliary){
         /* Each local camera consumes these tags before the next stock
            terrain call resets them, even though they reuse the same arena. */
-        capture.active=fc_scene_capturing() && fc_get_u32(0x511fb8)==4;
+        capture.active=fc_scene_capturing() && fc_get_u32(PC_PHASE)==FC_PHASE_PLAY;
         capture.n=0;
         capture.lights.count=capture.fire.count=capture.tips=0;
         capture.weapons.shots.count=capture.weapons.count=0;
@@ -259,7 +262,7 @@ void fc_shadow_cast(uint32_t model,const uint32_t world[5][3],
     s->inverse[2]=-az/det;s->inverse[3]=ax/det;
     /* Retain the selected backend's base. Fade each fragment by the
        height to its own surface, not by the caster center's sample. */
-    s->strength=(int32_t)fc_get_u32(0x511f90)>0?96.f/128.f:64.f/128.f;
+    s->strength=(int32_t)fc_get_u32(PC_DISPLAY_RENDERER)>0?96.f/128.f:64.f/128.f;
 }
 
 typedef struct {

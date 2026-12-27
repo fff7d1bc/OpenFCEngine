@@ -2,6 +2,9 @@
 #define FC_GAME_HUD_H
 #include <stdint.h>
 
+/* Live menu and HUD colours are converted in place when the stream opens. */
+enum { PC_HUD_INKS=0x48b2b0, PC_HUD_FONT_COUNT=0x4a28c0 };
+
 void fc_reset_hud(void);
 void fc_register_font(uint32_t resource);
 void fc_select_hud_font(void);

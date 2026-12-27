@@ -20,7 +20,6 @@
 #include "rendering/view/project_points.h"
 #include "rendering/view/rewrite_view_layout.h"
 
-enum { FLASH_STYLE=0x48c520,FLASH_FRAMES=0x48c540,BEACON_COLOUR=0x48c4e0 };
 typedef struct { int16_t x,y,z,pad; } PackedPoint;
 
 static struct fc_light_position light_position(const uint32_t point[3]) {
@@ -50,8 +49,8 @@ static void flash_corners(uint32_t packet,PackedPoint start,PackedPoint end) {
     uint32_t x=end.y-start.y,y=start.x-end.x;
     FcApproximation distance=fc_distance2(x,y);
     uint32_t length=distance.major+distance.correction;
-    uint32_t first=fc_projection_radius(fc_get_u32(FLASH_STYLE+8),start.z);
-    uint32_t last=fc_projection_radius(fc_get_u32(FLASH_STYLE+12),end.z);
+    uint32_t first=fc_projection_radius(fc_get_u32(PC_FLASH_STYLE+8),start.z);
+    uint32_t last=fc_projection_radius(fc_get_u32(PC_FLASH_STYLE+12),end.z);
     FcBeamOffset a=fc_projection_beam(first,x,y,length);
     FcBeamOffset b=fc_projection_beam(last,x,y,length);
     corner(packet,0,start.x+a.x,start.y+a.y);
@@ -61,7 +60,7 @@ static void flash_corners(uint32_t packet,PackedPoint start,PackedPoint end) {
 }
 
 static void flash_texture(uint32_t packet) {
-    uint8_t sheet=fc_get_u8(FLASH_STYLE+20);
+    uint8_t sheet=fc_get_u8(PC_FLASH_STYLE+20);
     uint32_t image=fc_get_u32(fc_draw_sheet_slot(sheet));
     fc_set_u32(packet+FC_DRAW_PALETTE,fc_get_u32(image+48)+0x4000);
     fc_set_u8(packet+FC_DRAW_FORMAT,(fc_get_u32(image+36)>>16)&15);
@@ -69,7 +68,7 @@ static void flash_texture(uint32_t packet) {
     fc_set_u8(packet+FC_DRAW_SLOT,sheet);
     static const unsigned offsets[]={16,19,18,19,18,17,16,17};
     for (unsigned i=0;i<8;i++)
-        fc_set_u8(packet+FC_DRAW_UV+i,fc_get_u8(FLASH_STYLE+offsets[i]));
+        fc_set_u8(packet+FC_DRAW_UV+i,fc_get_u8(PC_FLASH_STYLE+offsets[i]));
 }
 
 /* The startup flash is a single blended, textured strip. Its socket
@@ -77,7 +76,7 @@ static void flash_texture(uint32_t packet) {
 static void flash_strip(const uint32_t start[3],const uint32_t end[3]) {
     uint32_t packet=fc_get_u32(FC_DRAW_CURSOR);
 #if FC_MUZZLE_DIAGNOSTICS
-    unsigned serial=fc_muzzle_begin(start,end,FLASH_STYLE);
+    unsigned serial=fc_muzzle_begin(start,end,PC_FLASH_STYLE);
 #endif
     uint32_t camera=fc_get_u32(PC_VIEW),relative[3];
     camera_offset(camera,start,relative);
@@ -106,7 +105,7 @@ static void flash_strip(const uint32_t start[3],const uint32_t end[3]) {
     }
     fc_set_u8(packet+FC_DRAW_COMMAND,0xdc);
     fc_set_u8(packet+FC_DRAW_BLEND,2);
-    uint32_t a=fc_get_u32(FLASH_STYLE)&0xffffff00u,b=fc_get_u32(FLASH_STYLE+4);
+    uint32_t a=fc_get_u32(PC_FLASH_STYLE)&0xffffff00u,b=fc_get_u32(PC_FLASH_STYLE+4);
     fc_set_u32(fc_draw_colour(packet,0),a);
     fc_set_u32(fc_draw_colour(packet,1),a);
     fc_set_u32(fc_draw_colour(packet,2),b);
@@ -114,7 +113,7 @@ static void flash_strip(const uint32_t start[3],const uint32_t end[3]) {
     flash_texture(packet);
     uint32_t depth=fc_shift_signed((uint32_t)(points[0].z+points[1].z),1)-200;
     fc_set_u32(packet,(uint32_t)(int16_t)depth);
-    fc_muzzle_gain(packet,FLASH_STYLE);
+    fc_muzzle_gain(packet,PC_FLASH_STYLE);
 done:
 #if FC_MUZZLE_DIAGNOSTICS
     fc_muzzle_end(serial,packet);
@@ -134,7 +133,7 @@ static void muzzle(uint32_t player) {
     for (unsigned j=0;j<3;j++)
         end[j]=fc_body_beam_end(start[j],fc_get_u32(model+0x1c+4*j));
     unsigned column=fc_random_primary()%3;
-    fc_set_u32(FLASH_STYLE+16,fc_get_u32(FLASH_FRAMES+4*column));
+    fc_set_u32(PC_FLASH_UV,fc_get_u32(PC_FLASH_FRAMES+4*column));
     flash_strip(start,end);
 }
 
@@ -180,7 +179,7 @@ static void marker(uint32_t actor,uint32_t player) {
     camera_offset(camera,center,pose+9);
     fc_transform_points(fc_game_pointer(camera+PC_VIEW_MATRIX),pose,view,4);
     PackedPoint points[7];
-    fc_model_batch(FC_MODEL_LOCAL,view,fc_game_pointer(0x48c4e8),points,7);
+    fc_model_batch(FC_MODEL_LOCAL,view,fc_game_pointer(PC_PLAYER_ARROW),points,7);
     if (fc_clip_point(points,0x400,FC_PACKED_VOLUME)!=FC_POINT_INSIDE) return;
     uint8_t masks[7];
     fc_project_points(points,masks,7);
@@ -192,11 +191,11 @@ static void beacons(uint32_t model) {
     uint32_t count=fc_get_u8(animation+12),phase=0;
     for (unsigned i=0;i<2;i++) {
         uint32_t level=fc_body_glow_level(count,fc_get_u8(animation+13),phase);
-        fc_set_u8(BEACON_COLOUR+2,0);
-        fc_set_u8(BEACON_COLOUR+3,0);
-        fc_set_u8(BEACON_COLOUR+1,level);
+        fc_set_u8(PC_BEACON_COLOUR+2,0);
+        fc_set_u8(PC_BEACON_COLOUR+3,0);
+        fc_set_u8(PC_BEACON_COLOUR+1,level);
         uint32_t socket[3],relative[3],rotated[3];
-        fc_model_socket(model,fc_get_u8(0x48c4e4+i),socket);
+        fc_model_socket(model,fc_get_u8(PC_BEACON_SOCKETS+i),socket);
         uint32_t camera=fc_get_u32(PC_VIEW);
         camera_offset(camera,socket,relative);
         fc_transform_point(fc_game_pointer(camera+PC_VIEW_MATRIX),relative,rotated);
@@ -205,7 +204,7 @@ static void beacons(uint32_t model) {
         uint8_t mask;
         fc_project_points(&point,&mask,1);
         uint32_t first=fc_get_u32(FC_DRAW_CURSOR);
-        fc_draw_glow(FC_GLOW_FAN,&point,fc_get_u32(BEACON_COLOUR),fc_get_u32(0x4a2bf8),4,64,512,0);
+        fc_draw_glow(FC_GLOW_FAN,&point,fc_get_u32(PC_BEACON_COLOUR),fc_get_u32(0x4a2bf8),4,64,512,0);
         if (fc_get_u32(FC_DRAW_CURSOR)>first)
             fc_light_emit(FC_LIGHT_BEACON,light_position(socket),0,fc_get_u32(fc_draw_colour(first,0)));
         /* Offset the second sample only after requesting the first fan. */

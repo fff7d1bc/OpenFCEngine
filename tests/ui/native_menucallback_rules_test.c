@@ -24,6 +24,8 @@ int main(void) {
     assert(PC_MENU_DIFFICULTY_P1+PC_MENU_ROW_CHOICE==0x487cce);
     assert(PC_MENU_DIFFICULTY_P2+PC_MENU_ROW_CHOICE==0x487dae);
     const uint32_t first[]={0x487c48,0x487c5c,0x487c70};
+    assert(pc_menu_status_row(0)+PC_MENU_ROW_FLAGS==0x487d20);
+    assert(pc_menu_status_row(1)+PC_MENU_ROW_FLAGS==0x487e00);
     for (unsigned i=0;i<3;i++) {
         assert(pc_menu_weapon_icon(0,i)==first[i]);
         assert(pc_menu_weapon_icon(1,i)==first[i]+0xe0);

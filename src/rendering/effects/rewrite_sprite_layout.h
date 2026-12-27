@@ -3,13 +3,17 @@
    holds a reference to it. */
 #ifndef FC_REWRITE_SPRITE_LAYOUT_H
 #define FC_REWRITE_SPRITE_LAYOUT_H
+#include "gameplay/rewrite_session_layout.h"
 
 enum {
     PC_SPRITE_POOL=0x4a28e0, PC_SPRITE_STRIDE=0x4a28e4, PC_SPRITE_GRID=0x4a28e8,
     PC_SPRITE_TYPE_COUNT=0x4a28ec, PC_SPRITE_BITMAPS=0x4a28f0,
     PC_SPRITE_ANIMATIONS=0x4a28f4, PC_SPRITE_ROWS=0x4a28f8,
-    PC_SPRITE_LAST_GC=0x4a28fc, PC_SPRITE_CLOCK=0x511ee4,
-    PC_PYR_DEFINITIONS=0x4a2bfc, PC_PYR_COUNT=0x4a2c00
+    PC_SPRITE_LAST_GC=0x4a28fc, PC_SPRITE_CLOCK=PC_MISSION_CLOCK,
+    PC_SPRITE_OWNERS=0x4a13e0,
+    PC_PYR_DEFINITIONS=0x4a2bfc, PC_PYR_COUNT=0x4a2c00, PC_PYR_PALETTES=0x4a2c04,
+    /* The second page points into the same allocation. Free only the first. */
+    PC_PYR_PAGE=0x50e2d8, PC_PYR_PAGE2=0x50e2dc
 };
 
 /* PC_SPRITE_BITMAPS points to a signed count followed by Cdcs rows.

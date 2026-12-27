@@ -12,8 +12,8 @@
 
 FcRadarPoint fc_radar_map(uint32_t z,uint32_t x) {
     if (!fc_get_u32(PC_TERRAIN_GRID)) return (FcRadarPoint){0};
-    uint32_t first=fc_radar_value(z,fc_get_u32(RADAR_LOW_Z),fc_get_u32(RADAR_SCALE_Z));
-    uint32_t second=fc_radar_value(x,fc_get_u32(RADAR_LOW_X),fc_get_u32(RADAR_SCALE_X));
+    uint32_t first=fc_radar_value(z,fc_get_u32(PC_TERRAIN_LOW_Z),fc_get_u32(PC_TERRAIN_SCALE_Z));
+    uint32_t second=fc_radar_value(x,fc_get_u32(PC_TERRAIN_LOW_X),fc_get_u32(PC_TERRAIN_SCALE_X));
     return (FcRadarPoint){fc_radar_cell(first),fc_radar_cell(second)};
 }
 

@@ -94,6 +94,9 @@ static void directions_and_surfaces(void) {
     assert(!fc_get_u32(0x48c110) && fc_get_u32(0x48c150)==(1u<<29));
     for (unsigned i=1;i<=16;++i)
         assert(fc_get_u32(0x48c110+4*i)>fc_get_u32(0x48c110+4*(i-1)));
+    /* A 16.16 identity basis followed by zero translation. */
+    for (unsigned i=0;i<12;i++)
+        assert(fc_get_u32(0x48c158+4*i)==(i%4==0 ? 65536u : 0));
     for (unsigned i=1;i<256;++i) {
         unsigned exponent=fc_get_u8(0x48c188+i);
         assert(exponent<8 && (1u<<exponent)<=i && i<(2u<<exponent));

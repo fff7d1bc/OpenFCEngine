@@ -1,4 +1,6 @@
 /* Project the camera's directional lamp, actor shadows and thin strands. */
+#include "rendering/models/rewrite_model_layout.h"
+#include "platform/rewrite_display_layout.h"
 #include "scene_effects.h"
 #include "native_viewclip.h"
 #include "native_projectsvc.h"
@@ -16,7 +18,7 @@
 void fc_transform_lamp(void) {
     uint32_t camera=fc_get_u32(PC_VIEW);
     fc_transform_point(fc_game_pointer(camera+PC_VIEW_MATRIX),
-                       fc_game_pointer(0x48b7a8),fc_game_pointer(0x4a0740));
+                       fc_game_pointer(0x48b7a8),fc_game_pointer(MODEL_BASE_LIGHT));
 }
 
 typedef struct { int16_t x,y,z,pad; } PackedPoint;
@@ -74,7 +76,7 @@ static void stroke_batch(uint32_t row,uint32_t source,int segments) {
     for (int i=0;i<segments;i++) {
         if ((masks[i]|masks[i+1])&1) continue;
         PackedPoint from=points[i],to=points[i+1];
-        if ((int32_t)fc_get_u32(0x511f90)<=0) nudge(&from,&to);
+        if ((int32_t)fc_get_u32(PC_DISPLAY_RENDERER)<=0) nudge(&from,&to);
         if (!fc_clip_packed_line(&from,&to,fc_get_u8(PC_SPLIT))) continue;
         uint32_t packet=reserve_packet();
         fc_set_u32(packet,(uint32_t)from.z);
@@ -144,7 +146,7 @@ void fc_cast_model_shadow(uint32_t model) {
                                    fc_get_u8(model+74)&32?&support:NULL);
     int16_t height=(int16_t)fc_shift_signed(fc_get_u32(model+44)-floor,4);
     if (height<-16) return;
-    uint32_t strength=(int32_t)fc_get_u32(0x511f90)>0?96:64;
+    uint32_t strength=(int32_t)fc_get_u32(PC_DISPLAY_RENDERER)>0?96:64;
     uint32_t half=fc_shift_signed((uint32_t)height,1);
     uint32_t intensity=strength-fc_shift_signed(half*strength,11);
     if ((int32_t)intensity<0) return;

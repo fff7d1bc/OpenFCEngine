@@ -2,6 +2,7 @@
    for one or both participants' individual box masks, ordered by part. */
 #include "model_contact.h"
 #include "rewrite_contact_layout.h"
+#include "rewrite_terrain_layout.h"
 #include "native_contactpose.h"
 #include "floor.h"
 #include "math/native_geometry.h"
@@ -141,13 +142,12 @@ static uint32_t flight_row(uint32_t p,uint32_t fraction) {
 }
 
 uint32_t fc_flight_height(uint32_t position) {
-    enum { ORIGIN=0x4a3ad8,STRIDE=0x4a3adc,LAST_ROW=0x4a3ae0,DATA=0x4a3ae4 };
-    uint32_t origin=fc_get_u32(ORIGIN),stride=fc_get_u32(STRIDE);
+    uint32_t origin=fc_get_u32(PC_FLIGHT_FIELD_ORIGIN),stride=fc_get_u32(PC_FLIGHT_FIELD_STRIDE);
     uint32_t z=fc_get_u32(position+8)-origin,x=fc_get_u32(position)-origin;
     uint32_t column=fc_shift_signed(z,14),row=fc_shift_signed(x,14);
     if ((int32_t)column<0 || (int32_t)column>(int32_t)(stride-2) ||
-        (int32_t)row<0 || (int32_t)row>(int32_t)fc_get_u32(LAST_ROW)) return 0x8000;
-    uint32_t start=fc_get_u32(DATA)+row*stride+column;
+        (int32_t)row<0 || (int32_t)row>(int32_t)fc_get_u32(PC_FLIGHT_FIELD_LAST_ROW)) return 0x8000;
+    uint32_t start=fc_get_u32(PC_FLIGHT_FIELD)+row*stride+column;
     uint32_t a=flight_row(start,z&0x3fff),b=flight_row(start+stride,z&0x3fff);
     return a+fc_flight_blend(a,b,x&0x3fff);
 }

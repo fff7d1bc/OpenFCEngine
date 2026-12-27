@@ -1,6 +1,7 @@
 #ifndef FC_NATIVE_INITIAL_CONTROLS_H
 #define FC_NATIVE_INITIAL_CONTROLS_H
 
+#include "rendering/hud/hud.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -215,7 +216,7 @@ static inline void fc_ci_names(unsigned char *image) {
 static inline void fc_ci_ink(unsigned char *image, unsigned index,
                              unsigned red, unsigned green, unsigned blue) {
     uint16_t color=(uint16_t)((red<<10)|(green<<5)|blue);
-    memcpy(fc_ci_at(image,0x48b2b0+2*index),&color,sizeof color);
+    memcpy(fc_ci_at(image,PC_HUD_INKS+2*index),&color,sizeof color);
 }
 static inline void fc_ci_palette(unsigned char *image) {
     /* Black starts at zero. Three tinted primaries above a dark floor,

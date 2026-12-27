@@ -56,6 +56,6 @@ void fc_bind_model(uint32_t view,uint32_t model,uint32_t flags) {
 
 void fc_initialize_model(uint32_t view,uint32_t model,uint32_t flags) {
     fc_bind_model(view,model,flags);
-    for (unsigned i=0;i<36;i+=4)
-        fc_set_u32(view+PC_SHAPE_BASIS+i,fc_get_u32(0x48c158+i));
+    for (unsigned i=0;i<PC_BASIS_BYTES;i+=4)
+        fc_set_u32(view+PC_SHAPE_BASIS+i,fc_get_u32(PC_MODEL_IDENTITY+i));
 }

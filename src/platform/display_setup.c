@@ -1,5 +1,6 @@
 /* Changing the PC software mode keeps the output window and HD options
    intact. Window messages can draw as soon as the surfaces are active. */
+#include "ui/rewrite_menu_layout.h"
 #include "display.h"
 #include "software_modes.h"
 #include "native_display_policy.h"
@@ -41,7 +42,7 @@ void fc_display_update_client(void) {
         if (height>FC_WORK_HEIGHT) height=FC_WORK_HEIGHT;
     }
     set_rect(PC_DISPLAY_CLIENT,0,0,width,height);
-    if (full && !fc_get_u8(PC_DISPLAY_USE_CLIENT)) {
+    if (full && !fc_get_u8(PC_MENU_ACTIVE)) {
         uint32_t row=pc_display_mode(fc_get_u32(PC_DISPLAY_REQUEST));
         uint32_t x=fc_get_u32(PC_DISPLAY_LEFT),y=fc_get_u32(PC_DISPLAY_TOP);
         set_rect(PC_DISPLAY_REGION,x,y,fc_display_last_pixel(x,fc_get_u32(row+PC_MODE_WIDTH)),

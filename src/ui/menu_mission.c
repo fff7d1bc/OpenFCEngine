@@ -1,4 +1,5 @@
 /* Mission launch, loading art and progress on return to the menu. */
+#include "platform/rewrite_display_layout.h"
 #include "menu_internal.h"
 #include "rewrite_configsvc.h"
 #include "core/play_session.h"
@@ -7,7 +8,7 @@
 #include "resources/bitmap.h"
 #include "video/movie.h"
 
-enum { PC_MENU_RENDERER=0x511f90, PC_LAX_CARD=0x488c50, PC_LAX_ARCHIVE=0x488c5c };
+enum { PC_LAX_CARD=0x488c50, PC_LAX_ARCHIVE=0x488c5c };
 
 void fc_menu_draw_progress(void) {
     uint32_t image=fc_bitmap_at(fc_get_u32(PC_MENU_ATLAS),177);
@@ -21,8 +22,8 @@ void fc_menu_progress(uint32_t pixels) {
 }
 
 void fc_menu_resize(void) {
-    if (fc_get_u32(PC_MENU_WIDTH)!=640 || fc_get_u32(PC_MENU_HEIGHT)!=480)
-        fc_display_setup(640,480,fc_get_u8(PC_MENU_FULL),1);
+    if (fc_get_u32(PC_DISPLAY_WIDTH)!=640 || fc_get_u32(PC_DISPLAY_HEIGHT)!=480)
+        fc_display_setup(640,480,fc_get_u8(PC_DISPLAY_FULL),1);
 }
 
 /* Ordinary missions change resolution first. LAX stage two loads its
@@ -66,7 +67,7 @@ static void publish_players(void) {
 
 void fc_menu_launch(void) {
     uint32_t mission=menu_map_row(menu_campaign());
-    fc_set_u8(0x486248,1);
+    fc_set_u8(PC_MENU_RUNNING,1);
     uint32_t path=fc_config_mission_path(fc_get_u32(mission+4));
     fc_set_u8(PC_MENU_LAX,0);
     mission_path(path);
@@ -109,7 +110,7 @@ static int campaign_result(void) {
 }
 
 static int assault_finale(int finished) {
-    uint32_t width=fc_get_u32(PC_MENU_WIDTH),height=fc_get_u32(PC_MENU_HEIGHT);
+    uint32_t width=fc_get_u32(PC_DISPLAY_WIDTH),height=fc_get_u32(PC_DISPLAY_HEIGHT);
     uint32_t mission=menu_map_row(0);
     fc_set_u8(PC_SAVE_RANK+(int8_t)fc_get_u8(PC_SAVE_PA),FC_ASSAULT_LEVELS);
     /* Only the first five ranks participate in the all-maps flag. */
@@ -120,7 +121,7 @@ static int assault_finale(int finished) {
             break;
         }
     }
-    if ((int32_t)fc_get_u32(PC_MENU_RENDERER)>0) fc_display_status();
+    if ((int32_t)fc_get_u32(PC_DISPLAY_RENDERER)>0) fc_display_status();
     fc_menu_resize();
     fc_menu_play_outro(mission);
     if (fc_get_u32(PC_PHASE)==FC_PHASE_RELOAD && fc_get_u8(PC_SAVE_PA)==FC_ASSAULT_SLOTS-1) {
@@ -128,8 +129,8 @@ static int assault_finale(int finished) {
         return 1;
     }
     if (!finished) {
-        if (width!=640 || height!=480) fc_display_setup(width,height,fc_get_u8(PC_MENU_FULL),1);
-        if ((int32_t)fc_get_u32(PC_MENU_RENDERER)>0) fc_display_status();
+        if (width!=640 || height!=480) fc_display_setup(width,height,fc_get_u8(PC_DISPLAY_FULL),1);
+        if ((int32_t)fc_get_u32(PC_DISPLAY_RENDERER)>0) fc_display_status();
     }
     return 0;
 }

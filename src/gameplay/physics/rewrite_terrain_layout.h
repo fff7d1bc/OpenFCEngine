@@ -11,6 +11,23 @@ enum {
     PC_TERRAIN_POINTS=0x50dc4c, PC_TERRAIN_POINT_BYTES=6936
 };
 
+/* Mission setup arms one byte. The first actor record consumes it
+   before decoding and builds the height field from the loaded grid.
+   The last usable row leaves one more sample for interpolation. */
+enum {
+    PC_FLIGHT_FIELD_PENDING=0x4a2910,
+    PC_FLIGHT_FIELD_ORIGIN=0x4a3ad8, PC_FLIGHT_FIELD_STRIDE=0x4a3adc,
+    PC_FLIGHT_FIELD_LAST_ROW=0x4a3ae0, PC_FLIGHT_FIELD=0x4a3ae4
+};
+
+/* Player movement and the tactical map clamp to the same pairs of
+   world coordinates. The radar projects the spans onto 54 cells. */
+enum {
+    PC_TERRAIN_LOW_Z=0x4a3ae8, PC_TERRAIN_HIGH_Z=0x4a3aec,
+    PC_TERRAIN_LOW_X=0x4a3af0, PC_TERRAIN_HIGH_X=0x4a3af4,
+    PC_TERRAIN_SCALE_Z=0x4a3af8, PC_TERRAIN_SCALE_X=0x4a3afc
+};
+
 /* The grid starts at GRDB + 12. X selects a row and Z a column.
    The first runtime cell skips the leading column at byte 32. Keep
    the full stored width as the stride, even for the narrower play area. */

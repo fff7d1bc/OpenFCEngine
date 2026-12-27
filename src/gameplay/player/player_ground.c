@@ -6,6 +6,7 @@
 #include "gameplay/physics/player_contact.h"
 #include "gameplay/physics/rewrite_contact_layout.h"
 #include "gameplay/physics/rewrite_motion_layout.h"
+#include "gameplay/physics/rewrite_terrain_layout.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/combat/damage.h"
 #include "gameplay/rewrite_session_layout.h"
@@ -94,9 +95,8 @@ static void clamp_axis(uint32_t coordinate,uint32_t limits) {
     }
 }
 void fc_clamp_to_map(uint32_t position) {
-    enum { Z_LIMITS=0x4a3ae8, X_LIMITS=0x4a3af0 };
-    clamp_axis(position+8,Z_LIMITS);
-    clamp_axis(position,X_LIMITS);
+    clamp_axis(position+8,PC_TERRAIN_LOW_Z);
+    clamp_axis(position,PC_TERRAIN_LOW_X);
 }
 
 /* Both terms use full fixed-point products. The model transform's

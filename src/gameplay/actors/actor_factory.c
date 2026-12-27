@@ -78,8 +78,8 @@ void fc_initialize_actor(FcActorMessage message) {
         resource=link?local->link.remains_slot:fc_get_u32(references+16);
         fc_set_u32(actor+PC_ACTOR_REMAINS,resource?fc_get_u32(resource):0);
     } else {
-        for (unsigned i=0;i<9;i++)
-            fc_set_u32(actor+PC_ACTOR_BASIS+4*i,fc_get_u32(0x48c158+4*i));
+        for (unsigned i=0;i<PC_BASIS_WORDS;i++)
+            fc_set_u32(actor+PC_ACTOR_BASIS+4*i,fc_get_u32(PC_MODEL_IDENTITY+4*i));
         fc_set_u32(actor+PC_ACTOR_REMAINS,0);
         fc_set_u32(actor+PC_ACTOR_MODEL,0);
         fc_set_u32(actor+PC_ACTOR_VOLUME_RADIUS,0);

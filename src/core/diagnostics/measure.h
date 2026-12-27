@@ -1,5 +1,6 @@
 /* The existing frame hook measures submission. The live output observer
    below it follows that frame through the presenter on the same clock. */
+#include "gameplay/missions/native_progression.h"
 #include "platform/records.h"
 static Uint64 frequency, epoch;
 static unsigned sample_us, update_us, draw_us, last_present, pending, prev_phase;
@@ -32,7 +33,7 @@ void fc_wait_frontend(void) {
 void fc_wait_live_frame(void) {
     /* A recording of real play keeps the ordinary live clock.
        A playback or scripted check supplies its own time samples. */
-    if (probe || !fc_frame_can_wait(frame_waits,visit.live,visit.leaving,fc_get_u32(PC_PHASE)==4))
+    if (probe || !fc_frame_can_wait(frame_waits,visit.live,visit.leaving,fc_get_u32(PC_PHASE)==FC_PHASE_PLAY))
         return;
     wait_for_host(1);
 }
@@ -40,7 +41,7 @@ void fc_wait_live_frame(void) {
 static void timing(void) {
     if (!pending) return;
     unsigned submitted=micros();
-    unsigned phase=fc_get_u32(0x511fb8);
+    unsigned phase=fc_get_u32(PC_PHASE);
     visit_frame(submitted,phase,update_us,draw_us);
     if(run || !last_present || phase!=prev_phase || updates%300==0) {
         fprintf(stderr,"frame_us %u %u %u %u %u %u %u\n",updates,sample_us,update_us,draw_us,
@@ -68,7 +69,7 @@ static void measure_output(int playable,int world,int classic,unsigned previous)
         return;
     }
     t->frame=(FcOutputFrame){.update=updates,.tape=writer.thread?tape_tick:0,
-        .delta=fc_get_u32(0x511f58),.hd=!classic,.sample=sample_us,.draw=draw_us,
+        .delta=fc_get_u32(PC_MISSION_DELTA),.hd=!classic,.sample=sample_us,.draw=draw_us,
         .scene=scene_us,.unlock=unlock_us,.hook=visit.last};
     t->armed=1;
 }

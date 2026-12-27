@@ -17,10 +17,7 @@
 #include "rendering/opengl/texture_source.h"
 #endif
 
-enum {
-    VIEW_ARRAYS=0x4a31a0, GRID_DESCRIPTOR=0x4a31a8, PAIRS=0x4a31b0,
-    VIEW_WORK=0x4a3ab4, FLIGHT_FIELD=0x4a3ae4
-};
+enum { GRID_DESCRIPTOR=0x4a31a8, VIEW_WORK=0x4a3ab4 };
 
 /* The PC clears the recorded allocation extent here, including padding. */
 static uint32_t terrain_buffer(uint32_t field,uint32_t bytes) {
@@ -35,9 +32,9 @@ void fc_begin_level_terrain(void) {
     fc_texture_reset();
 #endif
     memset(fc_game_pointer(PC_GRID_REMAINING),0,513);
-    memset(fc_game_pointer(0x4a39b8),0,16);
+    memset(fc_game_pointer(PC_VIEW_CENTERS),0,16);
     fc_set_u32(PC_PLATFORM_SUPPORT_COUNT,0);
-    fc_set_u32(FLIGHT_FIELD,0);
+    fc_set_u32(PC_FLIGHT_FIELD,0);
     fc_set_u8(PC_GRID_DYNAMIC,0);
     fc_set_u32(PC_TERRAIN_GRID,0);
     fc_set_u32(GRID_DESCRIPTOR,0);
@@ -52,8 +49,8 @@ void fc_begin_level_terrain(void) {
     fc_set_u32(0x4a058c,points+3072);
     fc_set_u32(PC_MODEL_SURFACES,0);
     fc_set_u32(PC_MODEL_PALETTES,0);
-    fc_set_u32(PAIRS,0);
-    for (uint32_t view=VIEW_ARRAYS;view<GRID_DESCRIPTOR;view+=4)
+    fc_set_u32(PC_GRID_CELLS,0);
+    for (uint32_t view=PC_VIEW_LISTS;view<GRID_DESCRIPTOR;view+=4)
         fc_set_u32(view,fc_pool_alloc(1024,2));
     fc_set_u32(VIEW_WORK,fc_pool_alloc(1024,2));
     for (uint32_t ring=PC_CONTACT_RINGS;ring<PC_CONTACT_RING_END;ring+=PC_CONTACT_RING_BYTES)
@@ -74,9 +71,9 @@ void fc_end_level_terrain(void) {
     release_if_present(PC_TERRAIN_POINTS);
     for (uint32_t sheet=FC_DRAW_SHEETS;sheet<PC_TERRAIN_POINTS;sheet+=4)
         release_if_present(sheet);
-    release_if_present(FLIGHT_FIELD);
-    release_if_present(PAIRS);
-    for (uint32_t view=VIEW_ARRAYS;view<GRID_DESCRIPTOR;view+=4)
+    release_if_present(PC_FLIGHT_FIELD);
+    release_if_present(PC_GRID_CELLS);
+    for (uint32_t view=PC_VIEW_LISTS;view<GRID_DESCRIPTOR;view+=4)
         fc_pool_free(fc_get_u32(view));
     fc_pool_free(fc_get_u32(VIEW_WORK));
 }
@@ -109,16 +106,16 @@ void fc_load_level_grid(uint32_t descriptor) {
     /* Even the far X bound uses the original Z component in PC maps. */
     uint32_t low_z=(border<<17)+z,high_z=((columns-border)<<17)+z;
     uint32_t low_x=(border<<17)+x,high_x=((rows-border)<<17)+z;
-    fc_set_u32(0x4a3ae8,low_z);
-    fc_set_u32(0x4a3aec,high_z);
-    fc_set_u32(0x4a3af0,low_x);
-    fc_set_u32(0x4a3af4,high_x);
-    fc_set_u32(0x4a3af8,grid_scale(high_z-low_z));
-    fc_set_u32(0x4a3afc,grid_scale(high_x-low_x));
-    fc_set_u32(0x4a3038,4*columns);
-    fc_set_u32(0x4a303c,4*rows);
+    fc_set_u32(PC_TERRAIN_LOW_Z,low_z);
+    fc_set_u32(PC_TERRAIN_HIGH_Z,high_z);
+    fc_set_u32(PC_TERRAIN_LOW_X,low_x);
+    fc_set_u32(PC_TERRAIN_HIGH_X,high_x);
+    fc_set_u32(PC_TERRAIN_SCALE_Z,grid_scale(high_z-low_z));
+    fc_set_u32(PC_TERRAIN_SCALE_X,grid_scale(high_x-low_x));
+    fc_set_u32(PC_GRID_FULL_WIDTH,4*columns);
+    fc_set_u32(PC_GRID_FULL_HEIGHT,4*rows);
     uint32_t cells=columns*rows;
-    fc_set_u32(PAIRS,fc_pool_alloc(16*cells,2));
+    fc_set_u32(PC_GRID_CELLS,fc_pool_alloc(16*cells,2));
     fc_set_u32(PC_SPRITE_ROWS,rows);
     fc_set_u32(PC_SPRITE_STRIDE,columns);
     clear_index(PC_SPRITE_GRID,4*cells);
@@ -165,8 +162,8 @@ void fc_build_flight_field(void) {
         }
     }
     fc_pool_free(scratch);
-    fc_set_u32(FLIGHT_FIELD,field);
-    fc_set_u32(0x4a3adc,width);
-    fc_set_u32(0x4a3ae0,height-2);
-    fc_set_u32(0x4a3ad8,(border<<17)-0x1e000);
+    fc_set_u32(PC_FLIGHT_FIELD,field);
+    fc_set_u32(PC_FLIGHT_FIELD_STRIDE,width);
+    fc_set_u32(PC_FLIGHT_FIELD_LAST_ROW,height-2);
+    fc_set_u32(PC_FLIGHT_FIELD_ORIGIN,(border<<17)-0x1e000);
 }

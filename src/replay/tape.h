@@ -6,7 +6,7 @@
 #include "platform/records.h"
 #include "resources/game_stream.h"
 #include "input/desktop_events.h"
-#include "gameplay/actors/actor_catalog.h"
+#include "rendering/view/rewrite_view_layout.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "rendering/hud/rewrite_radio_layout.h"
 #include "gameplay/missions/mission_slots.h"
@@ -14,12 +14,6 @@
 #include "tape_io.h"
 static const char *tape_follow;
 static int tape_following;
-/* The breakup initializer leaves the max-health halfword in recycled
- * storage. Keep the low half read by the scheduler. Legacy recordings
- * compare both halves, including any previous contents. */
-static uint32_t tape_actor_health(int debris,unsigned kind,uint32_t method,uint32_t word){
-    return debris && kind==FC_CLASS_BREAKUP && method==FC_ACTOR_BREAKUP ? word&0xffffu : word;
-}
 #include "ui/rewrite_setup_layout.h"
 #include "input/rewrite_input_layout.h"
 #include "replay_menu.h"
@@ -275,7 +269,7 @@ static void tape_command_input(void) {
             &reader.delta,&reader.a,&reader.b,&reader.other)!=6 || reader.tick!=tape_tick)fc_player_fatal("bad replay sample");
     if(fc_watching())fc_watch_step(tape_tick,reader.delta);
     fc_set_u32(PC_MISSION_CLOCK,reader.clock);
-    fc_set_u32(0x511e54,reader.other);
+    fc_set_u32(PC_MISSION_REAL_CLOCK,reader.other);
     fc_set_u32(PC_MISSION_DELTA,reader.delta);
 }
 static void tape_publish(void){
@@ -286,7 +280,7 @@ static void tape_publish(void){
         fc_set_u32(pc_input_word(1),reader.b);
     }
     tape_row('T',"tick=%u clock=%u delta=%u a=%u b=%u other=%u",tape_tick,fc_get_u32(PC_MISSION_CLOCK),
-        fc_get_u32(PC_MISSION_DELTA),fc_get_u32(pc_input_word(0)),fc_get_u32(pc_input_word(1)),fc_get_u32(0x511e54));
+        fc_get_u32(PC_MISSION_DELTA),fc_get_u32(pc_input_word(0)),fc_get_u32(pc_input_word(1)),fc_get_u32(PC_MISSION_REAL_CLOCK));
 }
 /* Map exit, unlike normal input, publishes a fresh clock after the T row.
    New recordings carry that exact value. Old files have only the next T
@@ -331,16 +325,13 @@ unsigned fc_replay_map_clock(unsigned live){
 }
 static void tape_state(void){
     if(!tape_running())return;
-    uint32_t p=fc_get_u32(PC_PLAYER_ACTORS),g=fc_get_u32(PC_SESSION),cam=fc_get_u32(0x511f48);
-    uint32_t actor=fc_get_u32(0x50e400),h=2166136261u,newest=tape_max_uid;
-    if(!g)return;
+    uint32_t p=fc_get_u32(PC_PLAYER_ACTORS),session=fc_get_u32(PC_SESSION),cam=fc_get_u32(PC_VIEW);
+    uint32_t actor=fc_get_u32(PC_ACTOR_HEAD),h=2166136261u,newest=tape_max_uid;
+    if(!session)return;
     if(reader.file)reader.observed++;
     if(!writer.thread && !fc_watching())return;
     char position[sizeof tape_live.position];
-    snprintf(position,sizeof position,"tick=%u phase=%u x=%d y=%d z=%d hp=%d funds=%d enemy=%d ground=%d air=%d owners=%u,%u,%u,%u",
-        tape_tick,fc_get_u32(PC_PHASE),p?(int)fc_get_u32(p+0x58):0,p?(int)fc_get_u32(p+0x54):0,p?(int)fc_get_u32(p+0x50):0,p?(int16_t)fc_get_u16(p+0x1c):0,
-        (int)fc_get_u32(g+100),(int)fc_get_u32(g+104),(int)fc_get_u32(g+108),(int)fc_get_u32(g+112),
-        fc_get_u32(g+160),fc_get_u32(g+164),fc_get_u32(g+168),fc_get_u32(g+172));
+    tape_v1_position(position,sizeof position,tape_tick,p,session);
     uint32_t rng1,rng2;
     tape_v1_rng(fc_random_state(),&rng1,&rng2);
     if(!writer.thread){
@@ -349,48 +340,37 @@ static void tape_state(void){
         snprintf(tape_live.rng,sizeof tape_live.rng," rng1=%08x rng2=%08x",rng1,rng2);
         return;
     }
-    /* The factory increments 4a2914 before assigning actor+8. A player
+    /* The factory increments the serial before assigning the ID. A player
        death temporarily tags two existing IDs with 0x00800000. They
        still contribute their raw values to the actor hash below. */
-    const uint32_t allocated=tape_spawns?fc_get_u32(0x4a2914):UINT32_MAX;
+    const uint32_t allocated=tape_spawns?fc_get_u32(PC_ACTOR_SERIAL):UINT32_MAX;
     unsigned count=0;
-    for(;actor && count<4096;count++,actor=fc_get_u32(actor)){
-        unsigned id=fc_get_u16(actor+0x14)&32767,uid=fc_get_u32(actor+8);
+    for(;actor && count<4096;count++,actor=fc_get_u32(actor+PC_ACTOR_NEXT)){
+        unsigned id=fc_get_u16(actor+PC_ACTOR_NUMBER)&32767,uid=fc_get_u32(actor+PC_ACTOR_ID);
         if(!uid)continue;
         /* Compare every actor with the previous tick, even if this
            list contains several new IDs in descending order. */
         if(uid<=allocated && uid>tape_max_uid){
             if(uid>newest)newest=uid;
             if(tape_tick>1)tape_row('E',"tick=%u kind=spawn id=%u class=%u team=%u uid=%u",
-                tape_tick,id,fc_get_u8(actor+0x16),fc_get_u8(actor+0x18),uid);
+                tape_tick,id,fc_get_u8(actor+PC_ACTOR_CLASS),fc_get_u8(actor+PC_ACTOR_TEAM),uid);
         }
         /* Keep a one-time field trace when replaying offline. This identifies
            the first differing actor without growing a player's recording. */
         if(reader.file && tape_tick==1){
             fprintf(stderr,"initial actor slot=%u uid=%u id=%u class=%u team=%u health=%08x pos=%08x,%08x,%08x queue=",
-                count,uid,id,fc_get_u8(actor+0x16),fc_get_u8(actor+0x18),fc_get_u32(actor+0x1c),
-                fc_get_u32(actor+0x50),fc_get_u32(actor+0x54),fc_get_u32(actor+0x58));
-            for(unsigned j=0;j<4 && fc_get_u8(actor+12+j*2);j++)
-                fprintf(stderr,"%04x",fc_get_u16(actor+12+j*2));
+                count,uid,id,fc_get_u8(actor+PC_ACTOR_CLASS),fc_get_u8(actor+PC_ACTOR_TEAM),fc_get_u32(actor+PC_ACTOR_HEALTH),
+                fc_get_u32(actor+PC_ACTOR_X),fc_get_u32(actor+PC_ACTOR_Y),fc_get_u32(actor+PC_ACTOR_Z));
+            for(unsigned j=0;j<4 && fc_get_u8(actor+PC_ACTOR_INBOX+j*2);j++)
+                fprintf(stderr,"%04x",fc_get_u16(actor+PC_ACTOR_INBOX+j*2));
             fputc('\n',stderr);
         }
-        /* Queue terminates at the first zero command. Unoccupied payload
-           and padding bytes can contain previous allocations. */
-        for(unsigned j=0;j<4;j++){
-            unsigned q=actor+12+2*j;
-            if(!fc_get_u8(q))break;
-            h=tape_mix(h,fc_get_u16(q));
-        }
-        unsigned kind=fc_get_u8(actor+0x16);
-        h=tape_mix(h,id);h=tape_mix(h,kind);h=tape_mix(h,fc_get_u8(actor+0x18));
-        h=tape_mix(h,uid);
-        h=tape_mix(h,tape_actor_health(tape_debris,kind,fc_get_u32(actor+4),fc_get_u32(actor+0x1c)));
-        h=tape_mix(h,fc_get_u32(actor+0x50));h=tape_mix(h,fc_get_u32(actor+0x54));h=tape_mix(h,fc_get_u32(actor+0x58));
+        h=tape_v1_actor(h,actor,tape_debris);
     }
     tape_max_uid=newest;
     tape_player=p;
     tape_row('P',"%s actors=%08x count=%u rng1=%08x rng2=%08x camera=%d",
-        position,h,count,rng1,rng2,cam?(int)fc_get_u32(cam+0x1c):0);
+        position,h,count,rng1,rng2,cam?(int)fc_get_u32(cam+PC_VIEW_PITCH):0);
 }
 /* Read the published radio frame directly. Advancing the stream here
  * could start audio. The HUD can hide this frame, so the index describes

@@ -1,5 +1,6 @@
 /* A whole model and a set of loose faces have different lifetime rules.
    Update all geometry before removing expired faces from any owner. */
+#include "gameplay/rewrite_session_layout.h"
 #include "fragment_internal.h"
 #include "effect_request.h"
 #include "native_fragment.h"
@@ -46,7 +47,7 @@ static void update_faces(uint32_t owner,uint32_t delta) {
         fc_finish_fragment_owner(owner);
         return;
     }
-    uint32_t step=218*delta,phase=fc_get_u32(0x511f40);
+    uint32_t step=218*delta,phase=fc_get_u32(PC_FRAME_SERIAL);
     for (unsigned i=0;part;i++,part=fc_get_u32(part+PART_NEXT)) {
         uint32_t gravity=fc_piece_velocity(fc_get_u32(part+PART_GRAVITY),step);
         fc_set_u32(part+PART_VELOCITY+4,fc_get_u32(part+PART_VELOCITY+4)+gravity);

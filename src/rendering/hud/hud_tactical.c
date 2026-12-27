@@ -18,11 +18,11 @@ enum { TILE_SPAN=8192, SECTION_TILES=16, VIEW_HEIGHT=24*TILE_SPAN,
 
 static void clamp_center(uint32_t center,uint32_t half_width) {
     uint32_t z=fc_get_u32(center+8),x=fc_get_u32(center),pad=half_width-0x4000;
-    int32_t low=fc_get_u32(RADAR_LOW_Z)+pad,high=fc_get_u32(RADAR_HIGH_Z)-pad;
+    int32_t low=fc_get_u32(PC_TERRAIN_LOW_Z)+pad,high=fc_get_u32(PC_TERRAIN_HIGH_Z)-pad;
     if ((int32_t)z<low) fc_set_u32(center+8,low);
     else if ((int32_t)z>high) fc_set_u32(center+8,high);
-    low=fc_get_u32(RADAR_LOW_X)+0x14000;
-    high=fc_get_u32(RADAR_HIGH_X)-0x14000;
+    low=fc_get_u32(PC_TERRAIN_LOW_X)+0x14000;
+    high=fc_get_u32(PC_TERRAIN_HIGH_X)-0x14000;
     if ((int32_t)x<low) fc_set_u32(center,low);
     else if ((int32_t)x>high) fc_set_u32(center,high);
 }
@@ -171,7 +171,8 @@ void fc_draw_tactical(uint32_t actor,uint32_t center) {
     terrain(low,tiles);
     units(low,high,fc_hud_i8(fc_get_u32(actor+PC_ACTOR_PLAYER)+PC_PLAYER_INDEX));
     FcRadarPoint box=fc_radar_map(low.z,low.x);
-    uint32_t w=extent(fc_get_u32(RADAR_SCALE_Z),width),h=extent(fc_get_u32(RADAR_SCALE_X),VIEW_HEIGHT);
+    uint32_t w=extent(fc_get_u32(PC_TERRAIN_SCALE_Z),width);
+    uint32_t h=extent(fc_get_u32(PC_TERRAIN_SCALE_X),VIEW_HEIGHT);
     uint32_t x=fc_radar_cell(box.z+w)-w,y=fc_radar_cell(box.x+h)-h;
     uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
     if (fc_get_u8(player+PC_PLAYER_INDEX) && fc_get_u8(PC_SPLIT)) x+=100;

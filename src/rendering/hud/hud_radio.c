@@ -8,10 +8,8 @@
 #include "audio/game_audio.h"
 #include "gameplay/missions/native_progression.h"
 
-enum { RADIO_HIDDEN=0x511c10 };
-
 static void radio_image(uint32_t camera) {
-    if (!fc_get_u32(PC_RADIO_FRAME) || fc_get_u32(RADIO_HIDDEN)) return;
+    if (!fc_get_u32(PC_RADIO_FRAME) || fc_get_u32(PC_RADIO_SCREEN_COUNT)) return;
     int split=fc_get_u8(PC_SPLIT)!=0;
     uint32_t x=split?(camera?0:256):508;
     int hardware=(int32_t)fc_get_u32(PC_DISPLAY_RENDERER)>0;

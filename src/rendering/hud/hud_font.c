@@ -1,6 +1,7 @@
 /* HUD fonts have a 28-byte header and a byte index for each code.
    Width is measured at the authored size and scaled once. Drawing
    scales the origin only, then uses the glyphs' native advances. */
+#include "hud.h"
 #include "hud_internal.h"
 #include "native_hudsvc.h"
 #include "native_score.h"
@@ -8,9 +9,9 @@
 #include "platform/rewrite_display_layout.h"
 
 enum {
-    HUD_INKS=0x48b2b0, HUD_PALETTES=0x4a1d50,
+    HUD_PALETTES=0x4a1d50,
     HUD_FONT_INDEX=0x4a1fd0, HUD_FONTS=0x4a1fd8, HUD_FONT=0x4a28b8,
-    HUD_COLOUR_COUNT=0x4a28bc, HUD_FONT_COUNT=0x4a28c0,
+    HUD_COLOUR_COUNT=0x4a28bc,
     HUD_FONT_BYTES=284, HUD_GLYPH_BYTES=11, HUD_FONT_LIMIT=8
 };
 
@@ -25,7 +26,7 @@ void fc_reset_hud(void) {
     fc_set_u32(PC_RADIO_FRAME,0);
     fc_set_u32(HUD_FONT,0);
     fc_set_u32(HUD_COLOUR_COUNT,0);
-    fc_set_u32(HUD_FONT_COUNT,0);
+    fc_set_u32(PC_HUD_FONT_COUNT,0);
     fc_set_u32(PC_PENDING_SOUND,0);
     for (unsigned i=0;i<FC_HUD_PALETTE_LIMIT;i++) {
         const uint8_t *colour=colours[i];
@@ -37,7 +38,7 @@ void fc_reset_hud(void) {
 }
 
 static void select_font(uint32_t index) {
-    if ((int32_t)index>=(int32_t)fc_get_u32(HUD_FONT_COUNT)) return;
+    if ((int32_t)index>=(int32_t)fc_get_u32(PC_HUD_FONT_COUNT)) return;
     fc_set_u32(HUD_FONT_INDEX,index);
     fc_set_u32(HUD_FONT,HUD_FONTS+HUD_FONT_BYTES*index);
 }
@@ -53,7 +54,7 @@ static uint32_t image_depth(uint32_t image) {
 }
 
 void fc_register_font(uint32_t resource) {
-    uint32_t count=fc_get_u32(HUD_FONT_COUNT);
+    uint32_t count=fc_get_u32(PC_HUD_FONT_COUNT);
     if ((int32_t)count>=HUD_FONT_LIMIT) return;
     uint32_t font=HUD_FONTS+HUD_FONT_BYTES*count,data=fc_get_u32(resource);
     uint32_t image=data+fc_get_u32(data+28);
@@ -81,8 +82,8 @@ void fc_register_font(uint32_t resource) {
     fc_set_u16(font,image_depth(image));
     uint32_t row=image_depth(image)*fc_hud_i16(image+4);
     fc_set_u16(font+14,(uint32_t)((int32_t)(row+31)>>3)&~3u);
-    count=fc_get_u32(HUD_FONT_COUNT)+1;
-    fc_set_u32(HUD_FONT_COUNT,count);
+    count=fc_get_u32(PC_HUD_FONT_COUNT)+1;
+    fc_set_u32(PC_HUD_FONT_COUNT,count);
     if (count==1) select_font(0);
 }
 
@@ -115,7 +116,7 @@ static uint32_t glyph_draw(uint8_t code,uint32_t x,uint32_t y,uint16_t ink) {
     fc_set_u8(packet+FC_DRAW_SLOT,13);
     fc_set_u32(packet+FC_DRAW_PIXELS,image+16);
     fc_set_u32(packet+FC_DRAW_PALETTE,HUD_PALETTES+32*ink);
-    fc_set_u16(packet+FC_DRAW_COLOUR+2,fc_get_u16(HUD_INKS+2*ink));
+    fc_set_u16(packet+FC_DRAW_COLOUR+2,fc_get_u16(PC_HUD_INKS+2*ink));
     return fc_hud_i8(glyph+8);
 }
 

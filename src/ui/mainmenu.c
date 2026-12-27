@@ -1,6 +1,7 @@
 /* PC frontend. Present the game's four local layouts at the SDL
  * drawable size. Keep the map, rotating previews, stats, sounds, progression
  * and buttons in the game loop. The raw RGB565 frame stays untouched. */
+#include "platform/rewrite_display_layout.h"
 #include "input/desktop_events.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -88,11 +89,8 @@ static void activate(int id,int key){
     fc_menu_chime(id==REPLAYS?FC_CHIME_PRESS:FC_CHIME_MODE);
 }
 
-enum { MAIN_MENU_BITMAP=0x499a7c, MAIN_MENU_ACTIVE=0x499a9c, MAIN_MENU_MISSION_PATH=0x4cdb00,
-       MAIN_MENU_ATLAS=0x499aa4, MAIN_MENU_565=0x511ee0 };
-
 int fc_mainmenu_active(void){
-    return fc_get_u8(MAIN_MENU_ACTIVE) && !fc_get_u32(PC_PHASE) && !fc_get_u32(MAIN_MENU_BITMAP);
+    return fc_get_u8(PC_MENU_ACTIVE) && !fc_get_u32(PC_PHASE) && !fc_get_u32(PC_MENU_CARD);
 }
 
 /* Compositors can carry the system cursor on the application's frames.
@@ -154,7 +152,7 @@ static void setup_paint_started(Uint64 now){
 /* The front-end atlas is one-based. Borrow the already decoded pictures
    without advancing the menu or changing its selection. */
 static uint32_t picture(uint32_t id){
-    uint32_t atlas=fc_get_u32(MAIN_MENU_ATLAS);
+    uint32_t atlas=fc_get_u32(PC_MENU_ATLAS);
     if(!atlas || !id || id>fc_get_u32(atlas))return 0;
     uint32_t table=fc_get_u32(atlas+4);
     return table?fc_get_u32(mediaops_image_slot(table,id)):0;
@@ -169,7 +167,7 @@ static target button(uint32_t base,int index,int x,int y,int w,int h){
 }
 enum layout_use { MENU_INPUT, MENU_REPLAY_QUIT, MENU_BACKDROP };
 static int menu_layout(layout *l,enum layout_use use){
-    if(!fc_get_u8(MAIN_MENU_ACTIVE))return 0;
+    if(!fc_get_u8(PC_MENU_ACTIVE))return 0;
     /* A modal can show the idle setup page but owns all input and focus. */
     if(use==MENU_BACKDROP){
         if(!fc_panel_active() || fc_get_u32(PC_PHASE))return 0;
@@ -178,8 +176,8 @@ static int menu_layout(layout *l,enum layout_use use){
        result handler can still load its bitmap. Only the replay driver
        may look up Quit behind that card once the menu is idle. Leave
        the bitmap owned by the normal menu teardown. */
-    uint32_t bitmap=fc_get_u32(MAIN_MENU_BITMAP);
-    if(bitmap && (use!=MENU_REPLAY_QUIT || fc_get_u32(PC_PHASE) || fc_get_u8(MAIN_MENU_MISSION_PATH)))return 0;
+    uint32_t bitmap=fc_get_u32(PC_MENU_CARD);
+    if(bitmap && (use!=MENU_REPLAY_QUIT || fc_get_u32(PC_PHASE) || fc_get_u8(PC_MENU_PATH)))return 0;
     uint32_t type=fc_get_u32(PC_PAGE_LAYOUT);
     switch(type){
     case PC_MENU_CW_SOLO: *l=(layout){.campaign=1};        break;
@@ -293,7 +291,7 @@ static int district_art(const layout *l,int id,district *d){
        !map_surface(picture(fc_get_u32(l->panel+8)),&d->base))return 0;
     d->dx=r.x-fc_get_u32(l->panel);
     d->dy=r.y-fc_get_u32(l->panel+4);
-    d->shift=fc_get_u8(MAIN_MENU_565)?6:5;
+    d->shift=fc_get_u8(PC_DISPLAY_RGB565)?6:5;
     return r.w==d->marker.w && r.h==d->marker.h && d->dx>=0 && d->dy>=0 &&
            d->dx+r.w<=d->base.w && d->dy+r.h<=d->base.h;
 }
@@ -949,7 +947,7 @@ static int paint(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int 
     /* Start publishes the full loading bitmap before it clears the
        menu flag. Use the bitmap itself to recognize that transition.
        Keep the menu labels, focus ring and widescreen trim off this frame. */
-    if(fc_get_u32(MAIN_MENU_BITMAP)){
+    if(fc_get_u32(PC_MENU_CARD)){
         /* Before the first menu the shared bitmap slot holds Legal_E.
            Keep the original text at its fitted size. Mirroring the
            bright type into the margins creates a distracting glow. */

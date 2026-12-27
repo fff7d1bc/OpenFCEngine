@@ -1,5 +1,6 @@
 /* Materialize each mission bitmap as a 64-byte record, a 256 by 256
    indexed surface and 64 prelit palettes for the software renderer. */
+#include "platform/rewrite_display_layout.h"
 #include "game_stream.h"
 #include "game_pool.h"
 #include "native_streamsvc.h"
@@ -99,7 +100,7 @@ void fc_register_bitmap(uint32_t resource) {
     if (source.depth==16) index_surface(source,pixels);
     else memcpy(fc_game_pointer(pixels),fc_game_pointer(source.pixels),65536);
     fc_set_u32(bank+44,palettes+32*512);
-    int use565=fc_get_u8(0x511ee0)!=0;
+    int use565=fc_get_u8(PC_DISPLAY_RGB565)!=0;
     for (unsigned level=0;level<64;level++) {
         for (unsigned i=0;i<256;i++) {
             unsigned c=fc_get_u16(source.palette+8+i*2);

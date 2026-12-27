@@ -26,8 +26,6 @@ enum { RADAR_COLOURS=0x50e380, RADAR_Z=0x4a2c38, RADAR_X=0x4a2c3c,
        TRACKING_MODES=164, TRACKING_COLOURS=168, TRACKING_POSITIONS=176 };
 void fc_draw_reticle(uint32_t actor);
 void fc_map_marks(uint32_t actor);
-enum { RADAR_LOW_Z=0x4a3ae8, RADAR_HIGH_Z=0x4a3aec, RADAR_LOW_X=0x4a3af0,
-       RADAR_HIGH_X=0x4a3af4, RADAR_SCALE_Z=0x4a3af8, RADAR_SCALE_X=0x4a3afc };
 typedef struct { uint32_t z,x; } FcRadarPoint;
 FcRadarPoint fc_radar_map(uint32_t z,uint32_t x);
 void fc_radar_square(FcRadarPoint point,uint32_t offset,uint32_t colour);

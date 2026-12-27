@@ -19,7 +19,15 @@ typedef enum {
     FC_MENU_DIFFICULTY_TWO, FC_MENU_MAP, FC_MENU_BRIEF, FC_MENU_LEVEL
 } FcMenuAction;
 
+/* The main menu, window events and the mission launcher share these
+   records. An active menu can show a full-screen card instead of buttons. */
 enum {
+    PC_MENU_CARD=0x499a7c, PC_MENU_ACTIVE=0x499a9c, /* u8 */
+    PC_MENU_ATLAS=0x499aa4, PC_MENU_PATH=0x4cdb00, PC_MENU_RESTORE=0x512064
+};
+
+enum {
+    PC_MENU_RUNNING=0x486248, PC_MENU_MODE_ENABLED=0x4875e4, /* bytes */
     PC_MENU_ACTION=0x499aa8,
     PC_MENU_BUTTON_BACKING=28, PC_MENU_BUTTON_ACTION=32, PC_MENU_BUTTON_DIRTY=40,
     PC_MENU_PANEL_BUTTONS=12, PC_MENU_PANEL_BUTTON_COUNT=16,
@@ -75,6 +83,10 @@ static inline uint32_t pc_menu_sidebar(int campaign) {
 }
 static inline uint32_t pc_menu_weapon_icon(unsigned player,unsigned group) {
     return PC_MENU_WEAPON_ICONS+PC_MENU_LOADOUT_BYTES*player+PC_MENU_ROW_BYTES*group;
+}
+
+static inline uint32_t pc_menu_status_row(unsigned player) {
+    return pc_menu_weapon_icon(player,0)+10*PC_MENU_ROW_BYTES;
 }
 
 /* Two parallel arrays indexed by player, then gun/heavy/special. A press

@@ -11,7 +11,6 @@
 #include "platform/records.h"
 #include "resources/game_pool.h"
 
-enum { SPRITE_OWNERS=0x4a13e0 };
 
 /* Definition fields and the 152-byte effect owner. The auxiliary
    pointer is a handle to a separate live sprite in the spatial grid.
@@ -55,7 +54,7 @@ static void color_rates(uint32_t owner) {
 }
 
 uint32_t fc_create_sprite_effect(uint32_t source) {
-    if ((int32_t)fc_get_u32(SPRITE_OWNERS)>FC_SPRITE_LAST_ADMITTED_COUNT) return 0;
+    if ((int32_t)fc_get_u32(PC_SPRITE_OWNERS)>FC_SPRITE_LAST_ADMITTED_COUNT) return 0;
     uint32_t owner=fc_pool_alloc(SPRITE_OWNER_BYTES,1);
     if (!owner) return 0;
     fc_init_effect(owner,source);
@@ -86,7 +85,7 @@ uint32_t fc_create_sprite_effect(uint32_t source) {
     fc_set_u8(owner+SPRITE_OWNER_MOVING,moving);
     fc_set_u16(owner+8,0);
     fc_set_u16(owner+10,1);
-    fc_set_u32(SPRITE_OWNERS,fc_get_u32(SPRITE_OWNERS)+1);
+    fc_set_u32(PC_SPRITE_OWNERS,fc_get_u32(PC_SPRITE_OWNERS)+1);
     color_rates(owner);
     return owner;
 }
@@ -142,7 +141,7 @@ uint32_t fc_sprite_effect(FcEffectMessage message) {
     case FC_FX_METHOD_START: return start(owner);
     case 1: return 0;
     case FC_FX_METHOD_RELEASE: {
-        fc_set_u32(SPRITE_OWNERS,fc_get_u32(SPRITE_OWNERS)-1);
+        fc_set_u32(PC_SPRITE_OWNERS,fc_get_u32(PC_SPRITE_OWNERS)-1);
         uint32_t handle=fc_get_u32(owner+SPRITE_HANDLE);
         if (handle) {
             fc_remove_sprite(handle);

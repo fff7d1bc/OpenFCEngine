@@ -408,6 +408,28 @@ static void queue(void) {
     assert(fc_get_u8(TRIGGER+161)==0);
 }
 
+/* A screen waits for its first frame, then holds the HUD off until the
+   signed stream ID changes. Further ticks must not release a second time. */
+static void video_surface(void) {
+    fc_set_u32(0x511c10,256);
+    fc_set_u32(0x50e8ec,0);
+    fc_set_u32(0x50e8f0,0xffff8001u);
+    fc_set_u32(FIRST+36,0x28);
+    fc_set_u8(FIRST+160,0x81);
+    fc_set_u16(FIRST+164,0x8001);
+    fc_tick_video_surface(FIRST);
+    assert(fc_get_u8(FIRST+160)==0x81 && fc_get_u32(0x511c10)==256);
+    fc_set_u32(0x50e8ec,MODEL);
+    fc_tick_video_surface(FIRST);
+    fc_tick_video_surface(FIRST);
+    assert(fc_get_u8(FIRST+160)==0x83 && fc_get_u32(0x511c10)==256);
+    fc_set_u32(0x50e8f0,0x8001);
+    fc_tick_video_surface(FIRST);
+    fc_tick_video_surface(FIRST);
+    assert(fc_get_u32(0x511c10)==255 && fc_get_u8(FIRST+160)==0x80);
+    assert(fc_get_u16(FIRST+164)==0xfff6 && fc_get_u32(FIRST+36)==0x20);
+}
+
 /* No rendering or player callbacks may run other than those checked above. */
 void fc_refresh_injury(uint32_t a,int32_t h) { (void)a; (void)h; abort(); }
 void fc_restore_captain_health(uint32_t a) { (void)a; abort(); }
@@ -439,5 +461,6 @@ int main(void) {
     teleporters();
     pickup();
     pad();
+    video_surface();
     return 0;
 }

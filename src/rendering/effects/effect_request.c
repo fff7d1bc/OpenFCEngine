@@ -50,8 +50,8 @@ static void detached(uint32_t link,const uint8_t *record) {
     fc_set_u8(link+66,1);
     fc_set_u8(link+65,0);
     fc_set_u8(link+64,0);
-    if (record && (record[73]&8)) memcpy(fc_game_pointer(link+4),record+28,36);
-    else memcpy(fc_game_pointer(link+4),fc_game_pointer(0x48c158),36);
+    if (record && (record[73]&8)) memcpy(fc_game_pointer(link+4),record+28,PC_BASIS_BYTES);
+    else memcpy(fc_game_pointer(link+4),fc_game_pointer(PC_MODEL_IDENTITY),PC_BASIS_BYTES);
     fc_set_u8(link+PC_FX_LINK_KIND,1);
 }
 

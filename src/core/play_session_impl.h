@@ -4,6 +4,7 @@
    sample input, step the recording or produce another presentation. */
 static unsigned ticks, rendered, updates, samples;
 static unsigned pending_update, pending_gate, pending_age;
+#include "ui/rewrite_menu_layout.h"
 #include "platform/records.h"
 #include "input/desktop_events.h"
 #include "play_session.h"
@@ -93,7 +94,7 @@ void fc_session_tick(void){
 
 void fc_session_clock(void){
     if(fc_wide_running())return;
-    if(reader.file && tape_clock)fc_set_u32(0x511e4c,fc_get_u32(0x511ee4)-8);
+    if(reader.file && tape_clock)fc_set_u32(PC_MISSION_ACCOUNTED,fc_get_u32(PC_MISSION_CLOCK)-8);
 }
 
 void fc_session_sample_input(void){
@@ -131,7 +132,6 @@ void fc_session_map(int active){
 /* The serial advances once per frame. The camera index can change
    between two draws and has another meaning outside split play. */
 #include "gameplay/rewrite_session_layout.h"
-enum { PC_CAMERA_INDEX=0x511d20 };
 unsigned fc_session_current_phase(void){return fc_get_u32(PC_PHASE);}
 unsigned fc_session_camera_count(void){
     if(fc_session_current_phase()!=FC_PHASE_PLAY)return 0;
@@ -217,7 +217,7 @@ void fc_session_loading_bar(uint32_t value){
        old menu visible through the game's 500 ms pause. Wine's
        software window also needs an event pump after the redraw.
        Leave events queued for the normal input loop. */
-    if(fc_get_u8(0x499a9c) && fc_get_u32(0x499a7c) && !value){
+    if(fc_get_u8(PC_MENU_ACTIVE) && fc_get_u32(PC_MENU_CARD) && !value){
         fc_screen_present();
         SDL_PumpEvents();
     }
@@ -264,7 +264,7 @@ void fc_session_mission_result(void){
         fprintf(stderr,"visit-result id=%u phase=%u raw=%u outcome=%s\n",visit.id,visit.phase,raw,visit.outcome);
         if(raw==FC_STATUS_RETRY){
             visit_close("retry");
-            if(reader.file)tape_retry(fc_get_u8(PC_SAVE_MODE),visit.phase,fc_game_pointer(0x4cdb00));
+            if(reader.file)tape_retry(fc_get_u8(PC_SAVE_MODE),visit.phase,fc_game_pointer(PC_MENU_PATH));
         }
     }
 }

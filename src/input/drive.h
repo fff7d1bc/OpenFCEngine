@@ -1,3 +1,4 @@
+#include "platform/rewrite_display_layout.h"
 #include "platform/records.h"
 #include "sdl_input.h"
 static struct event { unsigned time, vk, state, scan; } input[1024];
@@ -30,7 +31,7 @@ static void capture(const uint8_t *px,int w,int h,int pitch,int bpp) {
     snap=ms+interval;
     char path[2048];
     snprintf(path,sizeof path,"%s/%06u.bmp",run,ms);
-    int rgb=fc_get_u8(0x511ee0);
+    int rgb=fc_get_u8(PC_DISPLAY_RGB565);
     SDL_Surface *s=SDL_CreateSurfaceFrom(w,h,rgb?SDL_PIXELFORMAT_RGB565:SDL_PIXELFORMAT_XRGB1555,(void*)px,pitch);
     if(!s || !SDL_SaveBMP(s,path)) { fprintf(stderr,"capture error %s\n",SDL_GetError()); exit(73); }
     SDL_DestroySurface(s);

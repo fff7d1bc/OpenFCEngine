@@ -1,3 +1,5 @@
+#include "gameplay/missions/native_progression.h"
+#include "gameplay/rewrite_session_layout.h"
 #include "resources/game_stream.h"
 #include "input/desktop_events.h"
 #include "platform/player_exit.h"
@@ -46,7 +48,7 @@ int fc_compiled_boot(void);
 
 static int quick_setup;
 static int original_play(void){
-    return fc_get_u32(0x511fb8)==4 && !fc_scene_active() && !fc_panel_active();
+    return fc_get_u32(PC_PHASE)==FC_PHASE_PLAY && !fc_scene_active() && !fc_panel_active();
 }
 static int present_game(int w,int h,int output_w,int output_h){
     quick_setup=0;
@@ -186,8 +188,8 @@ static void frame(const uint8_t *px,int w,int h,int pitch,int bpp){
     if(classic)fc_panel_game_frame(px,w,h,pitch,bpp);
     if(playable){
         const char *recording=fc_record_status()==1 && tape_tick?writer.path:NULL;
-        fc_report_sample s={.tick=recording?tape_tick:0,.update=updates,.clock=fc_get_u32(0x511ee4),
-            .delta=fc_get_u32(0x511f58),.gap_us=previous?visit.last-previous:0,
+        fc_report_sample s={.tick=recording?tape_tick:0,.update=updates,.clock=fc_get_u32(PC_MISSION_CLOCK),
+            .delta=fc_get_u32(PC_MISSION_DELTA),.gap_us=previous?visit.last-previous:0,
             .update_draw_us=visit.frame_update_draw_us,.draw_submit_us=visit.last-draw_us,
             .media_id=fc_get_u32(PC_RADIO_STREAM),.media_origin=fc_stream_frame_start(),.media_flags=fc_stream_flags()};
         const uint8_t *adjusted=classic?fc_panel_software_picture():NULL;

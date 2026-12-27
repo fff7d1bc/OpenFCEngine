@@ -19,14 +19,15 @@ enum {
     ITEM=0x10000,DEFINITION=0x10105,REFERENCES=0x10200,ORDER=0x10300,
     MOUNT=0x11000,EXTRA=0x11200,BASE=0x11400,ORDERED=0x11600
 };
-static uint8_t arena[65536],world[65536],roster[65536];
+static uint8_t arena[65536],world[65536],roster[65536],game[65536];
 FcRecordPage fc_record_pages[FC_RECORD_PAGES]={
-    [1]={arena,sizeof arena},[0x4a]={world,sizeof world},[0x50]={roster,sizeof roster}
+    [1]={arena,sizeof arena},[0x4a]={world,sizeof world},[0x50]={roster,sizeof roster},
+    [0x51]={game,sizeof game}
 };
 static unsigned allocated,rejected,specialized,fields,freed;
 static int malformed,no_table;
 void fc_build_flight_field(void) {
-    assert(!fc_get_u8(0x4a2910));
+    assert(fc_get_u32(0x4a2910)==0x76543200);
     ++fields;
 }
 int fc_read_actor_resource(uint32_t item,FcActorResource *out) {
@@ -138,8 +139,29 @@ static void retained_links(void) {
     assert(fc_get_u32(id)==ORDERED);
 }
 
+/* A 14 by 16 map with a four-section border has 52 by 60 contact
+   cells. Assault trims 12 cells on both sides but only 16 rows total. */
+static void assault_contacts(void) {
+    enum { SESSION=0x12000, GRID=0x12200, CELLS=0x13000, USED=28*44 };
+    fc_set_u32(0x511f80,SESSION);
+    fc_set_u32(SESSION+92,1);
+    fc_set_u32(0x511f50,1);
+    fc_set_u32(0x4a31ac,GRID);
+    fc_set_u32(GRID+24,4);
+    fc_set_u32(0x4a3038,52);
+    fc_set_u32(0x4a303c,60);
+    fc_set_u32(0x4a31b0,CELLS);
+    memset(fc_game_pointer(CELLS),0x6a,52*60);
+    fc_prepare_contacts();
+    assert(fc_get_u32(0x4a3028)==12 && fc_get_u32(0x4a302c)==12);
+    assert(fc_get_u32(0x4a3030)==28 && fc_get_u32(0x4a3034)==44);
+    assert(fc_get_u32(0x4a3038)==52 && fc_get_u32(0x4a303c)==60);
+    for (unsigned i=0;i<52*60;i++) assert(fc_get_u8(CELLS+i)==(i<USED?0:0x6a));
+}
+
 int main(void) {
-    fc_set_u8(0x4a2910,1);
+    assault_contacts();
+    fc_set_u32(0x4a2910,0x76543201);
     malformed=1;
     assert(!fc_setup_actor(ITEM) && rejected==1);
     malformed=0;

@@ -1,5 +1,6 @@
 /* Travelling pulses split into four shaded quads. Electric strands can
    switch between paired quads and single clipped lines at each joint. */
+#include "platform/rewrite_display_layout.h"
 #include "effect_pass.h"
 #include "record_pool.h"
 #include "rewrite_ribbon_layout.h"
@@ -12,7 +13,7 @@
 #include "rendering/opengl/local_lights.h"
 #include "rendering/scene.h"
 
-enum { BEAM_RANGE=0x20000, BOLT_EDGE=0x4a2aac, LAYERS=0x511f90 };
+enum { BEAM_RANGE=0x20000, BOLT_EDGE=0x4a2aac };
 
 #ifdef FC_DESKTOP_PLAYER
 /* Split-screen admission is wider than its visible window. Thin lines
@@ -154,7 +155,7 @@ static void thin_stroke(uint32_t strand,uint32_t row,unsigned index,int16_t dept
     memcpy(&b,fc_game_pointer(point+PC_POINT_BYTES),sizeof b);
     /* Extend along the dominant axis, choosing vertical on ties. The
        clipped first point stays in the projection list even on rejection. */
-    if ((int32_t)fc_get_u32(LAYERS)<=0) {
+    if ((int32_t)fc_get_u32(PC_DISPLAY_RENDERER)<=0) {
         int dx=(int16_t)(b.x-a.x),dy=(int16_t)(b.y-a.y);
         if ((dx<0?-dx:dx)>(dy<0?-dy:dy)) a.x+=dx<0?-1:1;
         else a.y+=dy<0?-1:1;

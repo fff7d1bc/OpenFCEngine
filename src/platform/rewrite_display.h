@@ -4,12 +4,13 @@
  * The two backend bytes are independent of the mode word on resume. */
 #ifndef FC_REWRITE_DISPLAY_H
 #define FC_REWRITE_DISPLAY_H
+#include "platform/rewrite_display_layout.h"
 #include "platform/records.h"
 
 static inline void fc_select_software_display(void) {
-    if (fc_get_u32(0x511f90)) fc_set_u32(0x511f90,0);
-    if (fc_get_u8(0x511fa4)) fc_set_u8(0x511fa4,0);
-    if (fc_get_u8(0x511fe4)) fc_set_u8(0x511fe4,0);
+    if (fc_get_u32(PC_DISPLAY_RENDERER)) fc_set_u32(PC_DISPLAY_RENDERER,0);
+    if (fc_get_u8(PC_DISPLAY_GLIDE)) fc_set_u8(PC_DISPLAY_GLIDE,0);
+    if (fc_get_u8(PC_DISPLAY_THRASH)) fc_set_u8(PC_DISPLAY_THRASH,0);
 }
 
 #endif

@@ -6,6 +6,13 @@
 
 #include "native_effect_bank.h"
 
+/* Loose faces share a pool across the mission. The free list and the
+   current population are distinct from each effect's list of live parts. */
+enum {
+    FRAGMENT_BASE=0x4a2900, FRAGMENT_FREE=0x4a2904, FRAGMENT_COUNT=0x50e8d8,
+    FRAGMENT_BYTES=88, PART_NEXT=72
+};
+
 enum {
     PC_FX_DEFINITIONS=0x510c00, PC_FX_MODES=0x511400,
     PC_FX_AGGREGATES=0x4a0f70, PC_FX_ACTIVE=0x4a1370,
