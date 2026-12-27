@@ -1,6 +1,14 @@
 #ifndef FC_REWRITE_EXPRESSION_H
 #define FC_REWRITE_EXPRESSION_H
 #include <stdint.h>
+#include "native_expression.h"
+
+/* All script calls share this stack. The stop flag is the byte just
+   beyond the eighth word, including for callbacks during shutdown. */
+enum {
+    PC_EXPR_EMPTY=0x4a3e34, PC_EXPR_STACK=PC_EXPR_EMPTY+4,
+    PC_EXPR_INHIBIT=PC_EXPR_STACK+4*FC_EXPR_SLOTS
+};
 
 void fc_initialize_scripts(void);
 void fc_stop_scripts(void);

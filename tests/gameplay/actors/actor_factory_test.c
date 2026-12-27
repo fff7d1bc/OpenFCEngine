@@ -46,7 +46,7 @@ void fc_model_socket(uint32_t instance,uint32_t slot,void *out) {
     uint32_t point[3]={100+slot,200+slot,300+slot};
     memcpy(out,point,sizeof point);
     fc_set_u16(OWNER+PC_ACTOR_HEALTH,8);
-    fc_set_u8(OWNER+PC_ACTOR_ROUTE_FIRST,9);
+    fc_set_u8(OWNER+PC_ACTOR_U_SHIFT,9);
     sockets++;
 }
 void fc_initialize_model(uint32_t view,uint32_t model,uint32_t flags) {
@@ -120,7 +120,7 @@ static void reset(void) {
     fc_set_u32(PC_NORM_TABLE,HOOKS);
     fc_set_u32(OWNER+PC_ACTOR_ID,42);
     fc_set_u16(OWNER+PC_ACTOR_HEALTH,29);
-    fc_set_u8(OWNER+PC_ACTOR_ROUTE_FIRST,7);
+    fc_set_u8(OWNER+PC_ACTOR_U_SHIFT,7);
     fc_set_u32(OWNER+PC_ACTOR_FLAGS,0x80002000);
     fc_set_u8(OWNER+PC_ACTOR_DAMAGE_KIND,0x8a);
     fc_set_u16(OWNER+PC_PARENT_FLAGS,FC_HINGE_PARENT_WORLD);
@@ -139,8 +139,8 @@ int main(void) {
     assert(effects==1 && models==1 && sockets==1 && points==1 && clips==1);
     assert(fc_get_u32(CHILD+PC_PROXY_OWNER)==OWNER);
     assert(fc_get_u16(CHILD+PC_ACTOR_MAX_HEALTH)==29);
-    assert(fc_get_u8(CHILD+PC_ACTOR_ROUTE_FIRST)==9);
-    assert(fc_get_u8(CHILD+PC_ACTOR_BYTE_35)==0);
+    assert(fc_get_u8(CHILD+PC_ACTOR_U_SHIFT)==9);
+    assert(fc_get_u8(CHILD+PC_ACTOR_MARKER_STYLE)==0);
     assert(fc_get_u8(CHILD+PC_ACTOR_MODEL+PC_SHAPE_DRAW_FLAGS)==0x31);
 
     reset();
@@ -153,7 +153,7 @@ int main(void) {
     assert(fc_get_u32(CHILD+PC_HINGE_PARENT)==OWNER && fc_get_u32(CHILD+PC_ACTOR_X)==102);
     assert(fc_get_u32(CHILD+PC_HINGE_WEAPON)==0xabcdef);
     assert(fc_get_u32(CHILD+PC_ACTOR_EVENT_SCRIPT)==101);
-    assert(fc_get_u8(CHILD+PC_ACTOR_ROUTE_FIRST)==7 && fc_get_u8(CHILD+PC_ACTOR_DAMAGE_KIND)==10);
+    assert(fc_get_u8(CHILD+PC_ACTOR_U_SHIFT)==7 && fc_get_u8(CHILD+PC_ACTOR_DAMAGE_KIND)==10);
     assert(!(fc_get_u32(CHILD+PC_ACTOR_FLAGS)&0x80002000));
 
     reset();

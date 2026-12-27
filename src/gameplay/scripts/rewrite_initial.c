@@ -28,7 +28,7 @@ static void bind_variables(void) {
     }
 }
 static void script_inhibit(uint8_t value) {
-    fc_set_u8(0x4a3e58,value);
+    fc_set_u8(PC_EXPR_INHIBIT,value);
 }
 
 void fc_initialize_scripts(void) {

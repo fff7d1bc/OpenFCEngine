@@ -7,6 +7,7 @@
 #include "rewrite_actor_order.h"
 #include "core/play_session.h"
 #include "gameplay/physics/floor.h"
+#include "gameplay/player/player_state.h"
 #include "gameplay/scripts/actor_inbox.h"
 #include "math/native_math.h"
 #include "math/rewrite_angles.h"
@@ -20,9 +21,7 @@
 
 enum {
     VIDEO_SIDES=161, VIDEO_RADIUS=162,
-    VIDEO_POINTS=168, VIDEO_COLUMNS=3, VIDEO_ROWS=5, VIDEO_VERTICES=VIDEO_COLUMNS*VIDEO_ROWS,
-    MARKER_VIEW=160, MARKER_PENDING=161, MARKER_GROUPS=164, MARKER_SETTINGS=168,
-    PLAYER_MARKER=768
+    VIDEO_POINTS=168, VIDEO_COLUMNS=3, VIDEO_ROWS=5, VIDEO_VERTICES=VIDEO_COLUMNS*VIDEO_ROWS
 };
 
 static void initialize_surface(FcActorMessage message) {
@@ -135,13 +134,13 @@ uint32_t fc_video_surface_method(FcActorMessage message) {
 }
 
 static void attach_marker(uint32_t actor,int remove) {
-    FcScreenRange views=fc_screen_range(fc_get_u8(actor+MARKER_VIEW));
+    FcScreenRange views=fc_screen_range(fc_get_u8(actor+PC_MARKER_VIEW));
     for (unsigned i=views.first;i<views.end;i++) {
         uint32_t owner=fc_get_u32(pc_order_player(i));
         if (!owner) continue;
         uint32_t player=fc_get_u32(owner+PC_ACTOR_PLAYER);
-        if (player && (!remove || fc_get_u32(player+PLAYER_MARKER)==actor))
-            fc_set_u32(player+PLAYER_MARKER,remove?0:actor);
+        if (player && (!remove || fc_get_u32(player+PC_PLAYER_TRACKING)==actor))
+            fc_set_u32(player+PC_PLAYER_TRACKING,remove?0:actor);
     }
 }
 
@@ -153,13 +152,13 @@ static void marker_commands(uint32_t actor) {
         uint32_t value=fc_get_u8(slot+PC_MESSAGE_ARGUMENT);
         if (command==75) {
             uint32_t group=value>>3;
-            if (group<8) {
-                unsigned shift=3*group;
-                uint32_t flags=fc_get_u32(actor+MARKER_GROUPS);
-                fc_set_u32(actor+MARKER_GROUPS,(flags&~(7u<<shift))|((value&7)<<shift));
+            if (group<PC_MARKER_SLOTS) {
+                unsigned shift=PC_MARKER_MODE_BITS*group;
+                uint32_t flags=fc_get_u32(actor+PC_MARKER_MODES);
+                fc_set_u32(actor+PC_MARKER_MODES,(flags&~(7u<<shift))|((value&7)<<shift));
             }
         } else if (command==76) {
-            uint32_t address=actor+MARKER_SETTINGS+(value>>5);
+            uint32_t address=pc_marker_style(actor,value>>5);
             fc_set_u8(address,(fc_get_u8(address)&0xe0)|(value&31));
         } else {
             ++i;
@@ -172,15 +171,15 @@ static void marker_commands(uint32_t actor) {
 uint32_t fc_map_marker_method(FcActorMessage message) {
     uint32_t actor=message.actor;
     switch (message.method) {
-    case FC_ACTOR_SIZE_METHOD: return 208;
+    case FC_ACTOR_SIZE_METHOD: return PC_MARKER_BYTES;
     case FC_ACTOR_INIT_METHOD: fc_initialize_marker(message); return 0;
     case FC_ACTOR_TICK_METHOD:
 #ifdef FC_DESKTOP_PLAYER
         fc_session_marker_tick(actor);
 #endif
-        if (fc_get_u8(actor+MARKER_PENDING)) {
+        if (fc_get_u8(actor+PC_MARKER_PENDING)) {
             attach_marker(actor,0);
-            fc_set_u8(actor+MARKER_PENDING,0);
+            fc_set_u8(actor+PC_MARKER_PENDING,0);
         }
         if (fc_get_u8(actor+PC_ACTOR_INBOX)) marker_commands(actor);
         return 0;

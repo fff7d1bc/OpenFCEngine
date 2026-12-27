@@ -59,7 +59,7 @@ static void flat_frame(uint32_t offset) {
         fc_set_u8(packet+FC_DRAW_COLOUR+2,i==4?24:40);
         fc_set_u8(packet+FC_DRAW_COLOUR+3,i==4?40:0);
         for (unsigned j=0;j<4;j++) {
-            uint32_t value=fc_get_u16(0x48c5e0+8*i+2*j);
+            uint32_t value=fc_get_u16(pc_radar_rect(i)+2*j);
             fc_set_u16(packet+FC_DRAW_XY+2*j,2*(value+(j?0:offset)));
         }
     }
@@ -79,14 +79,14 @@ static void markers(uint32_t actor,uint32_t offset) {
     uint32_t captain=fc_get_u32(PC_CAPTAIN_ACTOR);
     if (captain && fc_get_u32(fc_get_u32(PC_SESSION)+PC_SESSION_MODE)==FC_SESSION_ASSAULT)
         player_mark(captain,offset);
-    uint32_t table=fc_get_u32(fc_get_u32(actor+PC_ACTOR_PLAYER)+PLAYER_TRACKING);
+    uint32_t table=fc_get_u32(fc_get_u32(actor+PC_ACTOR_PLAYER)+PC_PLAYER_TRACKING);
     if (!table) return;
-    uint32_t modes=fc_get_u32(table+TRACKING_MODES);
-    for (unsigned i=0;i<8;i++,modes>>=3) {
-        if (!(modes&2)) continue;
-        uint32_t p=table+TRACKING_POSITIONS+4*i;
+    uint32_t modes=fc_get_u32(table+PC_MARKER_MODES);
+    for (unsigned i=0;i<PC_MARKER_SLOTS;i++,modes>>=PC_MARKER_MODE_BITS) {
+        if (!(modes&PC_MARKER_MAP)) continue;
+        uint32_t p=pc_marker_position(table,i);
         FcRadarPoint point=fc_radar_map(fc_hud_i16(p)<<9,fc_hud_i16(p+2)<<9);
-        unsigned colour=fc_get_u8(table+TRACKING_COLOURS+i)&31;
+        unsigned colour=fc_get_u8(pc_marker_style(table,i))&31;
         fc_radar_square(point,offset,fc_get_u32(pc_actor_colour_slot(colour)));
     }
 }

@@ -8,6 +8,9 @@
 #include "platform/records.h"
 #include <assert.h>
 
+_Static_assert(PC_PLAYER_GUN_MODEL==528 && PC_PLAYER_GUN_BASIS==532 &&
+               PC_PLAYER_GUN_ORIGIN==568,"mounted gun record");
+
 enum {
     ACTOR=TEST_RECORD(0x5000), PROXY=TEST_RECORD(0x6000), PLAYER=TEST_RECORD(0x7000), TARGET=TEST_RECORD(0x8000),
     MODEL=TEST_RECORD(0x9000), DESCRIPTORS=TEST_RECORD(0xa000), CHANNELS=TEST_RECORD(0xb000),

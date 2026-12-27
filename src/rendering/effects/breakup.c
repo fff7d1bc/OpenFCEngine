@@ -275,16 +275,16 @@ static void copy_owner(uint32_t actor,uint32_t source,uint8_t selector) {
     fc_set_u8(actor+SELECTOR,selector);
     fc_set_u8(actor+PC_ACTOR_CHANNEL,0);
     fc_set_u8(actor+PC_ACTOR_CHANNEL_HANDLE,255);
-    fc_set_u8(actor+PC_ACTOR_BYTE_35,0);
+    fc_set_u8(actor+PC_ACTOR_MARKER_STYLE,0);
     fc_set_u32(actor+PC_ACTOR_FLAGS,fc_get_u32(source+PC_ACTOR_FLAGS));
     uint32_t draw=actor+PC_ACTOR_MODEL+PC_SHAPE_DRAW_FLAGS;
     fc_set_u8(draw,fc_get_u8(draw)&~16);
     uint16_t number=fc_get_u16(source+PC_ACTOR_NUMBER)|0x800;
     fc_set_u8(actor+PC_ACTOR_CLASS,FC_CLASS_BREAKUP);
     fc_set_u16(actor+PC_ACTOR_NUMBER,number);
-    fc_set_u8(actor+PC_ACTOR_ROUTE_FIRST,fc_get_u8(source+PC_ACTOR_ROUTE_FIRST));
+    fc_set_u8(actor+PC_ACTOR_U_SHIFT,fc_get_u8(source+PC_ACTOR_U_SHIFT));
     uint32_t flags=fc_get_u32(actor+PC_ACTOR_FLAGS);
-    fc_set_u8(actor+PC_ACTOR_ROUTE_SECOND,fc_get_u8(source+PC_ACTOR_ROUTE_SECOND));
+    fc_set_u8(actor+PC_ACTOR_V_SHIFT,fc_get_u8(source+PC_ACTOR_V_SHIFT));
     fc_set_u32(actor+PC_ACTOR_FLAGS,(flags&0xffbfdfffu)|0x120001d);
     for (unsigned i=0;i<3;i++) fc_set_u32(actor+PC_ACTOR_HIT_SCRIPT+4*i,0);
     fc_set_u32(actor+132,0);
@@ -340,13 +340,13 @@ static void advance(uint32_t actor,uint32_t elapsed) {
 }
 
 static void draw(uint32_t actor) {
-    uint8_t first=fc_get_u8(actor+PC_ACTOR_ROUTE_FIRST);
-    uint8_t second=fc_get_u8(actor+PC_ACTOR_ROUTE_SECOND);
-    if (first || second) fc_set_model_uv(first,second);
+    uint8_t u=fc_get_u8(actor+PC_ACTOR_U_SHIFT);
+    uint8_t v=fc_get_u8(actor+PC_ACTOR_V_SHIFT);
+    if (u || v) fc_set_model_uv(u,v);
     uint32_t motion=fc_get_u32(actor+MOTION);
     uint8_t selector=fc_get_u8(actor+SELECTOR);
     fc_draw_model_pieces(actor+PC_ACTOR_MODEL,selector,motion,actor+MASK);
-    if (fc_get_u8(actor+PC_ACTOR_ROUTE_FIRST) || fc_get_u8(actor+PC_ACTOR_ROUTE_SECOND))
+    if (fc_get_u8(actor+PC_ACTOR_U_SHIFT) || fc_get_u8(actor+PC_ACTOR_V_SHIFT))
         fc_set_model_uv(0,0);
 }
 

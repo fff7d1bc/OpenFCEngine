@@ -12,7 +12,9 @@
 enum {
     PC_AMMO_BANK_BYTES=6, PC_WEAPON_PENDING=152, PC_WEAPON_GENERATION=156,
     PC_WEAPON_LATCH=165, PC_WEAPON_HEAVY_TIMER=372, /* two i16, one per socket */
-    PC_SHOT_PLAYER_MODEL=376, PC_SHOT_PLAYER_MODEL_BYTES=76
+    PC_SHOT_PLAYER_MODEL=376, PC_SHOT_PLAYER_MODEL_BYTES=76,
+    /* The gun follows the two independently animated heavy mounts. */
+    PC_PLAYER_GUN_MODEL=PC_SHOT_PLAYER_MODEL+2*PC_SHOT_PLAYER_MODEL_BYTES
 };
 static inline uint32_t pc_weapon_option(uint32_t session, unsigned side) {
     return session+(side ? PC_SESSION_OPTION_TWO : PC_SESSION_OPTION_ONE);

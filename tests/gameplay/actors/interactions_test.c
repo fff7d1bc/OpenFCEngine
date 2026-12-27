@@ -25,7 +25,8 @@ enum {
     TELEPORTER=0x20000, REQUEST=0x21000, DEF=0x22000,
     PROXY=0x23020, SUBJECT=0x24040, PLAYER=0x25000, MODEL=0x26000, BOXES=0x27000,
     FLASH=0x511f6c, DELTA=0x511f58, COUNT=0x511f50, SLOTS=0x511fd0,
-    PARTNER=0x28000, STATE=0x29000, PICKUP=0x2a000, PAD=0x2b000, SESSION=0x2c000
+    PARTNER=0x28000, STATE=0x29000, PICKUP=0x2a000, PAD=0x2b000, SESSION=0x2c000,
+    MARKER=0x2d000
 };
 static unsigned heights,centers,scripts,sockets;
 static unsigned special_layers,filter,value,subject_class,slot;
@@ -38,7 +39,7 @@ static uint32_t teleport(unsigned code,unsigned other) {
 /* Supply the definition only after the common initializer has run.
    The two height services also change the offsets that setup must read. */
 uint32_t fc_common_actor_method(FcActorMessage message) {
-    if (message.actor==TRIGGER) {
+    if (message.actor==TRIGGER || message.actor==MARKER) {
         assert(message.method==2 && message.argument==REQUEST);
         return 0;
     }
@@ -408,6 +409,19 @@ static void queue(void) {
     assert(fc_get_u8(TRIGGER+161)==0);
 }
 
+/* The pending attachment replaces one descriptor byte. The mode word,
+   eight styles and eight position pairs retain the authored bytes. */
+static void marker(void) {
+    fc_set_u32(REQUEST+8,DEF);
+    fc_set_u32(DEF+36,0x4433ee02);
+    for (unsigned i=0;i<44;i++) fc_set_u8(DEF+40+i,0x80+i);
+    memset(fc_game_pointer(MARKER+159),0x6d,50);
+    fc_initialize_marker(fc_actor_message(2,MARKER,REQUEST,0));
+    assert(fc_get_u32(MARKER+160)==0x44330102);
+    assert(!memcmp(fc_game_pointer(MARKER+164),fc_game_pointer(DEF+40),44));
+    assert(fc_get_u8(MARKER+159)==0x6d && fc_get_u8(MARKER+208)==0x6d);
+}
+
 /* A screen waits for its first frame, then holds the HUD off until the
    signed stream ID changes. Further ticks must not release a second time. */
 static void video_surface(void) {
@@ -461,6 +475,7 @@ int main(void) {
     teleporters();
     pickup();
     pad();
+    marker();
     video_surface();
     return 0;
 }

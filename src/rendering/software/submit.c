@@ -28,21 +28,29 @@ static void reset_buckets(void) {
 }
 
 static void setup_colors(void) {
+    /* Three adjacent halfword tables hold the shifted channels. The
+       byte lookup below uses the opposite index order. */
+    enum {
+        LEVELS=128, COMPONENTS=32, CHANNEL_BYTES=2*LEVELS*COMPONENTS,
+        SHADE_RED=0x499b70, SHADE_GREEN=SHADE_RED+CHANNEL_BYTES,
+        SHADE_BLUE=SHADE_GREEN+CHANNEL_BYTES
+    };
+    _Static_assert(SHADE_BLUE+CHANNEL_BYTES==DP_WIDTH,"channel lookup extent");
     unsigned shift=fc_get_u8(PC_DISPLAY_RGB565)!=0;
-    for (unsigned level=0;level<128;level++)
-        for (unsigned component=0;component<32;component++) {
-            uint32_t lane=2*(128*component+level);
+    for (unsigned level=0;level<LEVELS;level++)
+        for (unsigned component=0;component<COMPONENTS;component++) {
+            uint32_t lane=2*(LEVELS*component+level);
             uint32_t shade=fc_dp_intensity(level,component);
-            fc_set_u16(0x499b70+lane,(uint16_t)(shade<<(10+shift)));
-            fc_set_u16(0x49bb70+lane,(uint16_t)(shade<<(5+shift)));
-            fc_set_u16(0x49db70+lane,(uint16_t)shade);
+            fc_set_u16(SHADE_RED+lane,(uint16_t)(shade<<(10+shift)));
+            fc_set_u16(SHADE_GREEN+lane,(uint16_t)(shade<<(5+shift)));
+            fc_set_u16(SHADE_BLUE+lane,(uint16_t)shade);
         }
 #ifdef FC_DESKTOP_PLAYER
     fc_session_check_pixel_format();
 #endif
-    for (unsigned level=0;level<128;level++)
-        for (unsigned component=0;component<32;component++)
-            fc_set_u8(DP_MULTIPLY+32*level+component,(uint8_t)fc_dp_intensity(level,component));
+    for (unsigned level=0;level<LEVELS;level++)
+        for (unsigned component=0;component<COMPONENTS;component++)
+            fc_set_u8(DP_MULTIPLY+COMPONENTS*level+component,(uint8_t)fc_dp_intensity(level,component));
 }
 
 void fc_packet_setup(void) {

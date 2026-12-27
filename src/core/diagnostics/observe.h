@@ -48,7 +48,7 @@ void fc_session_animated_tick(uint32_t p) {
 }
 void fc_session_marker_tick(uint32_t p) {
     if (!observing_actor_ticks() || !p) return;
-    unsigned flags=fc_get_u32(p+0xa4);
+    unsigned flags=fc_get_u32(p+PC_MARKER_MODES);
     if (!marker_valid || last_marker!=flags || fc_get_u8(p+PC_ACTOR_INBOX)) {
         fprintf(stderr,"marker %u id=%u flags=%u queue=%02x,%02x,%02x,%02x\n",
                 updates,fc_get_u16(p+PC_ACTOR_NUMBER)&32767,flags,fc_get_u8(p+PC_ACTOR_INBOX),fc_get_u8(p+PC_ACTOR_INBOX+1),fc_get_u8(p+PC_ACTOR_INBOX+2),fc_get_u8(p+PC_ACTOR_INBOX+3));

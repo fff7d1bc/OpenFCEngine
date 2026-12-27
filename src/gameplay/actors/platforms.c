@@ -1,6 +1,7 @@
 /* Actors that contribute a walkable surface. The carrier's model bounds
    are live inputs to floor queries, including during an update. */
 #include "platforms.h"
+#include "gameplay/player/player_state.h"
 #include "actor_callbacks.h"
 #include "interactions.h"
 #include "native_hinge.h"
@@ -356,7 +357,7 @@ static int passenger(uint32_t actor) {
         uint32_t player=fc_get_u32(pc_order_player(i));
         if (!player || fc_get_u32(player+PC_ACTOR_SUPPORT)!=actor) continue;
         uint32_t state=fc_get_u32(player+PC_ACTOR_PLAYER);
-        if (!fc_get_u32(state+PC_CAPTURE_PLAYER_BLOCK)) return 1;
+        if (fc_player_pressed(state,PC_PLAYER_USE_LATCH)) return 1;
     }
     return 0;
 }

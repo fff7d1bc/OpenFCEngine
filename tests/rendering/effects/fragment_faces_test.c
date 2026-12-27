@@ -24,7 +24,7 @@ enum {
     CAMERA=0x6300, CHILD=0x6400, PACKETS=0x7000, PARTS=0x10000,
     NODE_BYTES=88, SECOND=PARTS+NODE_BYTES, TERMINAL=SECOND+NODE_BYTES
 };
-static unsigned draws,births,requests,tags,releases,visits,flags;
+static unsigned draws,births,requests,tags,releases,visits,flags,uv_calls;
 static int exhausted,crowded;
 
 int fc_arena_crowded(void) { return crowded; }
@@ -74,7 +74,11 @@ uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t norm
     return point[1]-1;
 }
 uint32_t fc_effect_source_pose(uint32_t owner) { assert(owner==OWNER); return owner+PC_FX_POSE; }
-void fc_set_model_uv(uint32_t u,uint32_t v) { assert(!u && !v); }
+void fc_set_model_uv(uint32_t u,uint32_t v) {
+    if (!uv_calls) assert(tags==2 && u==0x21 && v==0xb4);
+    else assert(tags==4 && !u && !v);
+    ++uv_calls;
+}
 int fc_wide_margin(void) { return 0; }
 uint32_t fc_wide_horizontal(uint32_t value) { return value; }
 uint8_t *fc_wide_model_columns(const uint8_t *clips,unsigned count,unsigned *margin) {
@@ -142,9 +146,12 @@ static void lifecycle(void) {
     assert(fc_get_u8(SECOND+PART_KIND)==4);
     uint32_t eye[3]={0};
     fc_draw_fragments(OWNER,eye);
+    assert(!uv_calls);
+    fc_set_u8(LINK+64,0x21);
+    fc_set_u8(LINK+65,0xb4);
     fc_set_u8(PC_SPLIT,1);
     fc_draw_fragments(OWNER,eye);
-    assert(tags==4 && flags==24);
+    assert(tags==4 && flags==24 && uv_calls==2);
     fc_set_u8(OWNER+PC_FX_FLAGS,FC_FX_DEFER);
     fc_update_fragments(OWNER,258);
     assert(fc_get_u16(PARTS+PART_LIFETIME)==258);

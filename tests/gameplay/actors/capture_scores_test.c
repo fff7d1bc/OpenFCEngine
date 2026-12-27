@@ -87,12 +87,12 @@ static void start(unsigned players) {
     fc_set_u32(POINT+PC_CAPTURE_PAIR,PAIR);
     fc_set_u8(POINT+PC_CAPTURE_TEAMS,RED);
     fc_set_u8(POINT+PC_CAPTURE_TEAMS+1,BLUE);
-    fc_set_u8(POINT+PC_CAPTURE_BYTE35,41);
-    fc_set_u8(POINT+PC_CAPTURE_BYTE35+1,67);
-    fc_set_u8(POINT+PC_ACTOR_ROUTE_FIRST,250);
-    fc_set_u8(POINT+PC_ACTOR_ROUTE_SECOND,30);
-    fc_set_u8(POINT+PC_CAPTURE_ROUTE_STEPS,9);
-    fc_set_u8(POINT+PC_CAPTURE_ROUTE_STEPS+1,11);
+    fc_set_u8(POINT+PC_CAPTURE_MARKER_STYLES,41);
+    fc_set_u8(POINT+PC_CAPTURE_MARKER_STYLES+1,67);
+    fc_set_u8(POINT+PC_ACTOR_U_SHIFT,250);
+    fc_set_u8(POINT+PC_ACTOR_V_SHIFT,30);
+    fc_set_u8(POINT+PC_CAPTURE_UV_STEPS,9);
+    fc_set_u8(POINT+PC_CAPTURE_UV_STEPS+1,11);
     fc_set_u32(MATCH+PC_SESSION_POINTS,10);
     fc_set_u32(MATCH+PC_SESSION_POINTS+4,20);
     fc_set_u32(MATCH+PC_CAPTURE_TOTALS,31);
@@ -148,18 +148,23 @@ static void two_players(void) {
     fc_set_u8(PROXY+PC_ACTOR_CLASS,FC_CLASS_PLAYER_PROXY);
     fc_set_u8(PROXY+PC_ACTOR_TEAM,BLUE);
     fc_set_u32(PROXY+PC_PROXY_OWNER,FIRST);
-    fc_set_u32(PILOT_A+PC_CAPTURE_PLAYER_BLOCK,1);
-    assert(touch(PROXY));
-    scores(0,0,55);
-    assert(!scripts && !fc_get_u8(POINT+PC_CAPTURE_SIDE));
-    fc_set_u32(PILOT_A+PC_CAPTURE_PLAYER_BLOCK,0);
+    /* The proxy follows its owner's Use edge. A hold or release does
+       not take the point. Keep the fixture independent of the layout. */
+    enum { USE_EDGE=64 };
+    for (unsigned edge=1;edge<=3;edge++) {
+        fc_set_u32(PILOT_A+USE_EDGE,edge);
+        assert(touch(PROXY));
+        scores(0,0,55);
+        assert(!scripts && !fc_get_u8(POINT+PC_CAPTURE_SIDE));
+    }
+    fc_set_u32(PILOT_A+USE_EDGE,0);
     assert(!touch(PROXY)); /* The script made the proxy a linked part. */
     assert(scripts==1 && touch(SECOND));
     assert(fc_get_u8(POINT+PC_ACTOR_TEAM)==RED && fc_get_u8(PAIR+PC_ACTOR_TEAM)==RED);
-    assert(fc_get_u8(POINT+PC_CAPTURE_SIDE)==1 && fc_get_u8(POINT+PC_ACTOR_BYTE_35)==41);
+    assert(fc_get_u8(POINT+PC_CAPTURE_SIDE)==1 && fc_get_u8(POINT+PC_ACTOR_MARKER_STYLE)==41);
     assert(fc_get_u16(POINT+PC_CAPTURE_OPPONENT_A)==BLUE);
     assert(fc_get_u16(POINT+PC_CAPTURE_OPPONENT_B)==BLUE);
-    assert(fc_get_u8(POINT+PC_ACTOR_ROUTE_FIRST)==3 && fc_get_u8(PAIR+PC_ACTOR_ROUTE_SECOND)==41);
+    assert(fc_get_u8(POINT+PC_ACTOR_U_SHIFT)==3 && fc_get_u8(PAIR+PC_ACTOR_V_SHIFT)==41);
     assert(fc_get_u32(POINT+PC_ACTOR_FLAGS)==FC_CAPTURE_SCRIPT_FLAG);
     scores(0,1,55);
     release();
@@ -190,8 +195,8 @@ static void captain_capture(void) {
     scores(0,0,55);
     assert(touch(CAPTAIN));
     scores(0,1,6);
-    assert(fc_get_u8(POINT+PC_CAPTURE_SIDE)==2 && fc_get_u8(POINT+PC_ACTOR_BYTE_35)==67);
-    assert(fc_get_u8(PAIR+PC_ACTOR_ROUTE_FIRST)==12 && fc_get_u8(POINT+PC_ACTOR_ROUTE_SECOND)==52);
+    assert(fc_get_u8(POINT+PC_CAPTURE_SIDE)==2 && fc_get_u8(POINT+PC_ACTOR_MARKER_STYLE)==67);
+    assert(fc_get_u8(PAIR+PC_ACTOR_U_SHIFT)==12 && fc_get_u8(POINT+PC_ACTOR_V_SHIFT)==52);
     assert(fc_get_u16(AI+PC_CPU_CAPTURE_COUNT)==1 && !fc_get_u16(AI+PC_CAPTAIN_COUNTDOWN));
     release();
     scores(1,1,8);

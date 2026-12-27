@@ -99,7 +99,7 @@ static void player_models(FcActorMessage message,uint32_t player) {
     fc_set_u16(player+PC_WEAPON_HEAVY_TIMER,0);
     fc_initialize_model(player+PC_SHOT_PLAYER_MODEL,fc_get_u32(actor+228),0);
     fc_initialize_model(player+PC_SHOT_PLAYER_MODEL+PC_SHOT_PLAYER_MODEL_BYTES,fc_get_u32(actor+228),0);
-    fc_initialize_model(player+528,fc_get_u32(actor+232),0);
+    fc_initialize_model(player+PC_PLAYER_GUN_MODEL,fc_get_u32(actor+232),0);
     uint32_t flags=actor+PC_ACTOR_FLAGS;
     fc_set_u32(flags,(fc_get_u32(flags)&0xfeffffae)|0x40800300);
     uint32_t proxy=fc_attach_player_proxy(actor);

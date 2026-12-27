@@ -35,8 +35,8 @@ static void bind_descriptor(uint32_t actor,uint32_t definition,uint32_t hooks,
     }
     /* A live descriptor can alias the destination. Read each field as
        it is applied. Only local children have copied values. */
-    fc_set_u8(actor+PC_ACTOR_ROUTE_FIRST,seed?seed->first:fc_get_u8(definition+34));
-    fc_set_u8(actor+PC_ACTOR_ROUTE_SECOND,seed?seed->second:fc_get_u8(definition+35));
+    fc_set_u8(actor+PC_ACTOR_U_SHIFT,seed?seed->u_shift:fc_get_u8(definition+34));
+    fc_set_u8(actor+PC_ACTOR_V_SHIFT,seed?seed->v_shift:fc_get_u8(definition+35));
     fc_set_u8(actor+PC_ACTOR_TEAM,seed?seed->team:fc_get_u8(definition+28));
     fc_set_u16(actor+PC_ACTOR_NUMBER,seed?seed->number:fc_get_u16(definition));
     fc_set_u8(actor+PC_ACTOR_GROUP,seed?seed->group:fc_get_u8(definition+29));
@@ -48,7 +48,7 @@ static void bind_descriptor(uint32_t actor,uint32_t definition,uint32_t hooks,
     fc_set_u8(actor+PC_ACTOR_CHANNEL_HANDLE,255);
     fc_set_u16(actor+PC_ACTOR_HEALTH,seed?seed->health:fc_get_u16(definition+24));
     fc_set_u16(actor+PC_ACTOR_CONTACT_DAMAGE,seed?seed->damage:fc_get_u16(definition+26));
-    fc_set_u8(actor+PC_ACTOR_BYTE_35,seed?seed->marker:fc_get_u8(definition+30));
+    fc_set_u8(actor+PC_ACTOR_MARKER_STYLE,seed?seed->marker:fc_get_u8(definition+30));
     uint32_t flags=seed?seed->flags:fc_get_u32(definition+20);
     fc_set_u16(actor+PC_ACTOR_MAX_HEALTH,fc_get_u16(actor+PC_ACTOR_HEALTH));
     /* Protected actors enter the world with the one-shot end guard set. */
@@ -138,8 +138,8 @@ uint32_t fc_attach_player_proxy(uint32_t owner) {
     /* The proxy never supplies a mission marker. Its team colors are
        sampled after the socket has been evaluated. */
     fc_model_socket(owner+PC_ACTOR_MODEL,0,request.seed.position);
-    request.seed.first=fc_get_u8(owner+PC_ACTOR_ROUTE_FIRST);
-    request.seed.second=fc_get_u8(owner+PC_ACTOR_ROUTE_SECOND);
+    request.seed.u_shift=fc_get_u8(owner+PC_ACTOR_U_SHIFT);
+    request.seed.v_shift=fc_get_u8(owner+PC_ACTOR_V_SHIFT);
     return fc_create_local_actor(&request);
 }
 
@@ -212,8 +212,8 @@ uint32_t fc_create_part(uint32_t owner,uint32_t definition,unsigned index,
     };
     request.seed.flags=fc_part_inherited_flags(request.seed.flags);
     request.seed.damage_kind=fc_part_damage_kind(fc_get_u8(owner+PC_ACTOR_DAMAGE_KIND));
-    request.seed.first=fc_get_u8(owner+PC_ACTOR_ROUTE_FIRST);
-    request.seed.second=fc_get_u8(owner+PC_ACTOR_ROUTE_SECOND);
+    request.seed.u_shift=fc_get_u8(owner+PC_ACTOR_U_SHIFT);
+    request.seed.v_shift=fc_get_u8(owner+PC_ACTOR_V_SHIFT);
     request.seed.bands=fc_get_u8(definition+(squad?PC_SQUAD_DEF_BANDS:PC_CARRIER_DEF_BANDS)+index);
     fc_model_socket(owner+PC_ACTOR_MODEL,socket,request.seed.position);
     return fc_create_local_actor(&request);

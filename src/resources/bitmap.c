@@ -97,8 +97,8 @@ uint32_t fc_bitmap_load_list(uint32_t name) {
 uint32_t fc_bitmap_at(uint32_t list,uint32_t index) {
     if (!fc_get_u8(PC_DISPLAY_ACTIVE) || !list || !index) return 0;
     if (index>fc_get_u32(list)) {
-        fprintf(stderr,"[MessageBox] %s: %s\n",(const char *)fc_game_pointer(0x48af4c),
-                (const char *)fc_game_pointer(0x48af38));
+        fprintf(stderr,"[MessageBox] %s: %s\n",(const char *)fc_game_pointer(PC_ATLAS_ERROR_TITLE),
+                (const char *)fc_game_pointer(PC_ATLAS_ERROR_TEXT));
         fc_game_exit(UINT32_MAX);
         return 0;
     }

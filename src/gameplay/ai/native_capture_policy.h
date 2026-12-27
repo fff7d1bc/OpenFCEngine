@@ -46,7 +46,7 @@ static inline FcCaptureOwner fc_capture_owner(uint8_t first_team,uint8_t resolve
     unsigned side=fc_capture_side(first_team,resolved_team);
     return (FcCaptureOwner){side,2-side,side-1};
 }
-static inline uint8_t fc_capture_route(FcCaptureOwner owner,uint8_t value,uint8_t step) {
+static inline uint8_t fc_capture_uv_shift(FcCaptureOwner owner,uint8_t value,uint8_t step) {
     return (uint8_t)(value+step*owner.side);
 }
 

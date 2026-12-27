@@ -10,9 +10,9 @@
 
 enum {
     HUD_PALETTES=0x4a1d50,
-    HUD_FONT_INDEX=0x4a1fd0, HUD_FONTS=0x4a1fd8, HUD_FONT=0x4a28b8,
+    HUD_FONT_INDEX=0x4a1fd0, HUD_FONT=0x4a28b8,
     HUD_COLOUR_COUNT=0x4a28bc,
-    HUD_FONT_BYTES=284, HUD_GLYPH_BYTES=11, HUD_FONT_LIMIT=8
+    HUD_GLYPH_BYTES=11, HUD_FONT_LIMIT=8
 };
 
 void fc_reset_hud(void) {
@@ -40,7 +40,7 @@ void fc_reset_hud(void) {
 static void select_font(uint32_t index) {
     if ((int32_t)index>=(int32_t)fc_get_u32(PC_HUD_FONT_COUNT)) return;
     fc_set_u32(HUD_FONT_INDEX,index);
-    fc_set_u32(HUD_FONT,HUD_FONTS+HUD_FONT_BYTES*index);
+    fc_set_u32(HUD_FONT,pc_hud_font(index));
 }
 
 void fc_select_hud_font(void) {
@@ -56,9 +56,9 @@ static uint32_t image_depth(uint32_t image) {
 void fc_register_font(uint32_t resource) {
     uint32_t count=fc_get_u32(PC_HUD_FONT_COUNT);
     if ((int32_t)count>=HUD_FONT_LIMIT) return;
-    uint32_t font=HUD_FONTS+HUD_FONT_BYTES*count,data=fc_get_u32(resource);
+    uint32_t font=pc_hud_font(count),data=fc_get_u32(resource);
     uint32_t image=data+fc_get_u32(data+28);
-    fc_set_u32(font+24,resource);
+    fc_set_u32(font+PC_HUD_FONT_SOURCE,resource);
     fc_set_u16(font+2,fc_hud_i8(data+18));
     fc_set_u16(font+4,fc_hud_i8(data+19));
     fc_set_u16(font+6,0);

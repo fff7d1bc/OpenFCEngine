@@ -22,7 +22,7 @@
 #include "rendering/view/scene_effects.h"
 
 enum {
-    DRAW_RANGE=0x20000, LINK_U=64, LINK_V=65, LINK_GROUPS=66,
+    DRAW_RANGE=0x20000,
     GLOW_CORE=120, GLOW_EDGE=124, GLOW_FLAGS=140, GLOW_CAP=142, GLOW_STEP=143, GLOW_ANGLE=144
 };
 
@@ -45,11 +45,12 @@ static void draw_models(const uint32_t eye[3]) {
         uint32_t model=fc_get_u32(link+PC_FX_LINK_SOURCE);
         if (!model || !(fc_get_u8(link+PC_FX_LINK_FLAGS)&2)) continue;
         if (!in_range(model+40,eye,fc_get_u32(model+64))) continue;
-        uint8_t u=fc_get_u8(link+LINK_U),v=fc_get_u8(link+LINK_V);
+        uint8_t u=fc_get_u8(link+PC_FX_LINK_U_SHIFT),v=fc_get_u8(link+PC_FX_LINK_V_SHIFT);
         if (u || v) fc_set_model_uv(u,v);
-        fc_wide_model(model,&attributes,fc_get_u8(link+LINK_GROUPS));
+        fc_wide_model(model,&attributes,fc_get_u8(link+PC_FX_LINK_GROUPS));
         /* The model pass can change an override or replace the source. */
-        if (fc_get_u8(link+LINK_U) || fc_get_u8(link+LINK_V)) fc_set_model_uv(0,0);
+        if (fc_get_u8(link+PC_FX_LINK_U_SHIFT) || fc_get_u8(link+PC_FX_LINK_V_SHIFT))
+            fc_set_model_uv(0,0);
         model=fc_get_u32(link+PC_FX_LINK_SOURCE);
         if (fc_get_u8(model+PC_SHAPE_DRAW_FLAGS)&16) fc_cast_model_shadow(model);
     }

@@ -1,6 +1,7 @@
 /* Guided projectiles keep their source and target generations separately.
    All coordinates and products wrap in the game's fixed-point units. */
 #include "impact.h"
+#include "gameplay/player/rewrite_form_layout.h"
 #include "projectile_launch.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/actor_identity.h"
@@ -205,7 +206,7 @@ static uint32_t aim_at(uint32_t shot,uint32_t target,uint32_t elapsed,
         if (kind==FC_CLASS_PLAYER || kind==FC_CLASS_PLAYER_PROXY) {
             uint32_t base=kind==FC_CLASS_PLAYER_PROXY?fc_get_u32(target+PC_PROXY_OWNER):target;
             uint32_t player=fc_get_u32(base+PC_ACTOR_PLAYER);
-            if ((int16_t)fc_get_u16(player+PC_FLIGHT_PLAYER_TIMER)>0)
+            if ((int16_t)fc_get_u16(player+PC_PLAYER_BLINK)>0)
                 fc_set_u32(shot+PC_FLIGHT_MODE,FC_GUIDANCE_STRAIGHT);
         }
     }

@@ -13,18 +13,14 @@
 #include "rewrite_expression.h"
 #include "rewrite_messages.h"
 
-enum {
-    EMPTY_RESULT=0x4a3e34, STACK_BASE=0x4a3e38, INHIBIT=STACK_BASE+4*FC_EXPR_SLOTS
-};
-
 static uint8_t code_byte(uint32_t p,int opcode) {
     (void)opcode;
     return fc_get_u8(p);
 }
 static uint32_t load(uint32_t p) { return fc_get_u32(p); }
-static uint32_t operand(unsigned i) { return fc_get_u32(STACK_BASE+4*i); }
-static uint32_t empty_result(void) { return fc_get_u32(EMPTY_RESULT); }
-static void push(unsigned i,uint32_t value) { fc_set_u32(STACK_BASE+4*i,value); }
+static uint32_t operand(unsigned i) { return fc_get_u32(PC_EXPR_STACK+4*i); }
+static uint32_t empty_result(void) { return fc_get_u32(PC_EXPR_EMPTY); }
+static void push(unsigned i,uint32_t value) { fc_set_u32(PC_EXPR_STACK+4*i,value); }
 
 static uint32_t resolve(FcExprBank bank,uint32_t index,int indirect,unsigned op) {
     (void)op;
@@ -76,7 +72,7 @@ static uint32_t invoke(const FcExpression *s,unsigned op) {
 
 static uint32_t execute(uint32_t program,uint32_t event,uint32_t initial,uint32_t owner) {
     if (!fc_get_u8(program)) return 1;
-    if (fc_get_u8(INHIBIT)) return 0;
+    if (fc_get_u8(PC_EXPR_INHIBIT)) return 0;
     push(0,1);
     if (initial<=INT32_MAX) push(1,initial);
     FcExpression state={

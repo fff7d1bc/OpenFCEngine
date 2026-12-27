@@ -38,17 +38,17 @@ static void bind_actor(uint32_t link,uint32_t actor) {
     fc_set_u32(link+8,id?id:UINT32_MAX);
     fc_set_u8(link+PC_FX_LINK_KIND,0);
     fc_set_u32(link+PC_FX_LINK_SOURCE,actor+PC_ACTOR_MODEL);
-    fc_set_u8(link+64,fc_get_u8(actor+146));
-    fc_set_u8(link+65,fc_get_u8(actor+147));
+    fc_set_u8(link+PC_FX_LINK_U_SHIFT,fc_get_u8(actor+PC_ACTOR_U_SHIFT));
+    fc_set_u8(link+PC_FX_LINK_V_SHIFT,fc_get_u8(actor+PC_ACTOR_V_SHIFT));
     uint32_t answer=fc_actor_dispatch(fc_get_u32(actor+PC_ACTOR_METHOD),
                                       fc_actor_message(16,actor,0,0));
-    fc_set_u8(link+66,answer);
+    fc_set_u8(link+PC_FX_LINK_GROUPS,answer);
 }
 
 static void detached(uint32_t link,const uint8_t *record) {
-    fc_set_u8(link+66,1);
-    fc_set_u8(link+65,0);
-    fc_set_u8(link+64,0);
+    fc_set_u8(link+PC_FX_LINK_GROUPS,1);
+    fc_set_u8(link+PC_FX_LINK_V_SHIFT,0);
+    fc_set_u8(link+PC_FX_LINK_U_SHIFT,0);
     if (record && (record[73]&8)) memcpy(fc_game_pointer(link+4),record+28,PC_BASIS_BYTES);
     else memcpy(fc_game_pointer(link+4),fc_game_pointer(PC_MODEL_IDENTITY),PC_BASIS_BYTES);
     fc_set_u8(link+PC_FX_LINK_KIND,1);

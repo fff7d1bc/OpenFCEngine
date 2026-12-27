@@ -213,7 +213,7 @@ void fc_menu_activate(FcMenuAction action,uint32_t id) {
         break;
     case FC_MENU_SETTINGS:
         fc_edit_preferences();
-        fc_set_u32(PC_PHASE,fc_get_u32(0x4995f8));
+        fc_set_u32(PC_PHASE,fc_get_u32(PC_MENU_PREFERENCES_RESULT));
         fc_set_u32(PC_MENU_ACTION,fc_get_u32(PC_PHASE));
         break;
     case FC_MENU_HELP:

@@ -1,6 +1,7 @@
 /* Camera records use 4096 units per turn and 16.16 world coordinates.
    A selected view is shared by the renderer and positional audio. */
 #include "camera.h"
+#include "gameplay/ai/rewrite_route_layout.h"
 #include "native_camera.h"
 #include "native_view.h"
 #include "rewrite_view_layout.h"
@@ -20,7 +21,7 @@
 #include "resources/mission_data.h"
 
 enum {
-    PRESETS=0x48c2a8, MODES=0x48c468, CENTER_HEADING=238,
+    PRESETS=0x48c2a8, MODES=0x48c468,
     TRANSFORM_FIRST=9, TRANSFORM_COUNT=8, GRANT_PRESET=17
 };
 
@@ -127,7 +128,7 @@ void fc_start_camera(uint32_t actor,unsigned mode) {
 void fc_frame_players(void) {
     uint32_t center=fc_get_u32(PC_ACTIVATION_CENTER);
     uint32_t entry=preset(byte(center+PC_CENTER_PRESET)-1);
-    uint32_t heading=half(center+CENTER_HEADING);
+    uint32_t heading=half(center+PC_CENTER_ROUTE+PC_ROUTE_YAW);
     for (unsigned i=0;i<2;i++) {
         uint32_t actor=fc_get_u32(PC_PLAYER_ACTORS+4*i);
         if (!actor) continue;
@@ -367,7 +368,7 @@ void fc_update_camera(uint32_t actor,uint32_t delta,uint32_t steps) {
     int8_t special=byte(player+PC_PLAYER_CAMERA_OVERRIDE);
     if (fixed) {
         mode=byte(fixed+PC_CENTER_PRESET)-1;
-        target.heading=half(fixed+CENTER_HEADING);
+        target.heading=half(fixed+PC_CENTER_ROUTE+PC_ROUTE_YAW);
         point(target.anchor,fixed+PC_ACTOR_X);
         point(target.center,fixed+PC_ACTOR_X);
         special=0;

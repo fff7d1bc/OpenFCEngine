@@ -2,6 +2,7 @@
 #include "rendering/models/rewrite_model_layout.h"
 #include "platform/rewrite_display_layout.h"
 #include "scene_effects.h"
+#include "math/transform_layout.h"
 #include "native_viewclip.h"
 #include "native_projectsvc.h"
 #include "project_points.h"
@@ -18,7 +19,7 @@
 void fc_transform_lamp(void) {
     uint32_t camera=fc_get_u32(PC_VIEW);
     fc_transform_point(fc_game_pointer(camera+PC_VIEW_MATRIX),
-                       fc_game_pointer(0x48b7a8),fc_game_pointer(MODEL_BASE_LIGHT));
+                       fc_game_pointer(PC_LAMP_DIRECTION),fc_game_pointer(MODEL_BASE_LIGHT));
 }
 
 typedef struct { int16_t x,y,z,pad; } PackedPoint;

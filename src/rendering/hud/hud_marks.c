@@ -11,7 +11,7 @@
 #include "math/native_vector.h"
 #include "math/rewrite_angles.h"
 
-enum { PLAYER_YAW=176, HEADING_SHAPE=0x48c5d0, HEADING_Y=0x1e0000, TARGET_SHEET=8 };
+enum { HEADING_SHAPE=0x48c5d0, HEADING_Y=0x1e0000, TARGET_SHEET=8 };
 
 static uint32_t line_packet(uint8_t kind,uint32_t colour) {
     uint32_t packet=fc_hud_packet();
@@ -49,19 +49,19 @@ static int bearing(uint32_t actor,uint32_t z,uint32_t x,uint32_t *angle) {
     uint32_t dz=z-fc_get_u32(actor+PC_ACTOR_Z),dx=x-fc_get_u32(actor+PC_ACTOR_X);
     if (!fc_hud_show_bearing(dz,dx)) return 0;
     uint32_t phase=fc_asr32(fc_heading(dz,dx,pc_bearing_knots()),12);
-    *angle=phase-fc_hud_i16(actor+PLAYER_YAW)-1024;
+    *angle=phase-fc_hud_i16(actor+PC_ACTOR_HEADING)-1024;
     return 1;
 }
 
 static uint32_t tracking(uint32_t actor) {
-    return fc_get_u32(fc_get_u32(actor+PC_ACTOR_PLAYER)+PLAYER_TRACKING);
+    return fc_get_u32(fc_get_u32(actor+PC_ACTOR_PLAYER)+PC_PLAYER_TRACKING);
 }
 
 static void compass(uint32_t actor) {
     uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
     uint8_t slot=fc_get_u8(player+PC_PLAYER_INDEX);
     uint32_t center=fc_hud_radar_center(slot,slot==1 && fc_get_u8(PC_SPLIT));
-    heading(center,0xfffff800u-fc_hud_i16(actor+PLAYER_YAW),0xf8f8f800);
+    heading(center,0xfffff800u-fc_hud_i16(actor+PC_ACTOR_HEADING),0xf8f8f800);
     uint32_t angle;
     if ((int32_t)fc_get_u32(PC_PLAYER_COUNT)>1 && !fc_get_u32(fc_get_u32(PC_SESSION)+PC_SESSION_MODE)) {
         uint32_t index=fc_hud_i8(fc_get_u32(actor+PC_ACTOR_PLAYER)+PC_PLAYER_INDEX);
@@ -72,12 +72,12 @@ static void compass(uint32_t actor) {
     if (!(fc_get_u32(PC_MISSION_CLOCK)&0x180)) return;
     uint32_t table=tracking(actor);
     if (!table) return;
-    uint32_t modes=fc_get_u32(table+TRACKING_MODES);
-    for (unsigned i=0;i<8;i++,modes>>=3) {
-        if (!(modes&1)) continue;
-        uint32_t p=table+TRACKING_POSITIONS+4*i;
+    uint32_t modes=fc_get_u32(table+PC_MARKER_MODES);
+    for (unsigned i=0;i<PC_MARKER_SLOTS;i++,modes>>=PC_MARKER_MODE_BITS) {
+        if (!(modes&PC_MARKER_COMPASS)) continue;
+        uint32_t p=pc_marker_position(table,i);
         if (!bearing(actor,fc_hud_i16(p)<<9,fc_hud_i16(p+2)<<9,&angle)) continue;
-        unsigned colour=fc_get_u8(table+TRACKING_COLOURS+i)&31;
+        unsigned colour=fc_get_u8(pc_marker_style(table,i))&31;
         arrow(center,angle,fc_get_u32(pc_actor_colour_slot(colour)));
     }
 }
@@ -139,17 +139,17 @@ void fc_map_marks(uint32_t actor) {
     for (int32_t i=0;i<count;i++) {
         uint32_t unit=fc_get_u32(PC_ACTIVE_SLOTS+4u*i);
         if ((int32_t)fc_get_u32(unit+PC_ACTOR_ID)<=0) continue;
-        unsigned style=fc_get_u8(unit+PC_ACTOR_BYTE_35);
+        unsigned style=fc_get_u8(unit+PC_ACTOR_MARKER_STYLE);
         if (!style || (fc_get_u8(unit+PC_ACTOR_FLAGS)&0x30)) continue;
         mark(fc_get_u32(unit+PC_ACTOR_X),fc_get_u32(unit+PC_ACTOR_Z),style,offset,blink);
     }
     uint32_t table=tracking(actor);
     if (!table) return;
-    uint32_t modes=fc_get_u32(table+TRACKING_MODES);
-    for (unsigned i=0;i<8;i++,modes>>=3) {
-        if (!(modes&4)) continue;
-        uint32_t p=table+TRACKING_POSITIONS+4*i;
-        mark(fc_hud_i16(p+2)<<9,fc_hud_i16(p)<<9,fc_get_u8(table+TRACKING_COLOURS+i),offset,blink);
+    uint32_t modes=fc_get_u32(table+PC_MARKER_MODES);
+    for (unsigned i=0;i<PC_MARKER_SLOTS;i++,modes>>=PC_MARKER_MODE_BITS) {
+        if (!(modes&PC_MARKER_RADAR)) continue;
+        uint32_t p=pc_marker_position(table,i);
+        mark(fc_hud_i16(p+2)<<9,fc_hud_i16(p)<<9,fc_get_u8(pc_marker_style(table,i)),offset,blink);
     }
 }
 

@@ -3,6 +3,7 @@
 
 #include "gameplay/physics/rewrite_terrain_layout.h"
 #include "rendering/models/player_draw.h"
+#include "rendering/hud/hud.h"
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -44,7 +45,7 @@ static inline void fc_geo_bearings(unsigned char *image) {
         double ratio = (double)measured[i].rise / measured[i].run;
         int32_t ideal = (int32_t)(atan(ratio) * units + 0.5);
         unsigned sample = 16 * measured[i].rise / measured[i].run;
-        fc_geo_word(image, 0x48c110 + 4 * sample, (uint32_t)(ideal + measured[i].correction));
+        fc_geo_word(image, PC_BEARING_KNOTS + 4 * sample, (uint32_t)(ideal + measured[i].correction));
     }
     fc_geo_word(image, 0x48c150, 1u << 29); /* atan(1) is one eighth of a turn */
 }
@@ -52,16 +53,16 @@ static inline void fc_geo_bearings(unsigned char *image) {
 static inline void fc_geo_math(unsigned char *image) {
     /* World light is the unit vector parallel to (2,4,1), in 16.16. */
     const double unit = 65536.0 / sqrt(21.0);
-    fc_geo_word(image, 0x48b7a8, (uint32_t)(2 * unit + 0.5));
-    fc_geo_word(image, 0x48b7ac, (uint32_t)(4 * unit + 0.5));
-    fc_geo_word(image, 0x48b7b0, (uint32_t)(unit + 0.5));
+    fc_geo_word(image, PC_LAMP_DIRECTION, (uint32_t)(2 * unit + 0.5));
+    fc_geo_word(image, PC_LAMP_DIRECTION + 4, (uint32_t)(4 * unit + 0.5));
+    fc_geo_word(image, PC_LAMP_DIRECTION + 8, (uint32_t)(unit + 0.5));
 
     /* A turn has 4096 phases. Round to Q15 before the consumer doubles the
        sample. Cosine indexes the same quarter backwards, including phase 0. */
     const double quarter = 1.57079632679489661923;
     for (unsigned phase = 0; phase <= 1024; ++phase) {
         double y = sin(quarter * phase / 1024);
-        fc_geo_half(image, 0x48b8c8 + 2 * phase, (uint16_t)(32768 * y + 0.5));
+        fc_geo_half(image, PC_QUARTER_WAVE + 2 * phase, (uint16_t)(32768 * y + 0.5));
     }
 
     /* Preserve adjacency. Signed bearing ratios can address the end of the
@@ -244,7 +245,7 @@ static inline void fc_geo_effects(unsigned char *image) {
 
 static inline void fc_geo_radar_rect(unsigned char *image, unsigned slot, int x, int y,
                                      int width, int height) {
-    unsigned p = 0x48c5e0 + 8 * slot;
+    unsigned p = pc_radar_rect(slot);
     fc_geo_xy(image, p, x, y);
     fc_geo_xy(image, p + 4, width, height);
 }
@@ -272,7 +273,7 @@ static inline void fc_geo_display(unsigned char *image) {
     fc_geo_radar_rect(image, 2, edge, edge + 1, 1, inside);
     fc_geo_radar_rect(image, 3, last, edge + 1, 1, inside);
     fc_geo_radar_rect(image, 4, edge + 1, edge + 1, inside, inside);
-    *fc_geo_at(image, 0x48c838) = 'P'; /* tactical player marker */
+    *fc_geo_at(image, PC_TACTICAL_MARKER_TEXT) = 'P'; /* tactical player marker */
 }
 
 /* The map stores a mesh number. Every mesh addresses four height samples

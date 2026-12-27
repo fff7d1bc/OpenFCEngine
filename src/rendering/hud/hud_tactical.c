@@ -113,14 +113,14 @@ static void arrow(uint32_t actor,uint32_t shape,uint32_t style,FcRadarPoint low,
         uint32_t text_y=fc_radar_label(b+points[2][0]+points[3][0],&upper);
         uint32_t text_x=fc_radar_label(a+points[2][2]+points[3][2],&upper);
         int assault=fc_get_u32(fc_get_u32(PC_SESSION)+PC_SESSION_MODE)==FC_SESSION_ASSAULT;
-        fc_draw_text(fc_game_pointer(0x48c838),text_x,text_y,assault?8:0);
+        fc_draw_text(fc_game_pointer(PC_TACTICAL_MARKER_TEXT),text_x,text_y,assault?8:0);
     }
 }
 
 static void units(FcRadarPoint low,FcRadarPoint high,uint32_t slot) {
     for (uint32_t actor=fc_get_u32(PC_ACTOR_HEAD);actor;actor=fc_get_u32(actor+PC_ACTOR_NEXT)) {
         if ((int32_t)fc_get_u32(actor+PC_ACTOR_ID)<=0) continue;
-        unsigned style=fc_get_u8(actor+PC_ACTOR_BYTE_35);
+        unsigned style=fc_get_u8(actor+PC_ACTOR_MARKER_STYLE);
         if (!style || (fc_get_u8(actor+PC_ACTOR_FLAGS)&48) || !fc_get_u32(actor+PC_ACTOR_MODEL)) continue;
         uint32_t z=fc_get_u32(actor+PC_ACTOR_Z),x=fc_get_u32(actor+PC_ACTOR_X);
         unsigned kind=fc_get_u8(actor+PC_ACTOR_CLASS);
@@ -141,17 +141,17 @@ static void units(FcRadarPoint low,FcRadarPoint high,uint32_t slot) {
 
 static void pings(uint32_t table,FcRadarPoint low,uint32_t width) {
     if (!table) return;
-    uint32_t modes=fc_get_u32(table+TRACKING_MODES);
+    uint32_t modes=fc_get_u32(table+PC_MARKER_MODES);
     uint32_t radius=(fc_get_u32(PC_MISSION_CLOCK)&255)*2,pad=103*radius;
-    for (unsigned i=0;i<8;i++,modes>>=3) {
-        if (!(modes&2)) continue;
-        uint32_t pair=table+TRACKING_POSITIONS+4*i;
+    for (unsigned i=0;i<PC_MARKER_SLOTS;i++,modes>>=PC_MARKER_MODE_BITS) {
+        if (!(modes&PC_MARKER_MAP)) continue;
+        uint32_t pair=pc_marker_position(table,i);
         uint32_t z=(fc_hud_i16(pair)<<9)-low.z;
         if (!fc_radar_intersects(z,pad,width+pad)) continue;
         uint32_t x=(fc_hud_i16(pair+2)<<9)-low.x;
         if (!fc_radar_intersects(x,pad,VIEW_HEIGHT+pad)) continue;
         uint16_t point[4]={fc_radar_project(z),fc_radar_project(x),4096,0};
-        unsigned index=fc_get_u8(table+TRACKING_COLOURS+i)&31;
+        unsigned index=fc_get_u8(pc_marker_style(table,i))&31;
         fc_draw_glow(FC_GLOW_FAN,point,fc_get_u32(pc_actor_colour_slot(index)),0,32,radius,0xe00,0);
     }
 }
@@ -177,5 +177,5 @@ void fc_draw_tactical(uint32_t actor,uint32_t center) {
     if (fc_get_u8(player+PC_PLAYER_INDEX) && fc_get_u8(PC_SPLIT)) x+=100;
     fc_draw_panel(0x7fff,2*x+6,2*y+6,2*w,2*h,1);
     player=fc_get_u32(actor+PC_ACTOR_PLAYER);
-    pings(fc_get_u32(player+PLAYER_TRACKING),low,width);
+    pings(fc_get_u32(player+PC_PLAYER_TRACKING),low,width);
 }

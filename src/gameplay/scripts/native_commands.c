@@ -9,10 +9,10 @@ int fc_common_command(uint8_t code) {
 
 /* Command 56 sets health in hundreds on a carrier or squad and its parts.
    Command 65 writes the raw value to the addressed actor alone. Only
-   route and visibility also follow the player's proxy. */
+   texture row and visibility also follow the player's proxy. */
 FcCommandLinks fc_command_links(uint8_t cls,FcActorCommand cmd) {
     switch (cmd) {
-    case FC_CMD_ROUTE: case FC_CMD_VISIBILITY:
+    case FC_CMD_TEXTURE_ROW: case FC_CMD_VISIBILITY:
         if (cls==FC_CLASS_PLAYER) return (FcCommandLinks){1,1};
         break;
     case FC_CMD_HEALTH_100:break;

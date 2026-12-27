@@ -5,6 +5,9 @@
 #define FC_REWRITE_ROUTE_LAYOUT_H
 #include "gameplay/actors/rewrite_actor_layout.h"
 
+/* A scripted camera follows the center actor's route heading. */
+enum { PC_CENTER_ROUTE=160 };
+
 enum {
     PC_GRAPH_TABLE=0x4a2b60, PC_GRAPH_COUNT=0x4a2be0,
     PC_ROUTE_COUNT=2,                 /* signed halfword */

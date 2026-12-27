@@ -4,6 +4,10 @@
 #include "platform/surface.h"
 #include <stdio.h>
 
+/* The atlas loader reports a missing button or panel through these
+   two strings in the live menu data. */
+enum { PC_ATLAS_ERROR_TEXT=0x48af38, PC_ATLAS_ERROR_TITLE=0x48af4c };
+
 typedef struct {
     int32_t width,height;
     uint32_t bits,size,compression;

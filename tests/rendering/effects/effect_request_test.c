@@ -24,7 +24,9 @@ static int reject,replace_source;
 
 uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
     (void)target;
-    assert(message.actor==ACTOR);
+    assert(message.actor==ACTOR && message.method==16);
+    /* The attachment must already have captured the actor's texture shifts. */
+    fc_set_u16(ACTOR+146,0);
     events[count++]=100;
     return 17;
 }
@@ -33,6 +35,11 @@ uint32_t fc_effect_dispatch(enum FcEffectHandler handler,FcEffectMessage message
     assert(handler==fc_get_u32(message.owner+PC_FX_METHOD));
     if (message.method==FC_FX_METHOD_START) {
         assert(message.overrides==expected);
+        if (reject) {
+            uint32_t link=fc_get_u32(message.owner+PC_FX_ATTACHMENT);
+            assert(link && link==fc_get_u32(PC_FX_ATTACHMENTS));
+            assert(fc_get_u8(link+64)==0x21 && fc_get_u8(link+65)==0xb4 && fc_get_u8(link+66)==17);
+        }
         expected=NULL;
         events[count++]=handler;
         return !reject;
@@ -113,6 +120,7 @@ static void chain(void) {
     assert(second && fc_get_u32(second)==first);
     uint32_t link=fc_get_u32(first+PC_FX_ATTACHMENT);
     assert(link && fc_get_u32(second+PC_FX_ATTACHMENT)==link);
+    assert(!fc_get_u16(link+64) && fc_get_u8(link+66)==1);
     assert(fc_get_u16(link+PC_FX_LINK_COUNT)==2 && fc_get_u16(link+PC_FX_LINK_RETAINED)==2);
     assert(fc_get_u32(link+PC_FX_LINK_HANDLER)==999 && fc_get_u8(link+PC_FX_LINK_FLAGS)==12);
     assert(fc_get_u8(first+125)==50 && fc_get_u16(second+10)==66);
@@ -139,6 +147,8 @@ static void queue_and_reject(void) {
 
     uint32_t previous=fc_get_u32(PC_FX_NEWEST);
     fc_set_u8(fc_effect_control(9,0),5);
+    fc_set_u8(ACTOR+146,0x21);
+    fc_set_u8(ACTOR+147,0xb4);
     reject=1;
     assert(!fc_request_effect(ACTOR,9,NULL,0,0));
     assert(count==3 && events[0]==100 && events[1]==FC_FX_RIBBON);

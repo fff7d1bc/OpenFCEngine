@@ -207,7 +207,7 @@ void fc_end_level_entities(void) {
     fc_pool_free(fc_get_u32(MODEL_CLIP));
     fc_end_level_terrain();
     for (uint32_t i=0;(int32_t)i<(int32_t)fc_get_u32(PC_HUD_FONT_COUNT);i++)
-        fc_pool_free(fc_get_u32(0x4a1ff0+i*0x11c));
+        fc_pool_free(fc_get_u32(pc_hud_font(i)+PC_HUD_FONT_SOURCE));
     clear_chain(PC_VIEW_HEAD,PC_VIEW_NEXT);
 }
 

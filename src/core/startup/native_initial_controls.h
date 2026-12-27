@@ -2,6 +2,7 @@
 #define FC_NATIVE_INITIAL_CONTROLS_H
 
 #include "rendering/hud/hud.h"
+#include "resources/bitmap.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -35,9 +36,9 @@ static inline void fc_ci_services(unsigned char *image) {
     FC_CI_SLOT(0x48aedc,0x48aef0,"Normal Window Class");
     FC_CI_SLOT(0x48aef0,0x48af2c,"DirectDraw can't use this mode. Try another resolution.");
     FC_CI_SLOT(0x48af2c,0x48af34,"Display");
-    FC_CI_SLOT(0x48af34,0x48af38,"bmp");
-    FC_CI_SLOT(0x48af38,0x48af4c,"Check febmp.bin.");
-    FC_CI_SLOT(0x48af4c,0x48af60,"Image unavailable");
+    FC_CI_SLOT(0x48af34,PC_ATLAS_ERROR_TEXT,"bmp");
+    FC_CI_SLOT(PC_ATLAS_ERROR_TEXT,PC_ATLAS_ERROR_TITLE,"Check febmp.bin.");
+    FC_CI_SLOT(PC_ATLAS_ERROR_TITLE,0x48af60,"Image unavailable");
     /* Repeat registrations need a distinct internal class. The special
        title is a separate, case-sensitive display policy discriminator. */
     FC_CI_SLOT(0x48af60,0x48af68,"OFC2");

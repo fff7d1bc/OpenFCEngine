@@ -16,8 +16,8 @@ enum {
     PC_CAPTURE_SELECTOR_A=166, PC_CAPTURE_SELECTOR_B=222, /* u8 */
     PC_CAPTURE_OPPONENT_A=168, PC_CAPTURE_OPPONENT_B=220, /* u16 */
     PC_CAPTURE_TEAMS=246,             /* two u8 team IDs */
-    PC_CAPTURE_BYTE35=248,            /* two u8 values for PC_ACTOR_BYTE_35 */
-    PC_CAPTURE_ROUTE_STEPS=250,       /* two u8 increments */
+    PC_CAPTURE_MARKER_STYLES=248,     /* one map marker style per side */
+    PC_CAPTURE_UV_STEPS=250,          /* one increment per texture axis */
     PC_CAPTURE_TRIGGER=252,           /* i16 before bias and << 4 */
     PC_CAPTURE_SIDE=254,              /* u8, zero when available */
     PC_CAPTURE_PAIR=260               /* u32 actor reference */
@@ -28,8 +28,7 @@ enum {
 enum {
     PC_CAPTURE_TOTALS=124,           /* u32 on the session */
     PC_CPU_CAPTURE_COUNT=58,          /* u16 on the captain controller */
-    PC_PLAYER_CAPTURE_COUNT=18,       /* u16 on the player record */
-    PC_CAPTURE_PLAYER_BLOCK=64        /* u32 on the player, zero admits */
+    PC_PLAYER_CAPTURE_COUNT=18        /* u16 on the player record */
 };
 static inline uint32_t pc_capture_counter(uint32_t session,unsigned field,int8_t player) {
     return session+field+4u*(uint32_t)player;

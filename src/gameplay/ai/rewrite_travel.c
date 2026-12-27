@@ -1,5 +1,6 @@
 /* Vehicle movement, contacts, and capture on a simulation tick. */
 #include "rendering/models/animation.h"
+#include "gameplay/player/player_state.h"
 #include "gameplay/physics/vehicle_pose.h"
 #include "gameplay/physics/floor.h"
 #include "rewrite_travel.h"
@@ -266,7 +267,7 @@ static uint32_t capture_actor(uint32_t entrant) {
         FcCaptureNumber id=fc_capture_number(fc_get_u16(entrant+PC_ACTOR_NUMBER));
         if (id.slot!=fc_get_u16(actor+PC_ACTOR_NUMBER)) continue;
         uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
-        if (!fc_get_u32(player+PC_CAPTURE_PLAYER_BLOCK)) return entrant;
+        if (fc_player_pressed(player,PC_PLAYER_USE_LATCH)) return entrant;
     }
     return 0;
 }
@@ -282,14 +283,15 @@ static void capture_colors(uint32_t point,uint32_t first,uint32_t team) {
     uint32_t other=fc_get_u8(point+PC_CAPTURE_TEAMS+owner.opponent);
     fc_set_u16(point+PC_CAPTURE_OPPONENT_A,other);
     fc_set_u16(point+PC_CAPTURE_OPPONENT_B,other);
-    fc_set_u8(point+PC_ACTOR_BYTE_35,fc_get_u8(point+PC_CAPTURE_BYTE35+owner.index));
+    fc_set_u8(point+PC_ACTOR_MARKER_STYLE,fc_get_u8(point+PC_CAPTURE_MARKER_STYLES+owner.index));
+    /* The paired models change together. U and V wrap independently. */
     for (unsigned j=0;j<2;j++) {
-        uint32_t step=fc_get_u8(point+PC_CAPTURE_ROUTE_STEPS+j);
-        uint32_t value=fc_get_u8(point+PC_ACTOR_ROUTE_FIRST+j);
+        uint32_t step=fc_get_u8(point+PC_CAPTURE_UV_STEPS+j);
+        uint32_t value=fc_get_u8(point+PC_ACTOR_U_SHIFT+j);
         pair=fc_get_u32(point+PC_CAPTURE_PAIR);
-        uint32_t color=fc_capture_route(owner,value,step);
-        fc_set_u8(point+PC_ACTOR_ROUTE_FIRST+j,color);
-        fc_set_u8(pair+PC_ACTOR_ROUTE_FIRST+j,color);
+        uint32_t shift=fc_capture_uv_shift(owner,value,step);
+        fc_set_u8(point+PC_ACTOR_U_SHIFT+j,shift);
+        fc_set_u8(pair+PC_ACTOR_U_SHIFT+j,shift);
     }
     fc_set_u32(point+PC_ACTOR_FLAGS,fc_get_u32(point+PC_ACTOR_FLAGS)&~1u);
 }

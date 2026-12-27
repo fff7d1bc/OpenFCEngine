@@ -8,7 +8,8 @@
 typedef struct {
     uint32_t position[3],flags;
     uint16_t number,health,damage;
-    uint8_t kind,team,group,marker,damage_kind,bands,channel,first,second;
+    uint8_t kind,team,group,marker,damage_kind,bands,channel;
+    uint8_t u_shift,v_shift;
 } FcActorSeed;
 
 typedef struct {

@@ -1,6 +1,7 @@
 /* Standalone layout checks. Point and pad records are different types. */
 #include <assert.h>
 #include <stddef.h>
+#include "gameplay/player/player_state.h"
 #include "gameplay/ai/rewrite_capture_layout.h"
 #include "gameplay/ai/rewrite_aircraft_layout.h"
 
@@ -31,8 +32,8 @@ FIELD(Point,selector_b,PC_CAPTURE_SELECTOR_B);
 FIELD(Point,opponent_a,PC_CAPTURE_OPPONENT_A);
 FIELD(Point,opponent_b,PC_CAPTURE_OPPONENT_B);
 FIELD(Point,teams,PC_CAPTURE_TEAMS);
-FIELD(Point,colors,PC_CAPTURE_BYTE35);
-FIELD(Point,steps,PC_CAPTURE_ROUTE_STEPS);
+FIELD(Point,colors,PC_CAPTURE_MARKER_STYLES);
+FIELD(Point,steps,PC_CAPTURE_UV_STEPS);
 FIELD(Point,trigger,PC_CAPTURE_TRIGGER);
 FIELD(Point,side,PC_CAPTURE_SIDE);
 FIELD(Point,pair,PC_CAPTURE_PAIR);
@@ -51,10 +52,11 @@ FIELD(Pad,trigger,PC_GRANT_TRIGGER);
 FIELD(Pad,timer,PC_GRANT_TIMER);
 FIELD(Pad,actor,PC_GRANT_ACTOR);
 
-_Static_assert(PC_ACTOR_ROUTE_SECOND==PC_ACTOR_ROUTE_FIRST+1,"adjacent route bytes");
+_Static_assert(PC_ACTOR_MARKER_STYLE==35,"map marker style");
+_Static_assert(PC_ACTOR_U_SHIFT==146 && PC_ACTOR_V_SHIFT==147,"model UV offsets");
 _Static_assert(PC_CAPTAIN_ACTOR==PC_PLAYER_ACTORS+8,"two player slots");
 _Static_assert(PC_CAPTAIN_COUNTDOWN==24 && PC_CPU_CAPTURE_COUNT==58,"captain stats");
-_Static_assert(PC_PLAYER_CAPTURE_COUNT==18 && PC_CAPTURE_PLAYER_BLOCK==64,"player stats");
+_Static_assert(PC_PLAYER_CAPTURE_COUNT==18 && PC_PLAYER_USE_LATCH+4==64,"capture counter and Use edge");
 _Static_assert(PC_SESSION_EVENT==224,"session event");
 
 int main(void) {

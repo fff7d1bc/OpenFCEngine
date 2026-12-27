@@ -53,9 +53,9 @@ static void ownership(void) {
     assert(second.side==2 && second.index==1 && second.opponent==0);
     /* The resolved owner can differ from either team already checked. */
     assert(fc_capture_owner(7,255).side==2);
-    assert(fc_capture_route(first,253,5)==2);
-    assert(fc_capture_route(second,253,5)==7);
-    assert(fc_capture_route(second,255,255)==253);
+    assert(fc_capture_uv_shift(first,253,5)==2);
+    assert(fc_capture_uv_shift(second,253,5)==7);
+    assert(fc_capture_uv_shift(second,255,255)==253);
 }
 
 typedef struct {

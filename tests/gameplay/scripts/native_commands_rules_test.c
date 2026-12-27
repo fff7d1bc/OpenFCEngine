@@ -9,7 +9,8 @@ static void recipients(void) {
     /* Link counts exclude the actor receiving the command. The first
        health command reaches parts, the second is always local. */
     assert(FC_CMD_HEALTH_100==56 && FC_CMD_HEALTH==65);
-    assert(FC_CMD_ROUTE==68 && FC_CMD_VISIBILITY==69);
+    assert(FC_CMD_MARKER_STYLE==62);
+    assert(FC_CMD_TEXTURE_ROW==68 && FC_CMD_VISIBILITY==69);
     for (unsigned cls=0;cls<=255;cls++)
     for (unsigned code=0;code<=255;code++) {
         int proxy=cls==1 && (code==68 || code==69);

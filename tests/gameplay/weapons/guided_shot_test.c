@@ -3,6 +3,8 @@
 #include "record_setup.h"
 #include <assert.h>
 #include "gameplay/actors/actor_callbacks.h"
+#include "gameplay/actors/actor_class.h"
+#include "gameplay/rewrite_session_layout.h"
 #include "gameplay/actors/native_actorsvc.h"
 #include "gameplay/combat/actor_search.h"
 #include "gameplay/combat/damage.h"
@@ -14,6 +16,9 @@
 #include "gameplay/weapons/impact.h"
 #include "gameplay/weapons/projectile_launch.h"
 #include "math/normal_table.h"
+#include "math/native_math.h"
+#include "math/native_vector.h"
+#include "resources/native_lifetime.h"
 #include "platform/records.h"
 #include "gameplay/actors/native_linkstate.h"
 #include "rendering/effects/effect_request.h"
@@ -230,6 +235,49 @@ static void guidance(void) {
     assert(!seen.floors && seen.centers==1 && fc_get_u32(SHOT+PC_ACTOR_Z)==17);
     assert(fc_get_u16(SHOT+PC_ACTOR_HEALTH)==UINT16_MAX);
 }
+/* Target player two directly or via its model. A positive blink timer
+   releases a close lock, but the shot still turns on this tick. */
+static void blinking_target(void) {
+    enum { OTHER_PLAYER=TEST_RECORD(0xa000), BLINK=804 };
+    for (unsigned i=0;i<FC_ROOT_COUNT;i++) {
+        uint32_t root=fc_root_q16(fc_reciprocal(i));
+        fc_set_u16(ROOTS+2*i,fc_norm_table_entry(root,(int)fc_bit_index(root)-10));
+    }
+    for (unsigned proxy=0;proxy<=1;proxy++)
+    for (int timer=-1;timer<=1;timer++)
+    for (unsigned near_target=0;near_target<=1;near_target++) {
+        setup();
+        fc_set_u32(PC_PLAYER_ACTORS,NEXT_TARGET);
+        fc_set_u32(PC_PLAYER_ACTORS+4,TARGET);
+        fc_set_u8(NEXT_TARGET+PC_ACTOR_CLASS,FC_CLASS_PLAYER);
+        fc_set_u8(TARGET+PC_ACTOR_CLASS,FC_CLASS_PLAYER);
+        fc_set_u32(NEXT_TARGET+PC_ACTOR_PLAYER,OTHER_PLAYER);
+        fc_set_u32(TARGET+PC_ACTOR_PLAYER,PLAYER);
+        fc_set_u16(OTHER_PLAYER+BLINK,timer<=0);
+        fc_set_u16(PLAYER+BLINK,(uint16_t)timer);
+
+        uint32_t target=proxy?PROXY:TARGET;
+        if (proxy) {
+            fc_set_u8(PROXY+PC_ACTOR_CLASS,FC_CLASS_PLAYER_PROXY);
+            fc_set_u32(PROXY+PC_PROXY_OWNER,TARGET);
+            /* Reading the proxy as a player would use the other timer. */
+            fc_set_u32(PROXY+PC_ACTOR_PLAYER,OTHER_PLAYER);
+            fc_set_u32(PROXY+PC_ACTOR_ID,76);
+        }
+        fc_set_u32(target+PC_ACTOR_BOUND_CENTER,near_target?0x2000:0x10000);
+        fc_set_u32(target+PC_ACTOR_BOUND_CENTER+4,0x10000);
+        fc_set_u32(target+PC_ACTOR_BOUND_CENTER+8,0);
+        fc_set_u32(SHOT+PC_FLIGHT_TARGET,target);
+        fc_set_u32(SHOT+PC_FLIGHT_TARGET_ID,fc_get_u32(target+PC_ACTOR_ID));
+        fc_set_u32(SHOT+PC_FLIGHT_MODE,FC_GUIDANCE_TRACK);
+        send(FC_ACTOR_TICK_METHOD,1);
+        unsigned release=near_target && timer>0;
+        assert(fc_get_u32(SHOT+PC_FLIGHT_MODE)==(release?FC_GUIDANCE_STRAIGHT:FC_GUIDANCE_TRACK));
+        assert((int32_t)fc_get_u32(SHOT+PC_FLIGHT_DIRECTION)>0 && (int32_t)seen.end[0]>0);
+    }
+    fc_set_u32(PC_PLAYER_ACTORS,0);
+    fc_set_u32(PC_PLAYER_ACTORS+4,0);
+}
 static void companions(void) {
     setup();
     fc_set_u8(SHOT+PC_FLIGHT_SUBTYPE,FC_PROJECTILE_SPLIT);
@@ -275,6 +323,7 @@ static void contacts(void) {
 int main(void) {
     assert(fc_test_world_begin());
     guidance();
+    blinking_target();
     companions();
     contacts();
     fc_game_storage_end();

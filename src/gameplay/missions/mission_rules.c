@@ -1,5 +1,6 @@
 /* Mission commands from level scripts, split projectiles and player input. */
 #include "mission_rules.h"
+#include "gameplay/physics/rewrite_motion_layout.h"
 #include "native_initsvc.h"
 #include "native_region.h"
 #include "rewrite_region_layout.h"
@@ -126,7 +127,10 @@ int fc_apply_code(uint32_t digits,unsigned player) {
     case 0x16499a4:
         if (fc_get_u32(PC_PLAYER_COUNT)==1) {
             uint32_t first=fc_get_u32(PC_PLAYER_ACTORS);
-            if (first) fc_set_u8(first+146,128-fc_get_u8(first+146));
+            if (first) {
+                uint32_t u=first+PC_ACTOR_U_SHIFT;
+                fc_set_u8(u,128-fc_get_u8(u));
+            }
         }
         break;
     case 0x1adcfed: {
@@ -143,7 +147,7 @@ int fc_apply_code(uint32_t digits,unsigned player) {
     case 0x31f78df: fc_set_u8(PC_PLAYER_OVERRIDE+player,1); break;
     case 0xfedae5da: {
         uint32_t state=fc_get_u32(actor+PC_ACTOR_PLAYER);
-        fc_set_u8(state+223,fc_get_u8(state+223)|1);
+        fc_set_u8(state+PC_PLAYER_JUMP_FLAGS,fc_get_u8(state+PC_PLAYER_JUMP_FLAGS)|1);
         break;
     }
     case 0x11081: case 0xa9cf51c: restore_health(actor,token==0xa9cf51c); break;

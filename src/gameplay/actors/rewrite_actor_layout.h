@@ -35,7 +35,7 @@ enum {
     PC_ACTOR_BANDS=32,             /* u8, enables band updates */
     PC_ACTOR_CHANNEL=33,          /* u8 */
     PC_ACTOR_CHANNEL_HANDLE=34,   /* i8 current spatial voice */
-    PC_ACTOR_BYTE_35=35,
+    PC_ACTOR_MARKER_STYLE=35,
     PC_ACTOR_FLAGS=36,             /* u32 */
     PC_ACTOR_MODEL=40,             /* start of the embedded model instance */
     PC_ACTOR_BASIS=44,             /* transform copied to the contact instance */
@@ -48,8 +48,9 @@ enum {
     PC_SQUAD_PART_COUNT=115,       /* i8 span of slots on class 28 */
     PC_ACTOR_REMAINS=116,          /* u32 reference for the death request */
     PC_ACTOR_KILLER=140,           /* u32 tagged identity */
-    PC_ACTOR_ROUTE_FIRST=146,     /* reset before storing the second byte */
-    PC_ACTOR_ROUTE_SECOND=147,
+    /* Model texture offsets. Capture changes each byte separately.
+       The material reader adds the pair as a packed UV value. */
+    PC_ACTOR_U_SHIFT=146, PC_ACTOR_V_SHIFT=147,
     /* Three u32 scripts copied from consecutive descriptor hook slots. */
     PC_ACTOR_HIT_SCRIPT=148,
     PC_ACTOR_RETIRE_SCRIPT=152,
@@ -63,6 +64,24 @@ enum {
     PC_ACTOR_CAPTAIN_STATE=308,   /* u32 controller data, on Sky Captain */
     PC_ACTOR_PARTS=344,           /* one pointer on 20, four on 28 */
 };
+
+/* The attached map marker actor supplies eight indicators. Each has
+   three mode bits, a style byte (shape above the five palette bits)
+   and a pair of signed halfwords in Z, X order. */
+enum {
+    PC_MARKER_VIEW=160, PC_MARKER_PENDING=161, PC_MARKER_MODES=164,
+    PC_MARKER_STYLES=168, PC_MARKER_POSITIONS=176,
+    PC_MARKER_SLOTS=8, PC_MARKER_BYTES=PC_MARKER_POSITIONS+4*PC_MARKER_SLOTS
+};
+enum {
+    PC_MARKER_COMPASS=1, PC_MARKER_MAP=2, PC_MARKER_RADAR=4, PC_MARKER_MODE_BITS=3
+};
+static inline uint32_t pc_marker_style(uint32_t marker,unsigned slot) {
+    return marker+PC_MARKER_STYLES+slot;
+}
+static inline uint32_t pc_marker_position(uint32_t marker,unsigned slot) {
+    return marker+PC_MARKER_POSITIONS+4*slot;
+}
 
 /* A mission guide replaces both player centers for actor selection
    and effects. It can also supply a camera preset. Command 115 replaces

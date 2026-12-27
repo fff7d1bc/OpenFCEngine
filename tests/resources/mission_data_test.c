@@ -137,8 +137,10 @@ static void entities(void) {
     fc_set_u32(PC_PYR_COUNT,2);
     fc_set_u32(0x4a2c04,fc_pool_alloc(32,2));
     fc_set_u32(0x50e2d8,fc_pool_alloc(32,2));
-    fc_set_u32(0x4a28c0,1);
-    fc_set_u32(0x4a1ff0,fc_pool_alloc(128,2));
+    /* Fill every slot. The final pool check catches a missed release.
+       Keep the resource displacement and stride independent of the reader. */
+    fc_set_u32(0x4a28c0,8);
+    for (unsigned i=0;i<8;i++) fc_set_u32(0x4a1ff0+284*i,fc_pool_alloc(128,2));
     uint32_t region=fc_pool_alloc(256,2);
     fc_set_u32(PC_REGION_HEAD,region);
     fc_set_u32(region+PC_REGION_NEXT,0);

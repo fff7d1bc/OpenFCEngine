@@ -36,7 +36,7 @@ static void draw_face(uint32_t owner,uint32_t part) {
 }
 
 static int textured(uint32_t link) {
-    return link && (fc_get_u8(link+64) || fc_get_u8(link+65));
+    return link && (fc_get_u8(link+PC_FX_LINK_U_SHIFT) || fc_get_u8(link+PC_FX_LINK_V_SHIFT));
 }
 
 void fc_draw_fragments(uint32_t first,const void *eye) {
@@ -49,7 +49,8 @@ void fc_draw_fragments(uint32_t first,const void *eye) {
         if ((int32_t)fc_vector_length(delta)>=0x20000) continue;
         uint32_t part=fc_get_u32(owner+FRAGMENT_HEAD);
         uint32_t link=fc_get_u32(owner+PC_FX_ATTACHMENT);
-        if (textured(link)) fc_set_model_uv(fc_get_u8(link+64),fc_get_u8(link+65));
+        if (textured(link))
+            fc_set_model_uv(fc_get_u8(link+PC_FX_LINK_U_SHIFT),fc_get_u8(link+PC_FX_LINK_V_SHIFT));
         for (;part;part=fc_get_u32(part+PART_NEXT)) draw_face(owner,part);
         if (textured(fc_get_u32(owner+PC_FX_ATTACHMENT))) fc_set_model_uv(0,0);
     }

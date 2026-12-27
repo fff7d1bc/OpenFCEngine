@@ -97,6 +97,26 @@ static void radar(unsigned shifted) {
     assert(fc_get_u16(fc_draw_y(panel,0))==(shifted ? 86 : 90));
     assert(fc_get_u16(fc_draw_x(panel,1))==20);
     assert(fc_get_u16(fc_draw_y(panel,1))==(shifted ? 26 : 22));
+
+    /* Only the last slot enables the map. Its high style bits do not
+       select the palette, and its two halfwords store Z before X. */
+    enum { TRACKER=0x509000 };
+    fc_set_u32(PLAYER+768,TRACKER);
+    fc_set_u8(PLAYER+784,1);
+    fc_set_u32(TRACKER+164,(2u<<21)|5);
+    fc_set_u8(TRACKER+175,0xa7);
+    fc_set_u16(TRACKER+204,0xe0000>>9);
+    fc_set_u16(TRACKER+206,0x120000>>9);
+    fc_set_u32(0x50e380+7*4,0x76543200);
+    fc_set_u32(FC_DRAW_CURSOR,PACKETS);
+    fc_draw_radar(ACTOR,POINT,POINT);
+    uint32_t square=PACKETS+5*FC_DRAW_PACKET_BYTES;
+    assert(fc_get_u32(FC_DRAW_CURSOR)==square+FC_DRAW_PACKET_BYTES);
+    assert(fc_get_u8(square+FC_DRAW_COMMAND)==0x35 && fc_get_u32(square+FC_DRAW_COLOUR)==0x76543200);
+    assert(fc_get_u16(fc_draw_x(square,0))==2*marker.z+6);
+    assert(fc_get_u16(fc_draw_y(square,0))==2*marker.x+6);
+    fc_set_u8(PLAYER+784,0);
+    fc_set_u32(PLAYER+768,0);
 }
 
 

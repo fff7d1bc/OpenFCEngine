@@ -85,14 +85,14 @@ void fc_initialize_marker(FcActorMessage message) {
     fc_set_u32(actor+PC_ACTOR_FLAGS,fc_get_u32(actor+PC_ACTOR_FLAGS)|0x20000d);
     uint32_t def=fc_actor_definition(message);
     uint8_t mode=fc_get_u8(def+36);
-    fc_set_u8(actor+161,1);
-    fc_set_u8(actor+160,mode);
+    fc_set_u8(actor+PC_MARKER_PENDING,1);
+    fc_set_u8(actor+PC_MARKER_VIEW,mode);
     fc_set_u8(actor+162,fc_get_u8(def+38));
     fc_set_u8(actor+163,fc_get_u8(def+39));
-    fc_set_u32(actor+164,fc_get_u32(def+40));
-    for (unsigned i=0;i<8;i++) {
-        fc_set_u8(actor+168+i,fc_get_u8(def+44+i));
-        fc_set_u32(actor+176+4*i,fc_get_u32(def+52+4*i));
+    fc_set_u32(actor+PC_MARKER_MODES,fc_get_u32(def+40));
+    for (unsigned i=0;i<PC_MARKER_SLOTS;i++) {
+        fc_set_u8(pc_marker_style(actor,i),fc_get_u8(def+44+i));
+        fc_set_u32(pc_marker_position(actor,i),fc_get_u32(def+52+4*i));
     }
 }
 

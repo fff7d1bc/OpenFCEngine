@@ -1,5 +1,6 @@
 /* An encounter may trigger a script, retire the actor and consume the region. */
 #include "regions.h"
+#include "gameplay/player/player_state.h"
 #include "native_region.h"
 #include "rewrite_region_layout.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
@@ -25,7 +26,7 @@ int fc_region_contact(uint32_t region,uint32_t actor) {
         !axis_inside(fc_get_u32(actor+PC_ACTOR_Y),region+PC_REGION_Y,region+PC_REGION_HALF_Y,radius)) return 0;
     if (fc_get_u8(actor+PC_ACTOR_CLASS)==FC_CLASS_PLAYER &&
         (fc_get_u8(region+PC_REGION_FLAGS)&FC_REGION_CHECK_PLAYER) &&
-        fc_get_u32(fc_get_u32(actor+PC_ACTOR_PLAYER)+PC_REGION_PLAYER_BLOCK)) return 0;
+        !fc_player_pressed(fc_get_u32(actor+PC_ACTOR_PLAYER),PC_PLAYER_USE_LATCH)) return 0;
     uint32_t script=fc_get_u32(region+PC_REGION_SCRIPT);
     if (script) fc_run_expression(script,0,fc_get_u16(actor+PC_ACTOR_NUMBER)&FC_REGION_SCRIPT_MASK,0);
     /* Both the script and retirement can change the live flags. */

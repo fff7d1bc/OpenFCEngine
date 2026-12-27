@@ -35,19 +35,21 @@ static void set_scaled_health(uint32_t actor,uint8_t value) {
     }
 }
 
-static void write_route(uint32_t actor,uint8_t route) {
-    fc_set_u8(actor+PC_ACTOR_ROUTE_FIRST,0);
-    fc_set_u8(actor+PC_ACTOR_ROUTE_SECOND,route);
+/* Command 68 always returns to the start of the requested row,
+   including on the player's visible proxy and linked squad parts. */
+static void set_texture_row(uint32_t actor,uint8_t row) {
+    fc_set_u8(actor+PC_ACTOR_U_SHIFT,0);
+    fc_set_u8(actor+PC_ACTOR_V_SHIFT,row);
 }
 static void write_flags(uint32_t actor,FcActorCommand cmd,uint8_t value) {
     uint32_t p=actor+PC_ACTOR_FLAGS;
     fc_set_u32(p,fc_command_flags(cmd,fc_get_u32(p),value));
 }
 static void linked_command(uint32_t actor,FcActorCommand cmd,uint8_t value) {
-    int route=cmd==FC_CMD_ROUTE;
-    if (!route) write_flags(actor,cmd,value);
+    int texture=cmd==FC_CMD_TEXTURE_ROW;
+    if (!texture) write_flags(actor,cmd,value);
     uint8_t kind=fc_get_u8(actor+PC_ACTOR_CLASS);
-    if (route) write_route(actor,value);
+    if (texture) set_texture_row(actor,value);
     FcCommandLinks links=fc_command_links(kind,cmd);
     if (!links.count) return;
     /* Check for a live squad after each slot, including an empty one.
@@ -56,7 +58,7 @@ static void linked_command(uint32_t actor,FcActorCommand cmd,uint8_t value) {
         uint32_t slot=links.player_proxy?PC_ACTOR_PROXY:PC_ACTOR_PARTS+4*i;
         uint32_t part=fc_get_u32(actor+slot);
         if (part) {
-            if (route) write_route(part,value);
+            if (texture) set_texture_row(part,value);
             else write_flags(part,cmd,value);
         }
         if (fc_get_u8(actor+PC_ACTOR_CLASS)!=FC_CLASS_SQUAD) break;
@@ -89,14 +91,14 @@ static void apply_command(void *ctx,FcActorCommand cmd,uint8_t value) {
         if (value==1) write_flags(actor,cmd,1);
         fc_retire_actor(actor);
         break;
-    case FC_CMD_BYTE_35: fc_set_u8(actor+PC_ACTOR_BYTE_35,value); break;
+    case FC_CMD_MARKER_STYLE: fc_set_u8(actor+PC_ACTOR_MARKER_STYLE,value); break;
     case FC_CMD_GUARD: case FC_CMD_FLAG_4: case FC_CMD_FLAG_17:
         write_flags(actor,cmd,value);
         break;
     case FC_CMD_HEALTH: fc_set_u16(actor+PC_ACTOR_HEALTH,value); break;
     case FC_CMD_GROUP: fc_set_u8(actor+PC_ACTOR_GROUP,value); break;
     case FC_CMD_TEAM: fc_set_u8(actor+PC_ACTOR_TEAM,value); break;
-    case FC_CMD_ROUTE: case FC_CMD_VISIBILITY: linked_command(actor,cmd,value); break;
+    case FC_CMD_TEXTURE_ROW: case FC_CMD_VISIBILITY: linked_command(actor,cmd,value); break;
     case FC_CMD_REQUEST: case FC_CMD_CANCEL:
         fc_set_actor_effect(actor,value,cmd==FC_CMD_REQUEST);
         break;

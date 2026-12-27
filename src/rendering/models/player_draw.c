@@ -204,7 +204,8 @@ static void beacons(uint32_t model) {
         uint8_t mask;
         fc_project_points(&point,&mask,1);
         uint32_t first=fc_get_u32(FC_DRAW_CURSOR);
-        fc_draw_glow(FC_GLOW_FAN,&point,fc_get_u32(PC_BEACON_COLOUR),fc_get_u32(0x4a2bf8),4,64,512,0);
+        fc_draw_glow(FC_GLOW_FAN,&point,fc_get_u32(PC_BEACON_COLOUR),
+                     fc_get_u32(PC_BEACON_EDGE_COLOUR),4,64,512,0);
         if (fc_get_u32(FC_DRAW_CURSOR)>first)
             fc_light_emit(FC_LIGHT_BEACON,light_position(socket),0,fc_get_u32(fc_draw_colour(first,0)));
         /* Offset the second sample only after requesting the first fan. */
@@ -218,17 +219,17 @@ void fc_draw_player_proxy(uint32_t proxy) {
     if ((int16_t)fc_get_u16(player+PC_PLAYER_RESPAWN)>0) return;
 
     int blinking=(int16_t)fc_get_u16(player+PC_PLAYER_BLINK)>0;
-    uint32_t offset=blinking?(fc_get_u32(PC_MISSION_CLOCK)>>2)&63:fc_get_u8(actor+0x93);
-    fc_set_model_uv(fc_get_u8(actor+0x92),offset);
+    uint32_t offset=blinking?(fc_get_u32(PC_MISSION_CLOCK)>>2)&63:fc_get_u8(actor+PC_ACTOR_V_SHIFT);
+    fc_set_model_uv(fc_get_u8(actor+PC_ACTOR_U_SHIFT),offset);
     uint32_t blend=fc_get_u32(player+PC_PLAYER_FORM_BLEND);
-    const void *attributes=fc_game_pointer(proxy+0x24);
-    fc_wide_model(actor+0x28,fc_game_pointer(actor+0x24),fc_body_mesh_mask(blend,0));
-    fc_wide_model(proxy+0x28,attributes,fc_body_mesh_mask(blend,1));
+    const void *attributes=fc_game_pointer(proxy+PC_ACTOR_FLAGS);
+    fc_wide_model(actor+PC_ACTOR_MODEL,fc_game_pointer(actor+PC_ACTOR_FLAGS),fc_body_mesh_mask(blend,0));
+    fc_wide_model(proxy+PC_ACTOR_MODEL,attributes,fc_body_mesh_mask(blend,1));
     fc_wide_model(player+PC_SHOT_PLAYER_MODEL,attributes,1);
     fc_wide_model(player+PC_SHOT_PLAYER_MODEL+PC_SHOT_PLAYER_MODEL_BYTES,attributes,1);
     fc_set_model_uv(0,0);
-    fc_wide_model(player+0x210,attributes,1);
+    fc_wide_model(player+PC_PLAYER_GUN_MODEL,attributes,1);
     marker(actor,player);
-    beacons(player+0x210);
+    beacons(player+PC_PLAYER_GUN_MODEL);
     muzzle(player);
 }

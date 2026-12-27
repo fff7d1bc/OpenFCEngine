@@ -259,7 +259,7 @@ uint32_t fc_multi_part_owner_method(FcActorMessage message) {
 }
 
 #include "gameplay/ai/rewrite_route_layout.h"
-enum { PC_CENTER_ROUTE=160, PC_CENTER_BYTES=288, FC_CENTER_DORMANT=0x40 };
+enum { PC_CENTER_BYTES=288, FC_CENTER_DORMANT=0x40 };
 
 static void svc_center_position(uint32_t actor,uint32_t model) {
     if (model) {
