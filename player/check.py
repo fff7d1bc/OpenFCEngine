@@ -21,6 +21,12 @@ def cases():
         name = Path(test).name.removesuffix('_test.c')
         if name == 'profile':
             yield name, test, support, ['-DFC_PROFILE_TESTING']
+        elif name == 'wide_draw':
+            # Run identical cameras with the desktop producer and the
+            # general snapshot. Verify the entire world after each pass.
+            guard = ['-DFC_DESKTOP_PLAYER', '-DFC_CHECK_MODEL_RESTORE']
+            yield name, test, support, [*guard, '-DFC_NATIVE_MODEL_PASS']
+            yield 'wide_draw_full', test, support, guard
         else:
             yield name, test, support, []
 
@@ -230,6 +236,15 @@ def run(case, work, cc, mission=None):
             message = result.stderr if separate else result.stdout
             return f'{name}: exit {result.returncode}\n{message.decode(errors="replace")}', ''
     output = result.stdout.decode(errors='replace').strip()
+    if name in ('wide_draw', 'wide_draw_full'):
+        # A passing world comparison alone cannot show whether every
+        # extra draw silently fell back to the general copy.
+        used = re.findall(r'^wide restore (.+)$', output, re.M)
+        paths = {k for k, n in re.findall(r'(\w+)=(\d+)', used[0]) if int(n)} if len(used) == 1 else set()
+        compact = {'terrain', 'packets', 'rigid', 'parts'}
+        required = {'region', 'glow', 'empty'}
+        if not required <= paths or paths & compact != (compact if name == 'wide_draw' else set()):
+            return f'{name}: missing or unexpected restore path\n{output}', ''
     if catalog:
         try:
             output = actor_index(output, mission is not None)

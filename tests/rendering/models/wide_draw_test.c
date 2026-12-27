@@ -6,13 +6,18 @@
 #include "gameplay/missions/native_progression.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
+#include "gameplay/actors/actor_catalog.h"
+#include "gameplay/actors/rewrite_moving_platform_layout.h"
 #include "rendering/view/terrain.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/view/rewrite_terrain_packet.h"
 #include "rendering/opengl/wide.h"
+#include "rendering/opengl/occlusion.h"
 #include "rendering/opengl/shadow.h"
 #include "rendering/models/model_draw.h"
 #include "rendering/models/rewrite_model_layout.h"
+#include "rendering/models/rewrite_modelsvc_pose.h"
+#include "math/normal_table.h"
 #include "core/startup/native_initial_geometry.h"
 #include "rendering/effects/rewrite_cloud_layout.h"
 #include <assert.h>
@@ -21,7 +26,7 @@ enum { CAMERA=0x500000, GRID=0x500100, DIRECTORY=0x500300, SECTION=0x500400,
        TABLE=0x501000, BASIS=0x501200, POINTS=0x502000, SHEET=0x504000,
        MATERIAL=0x504100, UV=0x504200, PACKETS=0x505000 };
 static unsigned begin,sections,faces;
-static int margin;
+static int margin,reject;
 int fc_scene_wide(void) { return margin; }
 int fc_scene_capturing(void) { return 1; }
 
@@ -39,7 +44,10 @@ void fc_shadow_section(uint32_t samples,uint32_t points,uint32_t origin) {
 }
 
 void fc_shadow_face(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_t d) {
-    if (fc_wide_running()) return;
+    if (fc_wide_running()) {
+        if (reject) assert(!fc_wide_fan_room(3));
+        return;
+    }
     assert(packet==PACKETS+faces*FC_DRAW_PACKET_BYTES);
     assert(a>=POINTS && b==a+24 && c==a+432 && d==a+408);
     faces++;
@@ -78,11 +86,12 @@ static void map(void) {
 }
 
 static uint32_t triangle(void) {
-    uint32_t instance=fc_game_allocate(1024);
+    uint32_t actor=fc_game_allocate(PC_ACTOR_MODEL+1024);
+    assert(actor);
+    memset(fc_game_pointer(actor),0,PC_ACTOR_MODEL+1024);
+    uint32_t instance=actor+PC_ACTOR_MODEL;
     uint32_t model=instance+128,boxes=model+64,vertices=boxes+32,points=vertices+8;
     uint32_t normals=points+32,links=normals+12,radii=links+16,material=radii+8;
-    assert(instance);
-    memset(fc_game_pointer(instance),0,1024);
     fc_set_u32(instance,model);
     for (unsigned i=0;i<3;i++) fc_set_u32(instance+PC_SHAPE_BASIS+i*16,65536);
     fc_set_u32(instance+PC_SHAPE_ORIGIN,fc_get_u32(CAMERA+PC_VIEW_EYE));
@@ -112,6 +121,156 @@ static uint32_t triangle(void) {
     fc_set_u32(MODEL_CLIP,instance+384);
     fc_set_u32(MODEL_POINTS,instance+400);
     return instance;
+}
+
+static uint32_t terrain(void) {
+    margin=427;
+    fc_set_u32(FC_DRAW_CURSOR,PACKETS);
+    fc_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
+    assert(!fc_wide_running() && sections==1 && faces==16);
+    return fc_get_u32(FC_DRAW_CURSOR);
+}
+
+/* The already prepared stock view uses the first section. The expanded
+   view discovers another light grid, scroll and UVs during preparation. */
+static void terrain_changes(void) {
+    uint32_t other=fc_game_allocate(1600);
+    assert(other);
+    memcpy(fc_game_pointer(other),fc_game_pointer(SECTION),1600);
+    fc_set_u32(DIRECTORY+4,other);
+    fc_set_u8(other+PC_SECTION_LIGHT_GRID,1);
+    fc_set_u8(other+PC_SECTION_SCROLL_U,1);
+    fc_set_u8(other+PC_SECTION_SCROLL_V,2);
+    fc_set_u32(PC_MISSION_CLOCK,64);
+    fc_set_u32(PC_LIGHT_GRIDS,0x10001100);
+    fc_set_u32(PC_LIGHT_GRIDS+4,0x10004400);
+    for (reject=0;reject<2;reject++) {
+        uint32_t end=terrain();
+        assert(fc_get_u8(PC_LIGHT_GRID_CURRENT)==0 && !fc_get_u16(FC_TERRAIN_SCROLL));
+        for (unsigned i=0;i<256;i++) assert(fc_get_u8(FC_TERRAIN_LIGHTS+i)==0x11);
+        for (unsigned i=0;i<8;i++) assert(!fc_get_u8(FC_TERRAIN_UV_SCRATCH+i));
+        assert(fc_get_u8(PACKETS+FC_DRAW_COLOUR)==0x11 && !fc_get_u16(PACKETS+FC_DRAW_UV));
+        fc_wide_capture(0);
+        uint32_t head=fc_wide_head(PACKETS);
+        if (reject) assert(head==PACKETS);
+        else {
+            assert(head>=FC_DRAW_SCRATCH && fc_wide_address(end)>head);
+            assert(fc_get_u8(head+FC_DRAW_COLOUR)==0x44 && fc_get_u16(head+FC_DRAW_UV)==0x0201);
+        }
+    }
+    reject=0;
+    fc_set_u32(DIRECTORY+4,SECTION);
+    fc_game_release(other);
+}
+
+/* The source sphere misses the original side plane. Only the expanded
+   camera composes the rig, down to slot seven and normal 255. */
+enum mesh { PLAIN, SHARED_FLAGS, RIG, REFLECTION, FAN };
+static void outside_model(enum mesh type) {
+    uint32_t instance=triangle(),model=fc_get_u32(instance);
+    uint32_t attributes=0,normal=0;
+    if (type==RIG) {
+        uint32_t parts=instance+512,channels=instance+704;
+        normal=fc_game_allocate(4+256*PC_POINT_BYTES);
+        assert(normal);
+        fc_set_u32(normal,256);
+        fc_set_u32(fc_get_u32(model+PC_MODEL_NORMALS)+4,normal);
+        fc_set_u32(model+PC_MODEL_FEATURES,1|PC_MODEL_ARTICULATED);
+        fc_set_u32(model+PC_MODEL_HIERARCHY,parts);
+        fc_set_u32(model+PC_MODEL_POSE_CHANNELS,channels);
+        fc_set_u32(parts-12,0x33444859);
+        fc_set_u32(parts-8,12+7*PC_MODEL_DESCRIPTOR_BYTES);
+        fc_set_u32(channels-12,0x33444d49);
+        fc_set_u32(channels-8,14);
+        for (unsigned i=0;i<7;i++) {
+            uint32_t row=parts+i*PC_MODEL_DESCRIPTOR_BYTES;
+            fc_set_u8(row+PC_MODEL_SLOT,i+1);
+            fc_set_u8(row+PC_MODEL_SELECTORS,i==6?0xbf:0x3f);
+            fc_set_u8(row+PC_MODEL_NORMAL_START,i==6?255:0);
+            fc_set_u8(row+PC_MODEL_NORMAL_COUNT,i==0?255:i==6);
+            fc_set_u8(row+PC_MODEL_POINT_COUNT,i==6?3:0);
+        }
+    } else if (type==REFLECTION) {
+        uint32_t block=instance+512,links=fc_get_u32(model+PC_MODEL_LINKS);
+        fc_set_u32(block,1);
+        fc_set_u16(block+8,4096);
+        fc_set_u32(fc_get_u32(model+PC_MODEL_NORMALS)+4,block);
+        fc_set_u32(links+4,0x303|FC_MODEL_REFLECT);
+        fc_set_u32(fc_draw_sheet_slot(9),SHEET);
+        fc_set_u32(PC_NORM_TABLE,0x508000);
+    } else if (type==FAN) {
+        uint32_t links=instance+512,params=instance+552;
+        memcpy(fc_game_pointer(links),fc_game_pointer(fc_get_u32(model+PC_MODEL_LINKS)),16);
+        fc_set_u32(model+PC_MODEL_LINKS,links);
+        fc_set_u32(links,2);
+        fc_set_u32(links+16,(8u<<16)|(FC_MODEL_FAN<<8));
+        fc_set_u32(fc_get_u32(model+PC_MODEL_RADII)+4,params);
+        fc_set_u32(params,1);
+        fc_set_u16(params+4,64);
+    }
+    uint32_t end=terrain();
+    fc_set_u32(instance+PC_SHAPE_ORIGIN,fc_get_u32(CAMERA+PC_VIEW_EYE)+68000);
+    fc_set_u8(instance+PC_SHAPE_DRAW_FLAGS,FC_MODEL_CAMERA);
+    fc_set_u8(MODEL_REFLECTION,0x71);
+    memset(fc_game_pointer(MODEL_TRANSFORMS+PC_MATRIX_BYTES),0x39,7*PC_MATRIX_BYTES);
+    memset(fc_game_pointer(PC_MODEL_NORMAL_DATA),0x67,256*PC_POINT_BYTES);
+    fc_set_u32(SHEET+64,0);
+    assert(!fc_wide_model(instance,type==SHARED_FLAGS?fc_game_pointer(SHEET+64):&attributes,1));
+    assert(!fc_wide_running() && fc_get_u32(FC_DRAW_CURSOR)==end);
+    assert(fc_get_u8(MODEL_REFLECTION)==0x71);
+    for (unsigned i=PC_MATRIX_BYTES;i<8*PC_MATRIX_BYTES;i++)
+        assert(fc_get_u8(MODEL_TRANSFORMS+i)==0x39);
+    for (unsigned i=0;i<256*PC_POINT_BYTES;i++) assert(fc_get_u8(PC_MODEL_NORMAL_DATA+i)==0x67);
+    fc_wide_capture(0);
+    uint32_t last=fc_wide_address(end)-FC_DRAW_PACKET_BYTES;
+    if (type==FAN) {
+        for (unsigned i=0;i<8;i++,last-=FC_DRAW_PACKET_BYTES)
+            assert(fc_get_u8(last+FC_DRAW_COMMAND)==0x5b);
+    }
+    assert(last>=FC_DRAW_SCRATCH && fc_get_u8(last+FC_DRAW_COMMAND)==0x23);
+    if (type==REFLECTION) assert(fc_get_u8(last-FC_DRAW_PACKET_BYTES+FC_DRAW_COMMAND)==0x83);
+    if (normal) fc_game_release(normal);
+    fc_game_release(instance-PC_ACTOR_MODEL);
+}
+
+/* A registered moving deck has one stock quad. The same mesh at the
+   edge of the camera adds a second quad only to the expanded list. */
+static void deck(void) {
+    uint32_t instance=triangle(),actor=instance-PC_ACTOR_MODEL,model=fc_get_u32(instance);
+    uint32_t vertices=fc_get_u32(model+PC_MODEL_VERTICES);
+    uint32_t points=fc_get_u32(vertices+4),links=fc_get_u32(model+PC_MODEL_LINKS);
+    uint32_t normals=instance+704;
+    fc_set_u32(model+PC_MODEL_NORMALS,normals);
+    fc_set_u32(normals,1);
+    fc_set_u32(normals+4,normals+8);
+    fc_set_u32(points,4);
+    fc_set_u16(points+4+3*8,-500);
+    fc_set_u16(points+6+3*8,-500);
+    fc_set_u16(points+8+3*8,0);
+    fc_set_u32(links+4,0x484);
+    fc_set_u32(links+8,0x03020100);
+    fc_set_u32(fc_get_u32(model+PC_MODEL_MATERIALS)+12,SHEET);
+    fc_set_u32(SHEET+36,7u<<16);
+    fc_set_u8(actor+PC_ACTOR_CLASS,FC_CLASS_MOVING_SUPPORT);
+    fc_set_u32(actor+PC_ACTOR_METHOD,FC_ACTOR_MOVING_SUPPORT);
+    fc_set_u32(PC_PLATFORM_SUPPORT_COUNT,1);
+    fc_set_u32(PC_PLATFORM_SUPPORT_LIST,actor);
+    uint32_t first=terrain();
+    assert(fc_wide_model(instance,fc_game_pointer(actor+PC_ACTOR_FLAGS),1));
+    fc_set_u32(instance+PC_SHAPE_ORIGIN,fc_get_u32(CAMERA+PC_VIEW_EYE)+60000);
+    assert(fc_wide_model(instance,fc_game_pointer(actor+PC_ACTOR_FLAGS),1));
+    assert(fc_get_u32(FC_DRAW_CURSOR)==first+FC_DRAW_PACKET_BYTES);
+    fc_wide_capture(0);
+    const struct fc_occlusion_list *stock=fc_wide_occluders(0),*extra=fc_wide_occluders(1);
+    assert(stock->count==1 && stock->face[0].packet==first && extra->count==2);
+    for (unsigned i=0;i<2;i++) {
+        const struct fc_occlusion_face *face=&extra->face[i];
+        assert(face->packet==fc_wide_address(first)+i*FC_DRAW_PACKET_BYTES);
+        assert(face->tag.role==OCC_DECK && fc_get_u8(face->packet+FC_DRAW_COMMAND)==0xa4);
+        for (unsigned j=0;j<4;j++) assert(face->tag.depth[j]==9375);
+    }
+    fc_set_u32(PC_PLATFORM_SUPPORT_COUNT,0);
+    fc_game_release(actor);
 }
 
 static void draw(uint32_t instance,int extra,int full) {
@@ -229,6 +388,13 @@ int main(void) {
     assert(!memcmp(actor,fc_game_pointer(instance),sizeof actor));
     draw(instance,427,1);
     assert(begin==3);
+    terrain_changes();
+    outside_model(PLAIN);
+    outside_model(SHARED_FLAGS);
+    outside_model(RIG);
+    outside_model(REFLECTION);
+    outside_model(FAN);
+    deck();
     /* The edge of this small map leaves capacity for an extra fan. */
     fc_set_u32(CAMERA+PC_VIEW_EYE,0);
     margin_effects(0,427);

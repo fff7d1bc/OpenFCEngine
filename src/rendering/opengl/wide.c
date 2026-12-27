@@ -19,9 +19,11 @@
 #include "gameplay/actors/rewrite_component_layout.h"
 #include "platform/rewrite_display_layout.h"
 #include "rendering/models/rewrite_model_layout.h"
+#include "rendering/models/rewrite_modelsvc_pose.h"
 #include "gameplay/actors/rewrite_moving_platform_layout.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
 #include "rendering/view/rewrite_view_layout.h"
+#include "rendering/view/rewrite_terrain_packet.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "gameplay/rewrite_session_layout.h"
 #include <stdint.h>
@@ -58,6 +60,19 @@ struct cloud_point {
 };
 enum { MAX_SLICES=129 };
 enum { MAX_HUD_GROUPS=7 }; /* radio, ammo, badge, health, radar, divider, PA */
+enum draw_pass { REGION, TERRAIN, PACKETS, RIGID_POSE, PARTS_POSE, GLOW };
+/* Only one auxiliary producer runs at a time. Its table, basis, points,
+   instance, clip bytes and output packets already have private storage. */
+struct terrain_state {
+    uint8_t points[4],selected,lights[256],scroll[2],uv[8];
+};
+struct model_state {
+    uint8_t clip[4],points[MODEL_LIGHT-MODEL_POINTS+12];
+    uint8_t matrix[MODEL_BASE_LIGHT-MODEL_VERTEX_BASE];
+    uint8_t normals[MODEL_POINTS-PC_MODEL_NORMAL_DATA];
+};
+_Static_assert(MODEL_BASE_LIGHT-MODEL_TRANSFORMS==8*PC_MATRIX_BYTES,"All eight pose slots");
+_Static_assert(MODEL_POINTS-PC_MODEL_NORMAL_DATA==256*PC_POINT_BYTES,"All transformed normals");
 static struct {
     struct hud_group pending[MAX_HUD_GROUPS],hud[MAX_HUD_GROUPS];
     unsigned pending_count,hud_count;
@@ -69,12 +84,13 @@ static struct {
     unsigned slice_count,model_attempts,models,model_packets,model_skips;
     unsigned articulated,with_effects,extra_packets,glows,glow_packets;
 #ifdef FC_CHECK_MODEL_RESTORE
-    unsigned compact_draws,full_draws,compact_empty,compact_rejected;
+    unsigned restored[GLOW+1],empty,rejected;
 #endif
     unsigned sections,extra_sections,frames,refused,submitted;
     struct fc_occlusion_list stock_occluders,extra_occluders,merged_occluders;
     int running,margin,failed,terrain_ready,sorted_ready;
-    uint8_t *saved_data;
+    uint8_t *saved_data,cursor[4];
+    union { struct terrain_state terrain; struct model_state model; } saved;
     const char *failure;
 #ifdef FC_DESKTOP_PLAYER
     unsigned validation_checks;
@@ -167,9 +183,78 @@ static int allocate(void) {
     if(wide.base)return 1;
     if (!fc_game_draw_scratch(PRIVATE_N)) { fail("drawing scratch unavailable"); return 0; }
     wide.base=FC_DRAW_SCRATCH;
-    wide.saved_data=malloc(DATA_N);
-    if(!wide.saved_data){fc_game_clear_scratch();wide.base=0;fail("host snapshot allocation");return 0;}
     return 1;
+}
+
+/* Use one description of what each producer borrows, including the
+   empty and rejected paths. The original producers run before this save. */
+enum transfer { SAVE, RESTORE };
+static inline void field(enum transfer action,void *saved,uint32_t key,size_t bytes) {
+    if(action==SAVE)memcpy(saved,fc_game_pointer(key),bytes);
+    else memcpy(fc_game_pointer(key),saved,bytes);
+}
+static void draw_fields(enum transfer action,enum draw_pass pass) {
+    if(pass==REGION){
+        field(action,wide.saved_data,DATA,DATA_N);
+        return;
+    }
+    field(action,wide.cursor,FC_DRAW_CURSOR,sizeof wide.cursor);
+    if(pass==GLOW)return;
+    if(pass==TERRAIN){
+        struct terrain_state *t=&wide.saved.terrain;
+        field(action,t->points,PC_TERRAIN_POINTS,sizeof t->points);
+        field(action,&t->selected,PC_LIGHT_GRID_CURRENT,sizeof t->selected);
+        field(action,t->lights,FC_TERRAIN_LIGHTS,sizeof t->lights);
+        field(action,t->scroll,FC_TERRAIN_SCROLL,sizeof t->scroll);
+        field(action,t->uv,FC_TERRAIN_UV_SCRATCH,sizeof t->uv);
+        return;
+    }
+    struct model_state *m=&wide.saved.model;
+    field(action,m->clip,MODEL_CLIP,sizeof m->clip);
+    if(pass==PACKETS){
+        /* Reusing projected vertices also reuses their pose and light.
+           A camera material still selects the reflection style. */
+        field(action,m->matrix,MODEL_REFLECTION,1);
+        return;
+    }
+    field(action,m->points,MODEL_POINTS,sizeof m->points);
+    if(pass==PARTS_POSE){
+        field(action,m->matrix,MODEL_VERTEX_BASE,sizeof m->matrix);
+        field(action,m->normals,PC_MODEL_NORMAL_DATA,sizeof m->normals);
+    }else{
+        field(action,m->matrix,MODEL_VERTEX_BASE,MODEL_TRANSFORMS-MODEL_VERTEX_BASE+PC_MATRIX_BYTES);
+    }
+}
+#ifdef FC_CHECK_MODEL_RESTORE
+/* Deliberately independent of the restore ranges. Compare every world
+   byte, including the ends outside the old general snapshot. */
+static uint8_t before_draw[FC_WORLD_BYTES];
+#endif
+static int save_draw(enum draw_pass pass) {
+    if(pass==REGION && !wide.saved_data){
+        wide.saved_data=malloc(DATA_N);
+        if(!wide.saved_data)return 0;
+    }
+#ifdef FC_CHECK_MODEL_RESTORE
+    memcpy(before_draw,fc_game_pointer(FC_WORLD_START),sizeof before_draw);
+#endif
+    draw_fields(SAVE,pass);
+    return 1;
+}
+static void restore_draw(enum draw_pass pass) {
+    draw_fields(RESTORE,pass);
+    wide.running=0;
+#ifdef FC_CHECK_MODEL_RESTORE
+    const uint8_t *current=fc_game_pointer(FC_WORLD_START);
+    if(memcmp(before_draw,current,sizeof before_draw)){
+        unsigned i=0;
+        while(before_draw[i]==current[i])i++;
+        fprintf(stderr,"wide pass=%d changed world %08x from %02x to %02x\n",
+                pass,FC_WORLD_START+i,before_draw[i],current[i]);
+        abort();
+    }
+    wide.restored[pass]++;
+#endif
 }
 int fc_wide_running(void){return wide.running;}
 int fc_wide_margin(void){return wide.running?wide.margin:0;}
@@ -302,7 +387,12 @@ void fc_wide_terrain(uint32_t z,uint32_t x,uint32_t table,const uint32_t basis[9
     impact.extra.base=wide.base;
     impact.merged.base=wide.base+MERGE_OFF;
     memset(impact.extra.face,0,sizeof impact.extra.face);
-    memcpy(wide.saved_data,fc_game_pointer(DATA),DATA_N);
+#ifdef FC_NATIVE_MODEL_PASS
+    const enum draw_pass pass=TERRAIN;
+#else
+    const enum draw_pass pass=REGION;
+#endif
+    if(!save_draw(pass)){fail("host snapshot allocation");report_refusal();return;}
     memcpy(fc_game_pointer(wide.base+POINT_OFF),fc_game_pointer(fc_get_u32(PC_TERRAIN_POINTS)),POINT_N);
     memcpy(fc_game_pointer(wide.base+BASIS_OFF),basis,BASIS_N);
     memset(fc_game_pointer(wide.base+TERRAIN_OFF),0,ARENA_N);
@@ -313,8 +403,7 @@ void fc_wide_terrain(uint32_t z,uint32_t x,uint32_t table,const uint32_t basis[9
     uint32_t cursor=fc_get_u32(FC_DRAW_CURSOR),lo=wide.base+TERRAIN_OFF;
     if(cursor<lo || cursor-lo>ARENA_N || (cursor-lo)%PACKET)fail("terrain output cursor");
     wide.terrain_count=wide.failed?0:(cursor-lo)/PACKET;
-    memcpy(fc_game_pointer(DATA),wide.saved_data,DATA_N);
-    wide.running=0;
+    restore_draw(pass);
     if(wide.failed || !wide.terrain_count){if(!wide.failed)fail("empty wider terrain");report_refusal();return;}
     wide.old_base=old_base;wide.old_begin=begin;wide.old_end=end;wide.terrain_ready=1;
     wide.aux_count=wide.terrain_count;
@@ -572,75 +661,44 @@ static int merge_reflections(uint32_t begin,uint32_t end,uint32_t lo,uint32_t cu
     return begin==end;
 }
 
-/* model_kind has already validated the frame, counts, command list and
-   indices. A plain mesh may still reference mutable scratch. In that case
-   a table reread during projection could select an entirely different
-   producer. Keep the general snapshot for those draws. */
+/* model_kind validated the ranges and the hierarchy. A descriptor or
+   command that aliases mutable draw state may change during projection.
+   Keep the general snapshot for those draws and for arbitrary producers. */
 #ifdef FC_NATIVE_MODEL_PASS
 static int stable_region(uint32_t p,uint32_t bytes) {
-    return p>=DATA+DATA_N && p<wide.base && bytes<=wide.base-p;
+    return p>=FC_WORLD_START+FC_WORLD_BYTES && p<wide.base && bytes<=wide.base-p;
 }
-static int isolated_rigid(uint32_t instance,const void *flags,unsigned vertices) {
-    if(!stable_region(instance,INSTANCE_BYTES))return 0;
+static enum draw_pass model_pass(uint32_t instance,const void *flags,unsigned vertices,int kind,int projected) {
+    if(!stable_region(instance,INSTANCE_BYTES))return REGION;
     uintptr_t offset=(uintptr_t)flags-(uintptr_t)fc_game_pointer(FC_WORLD_START);
-    if(offset<FC_WORLD_BYTES)return 0;
+    if(offset<FC_WORLD_BYTES)return REGION;
     uint32_t resource=fc_get_u32(instance+PC_SHAPE_MODEL);
-    if(!stable_region(resource,RESOURCE_BYTES))return 0;
-    uint32_t slot=pc_model_frame_offset(fc_get_u16(instance+PC_SHAPE_FRAME));
+    if(!stable_region(resource,RESOURCE_BYTES))return REGION;
+    uint32_t commands=fc_get_u32(resource+PC_MODEL_LINKS);
+    if(!stable_region(commands,4) ||
+       !stable_region(commands,4+MODEL_COMMAND_BYTES*fc_get_u32(commands)))return REGION;
+    if(projected)return PACKETS;
+    uint32_t frame=(kind&ARTICULATED)?0:fc_get_u16(instance+PC_SHAPE_FRAME);
+    uint32_t slot=pc_model_frame_offset(frame);
     uint32_t points=fc_get_u32(resource+PC_MODEL_VERTICES);
     uint32_t normals=fc_get_u32(resource+PC_MODEL_NORMALS);
-    uint32_t commands=fc_get_u32(resource+PC_MODEL_LINKS);
     if(!stable_region(points,slot+4) || !stable_region(normals,slot+4) ||
-       !stable_region(commands,4))return 0;
-    return stable_region(fc_get_u32(points+slot),4+8*vertices) &&
-           stable_region(commands,4+MODEL_COMMAND_BYTES*fc_get_u32(commands));
+       !stable_region(fc_get_u32(points+slot),4+8*vertices))return REGION;
+    if(kind&ARTICULATED){
+        /* hierarchy() requires at most 32 descriptors. In particular
+           the slot and normal ranges must stay valid through the draw. */
+        uint32_t parts=fc_get_u32(resource+PC_MODEL_HIERARCHY);
+        if(!stable_region(parts,32*PC_MODEL_DESCRIPTOR_BYTES))return REGION;
+        return PARTS_POSE;
+    }
+    return RIGID_POSE;
 }
 #else
-/* A host with arbitrary producers has no fixed set of model writes. */
-static int isolated_rigid(uint32_t instance,const void *flags,unsigned vertices) {
-    (void)instance;(void)flags;(void)vertices;
-    return 0;
+static enum draw_pass model_pass(uint32_t instance,const void *flags,unsigned vertices,int kind,int projected) {
+    (void)instance;(void)flags;(void)vertices;(void)kind;(void)projected;
+    return REGION;
 }
 #endif
-
-/* The native rigid path writes its pointers, reflection byte, one
-   transform, one light and the packet cursor. The instance, projected
-   points, clip bytes and packets already have private storage.
-   Keep the same spans on save and restore, even for an empty or failed draw. */
-struct rigid_state {
-    uint8_t matrix[MODEL_TRANSFORMS-MODEL_VERTEX_BASE+PC_MATRIX_BYTES];
-    uint8_t points[MODEL_LIGHT-MODEL_POINTS+12];
-    uint8_t clip[4],cursor[4];
-};
-enum model_copy { SAVE_MODEL, RESTORE_MODEL };
-static inline void model_bytes(enum model_copy action,void *saved,uint32_t address,size_t n) {
-    if(action==SAVE_MODEL)memcpy(saved,fc_game_pointer(address),n);
-    else memcpy(fc_game_pointer(address),saved,n);
-}
-static void model_globals(enum model_copy action,struct rigid_state *saved,int compact) {
-    if(!compact){
-        model_bytes(action,wide.saved_data,DATA,DATA_N);
-        return;
-    }
-    model_bytes(action,saved->matrix,MODEL_VERTEX_BASE,sizeof saved->matrix);
-    model_bytes(action,saved->points,MODEL_POINTS,sizeof saved->points);
-    model_bytes(action,saved->clip,MODEL_CLIP,sizeof saved->clip);
-    model_bytes(action,saved->cursor,FC_DRAW_CURSOR,sizeof saved->cursor);
-#ifdef FC_CHECK_MODEL_RESTORE
-    /* The test build retains an independent image. Detect a new global
-       write even if the corresponding picture is unchanged. */
-    if(action==SAVE_MODEL)memcpy(wide.saved_data,fc_game_pointer(DATA),DATA_N);
-    else {
-        const uint8_t *current=fc_game_pointer(DATA);
-        if(memcmp(wide.saved_data,current,DATA_N)){
-            size_t i=0;
-            while(wide.saved_data[i]==current[i])i++;
-            fprintf(stderr,"wide model changed global %08x\n",DATA+(unsigned)i);
-            abort();
-        }
-    }
-#endif
-}
 
 /* One projection, two clip masks. Articulated models may project the
    parts in any order. Never use points left by a previous model. */
@@ -704,9 +762,8 @@ int fc_wide_model(uint32_t source,const void *attributes,uint32_t groups) {
         unsigned i=0;while(i<nv && (fc_get_u8(codes+i)&0x41))i++;
         if(i==nv)return visible;
     }
-    int compact=kind==RIGID && isolated_rigid(source,attributes,nv);
-    struct rigid_state state;
-    model_globals(SAVE_MODEL,&state,compact);
+    enum draw_pass pass=model_pass(source,attributes,nv,kind,projected);
+    if(!save_draw(pass)){wide.model_skips++;return visible;}
     uint32_t instance=wide.base+MODEL_OFF,flags;
     memcpy(fc_game_pointer(instance),fc_game_pointer(source),INSTANCE_BYTES);
     memcpy(&flags,attributes,sizeof flags);
@@ -727,14 +784,10 @@ int fc_wide_model(uint32_t source,const void *attributes,uint32_t groups) {
     uint32_t cursor=fc_get_u32(FC_DRAW_CURSOR);
     if(cursor<lo || cursor>wide.base+ARENA_N || (cursor-lo)%PACKET)fail("model packet cursor");
     unsigned count=wide.failed?0:(cursor-lo)/PACKET;
-    model_globals(RESTORE_MODEL,&state,compact);
-    wide.running=0;
+    restore_draw(pass);
 #ifdef FC_CHECK_MODEL_RESTORE
-    if(compact){
-        wide.compact_draws++;
-        if(wide.failed)wide.compact_rejected++;
-        else if(!count)wide.compact_empty++;
-    }else wide.full_draws++;
+    if(wide.failed)wide.rejected++;
+    else if(!count)wide.empty++;
 #endif
     if(wide.failed){wide.model_skips++;wide.failed=0;}
     /* A rejected projection gives its slots back to the next model. A
@@ -878,6 +931,7 @@ uint32_t fc_wide_glow(uint32_t instance,const FcProjectedPoint *view) {
     uint32_t primary=fc_get_u32(instance+0x78),secondary=fc_get_u32(instance+0x7c);
     FcProjectedPoint point=*view;
     uint8_t mask;
+    if(!save_draw(GLOW))return 0;
     wide.running=1;wide.failed=0;wide.failure=NULL;
     fc_set_u32(FC_DRAW_CURSOR,lo);
     fc_project_points(&point,&mask,1);
@@ -887,7 +941,7 @@ uint32_t fc_wide_glow(uint32_t instance,const FcProjectedPoint *view) {
        px-pr<extent+wide.margin && py+pr>0 && py-pr<1920)
         fc_draw_glow(FC_GLOW_FAN,&point,primary,secondary,cap,radius,512,phase);
     uint32_t cursor=fc_get_u32(FC_DRAW_CURSOR);
-    fc_set_u32(FC_DRAW_CURSOR,source);wide.running=0;
+    restore_draw(GLOW);
     if(wide.failed || cursor<=lo || cursor>lo+cap*PACKET || (cursor-lo)%PACKET){
         wide.failed=0;return 0;
     }
@@ -1089,8 +1143,10 @@ void fc_wide_close(void) {
     fprintf(stderr,"wide validation checks=%u queries=%u\n",wide.validation_checks,0u);
 #endif
 #ifdef FC_CHECK_MODEL_RESTORE
-    fprintf(stderr,"wide model verification compact=%u full=%u empty=%u rejected=%u bytes=%zu\n",
-        wide.compact_draws,wide.full_draws,wide.compact_empty,wide.compact_rejected,sizeof(struct rigid_state));
+    fprintf(stderr,"wide restore terrain=%u packets=%u rigid=%u parts=%u glow=%u region=%u"
+                   " empty=%u rejected=%u\n",
+            wide.restored[TERRAIN],wide.restored[PACKETS],wide.restored[RIGID_POSE],
+            wide.restored[PARTS_POSE],wide.restored[GLOW],wide.restored[REGION],wide.empty,wide.rejected);
 #endif
     fprintf(stderr,"wide totals frames=%u submitted=%u refused=%u models=%u model_packets=%u model_skips=%u"
         " articulated=%u models_with_effects=%u extra_packets=%u glows=%u glow_packets=%u\n",
