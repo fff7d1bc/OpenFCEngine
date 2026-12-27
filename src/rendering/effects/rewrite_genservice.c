@@ -7,6 +7,7 @@
 #include "rendering/rewrite_draw_layout.h"
 #include "rewrite_effect_layout.h"
 #include "gameplay/combat/rewrite_impact_layout.h"
+#include "gameplay/combat/rewrite_health_frame.h"
 #include "native_effectsvc.h"
 #include "native_ribbon.h"
 #include "rewrite_ribbon_layout.h"
@@ -518,12 +519,18 @@ void fc_guest_healthpublish(void) {
 
     /* Cancel even on recovery. Sample health only after cancellation. */
     GENSERVICE_INVOKE(sp-16,0x42bb5f,FC_ENTRY(fc_guest_cancelactor),g_esi);
-    g_eax=genservice_i16(g_esi+PC_ACTOR_MAX_HEALTH);
-    g_ecx=genservice_i16(g_esi+PC_ACTOR_HEALTH);
-    GENSERVICE_INVOKE(sp-16,0x42bb71,FC_ENTRY(fc_guest_healthband),g_ecx,g_eax);
-    g_edi=g_eax;
-    if (g_edi!=FC_HEALTH_BAND_CLEAR) {
+    int32_t maximum=(int32_t)genservice_i16(g_esi+PC_ACTOR_MAX_HEALTH);
+    int32_t health=(int32_t)genservice_i16(g_esi+PC_ACTOR_HEALTH);
+    enum FcHealthBand band;
+    band=pc_health_band(sp-16,health,maximum);
+    /* A clear return exposes all three values. A lookup inherits the
+       high bytes of the signed health when setting the selector. */
+    g_eax=band;
+    g_ecx=health;
+    if (band==FC_HEALTH_BAND_CLEAR) g_edx=band;
+    else {
         const FcImpactChannels channels={&f,injury_channel,injury_advance,injury_had_id};
+        g_edi=band;
         g_edx=MEM32(sp+8); /* original mask */
         MEM32(f)=g_ebx;
         g_ebx=fc_frame_low8(g_ebx,0);

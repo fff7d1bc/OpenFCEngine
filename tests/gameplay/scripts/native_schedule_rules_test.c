@@ -23,6 +23,41 @@ static void timers(void) {
 }
 
 typedef struct {
+    uint32_t value[FC_MISSION_TIMERS], writes;
+    unsigned reads;
+} Timers;
+
+static uint32_t read_timer(void *context,unsigned slot) {
+    Timers *t=context;
+    assert(slot==t->reads && slot<FC_MISSION_TIMERS);
+    ++t->reads;
+    return t->value[slot];
+}
+static void write_timer(void *context,unsigned slot,uint32_t value) {
+    Timers *t=context;
+    assert(slot+1==t->reads && !(t->writes&(1u<<slot)));
+    t->writes|=1u<<slot;
+    t->value[slot]=value;
+}
+static void timer_bank(void) {
+    Timers t={.value={0,1,UINT32_MAX,4,5,6,[30]=0x80000000u,[31]=INT32_MAX}};
+    const FcTimerBank bank={&t,read_timer,write_timer};
+    /* A zero step still expires short values and writes unchanged live slots. */
+    assert(fc_advance_mission_timers(&bank,0)==INT32_MAX);
+    assert(t.reads==32 && t.writes==0x8000003au);
+    assert(!t.value[1] && !t.value[3] && t.value[4]==5 && t.value[5]==6);
+    assert(t.value[2]==UINT32_MAX && t.value[30]==0x80000000u);
+    t.reads=t.writes=0;
+    assert(fc_advance_mission_timers(&bank,1)==INT32_MAX-1);
+    assert(t.reads==32 && t.writes==0x80000030u);
+    assert(!t.value[4] && t.value[5]==5 && t.value[31]==INT32_MAX-1);
+    t.reads=t.writes=0;
+    t.value[31]=UINT32_MAX;
+    assert(fc_advance_mission_timers(&bank,UINT32_MAX)==UINT32_MAX);
+    assert(t.reads==32 && t.writes==0x20 && t.value[5]==6);
+}
+
+typedef struct {
     uint32_t field[3][5], count;
     char log[64];
     unsigned index;
@@ -235,6 +270,7 @@ static void first_intervals(void) {
 int main(void) {
     first_intervals();
     timers();
+    timer_bank();
     programs();
     delayed_objective();
     return 0;

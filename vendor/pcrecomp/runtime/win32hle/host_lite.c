@@ -266,6 +266,13 @@ recomp_func_t recomp_lookup_manual(uint32_t va) { (void)va; return NULL; }
 static struct { const char *name; recomp_func_t fn; uint32_t va; } g_shim[MAX_SHIMS];
 static int g_shim_n;
 
+/* Preserve the addresses assigned to later services. Reserved entries
+ * stay zeroed and are skipped by both name and address lookups. */
+void win32hle_reserve_slots(unsigned count) {
+    if (count > (unsigned)(MAX_SHIMS - g_shim_n)) hle_fatal("too many shims");
+    g_shim_n += (int)count;
+}
+
 int win32hle_register(const win32hle_shim *shims) {
     int added = 0;
     for (; shims->name; shims++) {
@@ -279,7 +286,7 @@ int win32hle_register(const win32hle_shim *shims) {
 }
 uint32_t hle_resolve(const char *name) {
     for (int i = 0; i < g_shim_n; i++)
-        if (!strcmp(g_shim[i].name, name)) return g_shim[i].va;
+        if (g_shim[i].name && !strcmp(g_shim[i].name, name)) return g_shim[i].va;
     return 0;
 }
 const char *hle_name(uint32_t va) {
@@ -360,7 +367,8 @@ static void shim_entry(void) {
     hle_in_shim_main = outer;
 }
 /* recomp_types.h's recomp_is_import: imports first, never cached */
-static int is_import_va(uint32_t va) { return va >= SHIM_BASE && va < SHIM_BASE + SHIM_STEP * (uint32_t)g_shim_n; }
+static int is_import_va(uint32_t va) { return va >= SHIM_BASE && va < SHIM_BASE + SHIM_STEP * (uint32_t)g_shim_n
+        && g_shim[(va - SHIM_BASE) / SHIM_STEP].va != 0; }
 __attribute__((constructor)) static void install_import_test(void) { recomp_is_import = is_import_va; }
 recomp_func_t recomp_lookup_import(uint32_t va) {
     if (va < SHIM_BASE || va >= SHIM_BASE + SHIM_STEP * (uint32_t)g_shim_n) return NULL;

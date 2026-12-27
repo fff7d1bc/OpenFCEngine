@@ -7,10 +7,10 @@
 #include "recomp_funcs.h"
 #include "rewrite_schedule_layout.h"
 #include "rewrite_schedule.h"
+#include "rewrite_expression.h"
 
-enum { TEST_SITE=0x436c1c, FIRE_SITE=0x436c32 };
 typedef struct {
-    uint32_t sp,table,elapsed;
+    uint32_t sp,table,elapsed,count;
 } ScheduleFrame;
 
 static uint32_t word(uint32_t p) {
@@ -31,53 +31,63 @@ static void write_rule(void *ctx,uint32_t i,FcRuleField field,uint32_t value) {
     uint32_t p=slot(ctx,i,field);
     MEM32(p)=value;
 }
-static uint32_t evaluate(ScheduleFrame *f,uint32_t i,uint32_t site,uint32_t program) {
-    uint32_t caller=g_cur_func;
-    g_ebx=f->elapsed;
-    g_edi=i;
-    g_esi=slot(f,i,FC_COUNTDOWN);
-    g_esp=f->sp-28;
-    MEM32(g_esp+12)=0;
-    MEM32(g_esp+8)=UINT32_MAX;
-    MEM32(g_esp+4)=0;
-    MEM32(g_esp)=program;
-    (void)site;
-    g_esp-=4;
-    MEM32(g_esp)=RECOMP_RETADDR;
-    FC_ENTRY(fc_guest_mission_expression)();
-    g_cur_func=caller;
-    g_esp+=16;
-    return g_eax;
+static uint32_t evaluate(ScheduleFrame *f,uint32_t row,uint32_t program) {
+    FcScheduledProgram call={program,row,slot(f,row,FC_COUNTDOWN),f->elapsed};
+    return fc_run_scheduled_program(call,f->sp-32);
 }
-static uint32_t predicate(void *ctx,uint32_t i,uint32_t program,uint32_t expired,uint32_t period) {
-    g_eax=expired; g_ecx=period; g_edx=program;
-    g_flag_k=FK_ADD; g_flag_a=expired; g_flag_b=period; g_flag_cf=(expired+period<expired);
-    return evaluate(ctx,i,TEST_SITE,program);
+static uint32_t predicate(void *ctx,uint32_t row,uint32_t program,uint32_t expired,uint32_t period) {
+    (void)expired;
+    /* Empty and inhibited programs leave both words for the next service. */
+    g_ecx=period;
+    g_edx=program;
+    return evaluate(ctx,row,program);
 }
-static void action(void *ctx,uint32_t i,uint32_t program,uint32_t condition) {
-    g_eax=program;
-    g_flag_k=FK_TEST; g_flag_a=condition; g_flag_b=condition; g_flag_cf=0;
-    evaluate(ctx,i,FIRE_SITE,program);
+static void action(void *ctx,uint32_t row,uint32_t program,uint32_t condition) {
+    (void)condition;
+    evaluate(ctx,row,program);
+}
+
+/* Capture the starting table once. The count stays live after every row.
+   The table and expression writes can also reach the saved frame. */
+static ScheduleFrame schedule_frame(uint32_t sp) {
+    ScheduleFrame f={.sp=sp,.count=word(PC_RULE_COUNT)};
+    MEM32(sp-4)=g_edi;
+    if(f.count && f.count<=INT32_MAX) {
+        f.table=word(PC_RULE_TABLE);
+        MEM32(sp-8)=g_esi;
+        MEM32(sp-12)=g_ebx;
+    }
+    return f;
+}
+
+static FcScheduleEnd update_rules(ScheduleFrame *f) {
+    const FcMissionRules table={f,size,read_rule,write_rule,predicate,action};
+    FcScheduleEnd end=fc_schedule_rules(&table,f->elapsed,f->count);
+    if(end.visited) {
+        g_ebx=MEM32(f->sp-12);
+        g_esi=MEM32(f->sp-8);
+    }
+    g_edi=MEM32(f->sp-4);
+    g_eax=end.limit;
+    return end;
+}
+
+void fc_update_mission_schedule(uint32_t elapsed,uint32_t frame) {
+    /* With no due program the next actor service still sees this delta. */
+    g_edx=elapsed;
+    ScheduleFrame f=schedule_frame(frame);
+    f.elapsed=elapsed;
+    update_rules(&f);
 }
 
 void fc_guest_mission_schedule(void) {
-    uint32_t sp=g_esp;
-    uint32_t count=word(PC_RULE_COUNT);
-    MEM32(sp-4)=g_edi;
-    if(count && count<=INT32_MAX) {
-        ScheduleFrame f={sp,word(PC_RULE_TABLE),0};
-        MEM32(sp-8)=g_esi;
-        MEM32(sp-12)=g_ebx;
-        f.elapsed=MEM32(sp+4);
-        const FcMissionRules table={&f,size,read_rule,write_rule,predicate,action};
-        FcScheduleEnd end=fc_schedule_rules(&table,f.elapsed,count);
-        g_eax=end.limit;
+    ScheduleFrame f=schedule_frame(g_esp);
+    if(f.count && f.count<=INT32_MAX) f.elapsed=MEM32(f.sp+4);
+    FcScheduleEnd end=update_rules(&f);
+    if(end.visited) {
         g_flag_k=FK_CMP; g_flag_a=end.visited; g_flag_b=end.limit; g_flag_cf=end.visited<end.limit;
-        g_ebx=MEM32(sp-12); g_esi=MEM32(sp-8);
     } else {
-        g_eax=count;
-        g_flag_k=FK_TEST; g_flag_a=count; g_flag_b=count; g_flag_cf=0;
+        g_flag_k=FK_TEST; g_flag_a=end.limit; g_flag_b=end.limit; g_flag_cf=0;
     }
-    g_edi=MEM32(sp-4);
-    g_esp=sp+4;
+    g_esp=f.sp+4;
 }

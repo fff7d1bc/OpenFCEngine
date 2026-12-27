@@ -155,8 +155,8 @@ static int modal_drive(void) {
 #endif
 static void frame(const uint8_t *px,int w,int h,int pitch,int bpp){
 #ifdef FC_DESKTOP_PLAYER
-    int playable=pending && !reader.file && visit.active && visit.live && !visit.leaving &&
-                 MEM32(0x511fb8)==4 && px && w==640 && h==480 && bpp==16 && pitch>=1280;
+    int playable=pending && session_local_play() &&
+                 px && w==640 && h==480 && bpp==16 && pitch>=1280;
     unsigned previous=visit.last;
     int world=playable && visit.has_update && visit.update_sample==samples;
 #endif

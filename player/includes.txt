@@ -255,6 +255,7 @@ src/rendering/effects/rewrite_cloud.h
 src/rendering/effects/rewrite_cloud_layout.h
 src/gameplay/combat/rewrite_combat.h
 src/gameplay/combat/rewrite_combat_frame.h
+src/gameplay/combat/rewrite_health_frame.h
 src/gameplay/actors/rewrite_component_layout.h
 src/gameplay/actors/rewrite_compound.h
 src/ui/rewrite_configsvc.h

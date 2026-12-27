@@ -9,7 +9,6 @@ static unsigned long long nentry;
 #include "play_refresh.h"
 static FcPlayRefresh play_refresh;
 #include "diagnostics/missions.h"
-#include "input/escape.h"
 #include "diagnostics/observe.h"
 #include "diagnostics/measure.h"
 #include "session_input.h"
@@ -17,6 +16,8 @@ static FcPlayRefresh play_refresh;
 #include "gameplay/missions/rewrite_region_layout.h"
 #ifdef FC_DESKTOP_PLAYER
 #include "window_close.h"
+#include "platform/rewrite_display_layout.h"
+#include "rendering/view/rewrite_view_layout.h"
 /* The mission pump runs between published inputs. A tactical map can
    suspend world updates, so compare update counts independently of T.
    The pause dialog owns the final marks and assists of a paused close. */
@@ -127,6 +128,38 @@ void fc_session_map(int active){
     fc_scene_map(active);
 }
 
+/* The serial advances once per frame. The camera index can change
+   between two draws and has another meaning outside split play. */
+enum { PC_FRAME_SERIAL=0x511f40, PC_CAMERA_INDEX=0x511d20 };
+unsigned fc_session_current_phase(void){return MEM32(PC_PHASE);}
+unsigned fc_session_camera_count(void){
+    if(fc_session_current_phase()!=FC_PHASE_PLAY)return 0;
+    if(!MEM8(PC_SPLIT))return 1;
+    return MEM32(PC_PLAYER_COUNT)==2?2:0;
+}
+
+/* Restrict packet reads to image data and committed heap spans. Cache
+   accessible pages for one synchronous submission under the game lock. */
+static const uint8_t *read_packet(void *context,uint32_t va,size_t n){
+    if(!n || n>1024*1024 || va>0x7effffffu-n ||
+       !((va>=0x400000 && va+n<=0x520000)|| va>=0x10000000))return NULL;
+    const uint8_t *p=hle_ptr(va);
+    return winport_readable(context,p,n)?p:NULL;
+}
+static void submit_camera(uint32_t head,unsigned tick){
+    static winport_read_cache pages;
+    unsigned cameras=fc_scene_capturing()?fc_session_camera_count():0;
+    if(!cameras || MEM32(PC_DISPLAY_BACK_PITCH)!=1280 || !MEM8(PC_DISPLAY_RGB565)){
+        fc_scene_draw(NULL,tick);
+        return;
+    }
+    pages.count=0;
+    FcSceneList list={.read=read_packet,.context=&pages,.head=head,
+        .serial=MEM32(PC_FRAME_SERIAL),.cameras=cameras,
+        .index=cameras==2?MEM32(PC_CAMERA_INDEX):0};
+    fc_scene_draw(&list,tick);
+}
+
 void fc_session_draw(uint32_t head){
     if(fc_wide_running())return;
     rendered++;
@@ -141,22 +174,23 @@ void fc_session_draw(uint32_t head){
     pending=1;
     play_refresh.requested=0;
     /* Bookmarks count published inputs even while the map suspends the world. */
-    fc_scene_draw(head,reader.file && tape_running()?tape_tick:updates);
+    submit_camera(head,reader.file && tape_running()?tape_tick:updates);
     scene_us=micros();
 }
 
 void fc_session_unlock(void){
     if(fc_wide_running() || !pending)return;
     unlock_us=micros();
-    if(!MEM32(0x511f64) || MEM32(0x511f98)!=1280)return;
-    int split=MEM8(0x511f54);
-    unsigned view=MEM32(0x511d20);
+    uint32_t back=MEM32(PC_DISPLAY_BACK_BITS);
+    if(!back || MEM32(PC_DISPLAY_BACK_PITCH)!=1280)return;
+    int split=MEM8(PC_SPLIT);
+    unsigned view=MEM32(PC_CAMERA_INDEX);
     fc_play_unlock(&play_refresh,split,view);
     /* The first split unlock still has the previous right camera. */
     if((!split || view==1) && (writer.thread || fc_watching() || fc_scene_compare_pending())){
-        const uint8_t *pixels=hle_ptr(MEM32(0x511f64));
+        const uint8_t *pixels=hle_ptr(back);
         /* fc_watch_picture can enter the pause menu before returning. */
-        if(fc_scene_compare_pending())fc_scene_compare_hold(pixels);
+        if(fc_scene_compare_pending())fc_scene_compare_hold(pixels,MEM32(PC_FRAME_SERIAL));
         if(writer.thread)tape_video(pixels,640,480,1280,16,micros()-update_us);
         else if(fc_watching())fc_watch_picture(tape_tick,pixels);
     }
@@ -166,9 +200,9 @@ void fc_session_present(void){
     if(fc_wide_running())return;
     /* A camera draw can be followed by Pause instead of a display copy.
        Only the game's explicit present request releases a completed pair. */
-    play_refresh.requested=pending && !probe && !reader.file && visit.active &&
-        visit.live && !visit.leaving && visit.has_update && visit.update_sample==samples &&
-        MEM32(PC_PHASE)==FC_PHASE_PLAY && !fc_panel_active() && fc_scene_play_ready(updates);
+    play_refresh.requested=pending && !probe && session_local_play() &&
+        visit.has_update && visit.update_sample==samples &&
+        !fc_panel_active() && fc_scene_play_ready(updates);
     if(++ticks<=4 || ticks%500==0)summary();
 }
 
@@ -264,8 +298,8 @@ void fc_session_wait_for_resource(void){
 
 void fc_session_check_pixel_format(void){
     if(fc_wide_running())return;
-    fprintf(stderr,"renderer 565=%d\n",MEM8(0x511ee0));
-    if(!MEM8(0x511ee0)) hle_fatal("unexpected software pixel format");
+    fprintf(stderr,"renderer 565=%d\n",MEM8(PC_DISPLAY_RGB565));
+    if(!MEM8(PC_DISPLAY_RGB565)) hle_fatal("unexpected software pixel format");
 }
 
 /* A PA device can accept a contact without completing a purchase.

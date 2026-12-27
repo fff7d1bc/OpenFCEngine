@@ -27,43 +27,105 @@ static inline void setup_end_trio(uint32_t f) {
     g_esp=f+16;
 }
 
-static uint32_t setup_slot(uint32_t site) {
-    uint32_t sp=g_esp,f=sp-12;
+/* The inventory was selected before the weapon lookup. Difficulty belongs
+   to the actor's current player, which may have changed during that call. */
+static unsigned player_ammo_option(uint32_t actor) {
+    uint32_t player=setupsvc_word(actor+PC_ACTOR_PLAYER);
+    unsigned side=setupsvc_byte(player+PC_PLAYER_INDEX);
+    uint32_t session=setupsvc_word(PC_SESSION);
+    g_edx=side?fc_frame_low8(actor,side):session;
+    g_ecx=setupsvc_word(pc_weapon_option(session,side));
+    return g_ecx;
+}
+
+static FcSupplyScale scaled_capacity(uint32_t base,unsigned option) {
+    FcSupplyScale scale=fc_supply_scale(base,option);
+    if (option==FC_AMMO_QUARTER) g_edx=scale.increment;
+    if (option==FC_AMMO_HALF) g_ecx=scale.increment;
+    return scale;
+}
+
+static void setup_supply_capacity(unsigned option) {
+    FcSupplyScale scale=scaled_capacity(g_eax,option);
+    if (option==FC_AMMO_QUARTER || option==FC_AMMO_HALF)
+        player_add(g_eax,scale.increment);
+    g_eax=scale.scaled;
+    g_esp+=4;
+}
+
+void fc_guest_supplycheck(void) {
+    uint32_t sp=g_esp,definition=MEM32(sp+8);
+    enum FcAmmoBank bank=MEM8(sp+12) ? FC_AMMO_BOOST : FC_AMMO_PRIMARY;
+    g_eax=setupsvc_i16(pc_variant(definition,bank)+PC_VARIANT_CAPACITY);
+    unsigned option=player_ammo_option(MEM32(sp+4));
+    player_sub(option,3);
+    if (option<=3) FC_SWITCH(0x459eb8+4*option);
+    setup_supply_capacity(option);
+}
+
+void fc_guest_resume_supplycheck_0(void) { setup_supply_capacity(FC_AMMO_QUARTER); }
+void fc_guest_resume_supplycheck_1(void) { setup_supply_capacity(FC_AMMO_HALF); }
+void fc_guest_resume_supplycheck_2(void) { setup_supply_capacity(FC_AMMO_LIMIT); }
+void fc_guest_resume_supplycheck_3(void) { setup_supply_capacity(FC_AMMO_NORMAL); }
+
+typedef struct { uint32_t actor,inventory,slot,definition; } SupplyWeapon;
+
+static SupplyWeapon supply_weapon(uint32_t frame,uint32_t site) {
+    uint32_t sp=frame+12;
     fc_frame_save_ebx_esi_edi(sp);
     g_ebx=MEM32(sp+4);
     g_esi=setupsvc_word(g_ebx+PC_ACTOR_PLAYER);
     g_edi=MEM32(sp+8);
     g_eax=fc_frame_low8(g_eax,setupsvc_byte(pc_weapon_id(g_esi,g_edi)));
-    SETUPSVC_INVOKE(f,site,FC_ENTRY(fc_guest_firelookup),g_eax);
-    return f;
+    SETUPSVC_INVOKE(frame,site,FC_ENTRY(fc_guest_firelookup),g_eax);
+    return (SupplyWeapon){g_ebx,g_esi,g_edi,g_eax};
+}
+
+static int32_t pickup_capacity(uint32_t frame,SupplyWeapon weapon,enum FcAmmoBank bank) {
+    /* PC fields can overlap these argument slots. Publish all four words
+       before reading either the weapon capacity or the player option. */
+    MEM32(frame-4)=bank;
+    MEM32(frame-8)=weapon.definition;
+    MEM32(frame-12)=weapon.actor;
+    MEM32(frame-16)=RECOMP_RETADDR;
+    uint32_t base=setupsvc_i16(pc_variant(weapon.definition,bank)+PC_VARIANT_CAPACITY);
+    unsigned option=player_ammo_option(weapon.actor);
+    FcSupplyScale capacity=scaled_capacity(base,option);
+    player_add(frame-12,12);
+    return (int32_t)capacity.scaled;
 }
 
 /* The first activation swaps the two descriptor fields before scaling. */
 void fc_guest_supplycount(void) {
-    uint32_t f=setup_slot(0x459e09);
-    uint32_t slot=pc_ammo(g_esi,g_edi,FC_AMMO_BOOST);
+    uint32_t frame=g_esp-12;
+    SupplyWeapon weapon=supply_weapon(frame,0x459e09);
+    uint32_t slot=pc_ammo(weapon.inventory,weapon.slot,FC_AMMO_BOOST);
     uint32_t old=setupsvc_half(slot);
     fc_frame_cmp16(old,0);
     if (fc_ready_bank((int16_t)old)==FC_AMMO_PRIMARY) {
-        g_ecx=fc_frame_low8(g_ecx,setupsvc_byte(pc_variant(g_eax,FC_AMMO_BOOST)+PC_VARIANT_BURST));
-        setupsvc_store8(pc_weapon_burst(g_esi,g_edi),g_ecx);
-        g_ecx=setupsvc_word(g_eax+PC_WEAPON_DESCRIPTOR_A);
-        g_edx=setupsvc_word(g_eax+PC_WEAPON_DESCRIPTOR_B);
-        setupsvc_store(g_eax+PC_WEAPON_DESCRIPTOR_B,g_ecx);
-        setupsvc_store(g_eax+PC_WEAPON_DESCRIPTOR_A,g_edx);
+        uint32_t variant=pc_variant(weapon.definition,FC_AMMO_BOOST);
+        unsigned burst=setupsvc_byte(variant+PC_VARIANT_BURST);
+        setupsvc_store8(pc_weapon_burst(weapon.inventory,weapon.slot),burst);
+        uint32_t first=setupsvc_word(weapon.definition+PC_WEAPON_DESCRIPTOR_A);
+        uint32_t last=setupsvc_word(weapon.definition+PC_WEAPON_DESCRIPTOR_B);
+        setupsvc_store(weapon.definition+PC_WEAPON_DESCRIPTOR_B,first);
+        setupsvc_store(weapon.definition+PC_WEAPON_DESCRIPTOR_A,last);
+        g_ecx=first;
+        g_edx=last;
     }
-    SETUPSVC_INVOKE(f,0x459e36,FC_ENTRY(fc_guest_supplycheck),g_ebx,g_eax,1);
-    setupsvc_store16(slot,g_eax);
-    setup_end_trio(f);
+    int32_t capacity=pickup_capacity(frame,weapon,FC_AMMO_BOOST);
+    setupsvc_store16(slot,capacity);
+    g_eax=capacity;
+    setup_end_trio(frame);
 }
 
 void fc_guest_supplyrefill(void) {
-    uint32_t f=setup_slot(0x459ee9);
-    SETUPSVC_INVOKE(f,0x459ef5,FC_ENTRY(fc_guest_supplycheck),g_ebx,g_eax,0);
-    uint32_t slot=pc_ammo(g_esi,g_edi,FC_AMMO_PRIMARY);
+    uint32_t frame=g_esp-12;
+    SupplyWeapon weapon=supply_weapon(frame,0x459ee9);
+    int32_t capacity=pickup_capacity(frame,weapon,FC_AMMO_PRIMARY);
+    uint32_t slot=pc_ammo(weapon.inventory,weapon.slot,FC_AMMO_PRIMARY);
     int16_t current=(int16_t)setupsvc_half(slot);
-    int32_t capacity=(int32_t)g_eax;
-    int32_t amount=(int32_t)MEM32(f+24);
+    int32_t amount=(int32_t)MEM32(frame+24);
     FcAmmoRefill refill=fc_ammo_refill(current,capacity,amount);
 
     /* A negative refill skips the intermediate store. The return byte
@@ -75,41 +137,8 @@ void fc_guest_supplyrefill(void) {
     g_edx=refill.already_full ? (uint32_t)current : (uint32_t)amount;
     if (refill.already_full) player_sub(current,capacity);
     else setup_test8(0,0);
-    setup_end_trio(f);
+    setup_end_trio(frame);
 }
-
-static void setup_supply_capacity(unsigned option) {
-    FcSupplyScale scale=fc_supply_scale(g_eax,option);
-    if (option==FC_AMMO_QUARTER || option==FC_AMMO_HALF) {
-        player_add(g_eax,scale.increment);
-        if (option==FC_AMMO_QUARTER) g_edx=scale.increment;
-        else g_ecx=scale.increment;
-    }
-    g_eax=scale.scaled;
-    g_esp+=4;
-}
-
-void fc_guest_supplycheck(void) {
-    uint32_t sp=g_esp,definition=MEM32(sp+8);
-    enum FcAmmoBank bank=MEM8(sp+12) ? FC_AMMO_BOOST : FC_AMMO_PRIMARY;
-    uint32_t variant=pc_variant(definition,bank);
-    uint32_t capacity=setupsvc_i16(variant+PC_VARIANT_CAPACITY);
-    uint32_t actor=MEM32(sp+4);
-    uint32_t state=setupsvc_word(actor+PC_ACTOR_PLAYER);
-    uint32_t side=setupsvc_byte(state+PC_PLAYER_INDEX);
-    uint32_t session=setupsvc_word(PC_SESSION);
-    g_eax=capacity;
-    g_edx=side?fc_frame_low8(actor,side):session;
-    g_ecx=setupsvc_word(pc_weapon_option(session,side));
-    player_sub(g_ecx,3);
-    if (g_ecx<=3) FC_SWITCH(0x459eb8+4*g_ecx);
-    setup_supply_capacity(g_ecx);
-}
-
-void fc_guest_resume_supplycheck_0(void) { setup_supply_capacity(FC_AMMO_QUARTER); }
-void fc_guest_resume_supplycheck_1(void) { setup_supply_capacity(FC_AMMO_HALF); }
-void fc_guest_resume_supplycheck_2(void) { setup_supply_capacity(FC_AMMO_LIMIT); }
-void fc_guest_resume_supplycheck_3(void) { setup_supply_capacity(FC_AMMO_NORMAL); }
 
 void fc_guest_markerinit(void) {
     uint32_t sp=g_esp,f=sp-12;

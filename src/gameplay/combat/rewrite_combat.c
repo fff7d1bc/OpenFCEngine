@@ -22,6 +22,7 @@
 #include "gameplay/missions/native_region.h"
 #include "gameplay/missions/rewrite_region_layout.h"
 #include "rewrite_combat_frame.h"
+#include "rewrite_health_frame.h"
 
 #ifndef FC_CLASSIFIER
 #define FC_CLASSIFIER(address) ((void)0)
@@ -53,28 +54,29 @@ void fc_guest_healthband(void) {
 void fc_guest_healthrefresh(void) {
     uint32_t sp=g_esp;
     MEM32(sp-4)=g_esi;
-    g_esi=MEM32(sp+4);
+    uint32_t actor=MEM32(sp+4);
     MEM32(sp-8)=g_edi;
-    uint16_t health=(uint16_t)combat_half(g_esi+PC_ACTOR_HEALTH);
+    uint16_t health=(uint16_t)combat_half(actor+PC_ACTOR_HEALTH);
     fc_frame_cmp16(health,0);
     if (!fc_actor_dying(health)) {
-        /* Compare the supplied previous amount first. Read both live
-           fields again for the second call, then look up the aggregate. */
-        g_eax=combat_i16(g_esi+PC_ACTOR_MAX_HEALTH);
-        g_ecx=MEM32(sp+8);
-        COMBAT_INVOKE(sp-8,0x42bac7,FC_ENTRY(fc_guest_healthband),g_ecx,g_eax);
-        g_edx=combat_i16(g_esi+PC_ACTOR_MAX_HEALTH);
-        g_edi=g_eax;
-        g_eax=combat_i16(g_esi+PC_ACTOR_HEALTH);
-        COMBAT_INVOKE(sp-8,0x42badb,FC_ENTRY(fc_guest_healthband),g_eax,g_edx);
-        g_ecx=combat_byte(g_esi+PC_ACTOR_BANDS);
+        /* The supplied previous value is a full word. Read the signed
+           live fields again after its argument slots have been written. */
+        int32_t maximum=(int32_t)combat_i16(actor+PC_ACTOR_MAX_HEALTH);
+        int32_t previous=(int32_t)MEM32(sp+8);
+        enum FcHealthBand before,after;
+        before=pc_health_band(sp-8,previous,maximum);
+        maximum=(int32_t)combat_i16(actor+PC_ACTOR_MAX_HEALTH);
+        int32_t current=(int32_t)combat_i16(actor+PC_ACTOR_HEALTH);
+        after=pc_health_band(sp-8,current,maximum);
+        g_eax=after;
+        g_ecx=combat_byte(actor+PC_ACTOR_BANDS);
         g_edx=combat_word(pc_impact_aggregate(g_ecx));
         player_test(g_edx);
-        if (g_edx) player_sub(g_eax,g_edi);
-        if (fc_injury_requested(g_edx,g_edi,g_eax)) {
-            g_eax=combat_word(g_esi+PC_ACTOR_FLAGS)|FC_ACTOR_INJURY_PENDING;
+        if (g_edx) player_sub(after,before);
+        if (fc_injury_requested(g_edx,before,after)) {
+            g_eax=combat_word(actor+PC_ACTOR_FLAGS)|FC_ACTOR_INJURY_PENDING;
             fc_frame_test_value8(g_eax>>8);
-            combat_store(g_esi+PC_ACTOR_FLAGS,g_eax);
+            combat_store(actor+PC_ACTOR_FLAGS,g_eax);
         }
     }
     g_edi=MEM32(sp-8);

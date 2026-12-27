@@ -158,7 +158,10 @@ void FC_ENTRY(fc_guest_createordered)(void) {
     assert(arg(1)==ORDER+PC_ORDER_REQUEST && MEM16(LIVE)==1);
     assert(counter(PC_ORDER_CREATED)==created+1 && counter(PC_ORDER_RELEASED)==released);
     assert(MEM16(LEFT)==(created?0:UINT16_MAX));
+    uint32_t previous=MEM32(PC_ACTOR_TAIL);
+    assert(previous && !MEM32(previous+PC_ACTOR_NEXT));
     fc_guest_createordered();
+    assert(MEM32(previous+PC_ACTOR_NEXT)==ACTOR && !MEM32(ACTOR+PC_ACTOR_NEXT));
     assert(g_eax==MEM32(ACTOR+PC_ACTOR_ID));
 }
 void FC_ENTRY(fc_guest_poolalloc)(void) {
@@ -172,6 +175,7 @@ static void actor_method(void) {
     else if (arg(1)==FC_ACTOR_INIT_METHOD) {
         assert(arg(2)==ACTOR && arg(3)==ORDER+PC_ORDER_REQUEST);
         assert(MEM32(PC_ACTOR_TAIL)!=ACTOR && MEM32(ACTOR+PC_ACTOR_ID)==MEM32(PC_ACTOR_SERIAL));
+        assert(!(MEM32(ACTOR+PC_ACTOR_FLAGS)&FC_ACTOR_ORDERED));
         MEM16(ACTOR+PC_ACTOR_NUMBER)=MEM32(TEMPLATE);
         MEM8(ACTOR+PC_ACTOR_CLASS)=FC_CLASS_SQUAD;
         MEM8(ACTOR+PC_ACTOR_TEAM)=MEM8(TEMPLATE+PC_ORDER_TEAM);
@@ -188,10 +192,6 @@ static void actor_method(void) {
 recomp_func_t recomp_lookup_manual(uint32_t address) { assert(address==HANDLER); return actor_method; }
 recomp_func_t recomp_lookup(uint32_t address) { (void)address; abort(); }
 recomp_func_t recomp_lookup_import(uint32_t address) { (void)address; abort(); }
-void FC_ENTRY(fc_guest_appendactor)(void) {
-    assert(arg(1)==ACTOR && !(MEM32(ACTOR+PC_ACTOR_FLAGS)&FC_ACTOR_ORDERED));
-    fc_guest_appendactor();
-}
 void FC_ENTRY(fc_guest_releaseactor)(void) { assert(arg(1)==ACTOR); fc_guest_releaseactor(); }
 void FC_ENTRY(fc_guest_poolfree)(void) {
     assert(arg(1)==ACTOR && MEM32(PC_ACTOR_TAIL)!=ACTOR && released==created);

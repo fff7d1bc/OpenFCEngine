@@ -5,6 +5,8 @@
 #include "gameplay/actors/actor_class.h"
 #include "gameplay/actors/rewrite_teleport_layout.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
+#include "gameplay/scripts/rewrite_timer.h"
+#include "gameplay/scripts/rewrite_schedule.h"
 #include "rewrite_session_layout.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rewrite_viewloop_frame.h"
@@ -437,6 +439,19 @@ void fc_guest_resume_pausemenu_1(void) {
     g_esp+=4;
 }
 
+/* Script slots and rule rows can overlap the old outgoing words. Keep
+   those stores and the flags visible to the next actor service, while
+   passing the elapsed time directly to both mission updates. */
+static inline uint32_t vl_script_frame(uint32_t frame,uint32_t elapsed) {
+    MEM32(frame-4)=elapsed;
+    MEM32(frame-8)=RECOMP_RETADDR;
+    return frame-8;
+}
+static inline void vl_script_done(uint32_t frame) {
+    player_add(frame-4,4);
+    g_esp=frame;
+}
+
 /* Leave an alternate-view pause before the shared simulation step.
    Resampling the modal menu return is a separate clock contract. */
 static void vl_update_world(uint32_t frame,int split) {
@@ -459,11 +474,11 @@ static void vl_update_world(uint32_t frame,int split) {
         vl_call(frame-4,split?0x407881:0x407457,FC_ENTRY(fc_guest_soundenable),NULL,0,1);
     }
     uint32_t delta=vl_word(PC_MISSION_DELTA);
-    if (split) g_ecx=delta; else g_eax=delta;
     vl_store_byte(VL_FROZEN,0);
     /* Advance timers, select actors around one or two centers and deliver
        queued commands. Both views share this single simulation step. */
-    VL_CALL(frame,split?0x407897:0x40746b,FC_ENTRY(fc_guest_timer),delta);
+    fc_update_script_timers(delta,vl_script_frame(frame,delta));
+    vl_script_done(frame);
     if (split) VL_NOARGS(frame,0x40789f,FC_ENTRY(fc_guest_dualcamera));
     else VL_NOARGS(frame,0x407473,FC_ENTRY(fc_guest_actorselect));
     VL_NOARGS(frame,split?0x4078a4:0x407478,FC_ENTRY(fc_guest_process_commands));
@@ -491,8 +506,9 @@ static void vl_after_views(uint32_t frame,int split) {
     VL_NOARGS(frame,split?0x407cca:0x40753a,FC_ENTRY(fc_guest_nearestcontact));
     g_ecx=vl_word(PC_MISSION_DELTA);
     VL_CALL(frame,split?0x407cd6:0x407546,FC_ENTRY(fc_guest_spawn_service),g_ecx);
-    g_edx=vl_word(PC_MISSION_DELTA);
-    VL_CALL(frame,split?0x407ce5:0x407555,FC_ENTRY(fc_guest_mission_schedule),g_edx);
+    uint32_t elapsed=vl_word(PC_MISSION_DELTA);
+    fc_update_mission_schedule(elapsed,vl_script_frame(frame,elapsed));
+    vl_script_done(frame);
     VL_NOARGS(frame,split?0x407ced:0x40755d,FC_ENTRY(fc_guest_sweepactors));
     vl_put(VL_PAUSED,0);
 }

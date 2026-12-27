@@ -36,8 +36,9 @@ enum {
     ENABLE=0x20000, DEATH=0x20010, CHECK=0x20020, START=0x20030,
     ALLOW=0x20040, EMPTY=0x20050, NOTIFY=0x20060
 };
-enum { NUMBER=17, OWNER_ID=41, GUN_ID=42, OBJECTIVES=7, PLAYER_NUMBER=0x400d };
-static unsigned crossings,created,part_ticks,searches,shots,deaths,checks,starts;
+enum { NUMBER=17, OWNER_ID=41, GUN_ID=42, OBJECTIVES=7, PLAYER_NUMBER=0x400d,
+       CHECKS=8, STARTS=9 };
+static unsigned crossings,created,part_ticks,searches,shots,deaths;
 
 /* Anything outside this direct call chain is a test failure. */
 recomp_func_t recomp_lookup(uint32_t va) { (void)va; abort(); }
@@ -82,8 +83,8 @@ static void run(void (*method)(void),uint32_t a,uint32_t b,uint32_t c,uint32_t d
     assert(g_esp==STACK+4);
 }
 
-/* The script engine handles the region command, both spawn callbacks,
-   the retirement event and the scheduler. The target notification models
+/* The script engine handles the region command, both spawn callbacks
+   and the retirement event. The target notification models
    a slot reused during the callback, keeping the low 16 bits of the ID. */
 void FC_ENTRY(fc_guest_mission_expression)(void) {
     uint32_t program=arg(1);
@@ -107,8 +108,6 @@ void FC_ENTRY(fc_guest_mission_expression)(void) {
         switch (program) {
         case ALLOW: assert(!created); break;
         case EMPTY: assert(created==1); break;
-        case CHECK: ++checks; break;
-        case START: assert(checks==2 && deaths==1); ++starts; break;
         default: abort();
         }
     }
@@ -269,16 +268,19 @@ static void last_objective(void) {
     MEM32(USERS+4*OBJECTIVES)=2;
     MEM32(WORLD+PC_SESSION_REFERENCES+2*4)=PC_MISSION_COUNTDOWN;
     run(fc_guest_mission_schedule,2,0,0,0);
-    assert(checks==1 && !starts && MEM32(pc_rule_field(RULES,0,FC_COUNTDOWN))==3);
+    assert(MEM32(USERS+4*CHECKS)==1 && !MEM32(USERS+4*STARTS));
+    assert(MEM32(pc_rule_field(RULES,0,FC_COUNTDOWN))==3);
     run(fc_guest_retireactor,OWNER,0,0,0);
     assert(!MEM32(OWNER+PC_ACTOR_ID) && deaths==1);
     run(fc_guest_retireactor,OWNER,0,0,0);
     assert(deaths==1 && MEM32(USERS+4*OBJECTIVES)==3);
     run(fc_guest_mission_schedule,3,0,0,0);
-    assert(!MEM32(pc_rule_field(RULES,0,FC_COUNTDOWN)) && checks==1 && !starts);
+    assert(!MEM32(pc_rule_field(RULES,0,FC_COUNTDOWN)));
+    assert(MEM32(USERS+4*CHECKS)==1 && !MEM32(USERS+4*STARTS));
     assert(!MEM32(PC_MISSION_COUNTDOWN));
     run(fc_guest_mission_schedule,1,0,0,0);
-    assert(checks==2 && starts==1 && MEM32(PC_MISSION_COUNTDOWN)==19);
+    assert(MEM32(USERS+4*CHECKS)==2 && MEM32(USERS+4*STARTS)==1);
+    assert(MEM32(PC_MISSION_COUNTDOWN)==19);
     assert(!MEM32(pc_rule_field(RULES,0,FC_USES)));
     puts("The owner's death counts once. The rule waits at zero, then starts a 19-tick delay.");
 }
@@ -289,8 +291,10 @@ int main(void) {
 #define LITERAL(n) (0x80u+(n))
     const uint8_t enable[]={LITERAL(NUMBER),LITERAL(FC_SPAWN_SET_ENABLED),LITERAL(1),EX_SPAWN_ID,0};
     const uint8_t death[]={LITERAL(OBJECTIVES),EX_INC_USER,0};
-    const uint8_t check[]={LITERAL(OBJECTIVES),EX_READ_USER,LITERAL(2),EX_GREATER,0};
-    const uint8_t start[]={LITERAL(19),LITERAL(2),EX_SET_REFERENCE,0};
+    /* Count actual script executions in the mission's user bank. */
+    const uint8_t check[]={LITERAL(CHECKS),EX_INC_USER,
+                           LITERAL(OBJECTIVES),EX_READ_USER,LITERAL(2),EX_GREATER,0};
+    const uint8_t start[]={LITERAL(STARTS),EX_INC_USER,LITERAL(19),LITERAL(2),EX_SET_REFERENCE,0};
     memcpy(ram+ENABLE,enable,sizeof enable);
     memcpy(ram+DEATH,death,sizeof death);
     memcpy(ram+CHECK,check,sizeof check);

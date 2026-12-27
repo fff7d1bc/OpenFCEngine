@@ -167,14 +167,29 @@ void fc_guest_nearestcontact(void) {
     g_esp=sp+4;
 }
 
+static inline void link_actor(uint32_t actor,uint32_t previous_tail) {
+    schedsvc_store(pc_actor_link_after(previous_tail),actor);
+    schedsvc_store(PC_ACTOR_TAIL,actor);
+    schedsvc_store(actor+PC_ACTOR_NEXT,0);
+}
+
 void fc_guest_appendactor(void) {
     g_ecx=schedsvc_word(PC_ACTOR_TAIL);
     g_eax=MEM32(g_esp+4);
     player_test(g_ecx);
-    schedsvc_store(pc_actor_link_after(g_ecx),g_eax);
-    schedsvc_store(PC_ACTOR_TAIL,g_eax);
-    schedsvc_store(g_eax+PC_ACTOR_NEXT,0);
+    link_actor(g_eax,g_ecx);
     g_esp+=4;
+}
+
+/* Initialization can append other actors. Read the tail only after it
+   returns and after writing the two scratch words that may alias fields.
+   The plain constructors return the flags from discarding the argument. */
+static inline void link_created_actor(uint32_t frame,uint32_t actor) {
+    MEM32(frame-4)=actor;
+    MEM32(frame-8)=RECOMP_RETADDR;
+    g_ecx=schedsvc_word(PC_ACTOR_TAIL);
+    link_actor(actor,g_ecx);
+    player_add(frame-4,4);
 }
 
 void fc_guest_assignidentity(void) {
@@ -202,7 +217,7 @@ void fc_guest_allocactor(void) {
     SCHEDSVC_INVOKE(sp-4,0x43ad48,FC_ENTRY(fc_guest_poolalloc),g_eax,3);
     g_esi=g_eax;
     assign_actor_serial();
-    SCHEDSVC_INVOKE(sp-4,0x43ad61,FC_ENTRY(fc_guest_appendactor),g_esi);
+    link_created_actor(sp-4,g_esi);
     g_eax=g_esi;
     g_esi=MEM32(sp-4);
     g_esp=sp+4;
@@ -226,9 +241,9 @@ static inline void make_actor(int ordered) {
     MEM32(sp-24)=FC_ACTOR_INIT_METHOD;
     assign_actor_serial();
     schedsvc_callback(ordered?0x43ae49:0x43add9,g_esi+PC_ACTOR_METHOD,sp-28,4);
-    SCHEDSVC_INVOKE(sp-8,ordered?0x43ae50:0x43ade0,FC_ENTRY(fc_guest_appendactor),g_esi);
+    link_created_actor(sp-8,g_esi);
     if (ordered) {
-        /* The append callback may have changed both flags and ID. */
+        /* Read both fields from the linked actor. */
         uint32_t flags=schedsvc_word(g_esi+PC_ACTOR_FLAGS)|FC_ACTOR_ORDERED;
         player_test(flags);
         schedsvc_store(g_esi+PC_ACTOR_FLAGS,flags);

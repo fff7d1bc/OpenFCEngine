@@ -10,6 +10,16 @@
 static int cursor(void){return !updates || MEM32(PC_PHASE)!=FC_PHASE_PLAY;}
 
 #ifdef FC_DESKTOP_PLAYER
+static int session_live_play(void){
+    return visit.active && visit.live && MEM32(PC_PHASE)==FC_PHASE_PLAY;
+}
+static int session_local_play(void){
+    return !reader.file && !visit.leaving && session_live_play();
+}
+#endif
+#include "input/escape.h"
+
+#ifdef FC_DESKTOP_PLAYER
 #include "input/native_action.h"
 #include "rendering/scene.h"
 static int local_player_input(void){

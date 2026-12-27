@@ -112,6 +112,7 @@ typedef struct { const char *name; recomp_func_t fn; } win32hle_shim;
 /* Register a NULL-terminated array of shims. Called once per module at startup
  * (kernel32, user32, gdi32, ... each export one). Returns the count added. */
 int  win32hle_register(const win32hle_shim *shims);
+void win32hle_reserve_slots(unsigned count);
 
 /* Synthetic VA for a registered shim, or 0 if unknown. */
 uint32_t hle_resolve(const char *name);
@@ -305,7 +306,6 @@ uint32_t hle_gdi_surface_dc(uint8_t *px, int w, int h, int pitch, int bpp);   /*
 void     hle_gdi_window_surface(uint8_t *px, int w, int h, int pitch, int bpp);
 uint32_t hle_gdi_window_dc(void);
 int      hle_gdi_window_frame(const uint8_t **px, int *w, int *h, int *pitch, int *bpp, unsigned *seq);
-void     hle_gdi_window_touched(void);                /* drawn into directly (a movie): show it */
 extern void (*hle_gdi_window_hook)(void);              /* called after a blit to it: screen.c presents */
 /* A DIB section's bitmap (gdi32.c's CreateDIBSection): bottom-up unless topdown. */
 uint32_t hle_gdi_dib_section(const uint8_t *bmi, uint32_t **bits);   /* CreateDIBSection from the host side */
@@ -313,12 +313,10 @@ uint32_t hle_gdi_make_dib(int w, int h, int bpp, uint8_t *bits, int topdown, con
 void     hle_gdi_release_dc(uint32_t hdc);
 extern const win32hle_shim win32hle_user32[];
 extern const win32hle_shim win32hle_winmm[];
-extern const win32hle_shim win32hle_lz32[];          /* LZOpenFileA & co: SZDD expanded in memory (lz32.c) */
 extern const win32hle_shim win32hle_wsock32[];        /* by name and by ordinal */
 extern void (*hle_ws_broadcast_hook)(int fd, const void *buf, uint32_t len, unsigned port);   /* after a guest's broadcast sendto */
 void hle_ws_poll(void);                                /* the pump: WSAAsyncSelect notifications */
 extern const win32hle_shim win32hle_ole32[];          /* OLE32 + OLEAUT32 */
-extern const win32hle_shim win32hle_storage[];        /* structured storage: compound files */
 extern const win32hle_shim win32hle_dsound[];         /* DirectSound on SDL audio (dsound.c) */
 extern const win32hle_shim win32hle_ddraw[];          /* DirectDraw in software (ddraw.c) */
 extern const win32hle_shim win32hle_dinput[];         /* DirectInput: the system mouse and keyboard (dinput.c) */
@@ -326,7 +324,6 @@ extern const win32hle_shim win32hle_dinput[];         /* DirectInput: the system
  * when its pixels or palette may have. */
 int  hle_dd_frame(const uint8_t **px, int *w, int *h, int *pitch, int *bpp, const uint32_t **palette, unsigned *seq);
 void hle_dd_mode(int *w, int *h, int *bpp);
-void hle_dd_touch(void);                 /* the host wrote the primary: mark it as a guest blit would */
 extern void (*hle_dd_primary_hook)(void);            /* the primary's pixels or palette changed (a blit, an Unlock, a Flip) */
 int  hle_dd_flipping(void);                          /* 1 inside that hook for a Flip: a frame to show, each one */
 int  hle_dd_surface_pixels(uint32_t obj, uint8_t **px, int *w, int *h, int *pitch, int *bpp);   /* 0: not a surface */
@@ -346,9 +343,6 @@ void hle_audio_stream_push(int id, const int16_t *pcm, int frames);
 int  hle_audio_stream_queued(int id);                 /* frames pushed and not yet played */
 void hle_audio_stream_gain(int id, float gain);
 void hle_audio_stream_close(int id);
-int  hle_file_fd(uint32_t handle);                    /* a file HANDLE's descriptor, or -1 */
-extern const win32hle_shim win32hle_mss[];            /* Miles: file helpers, an MP3 ASI codec on ffmpeg (mss.c) */
-extern const win32hle_shim win32hle_bink[];           /* binkw32 on ffmpeg (bink.c; stubs without HLE_WITH_FFMPEG) */
 /* The SDL2 display and input for a DirectDraw game (screen.c): installs
  * itself as the pump hook. headless: no window (a script drives input). */
 int  hle_screen_open(const char *title, int fullscreen, int headless);

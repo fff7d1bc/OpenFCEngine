@@ -20,6 +20,10 @@ void fc_session_publish_input(void);
 void fc_session_world_update(void);
 void fc_session_animated_tick(uint32_t actor);
 void fc_session_marker_tick(uint32_t actor);
+/* The window can request a frame between draws, e.g. while Pause is
+   closing. Read the current phase then, independently of the last draw. */
+unsigned fc_session_current_phase(void);
+unsigned fc_session_camera_count(void);
 void fc_session_draw(uint32_t head);
 void fc_session_unlock(void);
 void fc_session_present(void);

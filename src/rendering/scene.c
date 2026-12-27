@@ -15,6 +15,8 @@
 #include "scene.h"
 #include "platform/display_mode.h"
 #include "core/live_report.h"
+#include "core/play_session.h"
+#include "gameplay/missions/native_progression.h"
 #include "opengl/appearance.h"
 #include "opengl/texture_mode.h"
 #include "opengl/texture_source.h"
@@ -49,7 +51,6 @@ static struct {
     unsigned light_sources,lit_faces,soft_glows;
     unsigned seen_lamps;
     const char *logs,*shots;
-    winport_read_cache reads;
 } scene;
 
 /* A comparison is a pair of views of one completed submission. The
@@ -75,10 +76,10 @@ static void await_software_frame(unsigned tick,unsigned serial){
     held.tick=tick;
     held.serial=serial;
 }
-void fc_scene_compare_hold(const uint8_t *pixels){
+void fc_scene_compare_hold(const uint8_t *pixels,unsigned serial){
     if(!held.pending)return;
     held.pending=0;
-    if(!pixels || held.serial!=MEM32(0x511f40))return;
+    if(!pixels || held.serial!=serial)return;
     memcpy(held.classic,pixels,sizeof held.classic);
     held.ready=1;
 }
@@ -224,14 +225,13 @@ fc_scene_display fc_scene_sizes(void){
 }
 extern int (*fc_menu_paint)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
 static int (*menu_draw)(SDL_Renderer *,SDL_Texture *,const SDL_Rect *,int,int);
-/* 4079B8 selects the tactical renderer instead of the usual 4079F0
-   terrain path. 511d20 identifies the split-screen view, not map state. */
+/* Either camera can show the tactical map independently. */
 static int map_pass;
-void fc_scene_map(int enabled){ map_pass=enabled; }
-static int tactical(void){return map_pass && MEM32(0x511fb8)==4;}
+void fc_scene_map(int enabled){ map_pass=!!enabled; }
 static int overlay(SDL_Renderer *ren,SDL_Texture *tex,const SDL_Rect *dst,int w,int h){
     if(SDL_GetAtomicInt(&dirty))measure(fc_game_window());
-    if((tactical()||MEM32(0x511fb8)==13) && *fc_mission()){
+    unsigned phase=fc_session_current_phase();
+    if(((map_pass && phase==FC_PHASE_PLAY) || phase==FC_PHASE_BOARD) && *fc_mission()){
         SDL_Surface *s=fc_ribbon(fc_mission(),dst->h/480+1,0);
         if(s){
             SDL_Texture *caption=SDL_CreateTextureFromSurface(ren,s);
@@ -279,13 +279,13 @@ int fc_scene_present(int w,int h,unsigned *image) {
     *image=0;
     SDL_Window *window=fc_game_window();
     if(window!=scene.window || w<1 || h<1 || hle_screen_overlay_hook)return 0;
-    unsigned phase=MEM32(0x511fb8);
+    unsigned phase=fc_session_current_phase();
     /* Dialog 166 runs in phase 8 (407E46 to 407FA5). After dismissal
        the game presents its empty dialog surface once before restoring
        play or leaving. Keep the last front buffer for that presentation.
        Active panels and the next gameplay or menu frame draw normally. */
-    if(phase==8 || (phase==4 && (scene.pending || scene.omit)))return 1;
-    if(!scene.ready || phase!=4 || !enter())return 0;
+    if(phase==FC_PHASE_PAUSE || (phase==FC_PHASE_PLAY && (scene.pending || scene.omit)))return 1;
+    if(!scene.ready || phase!=FC_PHASE_PLAY || !enter())return 0;
     if(!SDL_GetWindowSizeInPixels(window,&w,&h) || w<1 || h<1){leave();return 0;}
     int changed=SDL_GetAtomicInt(&dirty) || w!=last.gw || h!=last.gh;
     if(changed)measure(window);
@@ -422,8 +422,8 @@ int fc_scene_can_switch(void){
 }
 int fc_scene_change(int height,int aspect){
     if(!fc_display_valid(height,aspect) || !fc_scene_can_switch() || scene.pending)return 0;
-    unsigned phase=MEM32(0x511fb8);
-    if(phase==4 || phase==8)return 0; /* no live play or retained Pause view */
+    unsigned phase=fc_session_current_phase();
+    if(phase==FC_PHASE_PLAY || phase==FC_PHASE_PAUSE)return 0; /* no live play or retained Pause view */
     FcDisplayPixels target=fc_hd_target(height,aspect);
     if(!enter())return 0;
     output.reset(output.state);
@@ -454,32 +454,13 @@ void fc_scene_viewer_step(unsigned tick,int omit){
     }
 }
 int fc_scene_wide(void){
-    if(scene.omit || !output.state || !(scene.expand || held.armed) || MEM32(0x511fb8)!=4)return 0;
+    if(scene.omit || !output.state || !(scene.expand || held.armed))return 0;
     int margin=held.armed || scene.w*9==scene.h*16?427:256;
-    if(!MEM8(0x511f54))return margin;
-    return MEM32(0x511f50)==2?(margin+1)/2:0;
-}
-/* Accept only pinned image data and committed heap spans. Validate each
-   region once per submitted list, since heap pages can be retired between
-   submissions. This runs synchronously under the guest lock. */
-static const uint8_t *read_guest(void *unused,uint32_t va,size_t n) {
-    (void)unused;
-    if(!n || n>1024*1024 || va>0x7effffffu-n ||
-       !((va>=0x400000 && va+n<=0x520000)|| va>=0x10000000))return NULL;
-    const uint8_t *p=hle_ptr(va);
-    return winport_readable(&scene.reads,p,n)?p:NULL;
-}
-/* 40CAC0..40CB37 prepends a local extent and an origin to the empty
-   bucket head. Only accept that exact pair. The separately sorted
-   expanded list predates both control packets. Never edit either list. */
-static uint32_t split_head(uint32_t root,unsigned view){
-    if(view>1 || MEM32(0x511f50)!=2 || !read_guest(NULL,root,5) || MEM8(root+4))return 0;
-    uint32_t size=MEM32(root);
-    if(!read_guest(NULL,size,44) || MEM8(size+4)!=8 || MEM16(size+40)!=320 || MEM16(size+42)!=480)return 0;
-    uint32_t offset=MEM32(size);
-    if(!read_guest(NULL,offset,44) || MEM8(offset+4)!=16 ||
-       MEM16(offset+40)!=320*view || MEM16(offset+42))return 0;
-    return MEM32(offset);
+    switch(fc_session_camera_count()){
+    case 1:return margin;
+    case 2:return (margin+1)/2;
+    default:return 0;
+    }
 }
 static SDL_Surface *read_frame(unsigned image){
     return image?output.read(output.state,image):NULL;
@@ -541,17 +522,24 @@ static void capture(unsigned tick) {
         }
     }
 }
-void fc_scene_draw(uint32_t head,unsigned tick) {
+void fc_scene_draw(const FcSceneList *list,unsigned tick) {
     int pending=scene.pending;
     scene.ready=scene.pending=0;
     held.pending=held.ready=0;
-    if(!fc_scene_capturing() || MEM32(0x511fb8)!=4 ||
-       MEM32(0x511f98)!=1280 || !MEM8(0x511ee0))return;
-    scene.reads.count=0;
-    int split=!!MEM8(0x511f54);
-    unsigned view=split?MEM32(0x511d20):0;
+    if(!list || !list->read || !fc_scene_capturing())return;
+    int split=list->cameras==2;
+    unsigned view=list->index;
+    uint32_t head=list->head;
+    int tactical=map_pass;
+    int capture_only=!scene.h;
+    hd_frame frame={.read=list->read,.opaque=list->context,.head=head,.serial=list->serial,
+                    .width=capture_only?1920:scene.w,.height=capture_only?1080:scene.h,
+                    .source_width=640,.source_height=480,
+                    .view=split?(view?HD_VIEW_RIGHT:HD_VIEW_LEFT):HD_VIEW_SINGLE,
+                    .edge_hud=!!(fc_appearance()&FC_LOOK_HUD),.hud_side=fc_wide_hud_side,
+                    .clear_rgba={0,0,0,255}};
     if(split){
-        uint32_t draws=split_head(head,view);
+        uint32_t draws=view<=1?hd_split_head(&frame):0;
         if(!draws || (view && !pending)){
             if(scene.skipped++<5)fprintf(stderr,"scene fallback tick=%u view=%u reason=%s\n",
                 tick,view,draws?"missing first camera":"invalid split viewport");
@@ -570,22 +558,15 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
     uint32_t gpu_head=fc_wide_head(head);
     /* If a map cannot safely supply the wider grid, keep a complete fitted
        picture using the stock list. Never display partial side triangles. */
-    int capture_only=!scene.h;
-    hd_frame frame={.read=read_guest,.head=gpu_head,
-                    .width=capture_only?1920:scene.w,.height=capture_only?1080:scene.h,
-                    .source_width=640,.source_height=480,
-                    .view=split?(view?HD_VIEW_RIGHT:HD_VIEW_LEFT):HD_VIEW_SINGLE,
-                    .serial=MEM32(0x511f40),
-                    .aspect=gpu_head!=head?HD_ASPECT_EXPAND:HD_ASPECT_FIT,
-                    .edge_hud=!!(fc_appearance()&FC_LOOK_HUD),.hud_side=fc_wide_hud_side,
-                    .clear_rgba={0,0,0,255}};
-    frame.antialias=!tactical() && (fc_appearance()&FC_LOOK_AA);
-    frame.smooth_textures=!tactical() && (fc_appearance()&FC_LOOK_SMOOTH);
+    frame.head=gpu_head;
+    frame.aspect=gpu_head!=head?HD_ASPECT_EXPAND:HD_ASPECT_FIT;
+    frame.antialias=!tactical && (fc_appearance()&FC_LOOK_AA);
+    frame.smooth_textures=!tactical && (fc_appearance()&FC_LOOK_SMOOTH);
     frame.original=fc_texture_original;
-    frame.texture_mode=tactical()?FC_TEXTURE_ORIGINAL:scene.texture_mode;
-    frame.details=tactical()?0:fc_look_render(fc_appearance());
+    frame.texture_mode=tactical?FC_TEXTURE_ORIGINAL:scene.texture_mode;
+    frame.details=tactical?0:fc_look_render(fc_appearance());
     frame.occlusion=fc_occlusion_prepare(frame.aspect==HD_ASPECT_EXPAND);
-    if(!tactical()){
+    if(!tactical){
         /* Collect the camera effects together. Pause can toggle them
            independently after the draw packets expire. */
         frame.terrain=fc_terrain_prepare(frame.aspect==HD_ASPECT_EXPAND);
@@ -600,7 +581,7 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
     /* The only extra work on the Classic pause tick is CPU-side capture.
        Do not publish an HD frame, change present mode or advance time. */
     int compare=held.armed || (scene.viewer_tick && scene.h && scene.w*9==scene.h*16);
-    int can_pair=compare && !tactical() && frame.aspect==HD_ASPECT_EXPAND &&
+    int can_pair=compare && !tactical && frame.aspect==HD_ASPECT_EXPAND &&
                  (!view || (scene.first_wide && !scene.first_map));
     if(capture_only){
         int rc=can_pair?hd_scene_decode(output.decoded,&frame,NULL):0;
@@ -627,7 +608,7 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
         scene.pending=1;
         scene.first=s;
         scene.first_wide=frame.aspect==HD_ASPECT_EXPAND;
-        scene.first_map=tactical();
+        scene.first_map=tactical;
         leave();
         return;
     }
@@ -647,7 +628,7 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
         if(s.art_uploads || s.art_failures || (s.art_draws && s.art_draws==scene.art_draws))
             fprintf(stderr,"texture frame=%u mode=%d uploads=%u bytes=%u draws=%u failures=%u\n",
                     tick,scene.texture_mode,s.art_uploads,s.art_bytes,s.art_draws,s.art_failures);
-        scene.frame_maps=split?scene.first_map|(tactical()<<1):tactical();
+        scene.frame_maps=split?scene.first_map|(tactical<<1):tactical;
         map_label(split);
         if(scene.frame_maps && scene.logs)fprintf(stderr,"tactical label tick=%u %s\n",tick,fc_mission());
         if(picked)capture(tick);
@@ -672,7 +653,7 @@ void fc_scene_draw(uint32_t head,unsigned tick) {
         if(rc<0)release_renderer();
         if(scene.skipped++<5 || rc<0){
             fprintf(stderr,"scene fallback tick=%u packet=%x reason=%s\n",tick,s.refused_address,s.reason);
-            const uint8_t *p=scene.logs?read_guest(NULL,s.refused_address,56):NULL;
+            const uint8_t *p=scene.logs?list->read(list->context,s.refused_address,56):NULL;
             if(p){
                 fprintf(stderr,"scene record=");
                 for(unsigned i=0;i<56;i++)fprintf(stderr,"%02x",p[i]);

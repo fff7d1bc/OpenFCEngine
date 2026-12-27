@@ -2,6 +2,13 @@
 #define FC_REWRITE_EXPRESSION_H
 #include <stdint.h>
 
+/* A scheduled condition or action has no actor, event or initial operand.
+   The rule cursor and elapsed time remain visible to script callbacks. */
+typedef struct {
+    uint32_t program,row,countdown_slot,elapsed;
+} FcScheduledProgram;
+
+uint32_t fc_run_scheduled_program(FcScheduledProgram call,uint32_t frame);
 void fc_guest_mission_expression(void);
 void fc_guest_resume_expression_fetch(void);
 void fc_guest_resume_expression_negative(void);

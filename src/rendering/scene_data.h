@@ -48,6 +48,10 @@ typedef struct hd_frame {
     const struct fc_fire_pass *fire;
 } hd_frame;
 
+/* Follow a raw split-screen submission past its extent and origin.
+   Return the first draw address, or zero for an invalid or empty list. */
+uint32_t hd_split_head(const hd_frame *frame);
+
 /* The decoder counts packets, primitives, skips and CPU cache hits for
    this submission. The renderer adds uploads and applied effects when
    it draws. Inspect the camera itself for all available textures and

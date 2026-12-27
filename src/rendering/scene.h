@@ -12,7 +12,7 @@ struct SDL_Surface *fc_scene_pause_frame(void);
 void fc_scene_compare_arm(int on);
 int fc_scene_capturing(void);
 int fc_scene_compare_pending(void);
-void fc_scene_compare_hold(const uint8_t *pixels);
+void fc_scene_compare_hold(const uint8_t *pixels,unsigned serial);
 int fc_scene_compare_ready(unsigned tick); /* zero for a live pause */
 /* Replay inspection borrows only fully decoded cameras. Invalidate
    copies when the level changes, along with its prepared textures. */
@@ -55,7 +55,16 @@ void fc_scene_map(int enabled);
 void fc_scene_clear(void);
 /* Only the replay viewer can skip a window swap and the associated HD work. */
 void fc_scene_viewer_step(unsigned tick,int omit);
-void fc_scene_draw(uint32_t head,unsigned tick);
+/* Borrowed for this call only. Each camera has its own command list,
+   both cameras share one frame serial. A null submission cancels a
+   partially captured pair when the software surface is unavailable. */
+typedef struct {
+    const uint8_t *(*read)(void *context,uint32_t address,size_t bytes);
+    void *context;
+    uint32_t head,serial;
+    unsigned cameras,index;
+} FcSceneList;
+void fc_scene_draw(const FcSceneList *list,unsigned tick);
 int fc_scene_active(void);
 /* Original needs only the finished software picture. HD also needs the
    complete scene for the same world update. */

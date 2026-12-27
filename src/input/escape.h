@@ -140,10 +140,10 @@ static inline int host_input(const SDL_Event *event,int vk){
         }
     }
     if(vk && fc_pad_shared_release(&event->key,hle_input_vk(vk)&0x80))return 1;
-    if(scancode==(int)fc_pad_report_key() && fc_report_key(down,!reader.file && visit.active && visit.live &&
-       !visit.leaving && MEM32(0x511fb8)==4 && !SDL_GetAtomicInt(&release_required)))return 1;
-    if(scancode==SDL_SCANCODE_ESCAPE && down && visit.active && visit.live &&
-       MEM32(0x511fb8)==4 && !(hle_input_vk(0x1b)&0x80)) pause_edge=1;
+    if(scancode==(int)fc_pad_report_key() &&
+       fc_report_key(down,session_local_play() && !SDL_GetAtomicInt(&release_required)))return 1;
+    if(scancode==SDL_SCANCODE_ESCAPE && down && session_live_play() &&
+       !(hle_input_vk(0x1b)&0x80)) pause_edge=1;
     fc_keyboard_binding_state(scancode,down,event->key.mod);
     if(!fc_frontend_key(scancode,down,event->key.mod))return 0;
     /* Setup owns navigation messages, but a held arrow is still down
@@ -161,8 +161,7 @@ static inline int host_input(const SDL_Event *event,int vk){
 static void before_input_sample(void){
     release_unfocused();
     fc_keyboard_held_modifiers();
-    if(pause_edge && visit.active && visit.live && MEM32(0x511fb8)==4 &&
-       !(hle_input_vk(0x1b)&0x80)){
+    if(pause_edge && session_live_play() && !(hle_input_vk(0x1b)&0x80)){
         hle_input_key_state(0x1b,1);
         temporary_escape=1;
         fprintf(stderr,"input quick pause id=%u sample=%u\n",visit.id,samples);

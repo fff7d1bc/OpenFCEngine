@@ -170,6 +170,13 @@ static const FcExprHost host={
     code_byte,operand,empty_result,push,decoded,resolve,load,publish,sample,invoke,intermediate
 };
 
+static void save_frame(uint32_t frame,uint32_t bx,uint32_t si,uint32_t di) {
+    MEM32(frame-4)=bx;
+    MEM32(frame-8)=g_ebp;
+    MEM32(frame-12)=si;
+    MEM32(frame-16)=di;
+    g_esp=frame-16;
+}
 static void complete(void) {
     g_edi=MEM32(g_esp);
     g_esi=MEM32(g_esp+4);
@@ -177,51 +184,81 @@ static void complete(void) {
     g_ebx=MEM32(g_esp+12);
     g_esp+=20;
 }
-static void resume(unsigned op) {
-    FcExpression state={
-        .cursor=g_ebx,.depth=MEM32(g_esp+DEPTH_WORD),
-        .event=MEM32(g_esp+EVENT_WORD),.owner=MEM32(g_esp+OWNER_WORD),
-        .target=g_ebp,.left=g_edi,.right=g_esi
-    };
-    FcExprExit status=fc_expression_run(&state,&host,op);
-    g_eax=state.result;
+static uint32_t run_expression(FcExpression *state,unsigned op) {
+    FcExprExit status=fc_expression_run(state,&host,op);
     test_bits(0);
     if (status==EX_NORMAL) {
-        g_edx=state.depth;
+        g_edx=state->depth;
         g_flag_k=FK_NARROW(FK_CMP,24);
     }
-    complete();
+    return state->result;
+}
+
+static uint32_t start_expression(uint32_t program) {
+    if (!code_byte(program,0)) {
+        test_bits(0);
+        g_flag_k=FK_NARROW(FK_TEST,24);
+        return 1;
+    }
+    if (byte_value(INHIBIT)) {
+        test_bits(0);
+        return 0;
+    }
+    uint32_t initial=MEM32(g_esp+NEXT_WORD);
+    store(slot(0),1);
+    if (initial<=INT32_MAX) store(slot(1),initial);
+    unsigned depth=1+(initial<=INT32_MAX);
+    balance(depth);
+    /* A shared operand slot can reach the argument words. Read these
+       after seeding the stack, including for a scheduled program. */
+    uint32_t owner=MEM32(g_esp+OWNER_WORD);
+    FcExpression state={
+        .cursor=program,.depth=depth,.event=MEM32(g_esp+EVENT_WORD),.owner=owner,
+        .target=owner,.left=owner,.right=owner
+    };
+    return run_expression(&state,EX_FETCH);
+}
+
+uint32_t fc_run_scheduled_program(FcScheduledProgram call,uint32_t frame) {
+    /* The VM reuses the first and third words for depth and cursor.
+       Preserve their initial values even on an empty or inhibited script. */
+    MEM32(frame+16)=0;
+    MEM32(frame+12)=UINT32_MAX;
+    MEM32(frame+8)=0;
+    MEM32(frame+4)=call.program;
+    MEM32(frame)=RECOMP_RETADDR;
+#ifdef FC_DESKTOP_PLAYER
+    fc_session_region_script(call.program,UINT32_MAX);
+#endif
+    uint32_t parent=g_esp;
+    save_frame(frame,call.elapsed,call.countdown_slot,call.row);
+    uint32_t result=start_expression(call.program);
+    /* Only the saved frame pointer survives into the next rule. The
+       scheduler restores its own remaining saved words after the pass. */
+    g_ebp=MEM32(g_esp+8);
+    g_esp=parent;
+    return result;
 }
 
 void fc_guest_mission_expression(void) {
 #ifdef FC_DESKTOP_PLAYER
     fc_session_region_script(MEM32(g_esp+4),MEM32(g_esp+12));
 #endif
-    MEM32(g_esp-4)=g_ebx;
-    MEM32(g_esp-8)=g_ebp;
-    MEM32(g_esp-12)=g_esi;
-    MEM32(g_esp-16)=g_edi;
-    g_esp-=16;
-    g_ebx=MEM32(g_esp+DEPTH_WORD);
-    if (!code_byte(g_ebx,0)) {
-        g_eax=1;
-        test_bits(0);
-        g_flag_k=FK_NARROW(FK_TEST,24);
-        complete();
-        return;
-    }
-    if (byte_value(INHIBIT)) {
-        g_eax=0;
-        test_bits(0);
-        complete();
-        return;
-    }
-    uint32_t initial=MEM32(g_esp+NEXT_WORD);
-    store(slot(0),1);
-    if (initial<=INT32_MAX) store(slot(1),initial);
-    balance(1+(initial<=INT32_MAX));
-    g_ebp=g_esi=g_edi=MEM32(g_esp+OWNER_WORD);
-    resume(EX_FETCH);
+    save_frame(g_esp,g_ebx,g_esi,g_edi);
+    g_eax=start_expression(MEM32(g_esp+DEPTH_WORD));
+    complete();
+}
+
+/* A continuation has already consumed its operands. Only these entries
+   recover the live cursor and partially decoded values from registers. */
+static void resume(unsigned op) {
+    FcExpression state={
+        .cursor=g_ebx,.depth=MEM32(g_esp+DEPTH_WORD),
+        .event=MEM32(g_esp+EVENT_WORD),.owner=MEM32(g_esp+OWNER_WORD),
+        .target=g_ebp,.left=g_edi,.right=g_esi
+    };
+    g_eax=run_expression(&state,op);
+    complete();
 }
 
 void fc_guest_resume_expression_fetch(void) {resume(EX_FETCH);}

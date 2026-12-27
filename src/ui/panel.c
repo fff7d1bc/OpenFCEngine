@@ -8,6 +8,8 @@
 #include <SDL3/SDL.h>
 #include "win32hle.h"
 #include "panel.h"
+#include "core/play_session.h"
+#include "gameplay/missions/native_progression.h"
 #include "input/pad.h"
 #include "rendering/scene.h"
 #include "platform/display_mode.h"
@@ -429,9 +431,9 @@ static void copy_software(const uint8_t *px,int pitch){
     }
 }
 void fc_panel_game_frame(const uint8_t *px,int w,int h,int pitch,int bpp){
-    unsigned phase=MEM32(0x511fb8);
-    if(phase==8)return;
-    software_ready=phase==4 && px && w==640 && h==480 && bpp==16 && pitch>=1280;
+    unsigned phase=fc_session_current_phase();
+    if(phase==FC_PHASE_PAUSE)return;
+    software_ready=phase==FC_PHASE_PLAY && px && w==640 && h==480 && bpp==16 && pitch>=1280;
     if(software_ready)copy_software(px,pitch);
 }
 /* While the viewer is paused, each step comes from raw history.

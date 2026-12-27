@@ -40,6 +40,67 @@ static void put32(uint8_t *p,uint32_t n){
     put16(p,(uint16_t)n);
     put16(p+2,(uint16_t)(n>>16));
 }
+
+/* Deliberately unaligned links. Only the prefixes of the three packets
+   are readable. The first draw belongs to the subsequent decoder. */
+enum { ROOT=3, EXTENT=75, ORIGIN=139, END=ORIGIN+44 };
+struct viewport {
+    uint8_t bytes[END];
+    unsigned limit,calls;
+};
+static const uint8_t *read_viewport(void *opaque,uint32_t addr,size_t n){
+    struct viewport *v=opaque;
+    assert((addr==ROOT && n==5) || ((addr==EXTENT || addr==ORIGIN) && n==44));
+    v->calls++;
+    return addr+n<=v->limit?v->bytes+addr:NULL;
+}
+static void split_head(void){
+    struct viewport v={.limit=END};
+    put32(v.bytes+ROOT,EXTENT);
+    put32(v.bytes+EXTENT,ORIGIN);
+    put32(v.bytes+ORIGIN,WALL);
+    v.bytes[EXTENT+FC_DRAW_COMMAND]=8;
+    v.bytes[ORIGIN+FC_DRAW_COMMAND]=16;
+    put16(v.bytes+EXTENT+FC_DRAW_XY,320);
+    put16(v.bytes+EXTENT+FC_DRAW_XY+2,480);
+    hd_frame f={.head=ROOT,.view=HD_VIEW_LEFT,.opaque=&v};
+    assert(!hd_split_head(NULL) && !hd_split_head(&f));
+    f.read=read_viewport;
+    const int invalid[]={-1,HD_VIEW_SINGLE,HD_VIEW_RIGHT+1};
+    for(unsigned i=0;i<sizeof invalid/sizeof *invalid;i++){
+        f.view=invalid[i];
+        assert(!hd_split_head(&f) && !v.calls);
+    }
+    f.view=HD_VIEW_LEFT;
+    assert(hd_split_head(&f)==WALL && v.calls==3);
+    f.view=HD_VIEW_RIGHT;
+    assert(!hd_split_head(&f));
+    put16(v.bytes+ORIGIN+FC_DRAW_XY,320);
+    v.calls=0;
+    assert(hd_split_head(&f)==WALL && v.calls==3);
+    f.view=HD_VIEW_LEFT;
+    assert(!hd_split_head(&f));
+    f.view=HD_VIEW_RIGHT;
+    const unsigned fields[]={ROOT+4,EXTENT+4,EXTENT+40,EXTENT+42,ORIGIN+4,ORIGIN+40,ORIGIN+42};
+    for(unsigned i=0;i<sizeof fields/sizeof *fields;i++){
+        v.bytes[fields[i]]^=1;
+        assert(!hd_split_head(&f));
+        v.bytes[fields[i]]^=1;
+    }
+    for(unsigned i=0;i<END;i++){
+        v.limit=i;
+        assert(!hd_split_head(&f));
+    }
+    v.limit=END;
+    put32(v.bytes+ORIGIN,0);
+    assert(!hd_split_head(&f));
+    put32(v.bytes+EXTENT,UINT32_MAX-1);
+    assert(!hd_split_head(&f));
+    put32(v.bytes+ROOT,0);
+    assert(!hd_split_head(&f));
+    f.head=0;
+    assert(!hd_split_head(&f));
+}
 static const uint8_t *read_span(void *opaque,uint32_t addr,size_t n){
     const struct input *in=opaque;
     ++reads;
@@ -632,6 +693,7 @@ static void compare_views(hd_scene *scene){
 int main(void){
     hd_scene *scene=hd_scene_create(4096);
     assert(scene);
+    split_head();
     pair(scene);
     cache_and_refusal(scene);
     split_impact(scene);

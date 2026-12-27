@@ -22,16 +22,16 @@ void recomp_host_init(void) {
     win32hle_register(win32hle_gdi32);
     win32hle_register(win32hle_user32);
     win32hle_register(win32hle_winmm);
-    win32hle_register(win32hle_lz32);
+    win32hle_reserve_slots(4);  /* former lz32 slots */
     win32hle_register(win32hle_wsock32);
     win32hle_register(win32hle_ole32);
-    win32hle_register(win32hle_storage);
+    win32hle_reserve_slots(4);  /* former storage slots */
     win32hle_register(win32hle_advapi32);
     win32hle_register(win32hle_dsound);
     win32hle_register(win32hle_ddraw);
     win32hle_register(win32hle_dinput);
-    win32hle_register(win32hle_bink);
-    win32hle_register(win32hle_mss);
+    win32hle_reserve_slots(13);  /* former bink slots */
+    win32hle_reserve_slots(9);  /* former mss slots */
     hle_dsound_register_com();
 }
 

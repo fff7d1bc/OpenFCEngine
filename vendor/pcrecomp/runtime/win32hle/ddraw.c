@@ -127,10 +127,6 @@ surf_t *hle_dd_surf(uint32_t obj) {
 }
 void hle_dd_mark(surf_t *s) { s->gen++; if (s == g_primary) { g_frame_seq++; if (hle_dd_primary_hook) hle_dd_primary_hook(); } }
 
-/* The host wrote the primary's pixels itself (win32hle's bink.c, blitting a
- * movie into it for a DirectDraw game): mark it as any guest blit would,
- * so the presenter shows the new frame. */
-void hle_dd_touch(void) { if (g_primary) hle_dd_mark(g_primary); }
 void hle_dd_mode(int *w, int *h, int *bpp) { *w = g_mode_w, *h = g_mode_h, *bpp = g_mode_bpp; }
 
 static void masks(int bpp, uint32_t *r, uint32_t *g, uint32_t *b) {

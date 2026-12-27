@@ -118,6 +118,21 @@ static const uint8_t *read_span(const hd_frame *f,uint32_t va,size_t n){
  return f->read(f->opaque,va,n);
 }
 
+/* The PC prepends two viewport controls after sorting. The empty bucket
+   head needs only its command byte and link. Each control uses one XY pair. */
+uint32_t hd_split_head(const hd_frame *frame){
+ if(!frame || !frame->read || (frame->view!=HD_VIEW_LEFT && frame->view!=HD_VIEW_RIGHT))return 0;
+ const uint8_t *head=read_span(frame,frame->head,FC_DRAW_COMMAND+1);
+ if(!head || head[FC_DRAW_COMMAND])return 0;
+ const uint8_t *extent=read_span(frame,u32(head),FC_DRAW_XY+4);
+ if(!extent || extent[FC_DRAW_COMMAND]!=8 ||
+    u16(extent+FC_DRAW_XY)!=320 || u16(extent+FC_DRAW_XY+2)!=480)return 0;
+ const uint8_t *origin=read_span(frame,u32(extent),FC_DRAW_XY+4);
+ if(!origin || origin[FC_DRAW_COMMAND]!=16 ||
+    u16(origin+FC_DRAW_XY)!=(frame->view==HD_VIEW_RIGHT?320:0) || u16(origin+FC_DRAW_XY+2))return 0;
+ return u32(origin);
+}
+
 /* A shared sheet number can refer to two different generations while
    the game writes the second camera. Give each view its own copy and
    let the source skip a copy when the known generation still matches. */
