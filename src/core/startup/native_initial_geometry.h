@@ -4,6 +4,8 @@
 #include "gameplay/physics/rewrite_terrain_layout.h"
 #include "rendering/models/player_draw.h"
 #include "rendering/hud/hud.h"
+#include "rendering/view/rewrite_view_layout.h"
+#include "rendering/effects/rewrite_ribbon_layout.h"
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -87,12 +89,12 @@ static inline void fc_geo_math(unsigned char *image) {
    recalculated during player reset. Entry 18 is outside that loop. */
 static inline void fc_geo_camera(unsigned char *image, unsigned slot, int yaw,
                                  unsigned pitch, int height, int lift, int depth) {
-    unsigned record = 0x48c2a8 + 20 * slot;
-    fc_geo_half(image, record, (uint16_t)yaw);
-    fc_geo_half(image, record + 2, (uint16_t)pitch);
-    fc_geo_word(image, record + 4, (uint32_t)height);
-    fc_geo_word(image, record + 12, (uint32_t)lift);
-    fc_geo_word(image, record + 16, (uint32_t)depth);
+    unsigned record = pc_camera_preset(slot);
+    fc_geo_half(image, record + PC_PRESET_YAW, (uint16_t)yaw);
+    fc_geo_half(image, record + PC_PRESET_PITCH, (uint16_t)pitch);
+    fc_geo_word(image, record + PC_PRESET_HEIGHT, (uint32_t)height);
+    fc_geo_word(image, record + PC_PRESET_OFFSET + 4, (uint32_t)lift);
+    fc_geo_word(image, record + PC_PRESET_OFFSET + 8, (uint32_t)depth);
 }
 
 static inline unsigned fc_geo_choices(unsigned char *image, unsigned slot, unsigned tag,
@@ -111,9 +113,9 @@ static inline unsigned fc_geo_choices(unsigned char *image, unsigned slot, unsig
 }
 
 static inline void fc_geo_mode(unsigned char *image, unsigned mode, unsigned list, unsigned flags) {
-    unsigned address = 0x48c468 + 8 * mode;
-    fc_geo_word(image, address, list);
-    fc_geo_word(image, address + 4, flags);
+    unsigned address = pc_camera_mode(mode);
+    fc_geo_word(image, address + PC_MODE_CHOICES, list);
+    fc_geo_word(image, address + PC_MODE_FLAGS, flags);
 }
 
 static inline void fc_geo_views(unsigned char *image) {
@@ -138,7 +140,7 @@ static inline void fc_geo_views(unsigned char *image) {
     fc_geo_camera(image, 17, 0, step, 11 * unit, 0, 0);
     fc_geo_camera(image, 18, 0, 255, auto_height, 11 * unit / 2, 0);
 
-    enum { rise = 1, fixed_yaw = 2, probe = 4, region = 8, end = -1 };
+    enum { end = -1 };
     unsigned normal = fc_geo_choices(image, 0, 3, 0, 1, 2, end);
     unsigned high = fc_geo_choices(image, 1, 3, 18, 0, 1, 2);
     fc_geo_choices(image, 2, 3, 2, end, end, end);
@@ -148,19 +150,19 @@ static inline void fc_geo_views(unsigned char *image) {
     unsigned behind = fc_geo_choices(image, 6, 4, 8, 5, 2, end);
     unsigned raised = fc_geo_choices(image, 7, 4, 1, 5, 2, end);
     for (unsigned i = 0; i < 4; ++i)
-        fc_geo_mode(image, i, normal, probe | i);
-    fc_geo_mode(image, 4, close, probe);
-    fc_geo_mode(image, 5, high, region);
-    fc_geo_mode(image, 6, high, region | fixed_yaw);
+        fc_geo_mode(image, i, normal, FC_CAMERA_PROBE | i);
+    fc_geo_mode(image, 4, close, FC_CAMERA_PROBE);
+    fc_geo_mode(image, 5, high, FC_CAMERA_REGION);
+    fc_geo_mode(image, 6, high, FC_CAMERA_REGION | FC_CAMERA_FIXED_YAW);
     /* Preserve the additional profiles past the seven ordinary modes. */
     for (unsigned i = 0; i < 2; ++i) {
-        unsigned flags = probe | rise | (i ? fixed_yaw : 0);
+        unsigned flags = FC_CAMERA_PROBE | FC_CAMERA_RISE | (i ? FC_CAMERA_FIXED_YAW : 0);
         fc_geo_mode(image, 7 + i, left, flags);
         fc_geo_mode(image, 9 + i, right, flags);
         fc_geo_mode(image, 11 + i, normal, flags);
     }
-    fc_geo_mode(image, 13, behind, probe | rise);
-    fc_geo_mode(image, 14, raised, probe | rise);
+    fc_geo_mode(image, 13, behind, FC_CAMERA_PROBE | FC_CAMERA_RISE);
+    fc_geo_mode(image, 14, raised, FC_CAMERA_PROBE | FC_CAMERA_RISE);
 }
 
 static inline void fc_geo_surface_damage(unsigned char *image) {
@@ -194,12 +196,12 @@ static inline void fc_geo_bounds(unsigned char *image, unsigned address,
 }
 static inline void fc_geo_ribbon(unsigned char *image, unsigned frame, unsigned sheet,
                                  unsigned u, unsigned v, unsigned width, unsigned height) {
-    unsigned record = 0x48c568 + 20 * frame;
-    fc_geo_word(image, record, sheet);
-    fc_geo_word(image, record + 4, u);
-    fc_geo_word(image, record + 8, v);
-    fc_geo_word(image, record + 12, width);
-    fc_geo_word(image, record + 16, height);
+    unsigned record = pc_ribbon_material((int8_t)frame);
+    fc_geo_word(image, record + PC_RIBBON_SHEET, sheet);
+    fc_geo_word(image, record + PC_RIBBON_U, u);
+    fc_geo_word(image, record + PC_RIBBON_V, v);
+    fc_geo_word(image, record + PC_RIBBON_U_SIZE, width);
+    fc_geo_word(image, record + PC_RIBBON_V_SIZE, height);
 }
 
 static inline void fc_geo_effects(unsigned char *image) {

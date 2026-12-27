@@ -73,10 +73,10 @@ static inline void fc_lang_controls(unsigned char *image) {
     FC_LANG(0x486790, 4,": ");
 
     /* Input profiles also use these names outside the dialogs. */
-    FC_LANG(0x486574,12,"Keyboard");
+    FC_LANG(FC_CI_KEYBOARD_NAME,12,"Keyboard");
     FC_LANG(0x486560,20,"Sidewinder Gamepad");
     FC_LANG(0x486550,16,"Gravis Gamepad");
-    FC_LANG(0x48676c, 8,"Unknown");
+    FC_LANG(FC_CI_UNKNOWN_NAME, 8,"Unknown");
 
     FC_LANG(0x486624,16,"Forward");
     FC_LANG(0x486614,16,"Reverse");

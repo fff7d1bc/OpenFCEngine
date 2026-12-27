@@ -21,13 +21,11 @@
 #include "resources/mission_data.h"
 
 enum {
-    PRESETS=0x48c2a8, MODES=0x48c468,
     TRANSFORM_FIRST=9, TRANSFORM_COUNT=8, GRANT_PRESET=17
 };
 
 static uint32_t byte(uint32_t key) { return (int8_t)fc_get_u8(key); }
 static uint32_t half(uint32_t key) { return (int16_t)fc_get_u16(key); }
-static uint32_t preset(uint32_t index) { return PRESETS+20*index; }
 static uint32_t player_of(uint32_t actor) { return fc_get_u32(actor+PC_ACTOR_PLAYER); }
 
 static void point(uint32_t v[3],uint32_t key) {
@@ -90,14 +88,15 @@ static void viewpoint(const uint32_t anchor[3],uint32_t heading,uint32_t yaw,uin
 
 static void sample(const uint32_t anchor[3],uint32_t player,uint32_t heading,uint32_t entry,
                    uint32_t out[3]) {
-    viewpoint(anchor,heading,heading+half(entry),half(entry+2),fc_get_u32(entry+4),entry+8,out,player);
+    viewpoint(anchor,heading,heading+half(entry+PC_PRESET_YAW),half(entry+PC_PRESET_PITCH),
+              fc_get_u32(entry+PC_PRESET_HEIGHT),entry+PC_PRESET_OFFSET,out,player);
 }
 
 void fc_prepare_camera_heights(void) {
-    if ((int32_t)fc_get_u32(PRESETS+4)>=0) return;
+    if ((int32_t)fc_get_u32(pc_camera_preset(0)+PC_PRESET_HEIGHT)>=0) return;
     for (unsigned i=0;i<9;i++) {
-        uint32_t entry=preset(i);
-        fc_set_u32(entry+4,fc_camera_pitch(half(entry+2)).height);
+        uint32_t entry=pc_camera_preset(i);
+        fc_set_u32(entry+PC_PRESET_HEIGHT,fc_camera_pitch(half(entry+PC_PRESET_PITCH)).height);
     }
 }
 
@@ -107,15 +106,16 @@ void fc_start_camera(uint32_t actor,unsigned mode) {
     fc_set_u8(player+PC_PLAYER_CAMERA_ID,slot);
     fc_select_camera((int8_t)slot);
     fc_player_reset_camera_search(player);
-    uint32_t choice=MODES+8*mode;
-    uint32_t entry=preset(byte(fc_get_u32(choice)+1));
-    uint32_t heading=mode && (fc_get_u32(choice+4)&2)?0u-1024:half(actor+PC_ACTOR_HEADING);
+    uint32_t choice=pc_camera_mode(mode);
+    uint32_t entry=pc_camera_preset(byte(fc_get_u32(choice+PC_MODE_CHOICES)+1));
+    int fixed=mode && (fc_get_u32(choice+PC_MODE_FLAGS)&FC_CAMERA_FIXED_YAW);
+    uint32_t heading=fixed?0u-1024:half(actor+PC_ACTOR_HEADING);
     uint32_t anchor[3],position[3];
     point(anchor,actor+PC_ACTOR_X);
     sample(anchor,player,heading,entry,position);
-    orient(heading+half(entry),half(entry+2));
+    orient(heading+half(entry+PC_PRESET_YAW),half(entry+PC_PRESET_PITCH));
     place(position);
-    point(anchor,entry+8);
+    point(anchor,entry+PC_PRESET_OFFSET);
     for (unsigned i=0;i<3;i++) fc_set_u32(player+PC_PLAYER_CAMERA_CHASE+4*i,anchor[i]);
     fc_set_u32(player+PC_PLAYER_CAMERA_HEIGHT,fc_get_u32(actor+PC_ACTOR_Y));
     fc_set_u32(player+PC_PLAYER_CAMERA_SPEED,0);
@@ -127,7 +127,7 @@ void fc_start_camera(uint32_t actor,unsigned mode) {
    before rotating the view, and keeps the pilot's yaw for orientation. */
 void fc_frame_players(void) {
     uint32_t center=fc_get_u32(PC_ACTIVATION_CENTER);
-    uint32_t entry=preset(byte(center+PC_CENTER_PRESET)-1);
+    uint32_t entry=pc_camera_preset(byte(center+PC_CENTER_PRESET)-1);
     uint32_t heading=half(center+PC_CENTER_ROUTE+PC_ROUTE_YAW);
     for (unsigned i=0;i<2;i++) {
         uint32_t actor=fc_get_u32(PC_PLAYER_ACTORS+4*i);
@@ -137,7 +137,7 @@ void fc_frame_players(void) {
         sample(anchor,player,heading,entry,position);
         fc_select_camera(fc_player_camera_id(player));
         place(position);
-        orient(heading,half(entry+2));
+        orient(heading,half(entry+PC_PRESET_PITCH));
         fc_player_reset_camera_search(player);
     }
 }
@@ -221,7 +221,7 @@ static uint32_t choose(uint32_t player,uint32_t heading,const uint32_t center[3]
     unsigned index=(fc_random_primary()&(TRANSFORM_COUNT-1))+TRANSFORM_FIRST;
     for (unsigned i=0;i<TRANSFORM_COUNT;i++) {
         uint32_t position[3];
-        sample(center,player,heading,preset(index),position);
+        sample(center,player,heading,pc_camera_preset(index),position);
         if (!blocked(center,position)) return index;
         if (++index>=TRANSFORM_FIRST+TRANSFORM_COUNT) index=TRANSFORM_FIRST;
     }
@@ -230,9 +230,10 @@ static uint32_t choose(uint32_t player,uint32_t heading,const uint32_t center[3]
 
 static void advance_clock(uint32_t player,uint32_t flags,uint32_t delta) {
     uint32_t t=fc_get_u16(player+PC_PLAYER_CAMERA_RISE);
-    int16_t value=flags&9?t+delta:t-delta;
-    if (flags&9) {
-        int limit=flags&1?256:300;
+    int rising=flags&(FC_CAMERA_RISE|FC_CAMERA_REGION);
+    int16_t value=rising?t+delta:t-delta;
+    if (rising) {
+        int limit=flags&FC_CAMERA_RISE?256:300;
         if (value>limit) value=limit;
     } else if (value<0) value=0;
     fc_set_u16(player+PC_PLAYER_CAMERA_RISE,value);
@@ -245,7 +246,7 @@ typedef struct {
 } CameraTarget;
 
 static int probe(const CameraTarget *target,uint32_t index) {
-    uint32_t position[3],entry=preset(byte(target->choices+index));
+    uint32_t position[3],entry=pc_camera_preset(byte(target->choices+index));
     sample(target->anchor,target->player,target->heading,entry,position);
     return blocked(target->center,position);
 }
@@ -319,20 +320,21 @@ static void shake(uint32_t player,uint32_t delta,uint32_t position[3]) {
 }
 
 static void follow(CameraTarget *target,uint32_t mode,uint32_t delta,uint32_t steps) {
-    uint32_t flags=fc_get_u32(MODES+8*mode+4),player=target->player;
-    target->choices=fc_get_u32(MODES+8*mode);
+    uint32_t choice=pc_camera_mode(mode);
+    uint32_t flags=fc_get_u32(choice+PC_MODE_FLAGS),player=target->player;
+    target->choices=fc_get_u32(choice+PC_MODE_CHOICES);
     advance_clock(player,flags,delta);
-    if (flags&2) target->heading=0u-1024;
-    if (flags&4) retry(target,delta);
+    if (flags&FC_CAMERA_FIXED_YAW) target->heading=0u-1024;
+    if (flags&FC_CAMERA_PROBE) retry(target,delta);
 
-    uint32_t entry=preset(byte(target->choices+byte(player+PC_PLAYER_CAMERA_ACTIVE)));
+    uint32_t entry=pc_camera_preset(byte(target->choices+byte(player+PC_PLAYER_CAMERA_ACTIVE)));
     uint32_t view=fc_get_u32(PC_VIEW);
     uint32_t yaw=fc_get_u32(view+PC_VIEW_YAW),pitch=fc_get_u32(view+PC_VIEW_PITCH);
-    uint32_t desired=fc_camera_angle(yaw,target->heading+half(entry),steps).value;
+    uint32_t desired=fc_camera_angle(yaw,target->heading+half(entry+PC_PRESET_YAW),steps).value;
     yaw=yaw_step(yaw,desired,delta);
-    desired=fc_camera_angle(pitch,half(entry+2),steps).value;
+    desired=fc_camera_angle(pitch,half(entry+PC_PRESET_PITCH),steps).value;
     pitch=turn(pitch,desired,fc_shift_signed(delta<<9,8));
-    chase(player,entry+8,delta);
+    chase(player,entry+PC_PRESET_OFFSET,delta);
     uint32_t position[3];
     viewpoint(target->anchor,target->heading,yaw,pitch,fc_camera_pitch(pitch).height,
               player+PC_PLAYER_CAMERA_CHASE,position,player);
@@ -376,9 +378,9 @@ void fc_update_camera(uint32_t actor,uint32_t delta,uint32_t steps) {
     uint32_t previous=fc_get_u32(PC_VIEW);
     fc_select_camera(fc_player_camera_id(player));
     if (special>0) {
-        uint32_t position[3],entry=preset(special);
+        uint32_t position[3],entry=pc_camera_preset(special);
         sample(target.center,player,target.heading,entry,position);
-        orient(target.heading+half(entry),half(entry+2));
+        orient(target.heading+half(entry+PC_PRESET_YAW),half(entry+PC_PRESET_PITCH));
         place(position);
     } else follow(&target,mode,delta,steps);
     fc_set_u32(PC_VIEW,previous);

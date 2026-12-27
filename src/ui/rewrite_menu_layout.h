@@ -88,6 +88,7 @@ static inline uint32_t pc_menu_weapon_shelf(unsigned group,int campaign,uint32_t
    cards, then a Hard/Normal/Easy row. Choices are signed halfwords. */
 enum {
     PC_MENU_CHOICE_COUNT=12, PC_MENU_ROW_CHOICE=14, PC_MENU_ROW_BYTES=20,
+    PC_MENU_LEVEL=0x488800, PC_MENU_LEVEL_SIDE=PC_MENU_LEVEL+PC_MENU_ROW_BYTES,
     PC_MENU_WEAPON_ICONS=0x487c48, PC_MENU_LOADOUT_BYTES=224,
     PC_MENU_CARD_OFFSET=3*PC_MENU_ROW_BYTES,
     PC_MENU_DIFFICULTY_P1=PC_MENU_WEAPON_ICONS+6*PC_MENU_ROW_BYTES,

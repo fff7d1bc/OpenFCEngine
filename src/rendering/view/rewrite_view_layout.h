@@ -3,6 +3,27 @@
 #ifndef FC_REWRITE_VIEW_LAYOUT_H
 #define FC_REWRITE_VIEW_LAYOUT_H
 #include "native_view_grid.h"
+#include <stdint.h>
+
+/* Each selectable mode points at a list of preset indices and supplies
+   the flags used while following the player. A preset holds two angles,
+   an adjustable height and a three-word offset. */
+enum {
+    PC_CAMERA_PRESETS=0x48c2a8, PC_CAMERA_PRESET_BYTES=20,
+    PC_PRESET_YAW=0, PC_PRESET_PITCH=2, PC_PRESET_HEIGHT=4, PC_PRESET_OFFSET=8,
+    PC_CAMERA_MODES=0x48c468, PC_CAMERA_MODE_BYTES=8,
+    PC_MODE_CHOICES=0, PC_MODE_FLAGS=4
+};
+enum {
+    FC_CAMERA_RISE=1, FC_CAMERA_FIXED_YAW=2,
+    FC_CAMERA_PROBE=4, FC_CAMERA_REGION=8
+};
+static inline uint32_t pc_camera_preset(uint32_t index) {
+    return PC_CAMERA_PRESETS+PC_CAMERA_PRESET_BYTES*index;
+}
+static inline uint32_t pc_camera_mode(uint32_t mode) {
+    return PC_CAMERA_MODES+PC_CAMERA_MODE_BYTES*mode;
+}
 
 enum {
     /* The results board also selects a player through the camera index. */

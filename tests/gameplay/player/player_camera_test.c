@@ -185,10 +185,47 @@ static void temporary_views(void) {
     assert(!fc_get_u8(STATE+785));
 }
 
+/* Mode profiles extend past the seven ordinary choices. Verify their
+   individual records independently of the startup code that writes them. */
+static void profiles(void) {
+    static const uint8_t flags[]={4,5,6,7,4,8,10,5,7,5,7,5,7,5,5};
+    static const uint8_t first[]={0,0,0,0,5,18,18,6,6,7,7,0,0,8,1};
+    for (unsigned i=0;i<sizeof flags;i++) {
+        uint32_t record=pc_camera_mode(i);
+        assert(record==0x48c468+8*i);
+        assert(fc_get_u32(record+4)==flags[i]);
+        assert(fc_get_u8(fc_get_u32(record)+1)==first[i]);
+    }
+
+    /* Only the first nine heights are prepared. The extra high view
+       retains its sentinel, even when reset is called a second time. */
+    static const uint32_t height[]={55296,128114,186368,55296,55296,95344,55296,55296,55296};
+    uint8_t saved[19*20];
+    memcpy(saved,fc_game_pointer(0x48c2a8),sizeof saved);
+    fc_prepare_camera_heights();
+    for (unsigned i=0;i<19;i++) {
+        uint32_t record=pc_camera_preset(i);
+        assert(record==0x48c2a8+20*i);
+        if (i<9) {
+            assert(fc_get_u32(record+4)==height[i]);
+            assert(!memcmp(fc_game_pointer(record),saved+i*20,4));
+            assert(!memcmp(fc_game_pointer(record+8),saved+i*20+8,12));
+        } else {
+            assert(!memcmp(fc_game_pointer(record),saved+i*20,20));
+        }
+    }
+    assert(fc_get_u32(pc_camera_preset(18)+4)==UINT32_MAX);
+    fc_set_u32(pc_camera_preset(1)+4,1234);
+    fc_prepare_camera_heights();
+    assert(fc_get_u32(pc_camera_preset(1)+4)==1234);
+}
+
 int main(void) {
     unsigned char *world=fc_game_storage_begin();
     assert(world);
     fc_geo_math(world);
+    fc_geo_views(world);
+    profiles();
     fc_geo_views(world);
     fc_set_u32(PC_SESSION,SESSION);
     fc_set_u32(PC_PHASE,FC_PHASE_PLAY);

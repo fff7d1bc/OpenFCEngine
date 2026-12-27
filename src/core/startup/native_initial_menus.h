@@ -7,6 +7,7 @@
 #include "platform/game_memory.h"
 #include "platform/rewrite_display_layout.h"
 #include "ui/rewrite_menu_layout.h"
+#include "native_initial_labels.h"
 
 /* Captions share the text slots filled by fc_init_language. Each button
    stores a menu action alongside the bitmap and layout data. */
@@ -45,7 +46,7 @@ static inline void fc_mn_dialogs(unsigned char *image) {
         gun=0x4865f0, heavy=0x4865e0, special=0x4865d0, jump=0x4865c8,
         action=0x4865bc, target=0x4865ac, jink_right=0x4865a0, jink_left=0x486594,
         map=0x48658c, camera=0x486580,
-        keyboard=0x486574, sidewinder=0x486560, gravis=0x486550,
+        sidewinder=0x486560, gravis=0x486550,
         display=0x486540, window_only=0x486520, fullscreen=0x486514, coloring=0x486500,
         processor=0x4864ec, configure=0x4864d0, audio=0x4864c8, glide=0x4864b8,
         filtering=0x4864ac, gamma_label=0x486498, minimum=0x486494,
@@ -84,7 +85,7 @@ static inline void fc_mn_dialogs(unsigned char *image) {
     fc_mn_accept(image,&row,1027);
 
     row=0x486118;
-    fc_mn_bind(image,&row,1130,keyboard);
+    fc_mn_bind(image,&row,1130,FC_CI_KEYBOARD_NAME);
     fc_mn_bind(image,&row,1131,sidewinder);
     fc_mn_bind(image,&row,1132,gravis);
     fc_mn_accept(image,&row,1133);
@@ -152,7 +153,7 @@ static inline void fc_mn_display(unsigned char *image) {
     fc_mn_word(image,0x486290,UINT32_MAX); /* no input profile selected */
 
     static const unsigned widths[]={320,400,480,512,640,800,960,1024,1120,1280,1600};
-    unsigned caption=0x48676c;
+    unsigned caption=FC_CI_UNKNOWN_NAME;
     for (unsigned i=0;i<sizeof widths/sizeof *widths;i++) {
         unsigned slot=pc_display_mode(i), w=widths[i], h=w*3/4;
         fc_mn_word(image,slot,w);
@@ -564,7 +565,8 @@ static inline void fc_mn_maps(unsigned char *image) {
 }
 
 static inline void fc_mn_levels(unsigned char *image) {
-    enum { levels=FC_ASSAULT_LEVELS, pictures=0x4887b0, rows=0x488800, arrows=0x488828,
+    enum { levels=FC_ASSAULT_LEVELS, pictures=0x4887b0, rows=PC_MENU_LEVEL,
+           arrows=PC_MENU_LEVEL_SIDE+PC_MENU_ROW_BYTES,
            buttons=PC_MENU_LEVEL_BUTTONS };
     for (unsigned side=0;side<2;side++) {
         unsigned list=pictures+4*levels*side;

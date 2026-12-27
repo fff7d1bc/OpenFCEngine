@@ -3,6 +3,7 @@
 
 #include "rendering/hud/hud.h"
 #include "resources/bitmap.h"
+#include "native_initial_labels.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -25,7 +26,6 @@ static inline void fc_ci_word(unsigned char *image, unsigned address, uint32_t v
 } while (0)
 
 enum {
-    FC_CI_KEYBOARD_NAME=0x486574, FC_CI_UNKNOWN_NAME=0x48676c,
     FC_CI_SEPARATOR=0x48af84
 };
 
