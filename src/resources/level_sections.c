@@ -12,7 +12,7 @@
 
 enum {
     SECT=0x53656374, SCTA=0x53635441, SLFX=0x534c4658,
-    SECTION_HEADER=1488, SECTION_ROWS=970,
+    SECTION_ROWS=970,
     GRID_CAPACITY=(PC_VIEW_FIELDS-PC_LIGHT_GRIDS)/4
 };
 
@@ -24,11 +24,11 @@ typedef struct {
 } Section;
 
 static int bind_section(Section *section,uint32_t base,uint32_t length) {
-    if (length<SECTION_HEADER) return 0;
+    if (length<PC_TERRAIN_SECTION_HEADER) return 0;
     int rows=(int16_t)fc_get_u16(base+SECTION_ROWS);
     int words=(int16_t)fc_get_u16(base+10);
     if (rows<0 || words<0) return 0;
-    uint32_t first=base+SECTION_HEADER+4*rows;
+    uint32_t first=base+PC_TERRAIN_SECTION_HEADER+4*rows;
     uint32_t second=first+2*words;
     uint32_t third=second+2*fc_get_u16(base+8);
     if (third>base+length) return 0;

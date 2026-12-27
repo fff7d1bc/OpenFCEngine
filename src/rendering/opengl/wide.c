@@ -324,7 +324,7 @@ static int validate_grid(int z,int x,int *z_count,int *x_count) {
             return 0;
         }
         if(sections>UINT32_MAX-4*id || !readable(sections+4*id,4) ||
-           !readable(fc_get_u32(sections+4*id),0x5d0)){
+           !readable(fc_get_u32(sections+4*id),PC_TERRAIN_SECTION_HEADER)){
             fail("shifted section pointer unreadable");
             if(wide.refused<8)fprintf(stderr,"wide grid cell z=%d x=%d id=%u word=%08x disk=%ux%u\n",col,row,id,cell,w,h);
             return 0;
@@ -359,7 +359,7 @@ static void auxiliary(int z,int x,int z_count,int x_count) {
                 if(*row&bit){fc_set_u32(entry,0);continue;}
                 *row|=bit;
                 if(fc_get_u32(entry)){
-                    if(!readable(fc_get_u32(entry+4),0x5d0)){fail("prepared section unreadable");return;}
+                    if(!readable(fc_get_u32(entry+4),PC_TERRAIN_SECTION_HEADER)){fail("prepared section unreadable");return;}
                     wide.sections++;if(window)wide.extra_sections++;
                 }
             }

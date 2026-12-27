@@ -17,6 +17,7 @@
 #include "rendering/models/animation.h"
 #include "rendering/models/native_packed.h"
 #include "rendering/view/camera.h"
+#include "rendering/view/rewrite_view_layout.h"
 
 static const volatile uint16_t *normal_table(void) {
     return fc_game_pointer(fc_get_u32(PC_NORM_TABLE));
@@ -179,7 +180,6 @@ uint32_t fc_launch_split(const FcFieldLaunch *launch,uint32_t target,
 }
 
 uint32_t fc_launch_debris(uint32_t model,const volatile uint32_t point[3],uint32_t actor) {
-    enum { CAMERA=0x511f48 };
     FcProjectileStart start={.model=model,.owner=actor,.gravity=0xa000};
     FcActorRequest request=projectile(FC_CLASS_SPLIT,actor,9,&start);
     request.seed.flags=9;
@@ -188,12 +188,12 @@ uint32_t fc_launch_debris(uint32_t model,const volatile uint32_t point[3],uint32
     /* The launch uses the player's camera. Actor initialization sees
        the previous camera again, including during any nested effects. */
     uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
-    uint32_t previous=fc_get_u32(CAMERA);
+    uint32_t previous=fc_get_u32(PC_VIEW);
     fc_select_camera(fc_player_camera_id(player));
-    uint32_t camera=fc_get_u32(CAMERA);
+    uint32_t camera=fc_get_u32(PC_VIEW);
     uint32_t speed=224+(fc_random_primary()&15);
     fc_high_arc(speed,start.field.velocity,point,fc_game_pointer(camera),start.gravity);
-    fc_set_u32(CAMERA,previous);
+    fc_set_u32(PC_VIEW,previous);
     return fc_create_local_actor(&request);
 }
 

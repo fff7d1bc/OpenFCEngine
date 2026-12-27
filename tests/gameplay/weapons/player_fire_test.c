@@ -8,6 +8,7 @@
 #include "gameplay/weapons/rewrite_field_layout.h"
 #include "gameplay/weapons/weapon_effects.h"
 #include "gameplay/actors/actor_class.h"
+#include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/player/rewrite_form_layout.h"
 #include "gameplay/combat/native_lock.h"
 #include "gameplay/combat/targeting.h"
@@ -342,11 +343,14 @@ int main(void) {
     check(9,0,3,0);
     fc_boost_slot(ACTOR,GUN);
     check(9,2,2,0);
-    fc_set_u32(PC_CADENCE_CAPACITY,9);
+    /* The live roster changes between attempts. Nine free slots block a
+       shot even when the total capacity is well above the reserve. */
+    fc_set_u32(PC_ACTIVE_COUNT,191);
+    fc_set_u32(0x50e424,200);
     fire(0);
     check(9,2,2,0);
     assert(origins==0 && !sounds);
-    fc_set_u32(PC_CADENCE_CAPACITY,10);
+    fc_set_u32(PC_ACTIVE_COUNT,190);
     fc_set_u8(ENTRY+36,13);
     fire(0);
     check(9,2,2,0);
@@ -358,11 +362,11 @@ int main(void) {
     fc_trigger_weapon(ACTOR,GUN);
     check(9,1,1,56);
     assert(origins==2 && shots==1 && directions==1);
-    fc_set_u32(PC_CADENCE_CAPACITY,9);
+    fc_set_u32(PC_ACTIVE_LIMIT,199);
     fire(1);
     check(9,1,1,0); /* Rejected with the final round ready. */
     assert(origins==2 && shots==1 && !predictions);
-    fc_set_u32(PC_CADENCE_CAPACITY,10);
+    fc_set_u32(PC_ACTIVE_LIMIT,200);
     fire(1);
     check(9,0,3,75); /* Boosted reload paid, primary burst restored. */
     assert(predictions==1 && shots==2);

@@ -22,7 +22,7 @@
 #include "rendering/view/scene_effects.h"
 
 enum {
-    TRACKED=0x511c08, DRAW_RANGE=0x20000, LINK_U=64, LINK_V=65, LINK_GROUPS=66,
+    DRAW_RANGE=0x20000, LINK_U=64, LINK_V=65, LINK_GROUPS=66,
     GLOW_CORE=120, GLOW_EDGE=124, GLOW_FLAGS=140, GLOW_CAP=142, GLOW_STEP=143, GLOW_ANGLE=144
 };
 
@@ -156,8 +156,8 @@ static void draw_glow(uint32_t owner,const uint32_t eye[3]) {
 }
 
 void fc_draw_effects(unsigned slot) {
-    uint32_t eye[3],actor=fc_get_u32(TRACKED);
-    if (actor) memcpy(eye,fc_game_pointer(actor+PC_ACTOR_X),sizeof eye);
+    uint32_t eye[3],guide=fc_get_u32(PC_ACTIVATION_CENTER);
+    if (guide) memcpy(eye,fc_game_pointer(guide+PC_ACTOR_X),sizeof eye);
     else fc_effect_center(slot,eye);
     fc_draw_strands(eye);
     fc_draw_bolts(eye);

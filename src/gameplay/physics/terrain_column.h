@@ -6,9 +6,8 @@
 
 /* One terrain column owns a variable list of surfaces and wall spans. */
 enum {
-    FC_COLUMN_CORNERS=0x48c608, FC_COLUMN_PLANES=0x48c7c8,
-    FC_COLUMN_MATERIALS=0x370, FC_COLUMN_TILE_LIST=0x5d0, FC_COLUMN_MAX_FACES=15, FC_COLUMN_LAST_TRIANGLE=59,
-    FC_COLUMN_LAST_SURFACE=70
+    FC_COLUMN_MATERIALS=0x370, FC_COLUMN_MAX_FACES=15,
+    FC_COLUMN_LAST_TRIANGLE=59, FC_COLUMN_LAST_SURFACE=70
 };
 
 typedef struct {
@@ -28,12 +27,13 @@ static inline int fc_terrain_column(uint32_t x,uint32_t z,FcTerrainColumn *colum
     uint32_t block=fc_get_u32(sections+pc_terrain_section_offset(cell));
     FcFloorTile tile=fc_floor_tile(block,x,z);
     uint32_t list=fc_get_u16(tile.column);
-    *column=(FcTerrainColumn){tile,block,block+FC_COLUMN_TILE_LIST+(list>>4),list&FC_COLUMN_MAX_FACES};
+    *column=(FcTerrainColumn){tile,block,block+PC_TERRAIN_SECTION_HEADER+(list>>4),
+                              list&FC_COLUMN_MAX_FACES};
     return column->count!=0;
 }
 
 static inline uint32_t fc_terrain_corner(FcFloorTile tile,unsigned shape,unsigned index) {
-    uint32_t offset=fc_get_u8(FC_COLUMN_CORNERS+4*shape+index);
+    uint32_t offset=fc_get_u8(PC_TERRAIN_FACE_CORNERS+4*shape+index);
     return (uint32_t)(int8_t)fc_get_u8(tile.corners+offset);
 }
 

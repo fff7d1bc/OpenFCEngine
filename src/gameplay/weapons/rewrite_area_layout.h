@@ -12,6 +12,8 @@
 enum {
     PC_AREA_LAST=0x4a2c90,
     PC_AREA_CHAINS=0x4a2c50, PC_AREA_POINTS=0x4a2ca8,
+    /* A chain publishes its source during impact creation. Splash damage
+       reads this actor key after the shake and flash callbacks. */
     PC_AREA_PENDING_SOURCE=0x4a2cb4, PC_AREA_LIST_FIRST=4,
     PC_AREA_NEXT=0, PC_AREA_RECIPIENT=4, PC_AREA_SOURCE=8, PC_AREA_PARENT=12,
     PC_AREA_RECIPIENT_ID=16, PC_AREA_SOURCE_ID=20,

@@ -52,12 +52,14 @@ static void visibility(void) {
     fc_set_u32(DIRECTORY+4,SECTION);
     for (unsigned i=0;i<21;i++) fc_set_u16(SECTION+0x374+4*i,32767);
     for (unsigned i=0;i<3;i++) fc_set_u32(CAMERA+PC_VIEW_MATRIX+i*16,65536);
-    fc_set_u32(CAMERA+PC_VIEW_EYE,2<<17);
-    fc_set_u32(CAMERA+PC_VIEW_EYE+8,0u-(1u<<17));
+    /* The terrain uses the three eye words following the inverse basis. */
+    fc_set_u32(CAMERA+124,2<<17);
+    fc_set_u32(CAMERA+128,113);
+    fc_set_u32(CAMERA+132,0u-(1u<<17));
     fc_prepare_terrain(0,0,TABLE,fc_game_pointer(BASIS));
     uint32_t center=TABLE+pc_view_tile_offset(2,2);
     assert(fc_get_u32(center)==65535 && fc_get_u32(center+4)==SECTION);
-    assert(!fc_get_u32(center+8) && fc_get_u32(center+16)==3u<<17);
+    assert(!fc_get_u32(center+8) && fc_get_u32(center+12)==0u-113 && fc_get_u32(center+16)==3u<<17);
     assert(fc_get_u32(BASIS)==8192 && fc_get_u32(BASIS+16)==65536 && fc_get_u32(BASIS+32)==8192);
     fc_set_u32(CAMERA+PC_VIEW_EYE+8,100u<<17);
     fc_prepare_terrain(0,0,TABLE,fc_game_pointer(BASIS));
@@ -79,12 +81,14 @@ static void group(void) {
     fc_set_u32(PC_LIGHT_GRIDS,0x10004001);
     memset(fc_game_pointer(0x4a3b08),10,256);
     memset(fc_game_pointer(0x4a3c08),20,256);
+    /* The last countdown exceeds its peak. Its folded value is 2. */
+    fc_set_u8(0x4a3c08+255,6);
     fc_set_u32(FC_DRAW_SHEETS,SHEET);
     fc_set_u16(MATERIAL,0xe800);
     fc_set_u16(UV,0x01ff);
-    fc_set_u8(FC_TERRAIN_SHAPES+1,3);
-    fc_set_u8(FC_TERRAIN_SHAPES+2,54);
-    fc_set_u8(FC_TERRAIN_SHAPES+3,51);
+    fc_set_u8(0x48c608+1,3);
+    fc_set_u8(0x48c608+2,54);
+    fc_set_u8(0x48c608+3,51);
     for (unsigned i=0;i<16;i++) fc_set_u32(SECTION+1488+4*i,1);
     memset(fc_game_pointer(POINTS),0x6d,PC_TERRAIN_POINT_BYTES);
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
@@ -96,6 +100,7 @@ static void group(void) {
     assert(fc_get_u8(POINTS+24*(17*4+4)+7)==2 && fc_get_u8(POINTS+24*(17*5)+7)==0x6d);
     assert(fc_get_u32(FC_DRAW_CURSOR)==PACKETS+15*FC_DRAW_PACKET_BYTES);
     assert(fc_get_u16(FC_TERRAIN_SCROLL)==0x1a01 && fc_get_u16(PACKETS+FC_DRAW_UV)==0x1c00);
+    assert(fc_get_u8(FC_TERRAIN_LIGHTS+255)==65);
     for (unsigned i=0;i<4;i++) assert(fc_get_u8(fc_draw_colour(PACKETS,i))==69);
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
     limit=2;

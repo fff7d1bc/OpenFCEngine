@@ -6,7 +6,7 @@
 #include "gameplay/player/native_form.h"
 #include "gameplay/player/rewrite_form_layout.h"
 #include "gameplay/actors/actor_lifecycle.h"
-#include "gameplay/actors/active_roster.h"
+#include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/physics/player_contact.h"
 #include "rendering/models/animation.h"
 #include "audio/game_audio.h"
@@ -19,6 +19,11 @@ static uint32_t movement,form;
 
 void fc_retire_actor(uint32_t body) {
     assert(body==FOCUS);
+    /* The guide is still selected when retirement begins. A callback
+       can rewrite both fields before the player consumes the press. */
+    assert(fc_get_u32(PC_ACTIVATION_CENTER)==body && !fc_get_u32(PLAYER+PC_PLAYER_MAP_STATE));
+    fc_set_u32(PC_ACTIVATION_CENTER,PROXY);
+    fc_set_u32(PLAYER+PC_PLAYER_MAP_STATE,2);
     ++dismissed;
 }
 uint32_t fc_clip_select(uint32_t state,uint32_t index,uint32_t request,uint8_t flags) {
@@ -112,10 +117,10 @@ int main(void) {
     assert(clips==8 && advances==6 && bounds==10 && refreshes==5);
 
     fc_set_u8(PLAYER+PC_PLAYER_SUPPRESS_INPUT,0);
-    fc_set_u32(PC_SELECTION_FOCUS,FOCUS);
+    fc_set_u32(0x511c08,FOCUS);
     fc_set_u32(PLAYER+PC_PLAYER_ACTIONS,held|FC_INPUT_MAP);
     m=fc_move_player(ACTOR,1,1);
-    assert(!m.started_change && dismissed==1 && !fc_get_u32(PC_SELECTION_FOCUS));
+    assert(!m.started_change && dismissed==1 && !fc_get_u32(PC_ACTIVATION_CENTER));
     assert(movement==FC_FORM_LIMITED && fc_get_u32(PLAYER+PC_PLAYER_MAP_STATE)==3);
     assert(fc_get_u32(ACTOR+PC_ACTOR_Z)==99);
     fc_game_storage_end();

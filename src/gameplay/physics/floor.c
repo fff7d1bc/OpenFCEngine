@@ -4,15 +4,14 @@
 #include "terrain_column.h"
 #include "gameplay/actors/rewrite_moving_platform_layout.h"
 #include "math/native_geometry.h"
+#include "math/normal_table.h"
 #include "platform/records.h"
-
-enum { NORMAL_TABLE=0x4a2b58 };
 
 static int tile_height(FcFloorTile tile,unsigned shape,uint32_t *height) {
     uint32_t a=fc_terrain_corner(tile,shape,0),b=fc_terrain_corner(tile,shape,1),c=fc_terrain_corner(tile,shape,2);
     FcSurfaceEdges edges;
     if (shape<=FC_COLUMN_LAST_TRIANGLE) {
-        unsigned plane=fc_get_u8(FC_COLUMN_PLANES+shape)>>3;
+        unsigned plane=fc_get_u8(PC_TERRAIN_FACE_CLASSES+shape)>>3;
         if (!fc_triangle_edges(plane,a,b,c,tile.u,tile.v,&edges)) return 0;
     } else {
         edges.left=fc_surface_edge(a,b,tile.u);
@@ -118,7 +117,7 @@ static void floor_normal(FcFloorTile tile,unsigned shape,volatile uint32_t norma
     uint32_t y=fc_terrain_corner(tile,shape,0);
     uint32_t a=fc_terrain_corner(tile,shape,1)-y,b=fc_terrain_corner(tile,shape,2)-y;
     unsigned plane;
-    if (shape<=FC_COLUMN_LAST_TRIANGLE) plane=fc_get_u8(FC_COLUMN_PLANES+shape)>>3;
+    if (shape<=FC_COLUMN_LAST_TRIANGLE) plane=fc_get_u8(PC_TERRAIN_FACE_CLASSES+shape)>>3;
     else if (tile.u>tile.v) plane=3;
     else {
         a=b;
@@ -135,7 +134,7 @@ static void floor_normal(FcFloorTile tile,unsigned shape,volatile uint32_t norma
     uint32_t up=plane==1 ? base+other : base-other;
     if (plane==1) a=0u-a;
     FcVector vector={(a<<first)-(b<<second),up,z};
-    fc_normalize(&vector,fc_game_pointer(fc_get_u32(NORMAL_TABLE)));
+    fc_normalize(&vector,fc_game_pointer(fc_get_u32(PC_NORM_TABLE)));
     normal[0]=vector.x;
     normal[1]=vector.y;
     normal[2]=vector.z;

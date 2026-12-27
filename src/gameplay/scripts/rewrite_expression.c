@@ -14,8 +14,7 @@
 #include "rewrite_messages.h"
 
 enum {
-    EMPTY_RESULT=0x4a3e34, STACK_BASE=0x4a3e38, INHIBIT=STACK_BASE+4*FC_EXPR_SLOTS,
-    SIGNED_BYTES=0x511e60
+    EMPTY_RESULT=0x4a3e34, STACK_BASE=0x4a3e38, INHIBIT=STACK_BASE+4*FC_EXPR_SLOTS
 };
 
 static uint8_t code_byte(uint32_t p,int opcode) {
@@ -39,7 +38,7 @@ static void publish(const FcExpression *s,unsigned op,uint32_t p,uint32_t value)
     fc_set_u32(p,value);
 }
 static uint32_t sample(uint32_t index,int single_byte) {
-    if (single_byte) return fc_get_u8(SIGNED_BYTES+index);
+    if (single_byte) return fc_get_u8(PC_SCRIPT_BYTES+index);
     return fc_get_u32(fc_get_u32(PC_SCRIPT_SAMPLES)+4*index);
 }
 

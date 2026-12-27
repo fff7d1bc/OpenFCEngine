@@ -75,10 +75,10 @@ int main(void) {
     assert(fc_get_u32(PC_ACTIVE_SLOTS)==A && fc_get_u32(PC_ACTIVE_SLOTS+4)==B);
     select_at(299,FC_TWO_CENTERS,2,0);
     assert(moved==1);
-    fc_set_u32(PC_SELECTION_FOCUS,SECOND);
+    fc_set_u32(PC_ACTIVATION_CENTER,SECOND);
     select_at(300,FC_ONE_CENTER,2,A);
     assert(moved==2 && !event_number && fc_get_u32(PC_ACTIVE_LIMIT)==300);
-    fc_set_u32(PC_SELECTION_FOCUS,0);
+    fc_set_u32(PC_ACTIVATION_CENTER,0);
     shorten=1;
     select_at(600,FC_TWO_CENTERS,1,A);
     assert(moved==3);
@@ -87,7 +87,12 @@ int main(void) {
     select_at(900,FC_ONE_CENTER,0,0);
     assert(stopped==1 && !(fc_get_u32(A+PC_ACTOR_FLAGS)&FC_ACTOR_CHANNEL_ACTIVE));
     fc_set_u8(PROGRAM,0);
-    select_at(1200,FC_TWO_CENTERS,1,0);
+    /* A guide replaces both centers even with a second player in range. */
+    fc_set_u32(PC_ACTIVATION_CENTER,FIRST);
+    select_at(1200,FC_TWO_CENTERS,0,0);
+    assert(started==1);
+    fc_set_u32(PC_ACTIVATION_CENTER,0);
+    select_at(1500,FC_TWO_CENTERS,1,0);
     assert(started==2);
     fc_game_storage_end();
     return 0;

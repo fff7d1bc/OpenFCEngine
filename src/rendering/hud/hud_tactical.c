@@ -13,8 +13,7 @@
 #include "gameplay/missions/native_progression.h"
 #include "math/native_vector.h"
 
-enum { TILE_SPAN=8192, SECTION_TILES=16, VIEW_HEIGHT=24*TILE_SPAN,
-       TILE_DIRECTORY=972, TILE_STREAM=1488, FACE_DIRECTIONS=0x48c7c8 };
+enum { TILE_SPAN=8192, SECTION_TILES=16, VIEW_HEIGHT=24*TILE_SPAN };
 
 static void clamp_center(uint32_t center,uint32_t half_width) {
     uint32_t z=fc_get_u32(center+8),x=fc_get_u32(center),pad=half_width-0x4000;
@@ -29,16 +28,16 @@ static void clamp_center(uint32_t center,uint32_t half_width) {
 
 static void tile_faces(uint32_t section,uint32_t tile,uint32_t x,uint32_t y,uint16_t xy[8]) {
     uint32_t base=section+3*(tile+(tile>>4)+4);
-    uint16_t entry=fc_get_u16(section+TILE_DIRECTORY+2*tile);
-    uint32_t stream=section+TILE_STREAM+(entry>>4);
+    uint16_t entry=fc_get_u16(section+PC_TERRAIN_TILE_DIRECTORY+2*tile);
+    uint32_t stream=section+PC_TERRAIN_SECTION_HEADER+(entry>>4);
     for (unsigned i=0;i<(entry&15u);i++) {
         uint32_t command=fc_get_u32(stream+4*i);
         unsigned face=(command>>15)&127;
         if (face>70) return;
         uint32_t heights=0;
         for (unsigned j=0;j<4;j++)
-            heights+=fc_hud_i8(base+fc_get_u8(FC_TERRAIN_SHAPES+4*face+j));
-        unsigned shape=fc_get_u8(FACE_DIRECTIONS+face)>>3;
+            heights+=fc_hud_i8(base+fc_get_u8(PC_TERRAIN_FACE_CORNERS+4*face+j));
+        unsigned shape=fc_get_u8(PC_TERRAIN_FACE_CLASSES+face)>>3;
         fc_radar_vertices(x,y,shape,xy);
         uint32_t packet=fc_hud_packet();
         fc_set_u32(packet,1024-heights);
@@ -95,7 +94,7 @@ static void arrow(uint32_t actor,uint32_t shape,uint32_t style,FcRadarPoint low,
         heights+=points[i][1];
     }
     uint32_t p=fc_hud_packet();
-    uint32_t colour=fc_get_u32(RADAR_COLOURS+4*(style&31));
+    uint32_t colour=fc_get_u32(pc_actor_colour_slot(style&31));
     fc_set_u32(p,fc_radar_depth(heights));
     fc_set_u8(p+FC_DRAW_COMMAND,0x53);
     uint32_t a=fc_radar_middle(points[0][2],points[1][2]);
@@ -129,7 +128,7 @@ static void units(FcRadarPoint low,FcRadarPoint high,uint32_t slot) {
         if ((style&0xe0)==0x40 && kind==FC_CLASS_SQUAD &&
             fc_get_u32(fc_get_u32(PC_SESSION)+PC_SESSION_MODE)==FC_SESSION_ASSAULT) {
             uint32_t offset=slot && fc_get_u8(PC_SPLIT)?100:0;
-            fc_radar_square(fc_radar_map(z,x),offset,fc_get_u32(RADAR_COLOURS+4*(style&31)));
+            fc_radar_square(fc_radar_map(z,x),offset,fc_get_u32(pc_actor_colour_slot(style&31)));
         }
         int player=kind==FC_CLASS_PLAYER;
         uint32_t shape=player?fc_get_u32(actor+PC_ACTOR_PLAYER)+PC_PLAYER_COLLIDER:actor+PC_ACTOR_MODEL;
@@ -153,7 +152,7 @@ static void pings(uint32_t table,FcRadarPoint low,uint32_t width) {
         if (!fc_radar_intersects(x,pad,VIEW_HEIGHT+pad)) continue;
         uint16_t point[4]={fc_radar_project(z),fc_radar_project(x),4096,0};
         unsigned index=fc_get_u8(table+TRACKING_COLOURS+i)&31;
-        fc_draw_glow(FC_GLOW_FAN,point,fc_get_u32(RADAR_COLOURS+4*index),0,32,radius,0xe00,0);
+        fc_draw_glow(FC_GLOW_FAN,point,fc_get_u32(pc_actor_colour_slot(index)),0,32,radius,0xe00,0);
     }
 }
 

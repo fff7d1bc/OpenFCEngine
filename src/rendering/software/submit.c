@@ -53,7 +53,7 @@ void fc_packet_setup(void) {
     uint32_t records=fc_game_allocate(FC_DRAW_PACKET_BYTES*PACKET_CAPACITY);
     fc_set_u32(FC_DRAW_RECORDS,records);
     fc_set_u32(FC_DRAW_CURSOR,records);
-    fc_set_u32(DP_ROTATION,0);
+    fc_set_u32(FC_DRAW_VIEW_INDEX,0);
     uint32_t buckets=fc_game_allocate(BUCKET_SIZE*(BUCKET_COUNT+1));
     fc_set_u32(DP_BUCKETS,buckets);
     fc_set_u32(DP_COUNT,BUCKET_COUNT);
@@ -115,7 +115,7 @@ void fc_submit_packets(int full_width) {
     if (start==end) return;
     uint32_t head=order_packets(start,end);
     if (fc_get_u8(PC_SPLIT) || full_width) {
-        prefix_command(head,16,!full_width && fc_get_u32(DP_ROTATION)?320:0,0);
+        prefix_command(head,16,!full_width && fc_get_u32(FC_DRAW_VIEW_INDEX)?320:0,0);
         prefix_command(head,8,full_width?640:320,480);
     }
     fc_set_u32(FC_DRAW_CURSOR,start);
@@ -131,6 +131,6 @@ void fc_submit_packets(int full_width) {
 void fc_submit_view(uint32_t view) {
     fc_set_u32(PC_CAMERA_INDEX,view);
     fc_submit_packets(0);
-    uint32_t next=fc_get_u32(DP_ROTATION)+1;
-    fc_set_u32(DP_ROTATION,(int32_t)next>=(int32_t)fc_get_u32(PC_PLAYER_COUNT)?0:next);
+    uint32_t next=fc_get_u32(FC_DRAW_VIEW_INDEX)+1;
+    fc_set_u32(FC_DRAW_VIEW_INDEX,(int32_t)next>=(int32_t)fc_get_u32(PC_PLAYER_COUNT)?0:next);
 }

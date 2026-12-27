@@ -10,6 +10,7 @@
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
+#include "gameplay/weapons/rewrite_area_layout.h"
 #include "gameplay/physics/floor.h"
 #include "resources/game_pool.h"
 #include "resources/effect_catalogue.h"
@@ -19,7 +20,7 @@
 enum { FIRST=TEST_RECORD(0x5000),SECOND=TEST_RECORD(0x5100),ACTOR=TEST_RECORD(0x5200),OTHER=TEST_RECORD(0x5600) };
 static uint32_t events[32],count;
 static const void *expected;
-static int reject;
+static int reject,replace_source;
 
 uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
     (void)target;
@@ -43,6 +44,7 @@ uint32_t fc_effect_dispatch(enum FcEffectHandler handler,FcEffectMessage message
 
 void fc_shake_view(uint32_t actor,uint32_t power) {
     assert((actor==ACTOR || actor==OTHER) && power==300);
+    if (replace_source && actor==OTHER) fc_set_u32(PC_AREA_PENDING_SOURCE,OTHER);
     events[count++]=101;
 }
 
@@ -59,7 +61,7 @@ void fc_sound_point(uint32_t cue,uint32_t x,uint32_t z) {
 
 void fc_area_damage(const volatile uint32_t origin[3],uint32_t power,uint32_t radius,uint32_t source) {
     assert(origin[0]==123 && origin[1]==234 && origin[2]==456);
-    assert(power==31 && radius==55 && !source);
+    assert(power==31 && radius==55 && source==(replace_source?OTHER:0));
     events[count++]=104;
 }
 
@@ -83,6 +85,7 @@ static void install(uint32_t definition,unsigned bank,uint8_t id,uint8_t kind,ui
 }
 
 static void chain(void) {
+    count=0;
     uint8_t bytes[77]={0};
     uint8_t *overrides=bytes+1;
     const uint32_t scale=3840,point[3]={123,234,456};
@@ -181,6 +184,14 @@ int main(void) {
     fc_set_u32(PC_PLAYER_ACTORS,ACTOR);
     fc_set_u32(PC_PLAYER_ACTORS+4,OTHER);
     chain();
+    /* The chain owns the pending source until impact creation returns.
+       Damage must see the latest value after both camera callbacks. */
+    replace_source=1;
+    fc_set_u32(0x4a2cb4,ACTOR);
+    chain();
+    assert(fc_get_u32(0x4a2cb4)==OTHER);
+    fc_set_u32(PC_AREA_PENDING_SOURCE,0);
+    replace_source=0;
     queue_and_reject();
     listeners();
     cyclic_successors();

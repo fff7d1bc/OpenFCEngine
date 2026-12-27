@@ -10,7 +10,7 @@
 #include "rendering/opengl/wide.h"
 
 enum {
-    HEIGHT_SAMPLES=12, TILE_OFFSETS=972, TILE_STREAM=1488, FACE_DIRECTIONS=0x48c7c8,
+    HEIGHT_SAMPLES=12,
     CORNER_BYTES=FC_TERRAIN_HEIGHTS*PC_POINT_BYTES
 };
 
@@ -146,7 +146,7 @@ static uint32_t depth(uint32_t point) {
 
 static void draw_face(uint32_t base,uint32_t command,uint32_t section,uint32_t tile) {
     if (!fc_wide_packet_room()) return;
-    uint32_t shape=FC_TERRAIN_SHAPES+4*((command>>15)&127);
+    uint32_t shape=PC_TERRAIN_FACE_CORNERS+4*((command>>15)&127);
     uint32_t point[4],any=0,common=255;
     for (unsigned i=0;i<4;i++) {
         point[i]=base+PC_POINT_BYTES*fc_get_u8(shape+i);
@@ -170,11 +170,11 @@ static void draw_face(uint32_t base,uint32_t command,uint32_t section,uint32_t t
 }
 
 static void tile_group(uint32_t section,uint32_t points,uint32_t z,uint32_t x,uint32_t tile) {
-    uint32_t offset=fc_get_u16(section+TILE_OFFSETS+2*tile)>>4;
-    uint32_t stream=section+TILE_STREAM+offset,side=tile;
+    uint32_t offset=fc_get_u16(section+PC_TERRAIN_TILE_DIRECTORY+2*tile)>>4;
+    uint32_t stream=section+PC_TERRAIN_SECTION_HEADER+offset,side=tile;
     for (unsigned visited=0;visited<16;stream+=4) {
         uint32_t command=fc_get_u32(stream),current=tile;
-        unsigned direction=fc_get_u8(FACE_DIRECTIONS+((command>>15)&127))&7;
+        unsigned direction=fc_get_u8(PC_TERRAIN_FACE_CLASSES+((command>>15)&127))&7;
         /* The low bit closes the current tile. The same tile may have
            several faces, each with its own direction and material. */
         if (command&1) {

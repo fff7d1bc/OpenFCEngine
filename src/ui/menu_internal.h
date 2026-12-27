@@ -16,7 +16,6 @@
 enum {
     PC_MENU_MODE_ROW=0x4876c0, PC_MENU_PLAYERS_ROW=0x4876d4,
     PC_MENU_PLAYERS_VALUE=0x48791e, PC_MENU_OTHER_MODE=0x4879e0,
-    PC_MENU_ASSAULT_ROWS=0x488250, PC_MENU_CAMPAIGN_ROWS=0x4882e0,
     PC_MENU_LEVEL=0x488800, PC_MENU_LEVEL_SIDE=0x488814,
     PC_MENU_LAST_X=0x499a80, PC_MENU_LAST_Y=0x499a84, PC_MENU_LAST_HELD=0x499a88,
     PC_MENU_X=0x499a90, PC_MENU_Y=0x499a94, PC_MENU_HELD=0x499a98,
@@ -32,8 +31,7 @@ static inline void menu_dirty_page(void) {
     fc_set_u32(flags,fc_get_u32(flags)|FC_ROW_DIRTY);
 }
 static inline uint32_t menu_map_row(int campaign) {
-    return mo_row_address(campaign?PC_MENU_CAMPAIGN_ROWS:PC_MENU_ASSAULT_ROWS,
-                          fc_get_u8(campaign?PC_SAVE_CW:PC_SAVE_PA));
+    return mo_selected_map(campaign,fc_get_u8(campaign?PC_SAVE_CW:PC_SAVE_PA));
 }
 
 void fc_menu_select_row(uint32_t row,int16_t choice);

@@ -89,7 +89,7 @@ static void commands_and_capacity(void) {
     assert(pc_fire_config(0)==0x4a2cb8);
     assert(pc_fire_config(16)==PC_CADENCE_CONFIG_COUNT);
     assert(pc_fire_config(UINT32_MAX)==0x4a2c88); /* failed lookup in init */
-    assert(PC_CADENCE_CAPACITY==PC_ACTIVE_COUNT+4);
+    assert(PC_ACTIVE_LIMIT==PC_ACTIVE_COUNT+4 && PC_ACTIVE_SLOTS==PC_ACTIVE_LIMIT+4);
     assert(PC_CADENCE_SCRIPT==156);
     /* Reserved commands 36 and 37 are classified but do nothing.
        Preserve each command's numeric identity at the observation hooks. */

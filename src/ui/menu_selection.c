@@ -77,7 +77,7 @@ static void change_gear(unsigned player,unsigned id) {
         int forward=id<FC_MENU_GROUPS;
         uint32_t icon=pc_menu_weapon_icon(player,group);
         uint32_t card=icon+PC_MENU_CARD_OFFSET;
-        uint32_t shelf=mc_shelf(group,fc_get_u8(PC_SAVE_MODE)==1,(uint32_t)(int8_t)fc_get_u8(PC_SAVE_UNLOCKED));
+        uint32_t shelf=pc_menu_weapon_shelf(group,fc_get_u8(PC_SAVE_MODE)==1,(uint32_t)(int8_t)fc_get_u8(PC_SAVE_UNLOCKED));
         int16_t old=menu_choice(icon);
         int16_t choice=old;
         fc_set_u8(PC_MENU_WEAPON_PENDING+pc_menu_weapon_slot(player,group),1);
@@ -146,7 +146,7 @@ static unsigned map_count(int campaign) {
 
 unsigned fc_menu_map_index(int campaign,uint32_t id) {
     unsigned i=0;
-    while (i<map_count(campaign) && fc_get_u32(mc_map_column(campaign,i))!=id) i++;
+    while (i<map_count(campaign) && fc_get_u32(pc_menu_map_row(campaign,i))!=id) i++;
     return i;
 }
 

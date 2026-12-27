@@ -11,6 +11,15 @@ enum {
     PC_TERRAIN_POINTS=0x50dc4c, PC_TERRAIN_POINT_BYTES=6936
 };
 
+/* A section starts with a fixed header including the tile directory.
+   Each tile stores a byte offset into the following face stream above
+   its low four count bits. Collision, the map and both views share it. */
+enum { PC_TERRAIN_TILE_DIRECTORY=972, PC_TERRAIN_SECTION_HEADER=1488 };
+
+/* Each face shape selects four corner offsets and one packed byte.
+   Its high bits describe the plane and the low three select a direction. */
+enum { PC_TERRAIN_FACE_CORNERS=0x48c608, PC_TERRAIN_FACE_CLASSES=0x48c7c8 };
+
 /* Mission setup arms one byte. The first actor record consumes it
    before decoding and builds the height field from the loaded grid.
    The last usable row leaves one more sample for interpolation. */

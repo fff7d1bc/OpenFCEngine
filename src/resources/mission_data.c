@@ -1,6 +1,7 @@
 /* Each visit creates the tables in game order. Later resources and
    even the release passes can retain references to earlier allocations. */
 #include "rendering/effects/rewrite_effect_layout.h"
+#include "rendering/effects/rewrite_dome_layout.h"
 #include "rendering/effects/native_generation.h"
 #include "rendering/hud/hud.h"
 #include "mission_data.h"
@@ -12,6 +13,7 @@
 #include "platform/records.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/actors/active_roster.h"
+#include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/actors/rewrite_actor_order.h"
 #include "gameplay/actors/rewrite_prop_layout.h"
 #include "gameplay/ai/rewrite_route_layout.h"
@@ -33,10 +35,6 @@
 #ifdef FC_DESKTOP_PLAYER
 #include "core/play_session.h"
 #endif
-
-enum {
-    MODEL_FLAGS=0x511c04
-};
 
 void fc_reset_level_catalogues(void) {
     fc_set_u32(PC_WEAPON_COUNT,0);
@@ -74,8 +72,9 @@ void fc_reset_fire_configs(void) {
 }
 
 static void actor_palette(void) {
-    enum { ACTOR_PALETTE=0x50e384 };
-    static const uint32_t colours[31]={
+    /* The authored list starts at entry one. */
+    const uint32_t first=pc_actor_colour_slot(1);
+    static const uint32_t colours[PC_ACTOR_COLOUR_COUNT-1]={
         0x00f800,0xf8000000,0x00f80000,0xf8f80000,0x00f8f800,0xf800f800,0xf8f8f800,0x0078f800,
         0x007800,0x78000000,0x00780000,0x78780000,0x00787800,0x78007800,0x78787800,0x00387800,
         0x00f800,0xf8000000,0x00f80000,0x8080f800,0xf8807000,0x80f88000,0x0000f800,0xf8000000,
@@ -83,16 +82,16 @@ static void actor_palette(void) {
     };
     static const uint32_t reset[]={
         PC_SELECTION_DEADLINE,PC_ACTOR_HEAD,PC_ACTOR_TAIL,PC_ACTOR_SERIAL,
-        PC_RPNS_BASE,PC_ACTIVE_COUNT,0x50e380
+        PC_RPNS_BASE,PC_ACTIVE_COUNT,PC_ACTOR_PALETTE
     };
     for (unsigned i=0;i<sizeof reset/sizeof *reset;i++) fc_set_u32(reset[i],0);
     /* Preserve the order of the three colors written before palette reset. */
-    fc_set_u32(ACTOR_PALETTE+4*2,colours[2]);
-    fc_set_u32(ACTOR_PALETTE+4*18,colours[18]);
-    fc_set_u32(ACTOR_PALETTE+4*24,colours[24]);
+    fc_set_u32(first+4*2,colours[2]);
+    fc_set_u32(first+4*18,colours[18]);
+    fc_set_u32(first+4*24,colours[24]);
     fc_set_u32(PC_RETRY_MASK,0);
-    for (unsigned i=0;i<31;i++)
-        if (i!=2 && i!=18 && i!=24) fc_set_u32(ACTOR_PALETTE+4*i,colours[i]);
+    for (unsigned i=0;i<PC_ACTOR_COLOUR_COUNT-1;i++)
+        if (i!=2 && i!=18 && i!=24) fc_set_u32(first+4*i,colours[i]);
     fc_set_u8(PC_FLIGHT_FIELD_PENDING,1);
     uint32_t session=fc_get_u32(PC_SESSION);
     uint32_t limit=fc_get_u32(session+PC_SESSION_MODE)==FC_SESSION_ASSAULT ? FC_SELECTION_PAIRED :
@@ -117,7 +116,7 @@ void fc_begin_level_data(void) {
     fc_set_u32(PC_ORDER_TABLE,table);
     fc_set_u32(table,0);
     fc_set_u32(PC_GRAPH_COUNT,0);
-    fc_set_u32(MODEL_FLAGS,fc_pool_alloc(1024,2));
+    fc_set_u32(PC_DOME_MASK_BUFFER,fc_pool_alloc(PC_DOME_MASK_BYTES,2));
     fc_set_u32(MODEL_POINTS,fc_pool_alloc(2048,2));
     fc_set_u32(MODEL_CLIP,fc_pool_alloc(256,2));
     fc_set_u16(FC_MODEL_UV_SHIFT,0);
@@ -203,7 +202,7 @@ void fc_end_level_entities(void) {
     fc_set_u32(PC_PROP_GRID,0);
     release_if_present(PC_PROP_AUDIO);
     clear_chain(PC_REGION_HEAD,PC_REGION_NEXT);
-    fc_pool_free(fc_get_u32(MODEL_FLAGS));
+    fc_pool_free(fc_get_u32(PC_DOME_MASK_BUFFER));
     fc_pool_free(fc_get_u32(MODEL_POINTS));
     fc_pool_free(fc_get_u32(MODEL_CLIP));
     fc_end_level_terrain();

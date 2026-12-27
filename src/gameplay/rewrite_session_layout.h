@@ -22,6 +22,16 @@ enum {
     PC_MISSION_PAUSED=0x511f68
 };
 
+/* The scoreboard allocates its cache on first draw, and the mission
+   releases it at teardown. Exit fades run on separate halfword clocks. */
+enum { PC_RESULTS_CACHE=0x4996d4, PC_EXIT_AGE=0x499730 };
+static inline uint32_t pc_player_exit_age(uint32_t slot) {
+    return PC_EXIT_AGE+2u*slot;
+}
+
+/* Signed script bytes are stored inline and reset at mission start. */
+enum { PC_SCRIPT_BYTES=0x511e60, PC_SCRIPT_BYTE_COUNT=128 };
+
 /* Bank pointers. Scripts access globals and references through PC_SESSION.
    The sample bank supplies the 32 random values prepared at mission start. */
 enum {

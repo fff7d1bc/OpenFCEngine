@@ -49,16 +49,15 @@
 #include "ui/menu.h"
 
 enum {
-    MS_PATH=0x499668, MS_INPUT=0x4996c0, MS_RESULTS=0x4996d4,
-    MS_MENU_KEYS=0x4996e0, MS_EXIT_AGE=0x499730,
-    MS_SLOTS=0x511e60, MS_MAPPED=0x511fa8
+    MS_PATH=0x499668, MS_INPUT=0x4996c0,
+    MS_MENU_KEYS=0x4996e0, MS_MAPPED=0x511fa8
 };
 
 static void reset_views(void) {
     fc_set_u32(PC_CAPTAIN_ACTOR,0);
     fc_set_u32(PC_MISSION_ACCOUNTED,0);
     for (unsigned i=0;i<2;++i) {
-        fc_set_u16(MS_EXIT_AGE+2*i,0);
+        fc_set_u16(pc_player_exit_age(i),0);
         fc_set_u16(pc_player_flash(i),0);
         fc_set_u32(MS_MENU_KEYS+8*i,65536);
         fc_set_u32(MS_MENU_KEYS+8*i+4,2);
@@ -78,7 +77,7 @@ static uint32_t mapped_loadout(uint32_t choice) {
 
 static void begin_mission(uint32_t archive) {
     fc_set_u32(0x511fb0,0);
-    fc_set_u32(MS_RESULTS,0);
+    fc_set_u32(PC_RESULTS_CACHE,0);
     fc_set_u32(MS_INPUT+4,0);
     fc_set_u32(MS_INPUT,0);
     fc_set_u8(PC_MISSION_FROZEN,0);
@@ -88,7 +87,7 @@ static void begin_mission(uint32_t archive) {
     fc_set_u32(PC_ACTIVATION_CENTER,0);
     fc_set_u32(MS_PATH,archive);
     fc_arena_reset();
-    memset(fc_game_pointer(MS_SLOTS),0,32*sizeof(uint32_t));
+    memset(fc_game_pointer(PC_SCRIPT_BYTES),0,PC_SCRIPT_BYTE_COUNT);
     fc_set_u32(PC_PLAYER_ACTORS,0);
     fc_set_u32(PC_MISSION_PAUSED,0);
     fc_reset_resource_queue();
@@ -185,7 +184,7 @@ static void release_mission(void) {
     fc_stream_interrupt();
     fc_reset_samples();
     fc_set_u32(fc_get_u32(PC_SESSION)+0x60,0);
-    uint32_t results=fc_get_u32(MS_RESULTS);
+    uint32_t results=fc_get_u32(PC_RESULTS_CACHE);
     if (results) fc_pool_free(results);
     fc_drain_strands();
     fc_end_effects();

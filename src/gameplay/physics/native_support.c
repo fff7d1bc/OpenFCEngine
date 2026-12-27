@@ -1,5 +1,6 @@
 /* Bounds and edge samples for triangle and quad floor tiles. */
 #include "native_support.h"
+#include "rewrite_terrain_layout.h"
 #include "math/native_vector.h"
 #include "math/native_integer.h"
 
@@ -45,5 +46,6 @@ int fc_inside_support_extent(uint32_t coordinate,uint32_t center,uint32_t radius
 FcFloorTile fc_floor_tile(uint32_t block,uint32_t x,uint32_t z) {
     uint32_t row=(x>>13)&15;
     uint32_t cell=row*16+((z>>13)&15);
-    return (FcFloorTile){block+3*(cell+row+4),block+0x3cc+2*cell,(z&8191)<<3,(x&8191)<<3};
+    return (FcFloorTile){block+3*(cell+row+4),block+PC_TERRAIN_TILE_DIRECTORY+2*cell,
+                         (z&8191)<<3,(x&8191)<<3};
 }

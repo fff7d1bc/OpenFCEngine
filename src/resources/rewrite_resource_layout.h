@@ -11,6 +11,15 @@ enum {
     PC_CHUNK_SPAN=4, PC_CHUNK_HEADER_BYTES=12
 };
 
+/* While loading Cobj chunks the four lookup banks borrow consecutive
+   ranges of the terrain point buffer. The pointers themselves are
+   separate globals and do not follow the order of the ranges. */
+enum {
+    PC_COBJ_VERTEX_BANK=0x4a0574, PC_COBJ_NORMAL_BANK=0x4a059c,
+    PC_COBJ_RADIUS_BANK=0x4a0594, PC_COBJ_REFERENCE_BANK=0x4a058c,
+    PC_COBJ_BANK_CAPACITY=256, PC_COBJ_BANK_BYTES=4*PC_COBJ_BANK_CAPACITY
+};
+
 static inline uint32_t pc_resource_offset_slot(uint32_t descriptor,unsigned index) {
     return descriptor+PC_RESOURCE_OFFSETS+4*index;
 }

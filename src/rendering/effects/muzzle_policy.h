@@ -18,7 +18,7 @@
 #endif
 
 static inline int fc_muzzle_target(uint32_t descriptor) {
-    return descriptor==0x0048c520u && fc_get_u32(descriptor+0x18)==3 &&
+    return descriptor==PC_FLASH_STYLE && fc_get_u32(descriptor+0x18)==3 &&
         fc_get_u32(descriptor+0x14)==9;
 }
 static inline int fc_muzzle_original_corner(uint32_t packet) {

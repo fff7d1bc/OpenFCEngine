@@ -7,6 +7,8 @@
 #include <stdint.h>
 
 enum {
+    /* Rotates after each submission. The HUD uses it to anchor player two. */
+    FC_DRAW_VIEW_INDEX=0x499b24,
     FC_DRAW_RECORDS=0x499b0c, FC_DRAW_SHEETS=0x50dc20, FC_DRAW_CURSOR=0x511dc0,
     FC_DRAW_COMMAND=4, FC_DRAW_FORMAT=5, FC_DRAW_BLEND=6, FC_DRAW_SLOT=7,
     FC_DRAW_UV=8, FC_DRAW_PALETTE=16, FC_DRAW_PIXELS=20,

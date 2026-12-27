@@ -27,10 +27,4 @@ static inline FcMenuLabel fc_menu_label(FcMenuCaption caption,int crime) {
     }
 }
 
-static inline uint32_t mc_shelf(unsigned slot,unsigned crime,uint32_t progress) {
-    return (crime ? 0x487620u+15u*progress : 0x487610u)+5u*slot;
-}
-static inline uint32_t mc_map_column(unsigned crime,uint32_t index) {
-    return (crime?0x4882e0u:0x488250u)+24u*index;
-}
 #endif

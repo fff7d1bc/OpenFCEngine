@@ -206,7 +206,7 @@ static int check_aim(void *context,enum FcCadenceQuery query) {
 }
 
 uint8_t fc_update_cadence(uint32_t weapon,uint32_t elapsed,uint32_t actor,uint32_t parent,uint32_t commit) {
-    uint32_t capacity=fc_get_u32(PC_CADENCE_CAPACITY),active=fc_get_u32(PC_ACTIVE_COUNT);
+    uint32_t capacity=fc_get_u32(PC_ACTIVE_LIMIT),active=fc_get_u32(PC_ACTIVE_COUNT);
     if (!fc_cadence_room(capacity,active).allowed || !fc_get_u32(weapon+PC_CADENCE_CONFIG)) return 0;
     if (parent) commands(weapon,parent);
     commands(weapon,actor);

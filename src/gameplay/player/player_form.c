@@ -5,7 +5,7 @@
 #include "native_form.h"
 #include "player_state.h"
 #include "gameplay/actors/actor_lifecycle.h"
-#include "gameplay/actors/active_roster.h"
+#include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/physics/player_contact.h"
 #include "rendering/models/animation.h"
 #include "audio/game_audio.h"
@@ -25,7 +25,7 @@ static void consume_displacement(uint32_t actor,uint32_t player) {
 
 /* Failure to accept a new request leaves any pending change intact. */
 static void request_change(uint32_t actor,uint32_t player) {
-    if (fc_get_u8(player+PC_PLAYER_FORM_DIRECTION) || fc_get_u32(PC_SELECTION_FOCUS)
+    if (fc_get_u8(player+PC_PLAYER_FORM_DIRECTION) || fc_get_u32(PC_ACTIVATION_CENTER)
         || fc_get_u8(player+PC_PLAYER_LOSS_MARKER)) return;
     if (fc_get_u8(player+PC_PLAYER_FORM_BLOCKED)) fc_sound_event(42,actor);
     else fc_set_u8(player+PC_PLAYER_REQUESTED_FORM,1u-fc_get_u8(player+PC_PLAYER_FORM));
@@ -82,15 +82,16 @@ static void change_shape(uint32_t actor,uint32_t player,uint32_t proxy,FcFormSte
 }
 
 static uint32_t restrict_input(uint32_t actor,uint32_t player,uint32_t actions) {
-    uint32_t focus=fc_get_u32(PC_SELECTION_FOCUS);
-    if (!focus) {
+    uint32_t guide=fc_get_u32(PC_ACTIVATION_CENTER);
+    if (!guide) {
         int16_t delay=(int16_t)fc_get_u16(player+PC_PLAYER_EFFECT_TIME);
         uint32_t current=fc_get_u32(actor+PC_ACTOR_PLAYER);
         if (delay<=0 && !fc_get_u8(current+PC_PLAYER_LOSS_MARKER)) return actions;
     } else if (fc_player_actions(player)&FC_INPUT_MAP) {
-        fc_retire_actor(focus);
+        /* Retire the guide before consuming Map and clearing its center. */
+        fc_retire_actor(guide);
         fc_set_u32(player+PC_PLAYER_MAP_STATE,3);
-        fc_set_u32(PC_SELECTION_FOCUS,0);
+        fc_set_u32(PC_ACTIVATION_CENTER,0);
     }
     fc_player_set_actions(player,fc_player_actions(player)&FC_FORM_LIMITED);
     return actions&FC_FORM_LIMITED;

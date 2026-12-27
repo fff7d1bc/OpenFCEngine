@@ -12,14 +12,13 @@
 #include "ui/local_play.h"
 
 enum {
-    DRAW_ROTATION=0x499b24, NOTICES=0x48b7fc, NOTICE_INDEX=164, NOTICE_TIME=174,
-    SESSION_PAIR_ONE=108, SESSION_PAIR_TWO=PC_SESSION_CPU_GROUND,
+    CAMERA_NOTICES=0x48b7fc,
     SESSION_TOTAL_ONE=132, SESSION_TOTAL_TWO=136,
     CAPTAIN_DISPLAY=164
 };
 
 static int second_view(void) {
-    return fc_get_u8(PC_SPLIT) && fc_get_u32(DRAW_ROTATION)==1;
+    return fc_get_u8(PC_SPLIT) && fc_get_u32(FC_DRAW_VIEW_INDEX)==1;
 }
 
 static uint8_t slot(uint32_t actor) {
@@ -88,9 +87,9 @@ static void health(uint32_t actor) {
 
 static void notice(uint32_t actor) {
     uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
-    if ((int16_t)fc_get_u16(player+NOTICE_TIME)<=0) return;
-    uint32_t index=fc_get_u8(player+NOTICE_INDEX);
-    const char *text=fc_game_pointer(fc_get_u32(fc_get_u32(NOTICES)+4*index));
+    if ((int16_t)fc_get_u16(player+PC_PLAYER_CAMERA_HOLD)<=0) return;
+    uint32_t index=fc_get_u8(player+PC_PLAYER_CAMERA_MODE);
+    const char *text=fc_game_pointer(fc_get_u32(fc_get_u32(CAMERA_NOTICES)+4*index));
     uint32_t x=2;
     if (fc_get_u8(player+PC_PLAYER_INDEX)==1 && fc_get_u8(PC_SPLIT))
         x=158-(uint32_t)((int32_t)fc_text_width(text)/2);
@@ -111,7 +110,7 @@ static void score_line(enum FcScoreLine line,int left,uint32_t margin,uint32_t e
 }
 
 static void pair_text(char text[32],int second) {
-    uint32_t pair=fc_get_u32(PC_SESSION)+(second?SESSION_PAIR_TWO:SESSION_PAIR_ONE);
+    uint32_t pair=fc_get_u32(PC_SESSION)+(second?PC_SESSION_CPU_GROUND:PC_SESSION_GROUND);
     fc_score_pair(text,(int32_t)fc_get_u32(pair),(int32_t)fc_get_u32(pair+4));
 }
 

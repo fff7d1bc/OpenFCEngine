@@ -158,12 +158,24 @@ static void visit(unsigned mode) {
     fc_begin_level_math();
     fc_reset_fire_configs();
     fc_set_u32(0x4a2910,0x76543200);
+    memset(fc_game_pointer(0x4a3b08),0x6d,514);
+    memset(fc_game_pointer(0x50e380),0x6d,128);
     fc_begin_level_data();
     assert(fc_get_u32(0x4a2910)==0x76543201);
     assert(!fc_get_u32(PC_GRAPH_COUNT) && !fc_get_u32(PC_WEAPON_COUNT));
     assert(!fc_get_u32(PC_CADENCE_CONFIG_COUNT));
     assert(fc_get_u32(0x50e424)==(mode==1 ? 254u : mode==2 ? 300u : 200u));
-    assert(fc_get_u32(0x4a058c)==fc_get_u32(PC_TERRAIN_POINTS)+3072);
+    /* Model loading borrows four consecutive banks from the terrain
+       points. Their pointer fields occur in a different order. */
+    uint32_t points=fc_get_u32(PC_TERRAIN_POINTS);
+    assert(points && fc_get_u32(0x4a0574)==points && fc_get_u32(0x4a059c)==points+1024);
+    assert(fc_get_u32(0x4a0594)==points+2048 && fc_get_u32(0x4a058c)==points+3072);
+    uint32_t masks=fc_get_u32(0x511c04);
+    assert(masks && masks!=points && fc_game_readable(masks,1024));
+    for (unsigned i=0;i<514;i++) assert(!fc_get_u8(0x4a3b08+i));
+    assert(!fc_get_u32(0x50e380) && fc_get_u32(0x50e384)==0x00f800);
+    assert(fc_get_u32(0x50e3c4)==0x00f800 && fc_get_u32(0x50e3c8)==0xf8000000);
+    assert(fc_get_u32(0x50e3cc)==0x00f80000 && fc_get_u32(0x50e3fc)==0x78787800);
     assert(!fc_get_u32(PC_RULE_TABLE) && !fc_get_u32(PC_RULE_COUNT));
     fc_begin_level_entities();
     scripts();

@@ -17,11 +17,10 @@
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/mission_view.h"
 #include "gameplay/combat/damage.h"
+#include "gameplay/weapons/rewrite_area_layout.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "audio/game_audio.h"
 #include "math/native_geometry.h"
-
-enum { DAMAGE_SOURCE=0x4a2cb4 };
 
 static uint32_t effect_definition(uint32_t code,uint32_t bank) {
     return fc_get_u32(PC_FX_DEFINITIONS+fc_effect_bank_offset(bank,code));
@@ -148,7 +147,7 @@ static void dispatch_birth(uint32_t owner,const volatile uint32_t point[3]) {
     uint16_t power=fc_get_u16(definition+PC_FX_DEF_RELAY);
     if (power) {
         int16_t radius=(int16_t)fc_get_u16(definition+48);
-        if (radius>0) fc_area_damage(point,power,radius,fc_get_u32(DAMAGE_SOURCE));
+        if (radius>0) fc_area_damage(point,power,radius,fc_get_u32(PC_AREA_PENDING_SOURCE));
         else send(owner,9,NULL);
     }
 }

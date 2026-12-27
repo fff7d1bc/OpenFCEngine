@@ -69,6 +69,21 @@ enum {
     PC_MENU_CW_TITLE=0x488228, PC_MENU_PA_TITLE=0x488200
 };
 
+/* The six PA rows precede the campaign rows. A lookup by button
+   uses an unsigned index. A selection from a save is a signed byte. */
+enum {
+    PC_MENU_ASSAULT_ROWS=0x488250, PC_MENU_MAP_BYTES=24,
+    PC_MENU_CAMPAIGN_ROWS=PC_MENU_ASSAULT_ROWS+FC_ASSAULT_SLOTS*PC_MENU_MAP_BYTES,
+    PC_MENU_PA_WEAPONS=0x487610, PC_MENU_CW_WEAPONS=0x487620
+};
+static inline uint32_t pc_menu_map_row(int campaign,uint32_t index) {
+    return (campaign?PC_MENU_CAMPAIGN_ROWS:PC_MENU_ASSAULT_ROWS)+PC_MENU_MAP_BYTES*index;
+}
+/* Three groups of five choices. PA always uses its single unlock table. */
+static inline uint32_t pc_menu_weapon_shelf(unsigned group,int campaign,uint32_t progress) {
+    return (campaign?PC_MENU_CW_WEAPONS+15u*progress:PC_MENU_PA_WEAPONS)+5u*group;
+}
+
 /* The two loadout panels each contain three weapon icons, the matching
    cards, then a Hard/Normal/Easy row. Choices are signed halfwords. */
 enum {

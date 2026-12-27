@@ -6,7 +6,6 @@
 
 enum {
     PC_CADENCE_CONFIGS=0x4a2cb8, PC_CADENCE_CONFIG_COUNT=0x4a2fb8,
-    PC_CADENCE_CAPACITY=0x50e424,   /* active actor slots, compared with PC_ACTIVE_COUNT */
     PC_CADENCE_SCRIPT=PC_ACTOR_EVENT_SCRIPT
 };
 

@@ -13,6 +13,14 @@ static void check_polls(void) {
     const unsigned player[]={30,31,29,28,26,22,24,27,25,19,20,21,23,18,16};
     assert(PC_INPUT_PLAYERS==2 && pc_input_word(0)==0x511f38 && pc_input_word(1)==0x511f3c);
     assert(FC_INPUT_POLLS==15 && FC_PERSONAL_BINDINGS==14);
+    assert(PC_KEY_ESCAPE==0x48afa0 && PC_BINDING_BYTES==8);
+    assert(PC_PRESET_ROWS==FC_PERSONAL_BINDINGS+1 && PC_LIVE_ROWS==16);
+    for (unsigned player=0;player<2;player++) {
+        for (unsigned preset=0;preset<3;preset++)
+            assert(pc_key_preset(player,preset)==(player?0x48b120u:0x48afb8u)+120*preset);
+        for (unsigned row=0;row<16;row++)
+            assert(pc_key_row(player,row)==(player?0x511ca0u:0x511c20u)+8*row);
+    }
     for (unsigned i=0;i<15;i++) {
         FcBindingPoll p=fc_binding_poll(i);
         assert(p.slot==bindings[i] && p.action==(1u<<published[i]));

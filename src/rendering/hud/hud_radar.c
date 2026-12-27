@@ -87,7 +87,7 @@ static void markers(uint32_t actor,uint32_t offset) {
         uint32_t p=table+TRACKING_POSITIONS+4*i;
         FcRadarPoint point=fc_radar_map(fc_hud_i16(p)<<9,fc_hud_i16(p+2)<<9);
         unsigned colour=fc_get_u8(table+TRACKING_COLOURS+i)&31;
-        fc_radar_square(point,offset,fc_get_u32(RADAR_COLOURS+4*colour));
+        fc_radar_square(point,offset,fc_get_u32(pc_actor_colour_slot(colour)));
     }
 }
 

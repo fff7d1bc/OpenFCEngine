@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "platform/game_memory.h"
+#include "input/rewrite_input_layout.h"
 
 /* All keys refer to the same set of world records. Shared device
    names point into the front-end label slots,
@@ -24,9 +25,7 @@ static inline void fc_ci_word(unsigned char *image, unsigned address, uint32_t v
 
 enum {
     FC_CI_KEYBOARD_NAME=0x486574, FC_CI_UNKNOWN_NAME=0x48676c,
-    FC_CI_SEPARATOR=0x48af84,
-    FC_CI_KEY_NAMES=0x48b2e8, FC_CI_DEVICE_NAMES=0x48b488,
-    FC_CI_PAD_NAMES=0x48b498, FC_CI_UNKNOWN=0x48b540
+    FC_CI_SEPARATOR=0x48af84
 };
 
 static inline void fc_ci_services(unsigned char *image) {
@@ -45,7 +44,7 @@ static inline void fc_ci_services(unsigned char *image) {
     FC_CI_SLOT(0x48af68,0x48af78,"Thrash Window");
 
     FC_CI_SLOT(FC_CI_SEPARATOR,0x48af88,"\\");
-    FC_CI_SLOT(0x48b2d8,FC_CI_KEY_NAMES,"GlblData");
+    FC_CI_SLOT(0x48b2d8,PC_KEY_NAMES,"GlblData");
     FC_CI_SLOT(0x48b758,0x48b760,"%s: %c");
     FC_CI_SLOT(0x48b760,0x48b768,"%s: %s");
     FC_CI_SLOT(0x48b768,0x48b778,"controls.txt");
@@ -78,7 +77,7 @@ static inline void fc_ci_presets(unsigned char *image) {
         map, camera, step_left, step_right, heavy, target
     };
     fc_ci_pair(image,0x48af98,0,'P');
-    fc_ci_pair(image,0x48afa0,0,FC_CI_ESC); /* shared by both players */
+    fc_ci_pair(image,PC_KEY_ESCAPE,0,FC_CI_ESC); /* shared by both players */
     fc_ci_word(image,0x48afa8,FC_CI_KEYBOARD_NAME);
     fc_ci_word(image,0x48afac,0x48b2a0);
     fc_ci_word(image,0x48afb0,0x48b290);
@@ -87,9 +86,9 @@ static inline void fc_ci_presets(unsigned char *image) {
     FC_CI_SLOT(0x48b2a0,0x48b2b0,"Gamepad:Sony");
 
     /* Each player has a keyboard preset and two joystick presets.
-       Live preview overrides for player one belong to the importer. */
-    for (unsigned player=0;player<2;player++) {
-        unsigned keyboard=0x48afb8+player*3*120;
+       Live overrides for player one belong to the importer. */
+    for (unsigned player=0;player<PC_INPUT_PLAYERS;player++) {
+        unsigned keyboard=pc_key_preset(player,0);
         fc_ci_pair(image,keyboard+8*forward,0,FC_CI_NUM0+8);
         fc_ci_pair(image,keyboard+8*backward,0,FC_CI_NUM0+5);
         fc_ci_pair(image,keyboard+8*turn_right,0,FC_CI_NUM0+6);
@@ -105,7 +104,7 @@ static inline void fc_ci_presets(unsigned char *image) {
         fc_ci_pair(image,keyboard+8*heavy,0,player?FC_CI_SUB:FC_CI_ALT);
         fc_ci_pair(image,keyboard+8*target,0,player?FC_CI_NUM0+1:FC_CI_NUM0);
         for (unsigned alternate=0;alternate<2;alternate++) {
-            unsigned pad=keyboard+120*(1+alternate);
+            unsigned pad=pc_key_preset(player,1+alternate);
             fc_ci_pair(image,pad+8*forward,1,20);
             fc_ci_pair(image,pad+8*backward,1,21);
             fc_ci_pair(image,pad+8*turn_right,1,19);
@@ -142,7 +141,7 @@ static inline void fc_ci_key(unsigned char *image, unsigned *cursor,
     *row+=8;
 }
 static inline void fc_ci_names(unsigned char *image) {
-    unsigned cursor=0x48b758, key=FC_CI_KEY_NAMES;
+    unsigned cursor=0x48b758, key=PC_KEY_NAMES;
     char name[16];
     static const struct { const char *token; unsigned code; } directions[]={
         {"Left",FC_CI_LEFT},{"Right",FC_CI_RIGHT},{"Up",FC_CI_UP},{"Down",FC_CI_DOWN}
@@ -150,7 +149,7 @@ static inline void fc_ci_names(unsigned char *image) {
     for (unsigned i=0;i<4;i++) {
         unsigned label=fc_ci_token(image,&cursor,directions[i].token);
         fc_ci_pair(image,key,label,directions[i].code);
-        fc_ci_pair(image,FC_CI_PAD_NAMES+8*i,label,18+i);
+        fc_ci_pair(image,PC_PAD_NAMES+8*i,label,18+i);
         key+=8;
     }
     for (unsigned n=0;n<10;n++) {
@@ -200,15 +199,15 @@ static inline void fc_ci_names(unsigned char *image) {
     fc_ci_key(image,&cursor,&key,";",0xba);
     fc_ci_key(image,&cursor,&key,"`",0xc0);
 
-    fc_ci_word(image,FC_CI_DEVICE_NAMES,FC_CI_KEYBOARD_NAME);
-    fc_ci_word(image,FC_CI_DEVICE_NAMES+4,fc_ci_token(image,&cursor,"Joystick"));
-    fc_ci_word(image,FC_CI_DEVICE_NAMES+8,fc_ci_token(image,&cursor,"Mouse"));
-    unsigned pad=FC_CI_PAD_NAMES+4*8;
+    fc_ci_word(image,PC_DEVICE_NAMES,FC_CI_KEYBOARD_NAME);
+    fc_ci_word(image,PC_DEVICE_NAMES+4,fc_ci_token(image,&cursor,"Joystick"));
+    fc_ci_word(image,PC_DEVICE_NAMES+8,fc_ci_token(image,&cursor,"Mouse"));
+    unsigned pad=PC_PAD_NAMES+4*8;
     for (unsigned button=0;button<=16;button++) {
         snprintf(name,sizeof name,"Button%u",button);
         fc_ci_key(image,&cursor,&pad,name,button);
     }
-    fc_ci_pair(image,FC_CI_UNKNOWN,FC_CI_UNKNOWN_NAME,'0');
+    fc_ci_pair(image,PC_UNKNOWN_KEY,FC_CI_UNKNOWN_NAME,'0');
 }
 
 /* RGB555 menu inks. The stream initializer converts only entries 0..15

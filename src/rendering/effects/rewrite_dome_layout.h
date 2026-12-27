@@ -1,8 +1,10 @@
 /* Each dome owns its vertex and face lists. Projection borrows the
-   terrain points and model flags from shared scratch buffers. */
+   terrain points and a mask buffer allocated once per mission. */
 #ifndef FC_REWRITE_DOME_LAYOUT_H
 #define FC_REWRITE_DOME_LAYOUT_H
 #include "native_shape.h"
+
+enum { PC_DOME_MASK_BUFFER=0x511c04, PC_DOME_MASK_BYTES=1024 };
 
 enum {
     PC_DOME_VERTICES=0, PC_DOME_FACES=4,

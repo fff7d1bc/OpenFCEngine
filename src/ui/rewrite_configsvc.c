@@ -1,5 +1,6 @@
 /* Adapt the packed PC settings and menu arguments to the desktop session.
    Profile files are owned by the frontend. */
+#include "input/rewrite_input_layout.h"
 #include "platform/rewrite_display_layout.h"
 #include "audio/game_audio.h"
 #include "ui/frontend_actions.h"
@@ -16,9 +17,7 @@ enum {
     CFG_DEFAULT_NAME=0x4875bc, CFG_PERSON=0x511de0,
     CFG_PROCESSOR=0x48ce0e,
     CFG_SCRATCH=0x499760, CFG_PATH_CAPACITY=264,
-    CFG_PRESETS=0x4a01b0, CFG_KEYS1=0x511c20, CFG_KEYS2=0x511ca0,
-    CFG_KEYBOARD=0x48b2e8, CFG_JOYSTICK=0x48b498, CFG_DEVICES=0x48b488,
-    CFG_UNKNOWN=0x48b540
+    CFG_PRESETS=0x4a01b0
 };
 
 void fc_config_load_preferences(void) {
@@ -61,12 +60,13 @@ uint32_t fc_config_data_path(FcInstallDirectory directory,uint32_t name) {
     return CFG_SCRATCH;
 }
 
-fc_key_source fc_key_sources[2];
+_Static_assert(FC_KEY_ROWS+1==PC_PRESET_ROWS, "one reserved pair per preset");
+fc_key_source fc_key_sources[PC_INPUT_PLAYERS];
 
 static int cfg_key_lookup(unsigned type,const char *name,uint32_t *code) {
-    uint32_t first=type?CFG_JOYSTICK:CFG_KEYBOARD;
-    uint32_t end=type?CFG_UNKNOWN:CFG_DEVICES;
-    for (uint32_t p=first;p<end;p+=8) {
+    uint32_t first=type?PC_PAD_NAMES:PC_KEY_NAMES;
+    uint32_t end=type?PC_UNKNOWN_KEY:PC_DEVICE_NAMES;
+    for (uint32_t p=first;p<end;p+=PC_BINDING_BYTES) {
         if (!strcmp(name,fc_game_pointer(fc_get_u32(p)))) {
             *code=fc_get_u32(p+4);
             return 1;
@@ -108,7 +108,7 @@ void fc_config_load_bindings(void) {
     };
     FILE *file=fc_game_open("controls.txt");
     unsigned reads=0;
-    for (unsigned player=0;player<2;player++) {
+    for (unsigned player=0;player<PC_INPUT_PLAYERS;player++) {
         fc_key_set set={0};
         fc_key_source source=FC_KEYS_MISSING;
         if (file) {
@@ -123,20 +123,20 @@ void fc_config_load_bindings(void) {
             if (player && fc_key_sources[0]==FC_KEYS_EMPTY) source=FC_KEYS_EMPTY;
         }
         fc_key_sources[player]=source;
-        uint32_t dest=player?CFG_KEYS2:CFG_KEYS1;
+        uint32_t dest=pc_key_row(player,0);
         if (source==FC_KEYS_LOADED) {
             for (unsigned i=0;i<FC_KEY_ROWS;i++) {
-                fc_set_u32(dest+8*i,set.keys[i].type);
-                fc_set_u32(dest+8*i+4,set.keys[i].code);
+                fc_set_u32(dest+PC_BINDING_BYTES*i,set.keys[i].type);
+                fc_set_u32(dest+PC_BINDING_BYTES*i+4,set.keys[i].code);
             }
         } else {
-            /* Leave player two and joystick presets as on the PC. Only
-               the preview's P1 keyboard preset uses the arrow layout. */
+            /* Only the first player's keyboard preset uses the arrows. */
             uint32_t preset=fc_get_u32(CFG_PRESETS+4*player);
-            uint32_t base=(player?0x48b120:0x48afb8)+120*preset;
-            for (unsigned i=0;i<30;i++) fc_set_u32(dest+4*i,fc_get_u32(base+4*i));
+            uint32_t base=pc_key_preset(player,preset);
+            for (unsigned i=0;i<2*PC_PRESET_ROWS;i++)
+                fc_set_u32(dest+4*i,fc_get_u32(base+4*i));
             if (!player && !preset)
-                for (unsigned i=0;i<FC_KEY_ROWS;i++) fc_set_u32(dest+8*i+4,fc_preview_keys[i]);
+                for (unsigned i=0;i<FC_KEY_ROWS;i++) fc_set_u32(dest+PC_BINDING_BYTES*i+4,fc_preview_keys[i]);
         }
     }
     if (file) fc_game_close(file);
@@ -158,7 +158,7 @@ void fc_config_reset_progress(int restore_audio) {
     }
     fc_set_u32(PC_PLAYER_COUNT,1);
     fc_set_u8(PC_SAVE_PLAYERS,1);
-    for (unsigned player=0;player<2;player++) {
+    for (unsigned player=0;player<PC_INPUT_PLAYERS;player++) {
         fc_set_u8(PC_SAVE_OPTION+player,1);
         fc_set_u8(PC_SAVE_GUN+player,0);
         fc_set_u8(PC_SAVE_HEAVY+player,16);

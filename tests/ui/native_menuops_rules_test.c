@@ -8,8 +8,8 @@
 int main(void) {
     for (unsigned index=0;index<256;index++) {
         int signed_index=index<128?(int)index:(int)index-256;
-        assert(mo_row_address(0x488250,index)==(uint32_t)(0x488250+24*signed_index));
-        assert(mo_row_address(0x4882e0,index+0x100)==(uint32_t)(0x4882e0+24*signed_index));
+        assert(mo_selected_map(0,index)==(uint32_t)(0x488250+24*signed_index));
+        assert(mo_selected_map(1,index+0x100)==(uint32_t)(0x4882e0+24*signed_index));
         for (unsigned mask=0;mask<256;mask++) {
             uint32_t held=index|0x80000000u;
             assert(mo_change_buttons(held,mask,0x100)==held-(index&mask));

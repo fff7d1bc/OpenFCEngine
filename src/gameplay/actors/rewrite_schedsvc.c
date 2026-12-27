@@ -23,6 +23,7 @@
 #include "platform/records.h"
 #include "native_actor_selection.h"
 #include "gameplay/scripts/rewrite_message_layout.h"
+#include "rewrite_actor_layout.h"
 #include "rewrite_actor_order.h"
 #include "gameplay/ai/rewrite_aircraft_layout.h"
 
@@ -41,9 +42,9 @@ static inline uint32_t actor_message(FcActorMessage message) {
 
 void fc_publish_actor_palette(void) {
     FcPalettePulse p=fc_actor_pulse(fc_get_u32(PC_MISSION_CLOCK));
-    fc_set_u32(0x50e3c4,p.pulse);
-    fc_set_u32(0x50e3c8,p.tint);
-    fc_set_u32(0x50e3cc,p.full);
+    fc_set_u32(pc_actor_colour_slot(17),p.pulse);
+    fc_set_u32(pc_actor_colour_slot(18),p.tint);
+    fc_set_u32(pc_actor_colour_slot(19),p.full);
 }
 
 void fc_broadcast_active(uint32_t method,uint32_t argument,uint32_t extra) {

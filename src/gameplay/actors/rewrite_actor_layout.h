@@ -5,10 +5,19 @@
 #define FC_REWRITE_ACTOR_LAYOUT_H
 #include <stdint.h>
 
+/* The radar and tactical map use a 32-entry actor palette. Mission
+   setup clears entry zero and the scheduler pulses entries 17 to 19. */
+enum { PC_ACTOR_PALETTE=0x50e380, PC_ACTOR_COLOUR_COUNT=32 };
+static inline uint32_t pc_actor_colour_slot(unsigned index) {
+    return PC_ACTOR_PALETTE+4*index;
+}
+
 enum {
     PC_ACTOR_SERIAL=0x4a2914,     /* last allocated identity */
     PC_ACTOR_HEAD=0x50e400, PC_ACTOR_TAIL=0x50e404,
-    PC_ACTIVE_COUNT=0x50e420, PC_ACTIVE_SLOTS=0x50e428
+    /* Roster selection sets the limit. Both player and actor weapons
+       check the remaining slots before accepting a shot. */
+    PC_ACTIVE_COUNT=0x50e420, PC_ACTIVE_LIMIT=0x50e424, PC_ACTIVE_SLOTS=0x50e428
 };
 enum {
     PC_ACTOR_NEXT=0,              /* next in the full roster */
@@ -55,7 +64,8 @@ enum {
     PC_ACTOR_PARTS=344,           /* one pointer on 20, four on 28 */
 };
 
-/* The active center supplies a camera preset. Command 115 replaces
+/* A mission guide replaces both player centers for actor selection
+   and effects. It can also supply a camera preset. Command 115 replaces
    the third of the four bytes copied from its mission descriptor. */
 enum {
     PC_ACTIVATION_CENTER=0x511c08,

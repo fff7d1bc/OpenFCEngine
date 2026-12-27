@@ -2,7 +2,7 @@
 #define FC_KEYBOARD_ACTIONS_H
 #include "native_controls.h"
 
-enum { FC_KEYS_PER_PLAYER=16, FC_SHORTCUT_COUNT=6, FC_VK_F1=0x70, FC_VK_F10=0x79 };
+enum { FC_SHORTCUT_COUNT=6, FC_VK_F1=0x70, FC_VK_F10=0x79 };
 
 typedef uint8_t (*FcKeyState)(uint32_t key);
 typedef struct { uint8_t key[FC_SHORTCUT_COUNT]; } FcShortcutKeys;

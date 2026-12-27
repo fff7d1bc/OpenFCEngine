@@ -97,7 +97,7 @@ static RayHit cell_hit(FcWallSelection *selection,FcZxy first,FcZxy last,int flo
     for (unsigned i=0;i<column.count;i++) {
         uint32_t face=fc_get_u32(column.first+4*i);
         unsigned mesh=(face>>15)&127;
-        unsigned shape=fc_get_u8(FC_COLUMN_PLANES+mesh);
+        unsigned shape=fc_get_u8(PC_TERRAIN_FACE_CLASSES+mesh);
         if (mesh<=FC_COLUMN_LAST_SURFACE) {
             if (floors && across_floor(column,mesh,shape>>3,start,end)) {
                 /* The higher endpoint is reported, including the last

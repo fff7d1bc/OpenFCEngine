@@ -77,7 +77,7 @@ uint32_t fc_create_dome(int16_t requested,uint8_t mode) {
     }
     fc_set_u8(dome+PC_DOME_FLAGS,mode);
     fc_set_u32(dome+PC_DOME_POINTS,fc_get_u32(PC_TERRAIN_POINTS));
-    fc_set_u32(dome+PC_DOME_MASKS,fc_get_u32(0x511c04));
+    fc_set_u32(dome+PC_DOME_MASKS,fc_get_u32(PC_DOME_MASK_BUFFER));
     build_vertices(vertices,mesh,mode&FC_DOME_SHAPED);
     build_faces(faces,mesh);
     return dome;

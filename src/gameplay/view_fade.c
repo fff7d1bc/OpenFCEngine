@@ -11,14 +11,12 @@
 #include "rendering/opengl/appearance.h"
 #endif
 
-enum { EXIT_AGE=0x499730 };
-
 void fc_trigger_exit(uint32_t actor) {
-    uint32_t player=fc_get_u32(actor+0xac);
-    uint32_t age=EXIT_AGE+2u*(int8_t)fc_get_u8(player+0xc1);
+    uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
+    uint32_t age=pc_player_exit_age((int8_t)fc_get_u8(player+PC_PLAYER_INDEX));
     if (fc_get_u16(age)) return;
     fc_set_u16(age,1);
-    if (!fc_get_u8(player+0xde)) fc_sound_point(24,0,0);
+    if (!fc_get_u8(player+PC_PLAYER_LOSS_MARKER)) fc_sound_point(24,0,0);
 }
 
 void fc_flash_range(const volatile uint32_t point[3]) {
@@ -53,7 +51,7 @@ static void flash_rect(uint32_t shade,int full_width) {
 
 void fc_view_fade(unsigned slot,int full_width) {
     /* An active exit leaves the shared teleport and range flash untouched. */
-    uint32_t age=EXIT_AGE+2*slot;
+    uint32_t age=pc_player_exit_age(slot);
     int16_t elapsed=(int16_t)fc_get_u16(age);
     if (elapsed) {
         if (elapsed>=900) fc_set_u32(PC_PHASE,FC_PHASE_RETRY);

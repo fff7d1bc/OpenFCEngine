@@ -3,18 +3,17 @@
 #include "terrain.h"
 #include "rewrite_view_layout.h"
 #include "rewrite_terrain_packet.h"
+#include "rendering/effects/animation_channels.h"
 #include "rendering/effects/native_lighting.h"
 #include "math/native_vector.h"
 #include "math/rewrite_angles.h"
 #include "platform/records.h"
 
-enum { REMAINING=0x4a3b08, PEAKS=0x4a3c08 };
-
 static void folded_grid(uint32_t descriptor) {
-    for (unsigned i=0;i<256;i+=4) {
+    for (unsigned i=0;i<PC_GRID_SAMPLE_COUNT;i+=4) {
         FcGridSamples cells;
-        memcpy(cells.remaining,fc_game_pointer(REMAINING+i),4);
-        memcpy(cells.peak,fc_game_pointer(PEAKS+i),4);
+        memcpy(cells.remaining,fc_game_pointer(PC_GRID_REMAINING+i),4);
+        memcpy(cells.peak,fc_game_pointer(PC_GRID_PEAKS+i),4);
         FcGridLevels levels=fc_grid_countdown(cells,descriptor>>8,descriptor);
         for (unsigned j=0;j<4;j++) fc_set_u8(FC_TERRAIN_LIGHTS+i+j,levels.brightness[j]);
     }

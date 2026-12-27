@@ -161,7 +161,7 @@ uint32_t fc_test_create_ordered(uint32_t request) {
     fc_set_u32(GUN+PC_ACTOR_MODEL,MODEL);
     fc_set_u32(MODEL+PC_MODEL_CONTACT_BOXES,BOXES);
     fc_set_u32(GUN+PC_CADENCE_SCRIPT,NOTIFY);
-    fc_set_u32(PC_CADENCE_CAPACITY,10);
+    fc_set_u32(PC_ACTIVE_LIMIT,10);
     fc_set_u32(FIRE+PC_CADENCE_CONFIG,CONFIG);
     fc_set_u8(CONFIG+PC_FIRE_ACTION,1);
     fc_set_u16(FIRE+PC_CADENCE_CHARGES,1);

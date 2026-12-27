@@ -70,7 +70,7 @@ static void radar(unsigned shifted) {
     fc_set_u32(SECTIONS,TILES);
     for (unsigned i=0;i<256;i++) fc_set_u16(TILES+972+2*i,i==168 ? 3 : 1);
     fc_set_u32(TILES+1488+4,32768);
-    fc_set_u8(0x48c7c8+1,4<<3);
+    fc_set_u8(0x48c7c8+1,(4<<3)|7); /* The map ignores the low direction bits. */
     fc_set_u32(0x4a3ae8,shifted ? 0xa0000 : 0x80000);
     fc_set_u32(0x4a3aec,shifted ? 0x140000 : 0x120000);
     fc_set_u32(0x4a3af0,shifted ? 0xc0000 : 0x80000);

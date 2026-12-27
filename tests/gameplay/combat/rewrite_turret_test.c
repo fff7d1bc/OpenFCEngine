@@ -161,7 +161,8 @@ static void burst(unsigned elapsed,int reused) {
     fc_set_u32(TURRET+PC_COMPONENT_TARGET_ID,10);
     fc_set_u32(TURRET+PC_CADENCE_SCRIPT,SCRIPT);
     fc_set_u8(SCRIPT,1);
-    fc_set_u32(PC_CADENCE_CAPACITY,10);
+    fc_set_u32(0x50e424,200);
+    fc_set_u32(PC_ACTIVE_COUNT,190);
     fc_set_u16(FIRE+PC_CADENCE_CHARGES,1);
     fc_set_u8(FIRE+PC_CADENCE_FIELD,1);
     fc_set_u16(FIRE+PC_CADENCE_FLAGS,FC_CADENCE_DISABLED|FC_CADENCE_NOTIFY_LOSS);
@@ -183,6 +184,15 @@ static void burst(unsigned elapsed,int reused) {
     fc_set_u8(pc_inbox_slot(TURRET,1),FC_CADENCE_FIRST_COMMAND);
     fc_set_u8(pc_inbox_slot(TURRET,1)+PC_MESSAGE_ARGUMENT,1);
     fc_set_u16(FIRE+PC_CADENCE_TICKS,592);
+    /* With nine slots available the cadence must leave even an enable
+       command in the inbox. The next update sees a newly freed slot. */
+    fc_set_u32(FIRE+PC_CADENCE_CONFIG,CONFIG);
+    fc_set_u32(PC_ACTIVE_COUNT,191);
+    assert(!fc_update_cadence(FIRE,8,TURRET,0,1));
+    assert(!commands && fc_get_u8(pc_inbox_slot(TURRET,1))==FC_CADENCE_FIRST_COMMAND);
+    assert(fc_get_u16(FIRE+PC_CADENCE_TICKS)==592);
+    fc_set_u32(FIRE+PC_CADENCE_CONFIG,0);
+    fc_set_u32(PC_ACTIVE_COUNT,190);
     send_method(FC_ACTOR_TICK_METHOD,8);
     assert(commands==2 && !fc_get_u8(TURRET+PC_ACTOR_INBOX));
     assert(fc_get_u16(FIRE+PC_CADENCE_TICKS)==600 && !fc_get_u16(FIRE+PC_CADENCE_SHOTS));

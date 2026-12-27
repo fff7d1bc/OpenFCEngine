@@ -1,6 +1,7 @@
 #ifndef FC_NATIVE_INITIAL_GEOMETRY_H
 #define FC_NATIVE_INITIAL_GEOMETRY_H
 
+#include "gameplay/physics/rewrite_terrain_layout.h"
 #include "rendering/models/player_draw.h"
 #include <math.h>
 #include <stdint.h>
@@ -365,7 +366,7 @@ static inline void fc_geo_boundary(FcGeoMeshes *m, unsigned plane, unsigned kind
     fc_geo_face(m, kind, plane, low_a, low_a + 1, low_b + 1, low_b);
 }
 static inline void fc_geo_terrain(unsigned char *image) {
-    FcGeoMeshes m = {fc_geo_at(image, 0x48c608), fc_geo_at(image, 0x48c7c8)};
+    FcGeoMeshes m = {fc_geo_at(image, PC_TERRAIN_FACE_CORNERS), fc_geo_at(image, PC_TERRAIN_FACE_CLASSES)};
     enum {
         nw = 1 << FC_GEO_NW, ne = 1 << FC_GEO_NE, sw = 1 << FC_GEO_SW, se = 1 << FC_GEO_SE,
         north = nw | ne, south = sw | se, east = ne | se, west = nw | sw, flat = 0

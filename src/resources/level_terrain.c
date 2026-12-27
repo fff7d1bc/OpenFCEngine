@@ -3,6 +3,7 @@
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/effects/animation_channels.h"
 #include "level_terrain.h"
+#include "rewrite_resource_layout.h"
 #include "game_pool.h"
 #include "native_lifetime.h"
 #include "platform/records.h"
@@ -31,7 +32,7 @@ void fc_begin_level_terrain(void) {
 #ifdef FC_DESKTOP_PLAYER
     fc_texture_reset();
 #endif
-    memset(fc_game_pointer(PC_GRID_REMAINING),0,513);
+    memset(fc_game_pointer(PC_GRID_REMAINING),0,PC_GRID_CLOCK+1-PC_GRID_REMAINING);
     memset(fc_game_pointer(PC_VIEW_CENTERS),0,16);
     fc_set_u32(PC_PLATFORM_SUPPORT_COUNT,0);
     fc_set_u32(PC_FLIGHT_FIELD,0);
@@ -43,10 +44,11 @@ void fc_begin_level_terrain(void) {
     fc_set_u32(PC_TERRAIN_MATERIALS,0);
     memset(fc_game_pointer(FC_DRAW_SHEETS),0,11*4);
     fc_set_u8(PC_LIGHT_GRID_COUNT,0);
-    fc_set_u32(0x4a0574,points);
-    fc_set_u32(0x4a059c,points+1024);
-    fc_set_u32(0x4a0594,points+2048);
-    fc_set_u32(0x4a058c,points+3072);
+    _Static_assert(4*PC_COBJ_BANK_BYTES<=PC_TERRAIN_POINT_BYTES,"Cobj banks fit in terrain scratch");
+    fc_set_u32(PC_COBJ_VERTEX_BANK,points);
+    fc_set_u32(PC_COBJ_NORMAL_BANK,points+PC_COBJ_BANK_BYTES);
+    fc_set_u32(PC_COBJ_RADIUS_BANK,points+2*PC_COBJ_BANK_BYTES);
+    fc_set_u32(PC_COBJ_REFERENCE_BANK,points+3*PC_COBJ_BANK_BYTES);
     fc_set_u32(PC_MODEL_SURFACES,0);
     fc_set_u32(PC_MODEL_PALETTES,0);
     fc_set_u32(PC_GRID_CELLS,0);

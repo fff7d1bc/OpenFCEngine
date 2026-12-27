@@ -36,7 +36,7 @@ static void muzzle_effect(uint32_t actor,uint32_t player,uint32_t variant,uint32
 }
 
 static int request_shot(uint32_t actor,unsigned slot) {
-    if ((int32_t)(fc_get_u32(PC_CADENCE_CAPACITY)-fc_get_u32(PC_ACTIVE_COUNT))<10) return 0;
+    if ((int32_t)(fc_get_u32(PC_ACTIVE_LIMIT)-fc_get_u32(PC_ACTIVE_COUNT))<10) return 0;
     uint32_t player=fc_get_u32(actor+PC_ACTOR_PLAYER);
     int16_t boost=fc_get_u16(pc_ammo(player,slot,FC_AMMO_BOOST));
     unsigned side=(boost>0 ? boost : fc_get_u8(pc_ammo(player,slot,FC_AMMO_PRIMARY)))&1;

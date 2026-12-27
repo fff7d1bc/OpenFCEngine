@@ -32,6 +32,7 @@
 #include "rendering/opengl/texture_mode.h"
 #include "mainmenu.h"
 #include "input/pad.h"
+#include "input/rewrite_input_layout.h"
 #include "key_guide.h"
 #include "picture_choices.h"
 
@@ -970,7 +971,7 @@ static void test_controller(pad_draft *d){
     fc_panel_controls(&test,&view,refresh_controls,&trial);
 }
 static fc_key_binding gameplay_key(unsigned player,unsigned index){
-    uint32_t row=0x511c20+128*player+8*index;
+    uint32_t row=pc_key_row(player,index);
     return (fc_key_binding){fc_get_u32(row),fc_get_u32(row+4)};
 }
 int fc_gameplay_uses_f8(int split){

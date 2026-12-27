@@ -12,7 +12,7 @@
 #include "ui/local_play.h"
 
 enum {
-    STRINGS=0x4871c4, RESULTS=0x4996d4,
+    STRINGS=0x4871c4,
     BOARD_BYTES=200, BOARD_CURSOR=4, BOARD_LOSS=8, BOARD_HEADER_WORDS=3,
     ROW_SPACE=25, ROW_SHORT=26, ROW_END=27, ROW_STAT=64,
     FIRST_TIME=15
@@ -38,7 +38,7 @@ static uint32_t player_value(uint32_t player,unsigned key) {
 }
 
 static uint32_t statistic(uint32_t player,unsigned key) {
-    uint32_t cache=fc_get_u32(RESULTS);
+    uint32_t cache=fc_get_u32(PC_RESULTS_CACHE);
     uint32_t cursor=fc_get_u32(cache+BOARD_CURSOR);
     uint32_t value;
     if (fc_get_u32(cache)) value=fc_get_u32(cache+4*cursor);
@@ -76,9 +76,9 @@ static void column(uint32_t player,uint32_t script,uint32_t x,uint16_t ink) {
 }
 
 static void begin_board(void) {
-    if (!fc_get_u32(RESULTS)) {
+    if (!fc_get_u32(PC_RESULTS_CACHE)) {
         uint32_t cache=fc_pool_alloc(BOARD_BYTES,3);
-        fc_set_u32(RESULTS,cache);
+        fc_set_u32(PC_RESULTS_CACHE,cache);
         fc_set_u32(cache,0);
         uint32_t mission=fc_get_u32(PC_SESSION);
         uint32_t first=fc_get_u32(mission+PC_SESSION_RESULT_A);
@@ -90,7 +90,7 @@ static void begin_board(void) {
             if (!fc_get_u32(cache+BOARD_LOSS)) fc_set_u32(level,fc_get_u32(level)+1);
         }
     }
-    fc_set_u32(fc_get_u32(RESULTS)+BOARD_CURSOR,BOARD_HEADER_WORDS);
+    fc_set_u32(fc_get_u32(PC_RESULTS_CACHE)+BOARD_CURSOR,BOARD_HEADER_WORDS);
 }
 
 static void title(unsigned key,uint32_t left,uint32_t width,uint32_t y,uint16_t ink) {
@@ -103,7 +103,7 @@ static void titles(void) {
     fc_draw_panel(1,20,62,600,356,1);
     fc_draw_panel(0x6000,20,38,300,24,1);
     fc_draw_panel(0x18,320,38,300,24,1);
-    int loss=fc_get_u8(fc_get_u32(RESULTS)+BOARD_LOSS)!=0;
+    int loss=fc_get_u8(fc_get_u32(PC_RESULTS_CACHE)+BOARD_LOSS)!=0;
     title(loss,10,300,20,8);
     title(!loss,160,300,20,8);
     if (fc_get_u32(PC_PLAYER_COUNT)==1)
@@ -127,7 +127,7 @@ static void prompt(void) {
     fc_draw_panel(0x300,20,418,600,24,1);
     unsigned key=24;
     if ((int32_t)fc_get_u32(FC_LOCAL_ROLE)<0) {
-        int won=!fc_get_u32(fc_get_u32(RESULTS)+BOARD_LOSS);
+        int won=!fc_get_u32(fc_get_u32(PC_RESULTS_CACHE)+BOARD_LOSS);
         key=won && fc_get_u32(PC_PLAYER_COUNT)==1?23:22;
     }
     title(key,10,600,210,8);
@@ -163,7 +163,7 @@ void fc_results_board(void) {
     prompt();
     unsigned phase=board_exit(first,second);
     if (phase==FC_PHASE_RELOAD) fc_set_u32(PC_PHASE,phase);
-    uint32_t cache=fc_get_u32(RESULTS);
+    uint32_t cache=fc_get_u32(PC_RESULTS_CACHE);
     if (phase==FC_PHASE_LEAVE) fc_set_u32(PC_PHASE,phase);
     fc_set_u32(cache,1);
 }

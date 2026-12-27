@@ -78,7 +78,7 @@ static void compass(uint32_t actor) {
         uint32_t p=table+TRACKING_POSITIONS+4*i;
         if (!bearing(actor,fc_hud_i16(p)<<9,fc_hud_i16(p+2)<<9,&angle)) continue;
         unsigned colour=fc_get_u8(table+TRACKING_COLOURS+i)&31;
-        arrow(center,angle,fc_get_u32(RADAR_COLOURS+4*colour));
+        arrow(center,angle,fc_get_u32(pc_actor_colour_slot(colour)));
     }
 }
 
@@ -125,7 +125,7 @@ static void mark(uint32_t x,uint32_t z,unsigned style,uint32_t offset,uint32_t b
     uint32_t screen_y=fc_hud_plot_axis(fc_fixed_product(dz,sine)+fc_fixed_product(dx,cosine));
     uint32_t screen_x=fc_hud_plot_axis(fc_fixed_product(dz,cosine)-fc_fixed_product(dx,sine))+2*offset;
     uint32_t packet=fc_hud_packet();
-    fc_set_u32(packet+FC_DRAW_COLOUR,fc_get_u32(RADAR_COLOURS+4*colour));
+    fc_set_u32(packet+FC_DRAW_COLOUR,fc_get_u32(pc_actor_colour_slot(colour)));
     if (style>>5) shape(packet,screen_x,screen_y,style>>5);
     else dot(packet,screen_x,screen_y);
 }

@@ -112,6 +112,17 @@ uint32_t fc_run_expression(uint32_t program,uint32_t event,uint32_t initial,uint
     (void)program; (void)event; (void)initial; (void)owner; abort();
 }
 
+static void radar_pulse(void) {
+    /* Only the three animated entries change between adjacent markers. */
+    fc_set_u32(0x511ee4,0);
+    fc_set_u32(0x50e3c0,0x11223344);
+    fc_set_u32(0x50e3d0,0x55667788);
+    fc_publish_actor_palette();
+    assert(fc_get_u32(0x50e3c0)==0x11223344 && fc_get_u32(0x50e3d0)==0x55667788);
+    assert(fc_get_u32(0x50e3c4)==0x4000 && fc_get_u32(0x50e3c8)==0x40202000);
+    assert(fc_get_u32(0x50e3cc)==0x400000);
+}
+
 static void retained_links(void) {
     /* No actor or saved-ID record is mapped on page zero. */
     assert(fc_actor_link(0,0)==FC_ACTOR_LINK_EMPTY);
@@ -160,6 +171,7 @@ static void assault_contacts(void) {
 }
 
 int main(void) {
+    radar_pulse();
     assault_contacts();
     fc_set_u32(0x4a2910,0x76543201);
     malformed=1;

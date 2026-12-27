@@ -62,8 +62,8 @@ static uint32_t section_mask(uint32_t section,const uint32_t origin[3],
 
 void fc_prepare_terrain(uint32_t z,uint32_t x,uint32_t table,uint32_t scaled[9]) {
     uint32_t camera=fc_get_u32(PC_VIEW);
-    uint32_t delta[3]={(x<<17)-fc_get_u32(camera+124),0u-fc_get_u32(camera+128),
-                       (z<<17)-fc_get_u32(camera+132)};
+    uint32_t delta[3]={(x<<17)-fc_get_u32(camera+PC_VIEW_EYE),0u-fc_get_u32(camera+PC_VIEW_EYE+4),
+                       (z<<17)-fc_get_u32(camera+PC_VIEW_EYE+8)};
     uint32_t basis[9],half[9],start[3];
     memcpy(basis,fc_game_pointer(camera+PC_VIEW_MATRIX),sizeof basis);
     fc_transform_point(basis,delta,start);

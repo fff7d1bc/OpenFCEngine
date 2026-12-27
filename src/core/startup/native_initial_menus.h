@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "platform/game_memory.h"
+#include "platform/rewrite_display_layout.h"
 #include "ui/rewrite_menu_layout.h"
 
 /* Captions share the text slots filled by fc_init_language. Each button
@@ -153,7 +154,7 @@ static inline void fc_mn_display(unsigned char *image) {
     static const unsigned widths[]={320,400,480,512,640,800,960,1024,1120,1280,1600};
     unsigned caption=0x48676c;
     for (unsigned i=0;i<sizeof widths/sizeof *widths;i++) {
-        unsigned slot=0x487080+20*i, w=widths[i], h=w*3/4;
+        unsigned slot=pc_display_mode(i), w=widths[i], h=w*3/4;
         fc_mn_word(image,slot,w);
         fc_mn_word(image,slot+4,h);
         fc_mn_word(image,slot+8,16);
@@ -419,10 +420,9 @@ static inline void fc_mn_weapons(unsigned char *image) {
         fc_mn_word(image,0x486298+8*i,id);
         fc_mn_word(image,0x48629c+8*i,weapon[i].caption);
 
-        unsigned slot=5*bank+choice;
-        *fc_mn_at(image,0x487610+slot)=i!=torpedo && i!=plasma;
-        for (unsigned stage=0;stage<=8;stage++)
-            *fc_mn_at(image,0x487620+15*stage+slot)=stage>=weapon[i].first_stage;
+        *fc_mn_at(image,pc_menu_weapon_shelf(bank,0,0)+choice)=i!=torpedo && i!=plasma;
+        for (unsigned stage=0;stage<=FC_CAMPAIGN_SLOTS;stage++)
+            *fc_mn_at(image,pc_menu_weapon_shelf(bank,1,stage)+choice)=stage>=weapon[i].first_stage;
 
         unsigned offset=24*bank+4*choice;
         fc_mn_word(image,FC_MN_ICONS+offset,weapon[i].icon);
@@ -528,7 +528,7 @@ static inline void fc_mn_maps(unsigned char *image) {
         fc_mn_row(image,rows,305,269,titles,count,0);
         fc_mn_row(image,pc_menu_sidebar(crime),305,256,sidebar,1,0);
         for (unsigned i=0;i<count;i++) {
-            unsigned map=first+i, row=0x488250+24*map;
+            unsigned map=first+i, row=pc_menu_map_row(crime,i);
             unsigned title=maps[map].title_slot;
             unsigned marker_slot=(map==cantina || map==bug_hunt)?(title^1u):title;
             unsigned faces=0x4883a8+FC_MN_FACE_SLOT*(first+marker_slot);

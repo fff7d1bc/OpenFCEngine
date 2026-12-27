@@ -29,7 +29,7 @@ static void decay_grid(uint32_t elapsed) {
        in ascending order, from the shared simulation stream. */
     uint32_t step=fc_grid_decay(elapsed,fc_get_u8(PC_GRID_CLOCK));
     fc_set_u8(PC_GRID_CLOCK,step&3);
-    for (unsigned i=0;i<256;i++) {
+    for (unsigned i=0;i<PC_GRID_SAMPLE_COUNT;i++) {
         uint32_t value=fc_get_u8(PC_GRID_REMAINING+i)-step;
         if ((int32_t)value<0) {
             unsigned peak=64+(fc_random_primary()&63);

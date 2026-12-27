@@ -1,4 +1,5 @@
 #include "input/keyboard_actions.h"
+#include "input/rewrite_input_layout.h"
 #include <assert.h>
 
 static uint8_t keys[256],order[16];
@@ -17,7 +18,7 @@ static void bindings(void) {
         FC_INPUT_CHANGE_TARGET,FC_INPUT_ESCAPE
     };
     static const uint8_t scan[]={0,1,2,3,4,12,6,7,5,8,10,11,13,9,14};
-    uint32_t pairs[2*FC_KEYS_PER_PLAYER]={0};
+    uint32_t pairs[2*PC_LIVE_ROWS]={0};
     for (unsigned i=0;i<15;i++) pairs[i*2+1]=i;
     for (unsigned mask=0;mask<32768;mask++) {
         uint32_t expected=0;

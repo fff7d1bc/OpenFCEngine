@@ -30,9 +30,9 @@ int main(void) {
         assert(pc_menu_weapon_icon(0,i)==first[i]);
         assert(pc_menu_weapon_icon(1,i)==first[i]+0xe0);
         assert(pc_menu_weapon_icon(0,i)+PC_MENU_CARD_OFFSET==first[i]+60);
-        assert(mc_shelf(i,0,UINT32_MAX)==0x487610+5*i);
+        assert(pc_menu_weapon_shelf(i,0,UINT32_MAX)==0x487610+5*i);
         for (unsigned rank=0;rank<=8;rank++)
-            assert(mc_shelf(i,1,rank)==0x487620+5*(rank*3+i));
+            assert(pc_menu_weapon_shelf(i,1,rank)==0x487620+5*(rank*3+i));
     }
     for (unsigned i=0;i<2;i++) {
         assert(mc_media_top(i)==(i?60:64));
@@ -42,7 +42,7 @@ int main(void) {
         assert(right.graphic==(i?147u:148u) && right.x==332 && right.y==346);
         assert(!fc_menu_label(FC_MENU_CAPTION_NONE,i).graphic);
         for (unsigned slot=0;slot<(i?8u:6u);slot++)
-            assert(mc_map_column(i,slot)==0x488250u+24u*(6*i+slot));
+            assert(pc_menu_map_row(i,slot)==0x488250u+24u*(6*i+slot));
     }
     puts("65536 signed ordinals, 9 limits, 6 weapon rows, 14 map rows");
     return 0;

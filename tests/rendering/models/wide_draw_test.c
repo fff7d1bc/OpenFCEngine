@@ -70,9 +70,9 @@ static void map(void) {
     fc_set_u32(SECTION+8,UV);
     fc_set_u32(FC_DRAW_SHEETS,SHEET);
     fc_set_u16(MATERIAL,0xe800);
-    fc_set_u8(FC_TERRAIN_SHAPES+1,3);
-    fc_set_u8(FC_TERRAIN_SHAPES+2,54);
-    fc_set_u8(FC_TERRAIN_SHAPES+3,51);
+    fc_set_u8(PC_TERRAIN_FACE_CORNERS+1,3);
+    fc_set_u8(PC_TERRAIN_FACE_CORNERS+2,54);
+    fc_set_u8(PC_TERRAIN_FACE_CORNERS+3,51);
     for (unsigned i=0;i<21;i++) fc_set_u16(SECTION+0x374+4*i,32767);
     for (unsigned i=0;i<16;i++) fc_set_u32(SECTION+1488+4*i,1);
     fc_prepare_terrain(0,0,TABLE,fc_game_pointer(BASIS));

@@ -60,9 +60,9 @@ void fc_select_roster(enum FcSelectionView view) {
     uint32_t mode=fc_get_u32(session+PC_SESSION_MODE);
     uint32_t configured=mode==FC_SESSION_ASSAULT?0:fc_get_u32(session+PC_SESSION_PLAYERS);
     fc_set_u32(PC_ACTIVE_LIMIT,fc_selection_capacity(view,mode,configured));
-    uint32_t focus=fc_get_u32(PC_SELECTION_FOCUS);
-    Center first=center(focus?focus:fc_get_u32(PC_PLAYER_ACTORS));
-    Center second=view==FC_TWO_CENTERS && !focus?center(fc_get_u32(PC_PLAYER_ACTORS+4)):first;
+    uint32_t guide=fc_get_u32(PC_ACTIVATION_CENTER);
+    Center first=center(guide?guide:fc_get_u32(PC_PLAYER_ACTORS));
+    Center second=view==FC_TWO_CENTERS && !guide?center(fc_get_u32(PC_PLAYER_ACTORS+4)):first;
 
     /* Only the slot count restarts on overflow. A tied event stays with
        the first actor, including an actor seen on an earlier pass. */
