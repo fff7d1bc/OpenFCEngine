@@ -2,11 +2,14 @@
    the painted bytes at unlock, and the same allocation after the flip.
    No desktop, graphics device or installed assets are needed. */
 #include "core/play_session.h"
+#include "gameplay/missions/native_progression.h"
+#include "gameplay/rewrite_session_layout.h"
 #include "input/desktop_events.h"
 #include "platform/display.h"
 #include "platform/records.h"
 #include "platform/rewrite_display_layout.h"
 #include "rendering/rewrite_draw_layout.h"
+#include "rendering/view/rewrite_view_layout.h"
 #include <assert.h>
 #include <stdlib.h>
 
@@ -14,10 +17,13 @@ void fc_main_window_init(uint32_t width,uint32_t height);
 void fc_display_close_buffers(void);
 void fc_packet_setup(void);
 void real_submit_view(uint32_t slot);
+void fc_test_local_pilots(int focus,int owner);
 uint32_t fc_test_display_present(int clear,uint32_t colour);
 static const uint8_t *bound,*painted;
 static const char *order;
 static uint32_t command;
+static unsigned point=1,visible=1;
+static int hidden;
 
 static void expect(char c) {
     assert(*order==c);
@@ -46,24 +52,42 @@ _Noreturn void fc_player_fatal(const char *message,...){(void)message;abort();}
 
 void fc_session_draw(uint32_t head) {
     expect('d');
-    assert(head && fc_get_u16(command+FC_DRAW_XY)==4);
+    assert(head && fc_get_u16(command+FC_DRAW_XY)==4*point);
     assert(fc_get_u32(PC_DISPLAY_BACK_BITS));
     assert(!fc_get_u32(PC_DISPLAY_FRONT_BITS));
 }
 void fc_session_unlock(void) {
     expect('u');
     painted=fc_game_pointer(fc_get_u32(PC_DISPLAY_BACK_BITS));
-    assert(fc_get_u16(command+FC_DRAW_XY)==1);
+    assert(fc_get_u16(command+FC_DRAW_XY)==(hidden?4:1)*point);
     assert(fc_get_u32(PC_DISPLAY_BACK_PITCH)==16);
     for(unsigned y=0;y<4;y++)for(unsigned x=0;x<8;x++) {
         unsigned offset=16*y+2*x;
         unsigned pixel=painted[offset]+256*painted[offset+1];
-        assert(pixel==((x==1 || x==2) && (y==1 || y==2)?0xf800:0));
+        assert(pixel==((x==visible || x==visible+1) && (y==1 || y==2)?0xf800:0));
     }
 }
 void fc_session_present(void){
     expect('s');
     assert(!fc_get_u32(PC_DISPLAY_BACK_BITS));
+}
+
+/* A map has a full-width HUD and no terrain capture. Each logical view
+   still reaches draw and unlock. Only the local point replaces the image. */
+static void pair(int focus) {
+    fc_test_local_pilots(focus,-1);
+    order="dudu";
+    for (int view=0;view<2;view++) {
+        point=view?5:1;
+        hidden=view!=focus;
+        if (!hidden) visible=point;
+        fc_set_u32(command,1);
+        fc_set_u16(command+FC_DRAW_XY,4*point);
+        fc_set_u16(command+FC_DRAW_XY+2,4);
+        fc_set_u32(FC_DRAW_CURSOR,command+FC_DRAW_PACKET_BYTES);
+        real_submit_view((uint32_t)view);
+    }
+    assert(!*order && !fc_get_u32(FC_DRAW_VIEW_INDEX));
 }
 
 int main(void) {
@@ -91,6 +115,15 @@ int main(void) {
     assert(!*order && bound==painted && old[0]==0x56 && old[1]==0x34);
     fc_set_u8(PC_DISPLAY_SUSPENDED,1);
     assert(fc_test_display_present(1,0)==0 && old[0]==0x56);
+    fc_set_u8(PC_DISPLAY_SUSPENDED,0);
+    fc_set_u32(PC_PHASE,FC_PHASE_PLAY);
+    fc_set_u32(PC_PLAYER_COUNT,2);
+    fc_set_u8(PC_SPLIT,1);
+    pair(0);
+    pair(1);
+    fc_test_local_pilots(-1,-1);
+    fc_set_u8(PC_SPLIT,0);
+    fc_set_u32(PC_PLAYER_COUNT,1);
     order="x";
     fc_display_close_buffers();
     assert(!*order && !bound);

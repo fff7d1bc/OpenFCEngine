@@ -1,7 +1,7 @@
 //! Three short repeat channels and one reserved engine loop per player.
 //! In a one-listener game the opposite player's sources follow the actor.
 use super::{
-    Audio, Kind, Mix, Mixer, Point, Sample, Slot, origin, player,
+    Audio, Emitter, Kind, Mix, Mixer, Point, Sample, Slot, origin, player,
     spatial::{position, selected, side},
     voices::Handle,
 };
@@ -86,22 +86,22 @@ impl Audio {
         let Some(i) = vacancy else {
             return;
         };
-        let point = origin(cx.r, actor);
+        let source = Emitter::new(origin(cx.r, actor), actor);
         let voice = if self.running {
-            self.start(cx, sample, point, actor, Kind::Spatial, None)
+            self.start(cx, sample, source, Kind::Spatial, None)
         } else {
             None
         };
         // Only a nonzero opposite-view X keeps a failed request eligible
         // for retry. The prefix is still an independent sound.
-        if voice.is_none() && point[0] == 0 {
+        if voice.is_none() && source.point[0] == 0 {
             return;
         }
         let c = &mut self.channels[index][i];
         c.sample = sample;
         c.handle = voice.map(|s| self.pool.hold(s));
         c.refresh();
-        self.prefix(cx, sample, point, actor);
+        self.prefix(cx, sample, source);
     }
     fn tick_channel(&mut self, cx: &Mix<'_, impl Mixer>, index: usize, i: usize, elapsed: u32) {
         let c = &mut self.channels[index][i];
@@ -124,13 +124,13 @@ impl Audio {
         let next = if let Some(slot) = voice {
             if let Some(levels) = self.listeners.prepare(cx.r, point, 0) {
                 let levels = self.listeners.pan(cx.r, levels);
-                self.pool.levels(cx.mixer, slot, levels.pan, levels.gain);
+                self.pool.levels(cx.mixer, slot, levels);
                 return;
             }
             self.pool.stop(cx.mixer, slot);
             None
         } else {
-            self.start(cx, sample, point, actor, Kind::Spatial, None)
+            self.start(cx, sample, Emitter::new(point, actor), Kind::Spatial, None)
         };
         let c = &mut self.channels[index][i];
         c.handle = next.map(|slot| self.pool.hold(slot));
@@ -155,13 +155,14 @@ impl Audio {
         actor: u32,
     ) {
         let slot = self.loops[index].slot;
+        let source = Emitter::new(point, actor);
         let mut playing = false;
         if let Some(sample) = self.pool.bank.lookup(event, true)
             && self
-                .start(cx, sample, point, actor, Kind::Spatial, slot)
+                .start(cx, sample, source, Kind::Spatial, slot)
                 .is_some()
         {
-            self.prefix(cx, sample, point, actor);
+            self.prefix(cx, sample, source);
             playing = true;
         }
         // Latch the event even when inaudible in this view.
@@ -223,8 +224,31 @@ impl Audio {
             self.begin_loop(cx, index, event, origin(cx.r, actor), actor);
         }
     }
+    // Unlike the legacy one-listener path, keep every split-screen voice
+    // running when the other pilot leaves this listener's range.
+    fn mix_peer(&mut self, cx: &Mix<'_, impl Mixer>, view: usize) {
+        let index = view ^ 1;
+        let levels = self.listeners.at_actor(cx.r, view, player(cx.r, index));
+        for channel in self.channels[index] {
+            if channel.remaining != 0
+                && let Some(slot) = self.pool.resolve(channel.handle)
+            {
+                self.pool.levels(cx.mixer, slot, levels);
+            }
+        }
+        let track = self.loops[index];
+        if track.requested
+            && track.playing
+            && let Some(slot) = track.slot
+        {
+            self.pool.levels(cx.mixer, slot, levels);
+        }
+    }
     pub(super) fn tick_loop(&mut self, cx: &Mix<'_, impl Mixer>) {
         let Some(view) = selected(cx.r) else {
+            if let Some(local) = cx.r.focused() {
+                self.mix_peer(cx, local as usize);
+            }
             return;
         };
         let index = view ^ 1;
@@ -238,7 +262,7 @@ impl Audio {
             if track.playing {
                 let levels = self.listeners.pan(cx.r, levels);
                 if let Some(slot) = track.slot {
-                    self.pool.levels(cx.mixer, slot, levels.pan, levels.gain);
+                    self.pool.levels(cx.mixer, slot, levels);
                 }
             } else {
                 self.begin_loop(cx, index, track.event, point, actor);

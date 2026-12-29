@@ -1,5 +1,9 @@
 use super::*;
-use crate::records::fixture;
+use crate::{
+    actors::{PLAYER_COUNT, pilots},
+    mission::{level::ROLE, phase::SPLIT},
+    records::fixture,
+};
 use core::cell::{Cell, RefCell};
 
 pub(super) const HEADER: u32 = 0x491000;
@@ -8,6 +12,7 @@ const PILOT: u32 = 0x493000;
 const BLOCK: u32 = 0x494000;
 const DATA: u32 = 0x495000;
 const TRACK: u32 = 0x496000;
+const SECOND: u32 = 0x497000;
 
 #[derive(Default)]
 pub(super) struct Sink {
@@ -15,6 +20,7 @@ pub(super) struct Sink {
     uploads: RefCell<Vec<(u32, u32, u32, u8)>>,
     plays: RefCell<Vec<(u32, bool)>>,
     levels: RefCell<Vec<(u32, i8, i8)>>,
+    silenced: RefCell<Vec<u32>>,
     stops: RefCell<Vec<u32>>,
     released: RefCell<Vec<u32>>,
     pub fail_upload: Cell<bool>,
@@ -58,6 +64,19 @@ impl Mixer for Sink {
     fn levels(&self, buffer: u32, gain: i8, pan: i8) {
         self.levels.borrow_mut().push((buffer, gain, pan));
     }
+    fn focused(&self, buffer: u32, start: Option<bool>, levels: Option<(i8, i8)>) -> bool {
+        if let Some(looped) = start
+            && !self.play(buffer, looped)
+        {
+            return false;
+        }
+        let (gain, pan) = levels.unwrap_or_else(|| {
+            self.silenced.borrow_mut().push(buffer);
+            (0, CENTER as i8)
+        });
+        self.levels(buffer, gain, pan);
+        true
+    }
     fn cursor(&self, _: u32) -> Option<u32> {
         self.cursor.get()
     }
@@ -86,6 +105,21 @@ pub(super) fn visit(f: impl FnOnce(Records<'_>, &Bus<'_, Sink>)) {
         f(r, &bus);
         bus.with(|a, cx| a.end(cx));
     });
+}
+fn pair(r: Records<'_>, bus: &Bus<'_, Sink>) {
+    r.set_u32(PLAYER_COUNT, 2);
+    r.set_u8(SPLIT, 1);
+    r.set_player(1, SECOND);
+    let block = SECOND + 0x1000;
+    r.set_u32(SECOND + pilots::BLOCK, block);
+    r.set_u8(block + pilots::INDEX, 1);
+    r.set_u32(SECOND + 80, 0x40000);
+    bus.enable(true);
+    bus.with(|a, _| {
+        a.listener(0, [0, 0, 0], 0);
+        a.listener(1, [0x40000, 0, 0], 2048);
+    });
+    bus.tick(2);
 }
 fn write(r: Records<'_>, at: u32, bytes: &[u8]) {
     for (i, &byte) in bytes.iter().enumerate() {
@@ -209,8 +243,8 @@ fn sample_ownership_and_stale_handle_after_displacement() {
             let first = pool.take(m, 50, Kind::Spatial, Some(s)).unwrap();
             let second = pool.take(m, 50, Kind::Spatial, Some(s)).unwrap();
             assert!(pool.take(m, 127, Kind::Transient, Some(s)).is_none());
-            assert!(pool.play(m, s, first, 32, 101));
-            assert!(pool.play(m, s, second, 76, 80));
+            assert!(pool.play(m, s, first, Output::Shared { gain: 101, pan: 32 }));
+            assert!(pool.play(m, s, second, Output::Shared { gain: 80, pan: 76 }));
             assert_eq!((pool.buffer(first), pool.buffer(second)), (2, 4));
             pool.duck(m, true);
             pool.duck(m, false);
@@ -268,6 +302,202 @@ fn player_channels_share_samples_but_not_ownership() {
         bus.tick(1);
         assert_eq!(&*bus.mix.mixer.stops.borrow(), &[3, 2]);
         bus.enable(false);
+    });
+}
+
+#[test]
+fn focused_world_uses_one_pose_and_leaves_split_and_solo_mix_intact() {
+    visit(|r, bus| {
+        pair(r, bus);
+        bus.with(|a, cx| {
+            let size = wave(r, 1, false);
+            r.set_u8(HEADER + 5, 4);
+            a.pool.bank.load(r, cx.mixer, HEADER, WAVE, size).unwrap();
+            r.set_local(Some(0), Some(1));
+            a.point(cx, 70, [0x8000, 0]);
+            a.point(cx, 70, [0x48000, 0]);
+            r.set_local(Some(1), Some(0));
+            a.point(cx, 70, [0x8000, 0]);
+            a.point(cx, 70, [0x48000, 0]);
+            assert_eq!(
+                cx.mixer.levels.take(),
+                [(2, 96, 96), (3, 0, 64), (4, 0, 64), (5, 96, 32)]
+            );
+            assert_eq!(cx.mixer.silenced.take(), [3, 4]);
+            a.clear(cx);
+            r.set_local(None, None);
+            a.point(cx, 70, [0x8000, 0]);
+            a.event(cx, 70, PILOT);
+            a.event(cx, 70, SECOND);
+            assert_eq!(
+                cx.mixer.levels.take(),
+                [(2, 96, 112), (6, 127, 0), (7, 127, 127)]
+            );
+            a.clear(cx);
+        });
+        r.clear_player(1);
+        r.set_u32(PLAYER_COUNT, 1);
+        r.set_u8(SPLIT, 0);
+        bus.tick(1);
+        bus.with(|a, cx| {
+            a.point(cx, 70, [0x8000, 0]);
+            a.event(cx, 70, PILOT);
+            assert_eq!(cx.mixer.levels.take(), [(2, 96, 96), (8, 127, 64)]);
+        });
+    });
+}
+
+#[test]
+fn private_cues_keep_their_voice_and_admission_score_while_muted() {
+    visit(|r, bus| {
+        pair(r, bus);
+        bus.with(|a, cx| {
+            let size = wave(r, 1, false);
+            r.set_u8(HEADER + 5, 4);
+            r.set_u8(HEADER + 7, 0);
+            write(r, HEADER + 8, &[7, 8, 13, 14]);
+            a.pool.bank.load(r, cx.mixer, HEADER, WAVE, size).unwrap();
+            for (view, own, other) in [(0, PILOT, SECOND), (1, SECOND, PILOT)] {
+                r.set_local(Some(view), None);
+                for event in [7, 8, 13, 14] {
+                    a.event(cx, event, other);
+                }
+                // A fifth, audible cue cannot displace an equal-priority silent one.
+                a.event(cx, 7, own);
+                let levels = cx.mixer.levels.take();
+                assert_eq!(levels.len(), 4);
+                assert_eq!(cx.mixer.silenced.take().len(), 4);
+                assert!(levels.iter().all(|&(_, gain, pan)| (gain, pan) == (0, 64)));
+                a.clear(cx);
+                a.event(cx, 7, own);
+                a.event(cx, 8, 0);
+                assert_eq!(
+                    cx.mixer
+                        .levels
+                        .take()
+                        .iter()
+                        .map(|&(_, g, p)| (g, p))
+                        .collect::<Vec<_>>(),
+                    [(127, 64); 2]
+                );
+                a.clear(cx);
+            }
+            r.set_local(None, None);
+            r.set_u8(SPLIT, 0);
+            r.set_u32(ROLE, 1);
+            a.event(cx, 7, PILOT);
+            assert!(cx.mixer.levels.borrow().is_empty());
+        });
+    });
+}
+
+#[test]
+fn map_cue_is_private_even_when_both_pilots_are_adjacent() {
+    visit(|r, bus| {
+        pair(r, bus);
+        r.set_local(Some(1), None);
+        bus.with(|a, cx| {
+            let size = wave(r, 1, false);
+            r.set_u8(HEADER + 5, 4);
+            r.set_u8(HEADER + 7, 0);
+            write(r, HEADER + 8, &[61, 62]);
+            a.pool.bank.load(r, cx.mixer, HEADER, WAVE, size).unwrap();
+            a.listener(1, [0x8000, 0, 0], 2048);
+            a.event(cx, 61, PILOT);
+            a.event(cx, 62, PILOT);
+            a.event(cx, 62, SECOND);
+            assert_eq!(
+                cx.mixer.levels.take(),
+                [(2, 96, 96), (3, 0, 64), (4, 127, 64)]
+            );
+            assert_eq!(cx.mixer.silenced.take(), [3]);
+            a.pool.duck(cx.mixer, true);
+            a.pool.duck(cx.mixer, false);
+            assert_eq!(cx.mixer.silenced.take(), [3]);
+        });
+    });
+}
+
+#[test]
+fn focused_loops_and_repeats_follow_the_other_pilot_without_restarting() {
+    visit(|r, bus| {
+        pair(r, bus);
+        r.set_local(Some(1), Some(0));
+        let mixer = bus.mix.mixer;
+        bus.with(|a, cx| {
+            let size = wave(r, 1, true);
+            r.set_u8(HEADER + 8, 34);
+            a.pool.bank.load(r, mixer, HEADER, WAVE, size).unwrap();
+            a.repeat(cx, PILOT, 34);
+            a.sound_loop(cx, 32, PILOT);
+            a.listener(1, [0x8000, 0, 0], 2048);
+        });
+        // The peer is at the world origin, also the direct-sound sentinel.
+        assert_eq!(
+            mixer.plays.take(),
+            [(2, true), (3, false), (4, true), (5, false)]
+        );
+        assert_eq!(
+            mixer.levels.take(),
+            [(2, 0, 64), (3, 0, 64), (4, 0, 64), (5, 0, 64)]
+        );
+        assert_eq!(mixer.silenced.take(), [2, 3, 4, 5]);
+        r.set_u32(REAL_CLOCK, 300);
+        bus.tick(2);
+        assert_eq!(mixer.levels.take(), [(2, 96, 96), (4, 96, 96)]);
+        bus.with(|a, _| a.listener(1, [0x20000, 0, 0], 0));
+        r.set_u32(REAL_CLOCK, 329);
+        bus.tick(2);
+        assert_eq!(mixer.levels.take(), [(2, 0, 64), (4, 0, 64)]);
+        assert!(mixer.stops.borrow().is_empty());
+        bus.with(|a, _| a.listener(1, [0x8000, 0, 0], 0));
+        r.set_u32(REAL_CLOCK, 330);
+        bus.tick(2);
+        assert_eq!(mixer.stops.take(), [2]);
+        assert_eq!(mixer.levels.take(), [(4, 96, 32)]);
+        assert!(mixer.plays.borrow().is_empty());
+    });
+}
+
+#[test]
+fn focused_bound_speech_follows_range_without_changing_expiry() {
+    visit(|r, bus| {
+        pair(r, bus);
+        r.set_local(Some(1), None);
+        bus.bind(7, PILOT);
+        bus.play(7, 22050, DATA);
+        assert_eq!(bus.mix.mixer.levels.take(), [(2, 0, 64)]);
+        assert_eq!(bus.mix.mixer.silenced.take(), [2]);
+        bus.with(|a, _| a.listener(1, [0x8000, 0, 0], 2048));
+        r.set_u32(REAL_CLOCK, 300);
+        bus.tick(2);
+        assert_eq!(bus.mix.mixer.levels.take(), [(2, 127, 96)]);
+        assert!(bus.with(|a, _| a.speech_active()));
+        r.set_u32(REAL_CLOCK, 301);
+        bus.tick(2);
+        assert!(!bus.with(|a, _| a.speech_active()));
+    });
+}
+
+#[test]
+fn focused_mix_keeps_hidden_prop_priority_and_voice_competition() {
+    visit(|r, bus| {
+        pair(r, bus);
+        bus.with(|a, cx| {
+            let size = wave(r, 1, false);
+            r.set_u8(HEADER + 5, 1);
+            a.pool.bank.load(r, cx.mixer, HEADER, WAVE, size).unwrap();
+            let remote = a.add_source(69, 300, [0x40000, 0]);
+            let nearby = a.add_source(69, 301, [0x8000, 0]);
+            for (view, gain) in [(0, 0), (1, 127), (0, 0)] {
+                r.set_local(Some(view), None);
+                a.tick_sources(cx);
+                assert!(a.audible(remote) && a.audible(nearby));
+                assert_eq!(cx.mixer.levels.take(), [(2, gain, 64)]);
+            }
+            assert_eq!(cx.mixer.plays.take(), [(2, false)]);
+            assert!(cx.mixer.stops.borrow().is_empty());
+        });
     });
 }
 

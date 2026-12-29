@@ -35,6 +35,13 @@ const MARKERS: u32 = 768;
 use crate::render::packet::VIEW_INDEX as DRAW_VIEW;
 use crate::stream::portrait::{PENDING, RADIO_FRAME};
 
+/// The selected pilot gets the single-screen layout. Geometry, contacts
+/// and camera controls still see the original two-player projection.
+pub(crate) fn half_screen(r: Records<'_>) -> bool {
+    use crate::render::wide::{PilotView, pilot_view};
+    r.u8(SPLIT) != 0 && pilot_view(r) != PilotView::Selected
+}
+
 fn player(r: Records<'_>, actor: u32) -> u32 {
     r.u32(actor + BLOCK)
 }
@@ -128,6 +135,38 @@ mod tests {
                 assert_eq!(r.u16(p.xy(0) + 2), 380 + 24 * i as u16);
                 assert_eq!(r.u32(p.0 + PALETTE), 456);
                 assert_eq!(r.u32(p.0 + PIXELS), 123);
+            }
+        });
+    }
+    #[test]
+    fn the_selected_portrait_includes_both_halves_of_each_strip() {
+        fixture(0x480000, 0xa0000, |r| {
+            r.set_u32(PLAYER_COUNT, 2);
+            r.set_u32(PHASE, PLAY);
+            r.set_u8(SPLIT, 1);
+            r.set_u32(RADIO_FRAME, 123);
+            let base = 0x504000;
+            for view in 0..2 {
+                r.set_u32(DRAW_VIEW, view);
+                for focus in [Some(view), Some(1 - view), None] {
+                    r.set_local(focus, None);
+                    r.set_u32(CURSOR, base);
+                    radio::draw(r, &Screen, view);
+                    assert_eq!(r.u32(CURSOR), base + 4 * BYTES);
+                    let (x, start, width) = if focus == Some(view) {
+                        (508, 0, 63)
+                    } else if view == 0 {
+                        (256, 0, 32)
+                    } else {
+                        (0, 32, 31)
+                    };
+                    for i in 0..4 {
+                        let packet = Packet(base + i * BYTES);
+                        assert_eq!(r.u16(packet.xy(0)), x);
+                        assert_eq!(r.u8(packet.uv(0)), start + 64 * i as u8);
+                        assert_eq!(r.u8(packet.uv(0) + 2), width);
+                    }
+                }
             }
         });
     }

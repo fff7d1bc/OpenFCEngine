@@ -106,8 +106,22 @@ pub(crate) fn draw(head: u32, tick: u32) {
         render::{
             RGB565,
             software::{BACK_PITCH, submit::CAMERA_INDEX},
+            wide::{PilotView, pilot_view},
         },
     };
+    // The logical cameras still arrive in order. Beginning the second
+    // one would retire the completed first image even if we then skipped
+    // its submission. Consume only this hidden camera's overlay records.
+    // SAFETY: this synchronous draw still owns the packet slot.
+    let pilot = unsafe { enter(|r| pilot_view(r)) };
+    if pilot == PilotView::Hidden {
+        if capturing() {
+            let mut layers = Layers::take();
+            overlay::capture(false, tick, 0, &mut layers.0);
+            layers.put();
+        }
+        return;
+    }
     // Always consume the previous half of a split pair, even when a
     // mode change or a failed lock invalidates this submission.
     let pending = update(|s| s.timeline.begin());
@@ -141,7 +155,7 @@ pub(crate) fn draw(head: u32, tick: u32) {
         } else {
             0
         };
-        if head == 0 || (list.index != 0 && pending.is_none()) {
+        if head == 0 || (pilot == PilotView::Shared && list.index != 0 && pending.is_none()) {
             if update(|s| s.timeline.skip()) < 5 {
                 let reason = if head == 0 {
                     "invalid split viewport"
@@ -156,7 +170,11 @@ pub(crate) fn draw(head: u32, tick: u32) {
             return;
         }
         frame.head = head;
-        if list.index != 0 {
+        if pilot == PilotView::Selected {
+            // Validate both split prefix commands above, then let the
+            // decoder handle this list as one complete image.
+            frame.view = 0;
+        } else if list.index != 0 {
             first = pending
         }
     }

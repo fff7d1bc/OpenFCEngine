@@ -1,8 +1,8 @@
 //! Map coordinates, the authored marker table and the terrain bounds
 //! all store the horizontal Z coordinate before the vertical X one.
 use super::{
-    BLEND, CAPTAIN, MARKERS, Records, SESSION, SESSION_MODE, SLOT, SPLIT, colour, half, panel,
-    player, slot, start, triple,
+    BLEND, CAPTAIN, MARKERS, Records, SESSION, SESSION_MODE, SLOT, colour, half, panel, player,
+    slot, start, triple,
 };
 use crate::{
     geometry::sincos,
@@ -161,7 +161,7 @@ pub fn draw(r: Records<'_>, actor: u32, position: u32, direction: u32) {
     let (sin, cos) = sincos(r, phase as u16);
     r.set_u32(SIN, sin as u32);
     r.set_u32(COS, cos as u32);
-    let offset = if slot(r, actor) == 1 && r.u8(SPLIT) != 0 {
+    let offset = if slot(r, actor) == 1 && super::half_screen(r) {
         100
     } else {
         0

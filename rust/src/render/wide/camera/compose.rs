@@ -1,10 +1,11 @@
 //! Assemble a display by replacing disjoint runs of original packets.
-//! The source never moves. Remap its HUD boundaries only when the entire
-//! group survived and retained its length.
+//! Remap HUD boundaries only when the entire group survived and retained
+//! its length. Focused scenes retain the original vertical field of view.
 use super::{
-    BASE, CURSOR, Camera, Group, MAX_HUD, MAX_PACKETS, MERGED, ORIGINAL_LIMIT, RECORDS, Records,
-    STRIDE, playable, players,
+    BASE, CURSOR, Camera, Group, MAX_HUD, MAX_PACKETS, MERGED, ORIGINAL_LIMIT, PilotView, RECORDS,
+    Records, STRIDE, pilot_view, playable, players,
 };
+use crate::render::packet::Packet;
 
 impl Camera {
     /// Radio strips can start before terrain. Tag them by producer order,
@@ -144,17 +145,42 @@ impl Camera {
     }
     pub fn capture(&mut self, r: Records<'_>, enabled: bool, full_width: bool) {
         let groups = core::mem::take(&mut self.hud.used);
+        let world = core::mem::take(&mut self.world);
         self.hud.count = 0;
         self.head = None;
         self.tags.reset_merge();
         let base = r.u32(RECORDS);
         let end = r.u32(CURSOR);
+        if core::mem::take(&mut self.margin) != 0 && enabled {
+            self.expand(r, base, end, full_width);
+            if self.head.is_none() && pilot_view(r) != PilotView::Selected {
+                return;
+            }
+        }
+        // A refused expansion still needs a centered picture. In that
+        // case translate the stock packets at the handoff to the painters.
+        // No HUD, map or radio strip shares the world coordinate system.
+        if !full_width
+            && !world.is_empty()
+            && pilot_view(r) == PilotView::Selected
+            && base <= world.start
+            && world.end <= end
+            && end - base <= ORIGINAL_LIMIT * STRIDE
+        {
+            let first = self.address(world.start);
+            let last = self.address(world.end);
+            if first != 0 && last > first && (last - first).is_multiple_of(STRIDE) {
+                for p in (first..last).step_by(STRIDE as usize) {
+                    Packet(p).center_split(r);
+                }
+            }
+        }
         // Fitted and tactical views use the original keys, including
         // split radio strips on frames without a terrain pass.
-        if core::mem::take(&mut self.margin) == 0 || !enabled {
-            self.map_hud(groups, base, end);
-            return;
-        }
+        self.map_hud(groups, base, end);
+    }
+
+    fn expand(&mut self, r: Records<'_>, base: u32, end: u32, full_width: bool) {
         if full_width
             || base != self.original
             || end < self.changes[0].end
@@ -174,6 +200,5 @@ impl Camera {
         self.end = end;
         self.head = Some(head);
         self.counts.submitted = self.counts.submitted.wrapping_add(1);
-        self.map_hud(groups, base, end);
     }
 }

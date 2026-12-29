@@ -10,6 +10,22 @@ use crate::{
 pub(super) type Point = [i32; 2];
 const RADIUS: i32 = 0x20000;
 
+#[derive(Clone, Copy)]
+pub(super) struct Emitter {
+    pub point: Point,
+    pub actor: u32,
+    pub private: bool,
+}
+impl Emitter {
+    pub fn new(point: Point, actor: u32) -> Self {
+        Self {
+            point,
+            actor,
+            private: false,
+        }
+    }
+}
+
 pub(super) fn player(r: Records<'_>, slot: usize) -> u32 {
     r.player_key(slot as u32)
 }
@@ -71,6 +87,35 @@ pub(super) struct Levels {
     pub gain: u8,
     pub pan: u8,
     delta: Option<[Point; 2]>,
+}
+
+/// A voice keeps the output choice through speech ducking. A hidden voice
+/// must stay silent even when the device's ordinary minimum gain is audible.
+#[derive(Clone, Copy)]
+pub(super) enum Output {
+    Shared { gain: u8, pan: u8 },
+    Local { gain: u8, pan: u8 },
+    Silent,
+}
+impl Output {
+    pub fn send(self, mixer: &impl Mixer, buffer: u32, duck: bool, start: Option<bool>) -> bool {
+        let adjust = |gain: u8| (gain >> u32::from(duck)) as i8;
+        match self {
+            Self::Shared { gain, pan } => {
+                if let Some(looped) = start
+                    && !mixer.play(buffer, looped)
+                {
+                    return false;
+                }
+                mixer.levels(buffer, adjust(gain), pan as i8);
+                true
+            }
+            Self::Local { gain, pan } => {
+                mixer.focused(buffer, start, Some((adjust(gain), pan as i8)))
+            }
+            Self::Silent => mixer.focused(buffer, start, None),
+        }
+    }
 }
 
 pub(super) struct Listeners {
@@ -139,9 +184,53 @@ impl Listeners {
         levels.delta = Some([first, second]);
         Some(levels)
     }
-    pub fn pan(&self, r: Records<'_>, mut levels: Levels) -> Levels {
+    fn single(&self, r: Records<'_>, view: usize, delta: Point) -> Output {
+        let distance = distance2(delta[0], delta[1]);
+        if distance >= RADIUS {
+            return Output::Silent;
+        }
+        let x = self.poses[view].rotate(r, delta);
+        Output::Local {
+            gain: attenuation(distance, self.effects, false),
+            pan: ((x >> 10) + 64).clamp(0, 127) as u8,
+        }
+    }
+    pub fn at_actor(&self, r: Records<'_>, view: usize, actor: u32) -> Output {
+        if actor == 0 || view >= self.count as usize {
+            return Output::Silent;
+        }
+        let delta = self.poses[view].delta(position(r, actor));
+        self.single(r, view, delta)
+    }
+    // Admission and source ranking always use the full mission's levels.
+    // Only the device mix follows the local pilot in a paired visit.
+    pub fn output(&self, r: Records<'_>, levels: Levels, source: Emitter) -> Output {
+        if source.actor != 0
+            && let Some(view) = r.focused()
+        {
+            if side(r, source.actor) == view as usize {
+                return Output::Local {
+                    gain: self.effects,
+                    pan: CENTER,
+                };
+            }
+            if source.private {
+                return Output::Silent;
+            }
+            return self.at_actor(r, view as usize, source.actor);
+        }
+        self.pan(r, levels)
+    }
+    pub fn pan(&self, r: Records<'_>, mut levels: Levels) -> Output {
         if let Some([first, second]) = levels.delta.take() {
             let view = selected(r);
+            if view.is_none()
+                && self.count == 2
+                && let Some(local) = r.focused()
+            {
+                let i = local as usize;
+                return self.single(r, i, [first, second][i]);
+            }
             let x = self.poses[view.unwrap_or(0)].rotate(r, first);
             let pan = if view.is_none() && self.count == 2 {
                 half_pan(x) + half_pan(self.poses[1].rotate(r, second))
@@ -150,15 +239,25 @@ impl Listeners {
             };
             levels.pan = pan.clamp(0, 127) as u8;
         }
-        levels
+        let Levels { gain, pan, .. } = levels;
+        Output::Shared { gain, pan }
     }
-    pub fn speech(&self, cx: &Mix<'_, impl Mixer>, actor: u32, duck: bool) -> (u8, u8) {
-        let Some(levels) = self.prepare(cx.r, position(cx.r, actor), 0) else {
-            return (0, CENTER);
+    pub fn speech(&self, cx: &Mix<'_, impl Mixer>, actor: u32, duck: bool) -> Output {
+        let mut output = if let Some(view) = cx.r.focused() {
+            self.at_actor(cx.r, view as usize, actor)
+        } else {
+            let Some(levels) = self.prepare(cx.r, position(cx.r, actor), 0) else {
+                return Output::Shared {
+                    gain: 0,
+                    pan: CENTER,
+                };
+            };
+            self.pan(cx.r, levels)
         };
-        let levels = self.pan(cx.r, levels);
-        let gain = levels.gain;
-        let limit = if duck { 63 } else { 127 };
-        ((gain + (gain >> 2) + (gain >> 1)).min(limit), levels.pan)
+        if let Output::Shared { gain, .. } | Output::Local { gain, .. } = &mut output {
+            let limit = if duck { 63 } else { 127 };
+            *gain = (*gain + (*gain >> 2) + (*gain >> 1)).min(limit);
+        }
+        output
     }
 }

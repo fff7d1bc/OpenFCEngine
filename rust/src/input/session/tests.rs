@@ -210,3 +210,128 @@ fn controller_precedes_recording_and_camera_uses_the_final_pair() {
         }
     });
 }
+
+#[test]
+fn primary_keys_and_pad_follow_one_pilot_from_loading_to_results() {
+    use crate::input::{desktop::Desktop, keyboard, published};
+    struct Device<'a> {
+        r: Records<'a>,
+        pad: Cell<u32>,
+        requests: RefCell<Vec<Sample>>,
+        pairs: RefCell<Vec<[u32; 2]>>,
+        armed: Cell<bool>,
+        playback: Cell<bool>,
+    }
+    impl Session for Device<'_> {
+        fn actions(&self, sample: Sample) -> u32 {
+            self.requests.borrow_mut().push(sample);
+            self.pad.get()
+        }
+        fn record(&self) -> bool {
+            self.pairs
+                .borrow_mut()
+                .push([self.r.u32(BUTTONS), self.r.u32(BUTTONS + 4)]);
+            if self.playback.get() {
+                self.r.set_u32(BUTTONS, Actions::CAMERA);
+                self.r.set_u32(BUTTONS + 4, Actions::MAP);
+                return false;
+            }
+            true
+        }
+        fn arm_camera(&self, enable: bool) {
+            assert!(!self.playback.get());
+            self.armed.set(enable);
+        }
+    }
+    fixture(0x480000, 0xa0000, |r| {
+        r.set_u32(ROLE, u32::MAX);
+        r.set_u8(SPLIT, 1);
+        // Different keys in each table plus shared Escape.
+        r.set_u32(keyboard::TABLE + 4, 38);
+        r.set_u32(keyboard::TABLE + 4 * keyboard::ROW_BYTES + 4, 90);
+        r.set_u32(
+            keyboard::TABLE + (keyboard::ROWS + 8) * keyboard::ROW_BYTES + 4,
+            77,
+        );
+        r.set_u32(0x48afa4, 27);
+        let host = Device {
+            r,
+            pad: Cell::new(0),
+            requests: RefCell::default(),
+            pairs: RefCell::default(),
+            armed: Cell::new(false),
+            playback: Cell::new(false),
+        };
+        let mut keys = Desktop::new();
+        let words = || [r.u32(BUTTONS), r.u32(BUTTONS + 4)];
+        for owner in [1, 0] {
+            let pair = |word| if owner == 1 { [0, word] } else { [word, 0] };
+            r.set_local(Some(owner ^ 1), Some(owner));
+            r.set_u32(PHASE, PLAY);
+            let mut visit = local();
+            assert_eq!(visit.mode(r, || false), Mode::Loading);
+            keys.key(38, true);
+            keys.key(77, true);
+            host.pad.set(Actions::TURN_LEFT);
+            keys.sample(r);
+            publish(r, visit, &host);
+            assert_eq!(words(), pair(Actions::FORWARD | Actions::TURN_LEFT));
+            assert_eq!(host.requests.take(), [Sample::First { poll: true }]);
+            assert_eq!(host.pairs.take(), [words()]);
+            visit.published = true;
+            assert_eq!(visit.mode(r, || false), Mode::Play);
+            visit.live = true;
+            keys.key(90, true);
+            keys.key(27, true);
+            host.pad.set(published::HEAVY);
+            keys.sample(r);
+            publish(r, visit, &host);
+            assert_eq!(
+                words(),
+                pair(Actions::FORWARD | published::GUN | published::HEAVY | ESCAPE)
+            );
+            assert_eq!(host.requests.take(), [Sample::Play]);
+            assert!(host.armed.get());
+            keys.key(90, false);
+            keys.key(27, false);
+            keys.key(38, false);
+            host.pad.set(0);
+            keys.sample(r);
+            publish(r, visit, &host);
+            assert_eq!(words(), [0, 0]);
+            assert!(!host.armed.get());
+            r.set_u32(PHASE, BOARD);
+            assert_eq!(visit.mode(r, || false), Mode::Results);
+            host.pad.set(Actions::CAMERA);
+            keys.sample(r);
+            publish(r, visit, &host);
+            assert_eq!(words(), pair(Actions::CAMERA));
+            assert_eq!(host.requests.take(), [Sample::Play, Sample::Results]);
+            // A fixed-key controller reaches the same destination without
+            // also publishing direct actions.
+            visit.direct = false;
+            r.set_u32(PHASE, PLAY);
+            keys.key(90, true);
+            keys.sample(r);
+            publish(r, visit, &host);
+            assert_eq!(words(), pair(published::GUN));
+            visit.direct = true;
+            visit.playback = true;
+            host.playback.set(true);
+            keys.sample(r);
+            publish(r, visit, &host);
+            assert_eq!(words(), [Actions::CAMERA, Actions::MAP]);
+            assert!(host.requests.take().is_empty());
+            assert_eq!(
+                host.pairs.take().last(),
+                Some(&[published::GUN, Actions::MAP])
+            );
+            host.playback.set(false);
+            keys.key(90, false);
+        }
+        r.set_local(Some(1), None);
+        keys.sample(r);
+        publish(r, local(), &host);
+        assert_eq!(words(), [Actions::CAMERA, Actions::MAP]);
+    })
+}

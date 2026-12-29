@@ -149,6 +149,12 @@ impl crate::audio::Mixer for Desktop {
     fn levels(&self, buffer: u32, gain: i8, pan: i8) {
         levels(buffer, gain as u32, pan as u32);
     }
+    fn focused(&self, buffer: u32, start: Option<bool>, levels: Option<(i8, i8)>) -> bool {
+        // SAFETY: the power function takes two scalar floats.
+        MIXER
+            .with(|m| m.focused(buffer, start, levels, |db| unsafe { powf(10.0, db) }))
+            .unwrap_or(false)
+    }
     fn cursor(&self, buffer: u32) -> Option<u32> {
         MIXER.with(|m| m.cursor(buffer, sdl::clock)).flatten()
     }

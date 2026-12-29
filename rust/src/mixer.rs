@@ -254,6 +254,35 @@ impl Mixer {
         self.voices[i].set_levels(gain, pan, power);
         true
     }
+    // Both operations run under the device mutex. A duplicate inherits the
+    // original's levels and must never play a block with the wrong pilot's mix.
+    #[cfg(any(test, not(feature = "module-tests")))]
+    pub fn focused(
+        &mut self,
+        id: u32,
+        start: Option<bool>,
+        levels: Option<(i8, i8)>,
+        power: impl Fn(f32) -> f32,
+    ) -> bool {
+        if let Some(looped) = start
+            && !self.play(id, looped)
+        {
+            return false;
+        }
+        let Some(i) = self.index(id) else {
+            return false;
+        };
+        let voice = &mut self.voices[i];
+        if let Some((gain, pan)) = levels {
+            voice.set_levels(gain as u32, pan as u32, power);
+        } else {
+            // Ordinary volume zero is only -16.66 dB. Keep a silent voice's
+            // PCM clock running so it can re-enter range without restarting.
+            voice.volume = -10000;
+            voice.gains = [0.0; 2];
+        }
+        true
+    }
     pub fn speaker(&mut self, id: u32) {
         if let Some(i) = self.index(id) {
             self.voices[i].speech = true;

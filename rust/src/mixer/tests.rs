@@ -132,6 +132,42 @@ fn seeks_between_blocks_never_count_the_first_block_twice() {
 }
 
 #[test]
+fn hidden_duplicate_is_silent_from_the_first_frame_but_advances_normally() {
+    let mut m = Mixer::new();
+    m.prepare(f64::sin, f64::cos);
+    let power = |db| 10.0_f32.powf(db);
+    assert!(!m.focused(0, Some(true), None, power));
+    for (format, bytes) in [
+        (PCM, [0, 64].repeat(256)),
+        (Format::new(1, 8, 22050).unwrap(), vec![160; 256]),
+    ] {
+        let original = m.create(format, bytes);
+        assert!(m.levels(original, 127, 0, power));
+        let id = m.duplicate(original);
+        assert!(m.focused(id, Some(true), None, power));
+        let mut frames = [[0.0; 2]; 64];
+        m.mix(0, &mut frames, LIVE, || 0);
+        assert_eq!(frames, [[0.0; 2]; 64]);
+        let i = m.index(id).unwrap();
+        assert_eq!(m.voices[i].position, 32.0);
+        assert!(m.focused(id, None, Some((127, 96)), power));
+        m.mix(0, &mut frames, LIVE, || 0);
+        assert!(frames[0][1] > frames[0][0] && frames[0][0] > 0.0);
+        assert_eq!(m.voices[i].position, 64.0);
+        assert!(m.focused(id, None, None, power));
+        frames.fill([0.0; 2]);
+        m.mix(0, &mut frames, LIVE, || 0);
+        assert_eq!(frames, [[0.0; 2]; 64]);
+        assert_eq!(m.voices[i].position, 96.0);
+        assert!(m.levels(id, 0, 64, power));
+        m.mix(0, &mut frames, LIVE, || 0);
+        assert!(frames[0].iter().all(|&x| x > 0.0));
+        m.release(id);
+        m.release(original);
+    }
+}
+
+#[test]
 fn silent_speech_still_advances_and_emits_the_complete_end_event() {
     let mut m = Mixer::new();
     m.prepare(f64::sin, f64::cos);

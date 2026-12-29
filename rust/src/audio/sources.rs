@@ -1,7 +1,7 @@
 //! Actor sources compete for eight audible places. Keep the sample that
 //! was resolved when the source appeared, even if its alias is rebound.
 use super::{
-    Audio, Kind, Mix, Mixer, Point, Sample,
+    Audio, Emitter, Kind, Mix, Mixer, Point, Sample,
     spatial::Levels,
     voices::{Handle, Order, score},
 };
@@ -115,7 +115,7 @@ impl Audio {
         let levels = row.levels.expect("ranked sound");
         if let Some(slot) = voice {
             let levels = self.listeners.pan(cx.r, levels);
-            self.pool.levels(cx.mixer, slot, levels.pan, levels.gain);
+            self.pool.levels(cx.mixer, slot, levels);
             self.pool.rescore(slot, row.priority);
             return true;
         }
@@ -127,15 +127,12 @@ impl Audio {
         };
         self.pool.own(slot);
         let levels = self.listeners.pan(cx.r, levels);
-        if !self
-            .pool
-            .play(cx.mixer, row.sample, slot, levels.pan, levels.gain)
-        {
+        if !self.pool.play(cx.mixer, row.sample, slot, levels) {
             self.pool.stop(cx.mixer, slot);
             return false;
         }
         self.sources.rows[id].handle = Some(self.pool.hold(slot));
-        self.prefix(cx, row.sample, row.point, 0);
+        self.prefix(cx, row.sample, Emitter::new(row.point, 0));
         true
     }
     pub(super) fn tick_sources(&mut self, cx: &Mix<'_, impl Mixer>) {
@@ -162,7 +159,7 @@ impl Audio {
 #[cfg(test)]
 mod tests {
     use crate::audio::{
-        Kind,
+        Kind, Output,
         tests::{HEADER, WAVE, visit, wave},
     };
     #[test]
@@ -198,7 +195,12 @@ mod tests {
                         .take(cx.mixer, 1, Kind::Spatial, Some(row.sample))
                         .unwrap();
                     a.pool.own(slot);
-                    assert!(a.pool.play(cx.mixer, row.sample, slot, 0, 1));
+                    assert!(a.pool.play(
+                        cx.mixer,
+                        row.sample,
+                        slot,
+                        Output::Shared { gain: 1, pan: 0 }
+                    ));
                     row.handle = Some(a.pool.hold(slot));
                 }
                 let held = a.sources.rows[8].handle;

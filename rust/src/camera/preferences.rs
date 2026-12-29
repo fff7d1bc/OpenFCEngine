@@ -1,24 +1,23 @@
-//! The two players can choose different cycles and different starting
-//! views. A viewer gets its own pair. Remember Last during playback must
-//! never be written back to the local profile.
+//! Keep the local pair intact under a recording or a temporary match.
+//! A manual change can still affect a respawn in the same visit.
 use super::Options;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Preferences {
     live: [Options; 2],
-    recorded: Option<[Options; 2]>,
+    visit: Option<[Options; 2]>,
     edits: bool,
 }
 
 impl Preferences {
     pub const NEW: Self = Self {
         live: [Options::ORIGINAL; 2],
-        recorded: None,
+        visit: None,
         edits: false,
     };
 
     pub fn pair(&self) -> [Options; 2] {
-        self.recorded.unwrap_or(self.live)
+        self.visit.unwrap_or(self.live)
     }
 
     pub fn get(&self, player: u32) -> Options {
@@ -28,8 +27,15 @@ impl Preferences {
             .unwrap_or(Options::ORIGINAL)
     }
 
+    pub fn profile(&self, player: u32) -> Options {
+        self.live
+            .get(player as usize)
+            .copied()
+            .unwrap_or(Options::ORIGINAL)
+    }
+
     pub fn set(&mut self, player: u32, choice: Options) {
-        if self.recorded.is_some() || !choice.valid() {
+        if self.temporary() || !choice.valid() {
             return;
         }
         if let Some(slot) = self.live.get_mut(player as usize) {
@@ -39,15 +45,33 @@ impl Preferences {
     }
 
     pub fn watch(&mut self, pair: [Options; 2]) {
-        self.recorded = Some(pair);
+        self.visit = Some(pair);
         self.edits = false;
+    }
+
+    /// A replay header can arrive before the first archive open. A linked
+    /// header or a recorded resume can replace both slots later.
+    pub fn start_match(&mut self, pair: Option<[Options; 2]>) {
+        if self.visit.is_none() {
+            let pair = pair.unwrap_or(self.live);
+            self.visit = Some(pair.map(|c| if c.valid() { c } else { Options::ORIGINAL }));
+            self.edits = false;
+        }
+    }
+
+    pub fn temporary(&self) -> bool {
+        self.visit.is_some()
+    }
+
+    pub fn finish_visit(&mut self) -> bool {
+        self.visit.take().is_some()
     }
 
     pub fn remember(&mut self, player: u8, mode: u8) {
         if mode >= Options::COUNT {
             return;
         }
-        let active = self.recorded.as_mut().unwrap_or(&mut self.live);
+        let active = self.visit.as_mut().unwrap_or(&mut self.live);
         if let Some(slot) = active.get_mut(player as usize)
             && slot.start == Options::REMEMBER
         {
@@ -115,5 +139,45 @@ mod tests {
         assert!(!p.take_edits());
         p.watch([Options::ORIGINAL; 2]);
         assert_eq!(p.get(0), Options::ORIGINAL);
+    }
+
+    #[test]
+    fn a_temporary_match_cannot_edit_the_profile_or_override_a_linked_header() {
+        let mut p = Preferences::NEW;
+        p.set(0, REMEMBER);
+        p.remember(0, 3);
+        let saved = p.pair();
+        let guest = Options {
+            mission: 0,
+            cycle: 0x14,
+            last: 2,
+            ..REMEMBER
+        };
+        p.start_match(Some([guest, REMEMBER]));
+        assert_eq!(p.get(0), guest);
+        p.remember(0, 4);
+        p.remember(1, 6);
+        p.set(0, Options::ORIGINAL);
+        assert_eq!([p.get(0).last, p.get(1).last], [4, 6]);
+        assert_eq!([p.profile(0), p.profile(1)], saved);
+        assert!(!p.take_edits());
+        assert!(p.finish_visit());
+        assert_eq!(p.pair(), saved);
+        p.start_match(None);
+        assert_eq!(p.pair(), saved);
+        p.remember(0, 1);
+        assert!(p.finish_visit());
+        // A linked transition installs the next header before opening
+        // its archive. Even a recorded reset must win over the request.
+        p.watch([REMEMBER, guest]);
+        p.start_match(Some([guest, REMEMBER]));
+        assert_eq!(p.pair(), [REMEMBER, guest]);
+        p.watch([Options::ORIGINAL; 2]);
+        assert_eq!(p.pair(), [Options::ORIGINAL; 2]);
+        assert!(p.finish_visit());
+        assert_eq!(p.pair(), saved);
+        assert!(!p.finish_visit());
+        p.start_match(Some([guest, Options::default()]));
+        assert_eq!(p.pair(), [guest, Options::ORIGINAL]);
     }
 }

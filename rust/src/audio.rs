@@ -10,7 +10,7 @@ use bank::Sample;
 use channels::{Channel, PlayerLoop};
 use music::Music;
 use sources::Sources;
-use spatial::{Listeners, Point, opposite, origin, player};
+use spatial::{Emitter, Listeners, Output, Point, opposite, origin, player};
 use speech::Speech;
 use voices::{Kind, Pool, Slot};
 
@@ -39,6 +39,18 @@ pub trait Mixer {
     fn play(&self, buffer: u32, looped: bool) -> bool;
     fn stop(&self, buffer: u32);
     fn levels(&self, buffer: u32, gain: i8, pan: i8);
+    /// Apply a local listener's levels, optionally starting the voice. The
+    /// desktop publishes both changes together before the next device block.
+    fn focused(&self, buffer: u32, start: Option<bool>, levels: Option<(i8, i8)>) -> bool {
+        if let Some(looped) = start
+            && !self.play(buffer, looped)
+        {
+            return false;
+        }
+        let (gain, pan) = levels.unwrap_or((0, CENTER as i8));
+        self.levels(buffer, gain, pan);
+        true
+    }
     fn cursor(&self, buffer: u32) -> Option<u32>;
     fn effects(&self, value: i32);
     fn speaker(&self, buffer: u32);
@@ -132,24 +144,20 @@ impl Audio {
         &mut self,
         cx: &Mix<'_, impl Mixer>,
         sample: Sample,
-        point: Point,
-        actor: u32,
+        source: Emitter,
         kind: Kind,
         reserved: Option<Slot>,
     ) -> Option<Slot> {
         if self.pool.bank[sample].count == 0 {
             return None;
         }
-        let levels = self.listeners.prepare(cx.r, point, actor)?;
+        let levels = self.listeners.prepare(cx.r, source.point, source.actor)?;
         let slot = match reserved {
             Some(slot) => slot,
             None => self.pool.take(cx.mixer, levels.gain, kind, Some(sample))?,
         };
-        let levels = self.listeners.pan(cx.r, levels);
-        if self
-            .pool
-            .play(cx.mixer, sample, slot, levels.pan, levels.gain)
-        {
+        let levels = self.listeners.output(cx.r, levels, source);
+        if self.pool.play(cx.mixer, sample, slot, levels) {
             return Some(slot);
         }
         if reserved.is_none() {
@@ -157,26 +165,26 @@ impl Audio {
         }
         None
     }
-    fn prefix(&mut self, cx: &Mix<'_, impl Mixer>, sample: Sample, point: Point, actor: u32) {
+    fn prefix(&mut self, cx: &Mix<'_, impl Mixer>, sample: Sample, source: Emitter) {
         if self.running
             && let Some(prefix) = self.pool.bank[sample].prefix
         {
-            self.start(cx, prefix, point, actor, Kind::Transient, None);
+            self.start(cx, prefix, source, Kind::Transient, None);
         }
     }
     fn play_event(&mut self, cx: &Mix<'_, impl Mixer>, event: u32, actor: u32) -> Option<Slot> {
-        if !self.running || (matches!(event, 7 | 8 | 13 | 14) && opposite(cx.r, actor)) {
+        let private = matches!(event, 7 | 8 | 13 | 14);
+        if !self.running || (private && opposite(cx.r, actor)) {
             return None;
         }
         let sample = self.pool.bank.lookup(event, false)?;
-        self.start(
-            cx,
-            sample,
-            origin(cx.r, actor),
+        let source = Emitter {
+            point: origin(cx.r, actor),
             actor,
-            Kind::Transient,
-            None,
-        )
+            // Opening or closing one pilot's map also produces a local cue.
+            private: private || event == 62,
+        };
+        self.start(cx, sample, source, Kind::Transient, None)
     }
     pub fn event(&mut self, cx: &Mix<'_, impl Mixer>, event: u32, actor: u32) {
         self.play_event(cx, event, actor);
@@ -185,7 +193,7 @@ impl Audio {
         if self.running
             && let Some(sample) = self.pool.bank.lookup(event, false)
         {
-            self.start(cx, sample, point, 0, Kind::Transient, None);
+            self.start(cx, sample, Emitter::new(point, 0), Kind::Transient, None);
         }
     }
 

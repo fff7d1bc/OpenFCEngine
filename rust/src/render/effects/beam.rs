@@ -17,6 +17,7 @@ use crate::{
         line,
         packet::{BLEND, BYTES, COMMAND, CURSOR, FORMAT, Packet},
         projection::SPLIT,
+        wide::{PilotView, pilot_view, selected_margin},
     },
 };
 use core::array::from_fn;
@@ -42,8 +43,14 @@ fn midpoint(r: Records<'_>, key: u32) -> Vec3 {
 }
 
 fn visible(r: Records<'_>, display: &impl Lighting, packet: Packet, count: u32) -> bool {
+    // Test illumination against the displayed arc. Its geometry and
+    // the logical camera still use the original split projection.
+    let mut margin = display.margin();
+    if pilot_view(r) == PilotView::Selected {
+        margin = selected_margin(margin);
+    }
     // A thin line must also survive pixel rounding in both axes.
-    super::super::projection::intersects(r, packet, count, display.margin())
+    super::super::projection::intersects(r, packet, count, margin)
         && (count != 2
             || [0, 2]
                 .into_iter()

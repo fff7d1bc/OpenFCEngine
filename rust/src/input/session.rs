@@ -96,8 +96,11 @@ pub trait Session {
 }
 
 pub fn publish(r: Records<'_>, visit: Visit, host: &impl Session) {
-    if visit.direct && visit.local(r) {
-        let actions = if r.u32(PHASE) == PLAY {
+    let owner = r.controlled_pilot();
+    if (visit.direct || owner.is_some()) && visit.local(r) {
+        let actions = if !visit.direct {
+            0 // The legacy pad has already supplied synthetic keys.
+        } else if r.u32(PHASE) == PLAY {
             // The first publication can precede the visit's first world
             // update. Pause and tactical map samples stay in that visit.
             let request = if visit.published {
@@ -111,7 +114,14 @@ pub fn publish(r: Records<'_>, visit: Visit, host: &impl Session) {
         } else {
             0
         };
-        if actions != 0 {
+        if let Some(slot) = owner {
+            // Read after the device callback. Both the primary bindings
+            // and the pad belong to this machine's pilot, even on the board.
+            // A second local table must not drive the other pilot.
+            let local = r.u32(BUTTONS) | actions;
+            r.set_u32(BUTTONS + 4 * slot, local);
+            r.set_u32(BUTTONS + 4 * (slot ^ 1), 0);
+        } else if actions != 0 {
             r.set_u32(BUTTONS, r.u32(BUTTONS) | actions);
         }
     }

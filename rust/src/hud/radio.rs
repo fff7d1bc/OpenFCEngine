@@ -19,7 +19,7 @@ fn image(r: Records<'_>, screen: &impl Speech, camera: u32) {
     if r.u32(RADIO_FRAME) == 0 || r.u32(SCREENS) != 0 {
         return;
     }
-    let split = r.u8(SPLIT) != 0;
+    let split = super::half_screen(r);
     let x = if !split {
         508
     } else if camera != 0 {
@@ -68,7 +68,13 @@ fn image(r: Records<'_>, screen: &impl Speech, camera: u32) {
 
 pub fn draw(r: Records<'_>, screen: &impl Speech, camera: u32) {
     if r.u8(SPLIT) != 0 {
-        screen.side(if camera != 0 { -2 } else { 2 });
+        screen.side(if !super::half_screen(r) {
+            1
+        } else if camera != 0 {
+            -2
+        } else {
+            2
+        });
     }
     image(r, screen, camera);
     if r.u8(SPLIT) != 0 {

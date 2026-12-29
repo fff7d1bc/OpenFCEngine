@@ -125,7 +125,10 @@ pub(crate) fn draw(head: u32) {
 }
 
 pub(crate) fn map(active: bool) {
-    if wide::running() {
+    use crate::render::wide::{PilotView, pilot_view};
+    // Both maps still consume actions. Only the displayed one can set
+    // the local caption and the refresh policy for this image.
+    if wide::running() || records(|r| pilot_view(r) == PilotView::Hidden) {
         return;
     }
     if active {

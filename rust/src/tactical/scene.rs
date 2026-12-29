@@ -13,7 +13,6 @@ use crate::{
     hud,
     input::Actions,
     records::Records,
-    render::projection::SPLIT,
 };
 #[cfg(not(feature = "module-tests"))]
 pub mod camera;
@@ -112,7 +111,7 @@ fn notice(r: Records<'_>, screen: &impl Scene) {
     r.set_u32(NOTICE, next.max(0) as u32);
     let urgent = r.u8(LOCAL_ROLE) & 64 != 0;
     let ticks = 60u32.wrapping_mul(screen.milliseconds()) / 1000;
-    let compact = r.u8(SPLIT) != 0;
+    let compact = hud::half_screen(r);
     let (key, x) = if urgent {
         (0x487404, if compact { 12 } else { 114 })
     } else {
@@ -129,7 +128,7 @@ fn submit_pair(r: Records<'_>, screen: &impl Scene, slot: u32, map: bool, basis:
         screen.lamp(r);
         if map {
             pan(r, screen, slot);
-            if slot == 0 && r.u8(SPLIT) != 0 {
+            if slot == 0 && hud::half_screen(r) {
                 screen.divider(r);
             }
         } else {
@@ -137,7 +136,7 @@ fn submit_pair(r: Records<'_>, screen: &impl Scene, slot: u32, map: bool, basis:
             screen.hud(r, body(r, slot));
         }
     }
-    screen.fade(r, slot, r.u8(SPLIT) == 0);
+    screen.fade(r, slot, !hud::half_screen(r));
     notice(r, screen);
     if slot == 0 && unmask {
         restore(r, 1);
@@ -198,6 +197,7 @@ pub fn present(r: Records<'_>, screen: &impl Scene, views: Views) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::projection::SPLIT;
     use crate::{actors::pilots::BLOCK, records::fixture};
     use core::cell::RefCell;
 

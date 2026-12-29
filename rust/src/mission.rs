@@ -8,16 +8,33 @@ pub mod flow;
 pub mod level;
 pub mod phase;
 
-pub struct Store(State<Roster>);
+/// An archive may open before the roster is built and outlive its sweep.
+/// Device ownership and presentation can change without exchanging actors.
+#[derive(Clone, Copy)]
+struct Local {
+    focus: Option<u32>,
+    owner: Option<u32>,
+}
+
+pub struct Store {
+    roster: State<Roster>,
+    local: State<Local>,
+}
 pub type Result<T> = core::result::Result<T, Error>;
 
 impl Store {
     pub const fn new() -> Self {
-        Self(State::new(Roster::new()))
+        Self {
+            roster: State::new(Roster::new()),
+            local: State::new(Local {
+                focus: None,
+                owner: None,
+            }),
+        }
     }
 
     pub fn access<T>(&self, operation: impl FnOnce(&mut Roster) -> Result<T>) -> Result<T> {
-        self.0.try_with(operation).ok_or(Error::Busy)?
+        self.roster.try_with(operation).ok_or(Error::Busy)?
     }
 
     pub fn check(&self, pilot: Pilot) -> Result<()> {
@@ -81,6 +98,28 @@ impl<'a> crate::records::Records<'a> {
         self.players().key(side)
     }
 
+    /// Fetch only a copy. A listener, HUD or input callback can run while
+    /// the front end is inspecting the visit or a pilot is being published.
+    fn local(self) -> Local {
+        self.players().0.local.try_with(|v| *v).unwrap()
+    }
+
+    pub(crate) fn focused(self) -> Option<u32> {
+        self.local().focus
+    }
+
+    pub(crate) fn controlled_pilot(self) -> Option<u32> {
+        self.local().owner
+    }
+
+    pub(crate) fn set_local(self, focus: Option<u32>, owner: Option<u32>) {
+        let selection = Local {
+            focus: focus.filter(|&slot| slot < 2),
+            owner: owner.filter(|&slot| slot < 2),
+        };
+        self.players().0.local.try_with(|v| *v = selection).unwrap();
+    }
+
     pub fn clear_player(self, side: u32) {
         self.players().clear(side)
     }
@@ -91,9 +130,49 @@ impl<'a> crate::records::Records<'a> {
     }
 }
 
+#[cfg(all(feature = "module-tests", not(test)))]
+#[unsafe(no_mangle)]
+extern "C" fn fc_test_local_pilots(focus: i32, owner: i32) {
+    // SAFETY: the fixture owns the mission for this synchronous call.
+    unsafe {
+        crate::records::enter(|r| {
+            r.set_local(u32::try_from(focus).ok(), u32::try_from(owner).ok());
+            debug_assert_eq!(
+                r.focused(),
+                (0..=1).contains(&focus).then_some(focus as u32)
+            );
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changing_the_local_pilot_never_changes_the_roster_or_another_mission() {
+        crate::records::fixture(0x490000, 32, |r| {
+            r.set_player(0, 100);
+            r.set_player(1, 200);
+            for (focus, owner) in [(0, 1), (1, 0), (1, 1), (0, 0)] {
+                r.set_local(Some(focus), Some(owner));
+                r.pilots
+                    .access(|_| {
+                        assert_eq!(r.focused(), Some(focus));
+                        assert_eq!(r.controlled_pilot(), Some(owner));
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!([r.player_key(0), r.player_key(1)], [100, 200]);
+            }
+            crate::records::fixture(0x490000, 32, |inner| {
+                assert_eq!(inner.focused(), None);
+                assert_eq!(inner.controlled_pilot(), None);
+            });
+            r.set_local(Some(2), Some(u32::MAX));
+            assert_eq!(r.focused(), None);
+            assert_eq!(r.controlled_pilot(), None);
+        });
+    }
     #[test]
     fn reentrant_access_fails_without_losing_the_first_borrow() {
         let store = Store::new();

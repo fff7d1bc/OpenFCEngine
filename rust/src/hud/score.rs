@@ -13,7 +13,7 @@ use crate::{
 const CAMERA_NOTICES: u32 = 0x48b7fc;
 
 fn second_view(r: Records<'_>) -> bool {
-    r.u8(SPLIT) != 0 && r.u32(DRAW_VIEW) == 1
+    super::half_screen(r) && r.u32(DRAW_VIEW) == 1
 }
 
 fn peer_enabled(r: Records<'_>, actor: u32, session: u32) -> bool {
@@ -66,12 +66,12 @@ fn counters(r: Records<'_>, screen: &impl Anchors, actor: u32) {
 
 fn notice(r: Records<'_>, actor: u32) {
     let player = player(r, actor);
-    if half(r, player + 174) <= 0 {
+    let Some(mode) = crate::camera::notice(r, player) else {
         return;
-    }
-    let index = u32::from(r.u8(player + 164));
+    };
+    let index = u32::from(mode);
     let label = Label::Record(r.u32(r.u32(CAMERA_NOTICES) + 4 * index));
-    let x = if r.u8(player + SLOT_INDEX) == 1 && r.u8(SPLIT) != 0 {
+    let x = if r.u8(player + SLOT_INDEX) == 1 && super::half_screen(r) {
         158 - label.width(r) / 2
     } else {
         2
@@ -119,7 +119,7 @@ fn totals(r: Records<'_>, second: bool) -> Label {
 fn primary(r: Records<'_>, actor: u32, session: u32) -> i32 {
     let side = i32::from(slot(r, actor) as i8);
     let points = r.u32((session + 100).wrapping_add_signed(4 * side)) as i32;
-    let split = r.u8(SPLIT) != 0;
+    let split = super::half_screen(r);
     let margin = if r.u32(PLAYER_COUNT) == 2 && split {
         0
     } else {
@@ -207,7 +207,7 @@ pub fn draw(r: Records<'_>, screen: &(impl Projection + Anchors), actor: u32) {
         marks::map(r, actor);
         notice(r, actor);
         screen.side(0);
-        if r.u32(PLAYER_COUNT) as i32 > 1 && slot(r, actor) == 0 && r.u8(SPLIT) != 0 {
+        if r.u32(PLAYER_COUNT) as i32 > 1 && slot(r, actor) == 0 && super::half_screen(r) {
             screen.side(2);
             panel(r, 1, [318, 0], [2, 480], false);
             screen.side(0);
@@ -233,6 +233,34 @@ mod tests {
     const PILOT: u32 = 0x501000;
     const MODE: u32 = 0x502000;
     const FIRST: u32 = 0x504000;
+
+    #[test]
+    fn either_pilot_uses_the_full_width_without_changing_the_other_pass() {
+        fixture(0x480000, 0xa0000, |r| {
+            r.set_u32(ACTOR + super::super::BLOCK, PILOT);
+            r.set_u32(SESSION, MODE);
+            r.set_u32(PHASE, PLAY);
+            r.set_u32(PLAYER_COUNT, 2);
+            r.set_u8(SPLIT, 1);
+            for view in 0..2 {
+                r.set_u8(PILOT + SLOT_INDEX, view as u8);
+                r.set_u32(DRAW_VIEW, view);
+                for focus in [Some(view), Some(1 - view), None] {
+                    r.set_local(focus, None);
+                    r.set_u32(CURSOR, FIRST);
+                    let margin = primary(r, ACTOR, MODE);
+                    let expected = if focus == Some(view) {
+                        (152, 574)
+                    } else if view == 0 {
+                        (0, 270)
+                    } else {
+                        (0, 6)
+                    };
+                    assert_eq!((margin, r.u16(FIRST + XY)), expected);
+                }
+            }
+        });
+    }
 
     #[test]
     fn widening_the_first_panel_preserves_the_next_pairs_outer_edge() {

@@ -58,6 +58,7 @@ impl Scene for Display {
         props::visit(r, &Host, z, x, table);
         actors_ffi::drawing::view(r, slot);
         effects::frame(r, self, slot);
+        super::wide::world_end(r);
     }
     fn map(&self) {
         #[cfg(feature = "module-tests")]

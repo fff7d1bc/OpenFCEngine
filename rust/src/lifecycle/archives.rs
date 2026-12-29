@@ -5,9 +5,9 @@ use super::{
     viewer, wide, world,
 };
 use crate::{
-    app, developer_ffi, frontend::controls::Keyboard, game_files_ffi, input::scan::Scan,
-    input_ffi::pad, maps_ffi::chooser, mixer_ffi, render_ffi::presentation as scene,
-    report_ffi as reports, stdio::Text,
+    app, camera_ffi, developer_ffi, frontend::controls::Keyboard, game_files_ffi,
+    input::scan::Scan, input_ffi::pad, maps_ffi::chooser, mixer_ffi,
+    render_ffi::presentation as scene, report_ffi as reports, session::visits, stdio::Text,
 };
 use core::{
     ffi::CStr,
@@ -70,8 +70,11 @@ pub(super) fn close(reason: &'static CStr) {
         scene::fc_scene_clear();
     }
     reports::finish();
+    // Closing a linked recording can read the next header and install its
+    // camera choices. Discard only the visit that just finished.
+    let temporary = world(|r| camera_ffi::preferences(|p| visits::close_pilots(r, p)));
     tape::close(reason, v.outcome == Some(c"success"));
-    if !tape::replaying() {
+    if !temporary && !tape::replaying() {
         frontend::preferences::flush_camera();
     }
     if viewer::watching() {
@@ -97,6 +100,8 @@ pub(crate) fn archive(name: &'static CStr) {
         s.visit.open(name);
         s.visit.id
     });
+    let setup = visits::PilotSetup::default();
+    world(|r| camera_ffi::preferences(|p| setup.apply(r, p)));
     let archive = name.to_str().expect("canonical archive");
     let mut sha = [0; 65];
     // SAFETY: name is a static archive name. The picker returns the pinned
@@ -246,13 +251,16 @@ pub(crate) fn result() {
 }
 
 pub(crate) fn failure() {
-    if wide::running() || tape::replaying() || chooser::fc_custom_active() == 0 {
+    if wide::running() || tape::replaying() {
         return;
     }
     let v = state().visit;
-    if !v.active() || !v.live() {
+    let custom = chooser::fc_custom_active() != 0;
+    if v.failed_load(custom, camera_ffi::preferences(|p| p.temporary())) {
         close(c"load-failed");
-        chooser::fc_custom_release();
+        if custom {
+            chooser::fc_custom_release();
+        }
     }
 }
 

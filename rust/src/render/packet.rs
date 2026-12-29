@@ -64,6 +64,23 @@ impl Packet {
         r.set_u16(self.xy(i), x as u16);
         r.set_u16(self.xy(i) + 2, y as u16);
     }
+
+    /// Move a split camera's origin from x=160 to x=320 without scaling.
+    /// Box and sprite positions are in pixels and only their first pair
+    /// is a position. Points, lines and polygons use quarter pixels.
+    pub(crate) fn center_split(self, r: Records<'_>) {
+        let (count, offset) = match r.u8(self.0 + COMMAND) & 7 {
+            n @ 1..=4 => (u32::from(n), 640),
+            5 | 6 => (1, 160),
+            _ => return,
+        };
+        for i in 0..count {
+            let key = self.xy(i);
+            // A near-plane endpoint must stay on the same side of the
+            // viewport even if it is at the signed coordinate limit.
+            r.set_u16(key, (r.u16(key) as i16).saturating_add(offset) as u16);
+        }
+    }
 }
 
 /// The two ends of a strip project independently at their own depth.
@@ -112,6 +129,32 @@ pub fn backface(a: u32, b: u32, c: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn centering_preserves_sizes_controls_and_unused_corners() {
+        crate::records::fixture(0x500000, 256, |r| {
+            let p = Packet(0x500001);
+            for kind in 0..8 {
+                r.set_u8(p.0 + COMMAND, 0x98 | kind);
+                for i in 0..4 {
+                    p.set_xy(r, i, [-170, -12]);
+                }
+                p.center_split(r);
+                for i in 0..4 {
+                    let x = match kind {
+                        1..=4 if i < u32::from(kind) => 470,
+                        5 | 6 if i == 0 => -10,
+                        _ => -170,
+                    };
+                    assert_eq!(r.u16(p.xy(i)) as i16, x);
+                    assert_eq!(r.u16(p.xy(i) + 2) as i16, -12);
+                }
+            }
+            r.set_u8(p.0 + COMMAND, 3);
+            p.set_xy(r, 2, [32766, 0]);
+            p.center_split(r);
+            assert_eq!(r.u16(p.xy(2)) as i16, i16::MAX);
+        });
+    }
     #[test]
     fn screen_winding_uses_the_low_word_even_when_the_true_area_is_larger() {
         let point = |xy: u32| [i64::from(xy as i16), i64::from((xy >> 16) as i16)];

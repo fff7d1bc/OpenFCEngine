@@ -18,10 +18,11 @@ pub(crate) fn preferences<T>(f: impl FnOnce(&mut Preferences) -> T) -> T {
         .expect("nested camera preference update")
 }
 
+/// Preference dialogs must never start a save draft with the other
+/// machine's camera choices, including during a paused visit.
 #[cfg(not(feature = "module-tests"))]
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_camera_get(player: u32) -> Options {
-    preferences(|p| p.get(player))
+pub(crate) fn fc_camera_get(player: u32) -> Options {
+    preferences(|p| p.profile(player))
 }
 #[cfg(not(feature = "module-tests"))]
 pub(crate) fn fc_camera_set(player: u32, options: Options) {
@@ -48,7 +49,7 @@ impl camera::Host for Host<'_> {
     fn options(&mut self, index: u8) -> Options {
         #[cfg(not(feature = "module-tests"))]
         {
-            fc_camera_get(index.into())
+            preferences(|p| p.get(index.into()))
         }
         #[cfg(feature = "module-tests")]
         // SAFETY: indices were checked by Options::load. The result is a

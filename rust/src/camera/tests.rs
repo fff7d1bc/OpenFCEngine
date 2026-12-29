@@ -104,3 +104,27 @@ fn stalled_turns_keep_the_old_direction_at_the_seam() {
     assert_eq!(math::eye_height(930), 186368);
     assert_eq!(math::eye_height(330 + 65536), 55296);
 }
+
+#[test]
+fn solo_fallback_reuses_the_existing_camera_and_local_opening() {
+    const BODY: u32 = 0x4b0000;
+    const PILOT: u32 = 0x4b1000;
+    const CAMERA: u32 = 0x4b2000;
+    const CHOICES: u32 = 0x4b3000;
+    fixture(0x480000, 0xa0000, |r| {
+        r.set_u32(BODY + PLAYER, PILOT);
+        r.set_u8(PILOT + ID, 3);
+        r.set_u32(0x4a1d44, CAMERA);
+        r.set_u32(CAMERA + 136, 3);
+        // Scene's local first pilot remembers mode 5, initially shown as 2.
+        r.set_u32(profile(2), CHOICES);
+        r.set_u32(preset(0) + 4, 12345);
+        let mut scene = Scene { draws: 0, rays: 0 };
+        restore_opening(r, &mut scene, Actor::at(BODY).unwrap());
+        assert_eq!(r.u8(PILOT + ID), 3);
+        assert_eq!(r.u32(VIEW), CAMERA);
+        assert_eq!(notice(r, PILOT), Some(5));
+        assert_eq!(r.u32(CAMERA + 4), 12345);
+        assert_eq!((scene.rays, scene.draws), (0, 0));
+    })
+}

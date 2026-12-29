@@ -26,6 +26,15 @@ fn load(r: Records<'_>) -> bool {
             return false;
         }
     }
+    #[cfg(not(feature = "module-tests"))]
+    if r.u32(PLAYER_COUNT) != 2 {
+        let playback = crate::lifecycle::current().playback;
+        if let Some(body) = crate::camera_ffi::preferences(|p| {
+            crate::session::visits::loaded_pilots(r, p, playback)
+        }) {
+            camera::restore_opening(r, &mut crate::camera_ffi::Host(r), body);
+        }
+    }
     crate::render_ffi::display::clear_back(r, 0);
     crate::hud::radio::update(r, &crate::render_ffi::Display, false);
     crate::render_ffi::display::clear_back(r, 0);

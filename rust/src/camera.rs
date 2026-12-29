@@ -15,7 +15,7 @@ mod options;
 pub(crate) mod preferences;
 mod search;
 mod view;
-pub use options::{Options, opening, request};
+pub use options::{Options, notice, opening, request};
 use view::Orbit;
 pub use view::View;
 
@@ -104,6 +104,19 @@ pub fn start(r: Records<'_>, host: &mut impl Host, body: Actor, mode: u32) {
     let pilot = r.u32(body.key() + PLAYER);
     let slot = host.create() as u8;
     r.set_u8(pilot + ID, slot);
+    place(r, body, pilot, slot, mode);
+}
+
+/// A mission may supply only one pilot despite the two-player selection.
+/// Reuse its allocated camera if the temporary opening choice differed.
+#[cfg(any(test, not(feature = "module-tests")))]
+pub(crate) fn restore_opening(r: Records<'_>, host: &mut impl Host, body: Actor) {
+    let pilot = r.u32(body.key() + PLAYER);
+    let mode = opening(r, host, pilot, body.player_slot(r));
+    place(r, body, pilot, r.u8(pilot + ID), mode.into());
+}
+
+fn place(r: Records<'_>, body: Actor, pilot: u32, slot: u8, mode: u32) {
     let view = View::select(r, slot as i8 as u32);
     reset(r, pilot);
     let mode_key = profile(mode as i32);

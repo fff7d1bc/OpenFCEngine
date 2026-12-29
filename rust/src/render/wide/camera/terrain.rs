@@ -207,6 +207,7 @@ impl Camera {
         display.terrain(r, z, x, table, &scaled, 0);
         let end = r.u32(CURSOR);
         self.begin(if display.capturing() { base } else { 0 });
+        self.world.start = begin;
         let margin = policy(r, display.margin());
         if margin == 0 {
             return;

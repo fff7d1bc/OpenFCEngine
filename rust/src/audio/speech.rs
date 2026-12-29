@@ -80,9 +80,12 @@ impl Audio {
         if !speech.matches(speech.speaker) || actor.id(cx.r) != speech.generation {
             return false;
         }
-        let (gain, pan) = self.listeners.speech(cx, actor.key(), self.pool.duck);
-        cx.mixer
-            .levels(self.pool.buffer(slot), gain as i8, pan as i8);
+        self.listeners.speech(cx, actor.key(), self.pool.duck).send(
+            cx.mixer,
+            self.pool.buffer(slot),
+            false,
+            None,
+        );
         true
     }
     pub(super) fn tick_speech(&mut self, cx: &Mix<'_, impl Mixer>, now: u32) {

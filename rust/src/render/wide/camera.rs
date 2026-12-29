@@ -1,7 +1,8 @@
 //! A camera owns one immutable original draw and a separate arena for
 //! wider projections. Failed replacements leave the original intact.
-//! The software painter and gameplay always see the original packets.
-use super::{BASE, BYTES, Columns, MAX_PACKETS, sort::Buckets};
+//! Gameplay always sees the original packets. A focused pilot uses the
+//! same expanded scene for software and HD.
+use super::{BASE, BYTES, Columns, MAX_PACKETS, PilotView, pilot_view, sort::Buckets};
 use crate::{
     actors::PLAYER_COUNT,
     geometry::Basis,
@@ -97,15 +98,15 @@ fn players(r: Records<'_>) -> bool {
 pub fn policy(r: Records<'_>, margin: i32) -> u32 {
     // Terrain precedes the software lock. The transient pitch can be
     // zero here. The presenter checks it just before reading the frame.
-    if playable(r)
-        && matches!(
-            (r.u8(SPLIT) != 0, margin),
-            (true, 128 | 214) | (false, 256 | 427)
-        )
-    {
-        margin as u32
-    } else {
-        0
+    if !playable(r) {
+        return 0;
+    }
+    match (pilot_view(r), r.u8(SPLIT) != 0, margin) {
+        (PilotView::Selected, _, _) => super::selected_margin(margin) as u32,
+        (PilotView::Shared, true, 128 | 214) | (PilotView::Shared, false, 256 | 427) => {
+            margin as u32
+        }
+        _ => 0,
     }
 }
 pub fn room(r: Records<'_>, count: u32) -> bool {
@@ -196,6 +197,7 @@ pub struct Camera {
     margin: u32,
     original: u32,
     end: u32,
+    world: Range<u32>,
     terrain_count: u32,
     changes: [Splice; MAX_SPLICES],
     len: usize,
@@ -219,6 +221,7 @@ impl Camera {
             margin: 0,
             original: 0,
             end: 0,
+            world: 0..0,
             terrain_count: 0,
             changes: [Splice::EMPTY; MAX_SPLICES],
             len: 0,
@@ -250,6 +253,7 @@ impl Camera {
     }
     fn begin(&mut self, capture: u32) {
         self.margin = 0;
+        self.world = 0..0;
         self.head = None;
         self.len = 0;
         self.used = 0;
@@ -257,6 +261,11 @@ impl Camera {
         self.model_id = 0;
         self.cloud.count = 0;
         self.tags.begin(capture);
+    }
+    /// The HUD is already laid out at full width. Only the terrain,
+    /// actors and effects between these two cursors share a split origin.
+    pub fn world_end(&mut self, r: Records<'_>) {
+        self.world.end = r.u32(CURSOR);
     }
     fn append(&mut self, span: Range<u32>, count: u32) {
         self.changes[self.len] = Splice {

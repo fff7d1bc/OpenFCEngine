@@ -2,7 +2,7 @@
 //! the plotted positions to a circle and applies its own blink gate.
 use super::{
     BLEND, CLOCK, COMMAND, FORMAT, PLAYER_COUNT, Packet, Records, SESSION, SESSION_MODE, SLOT,
-    SPLIT, colour, half, player,
+    colour, half, player,
     radar::{self, Layer},
     slot, start,
 };
@@ -46,7 +46,7 @@ fn bearing(r: Records<'_>, actor: u32, [z, x]: [i32; 2]) -> Option<i32> {
 }
 
 fn compass(r: Records<'_>, actor: u32) {
-    let center = if slot(r, actor) == 1 && r.u8(SPLIT) != 0 {
+    let center = if slot(r, actor) == 1 && super::half_screen(r) {
         0x820000
     } else {
         MIDDLE
@@ -109,7 +109,7 @@ fn mark(r: Records<'_>, [z, x]: [i32; 2], style: u8, offset: i32, blink: bool) {
 
 pub(super) fn map(r: Records<'_>, actor: u32) {
     compass(r, actor);
-    let offset = if slot(r, actor) == 1 && r.u8(SPLIT) != 0 {
+    let offset = if slot(r, actor) == 1 && super::half_screen(r) {
         102
     } else {
         2
@@ -146,6 +146,13 @@ fn sight(r: Records<'_>, screen: &impl Projection, positions: [Vec3; 3]) {
     if masks[2] & 1 != 0 {
         return;
     }
+    // The logical split camera is centered at x=160. Move the projected
+    // endpoints together with the world before clipping the displayed ray.
+    if crate::render::wide::pilot_view(r) == crate::render::wide::PilotView::Selected {
+        for point in &mut points {
+            point[0] = point[0].saturating_add(640);
+        }
+    }
     let sprite = start(r, 0x8d);
     r.set_u8(sprite.0 + BLEND, 1);
     r.set_u32(sprite.uv(0), u32::from_le_bytes([0, 0xd2, 16, 16]));
@@ -159,7 +166,7 @@ fn sight(r: Records<'_>, screen: &impl Projection, positions: [Vec3; 3]) {
     r.set_u8(sprite.0 + FORMAT, 7);
     let mut a = [points[0][0], points[0][1]];
     let mut b = [points[1][0], points[1][1]];
-    if line::clip(&mut a, &mut b, r.u8(SPLIT) != 0) {
+    if line::clip(&mut a, &mut b, super::half_screen(r)) {
         let packet = Packet::allocate(r);
         r.set_u8(packet.0 + COMMAND, 0x3a);
         r.set_u8(packet.0 + BLEND, 2);
@@ -187,6 +194,7 @@ pub(super) fn reticle(r: Records<'_>, screen: &impl Projection, actor: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::projection::SPLIT;
     use crate::{
         camera::VIEW,
         records::fixture,
@@ -219,6 +227,20 @@ mod tests {
             assert_eq!(r.u16(Packet(at).xy(0) + 2), 86);
             assert_eq!(r.u32(at + BYTES), 1024);
             assert_eq!(r.u16(Packet(at + BYTES).xy(1)), 1279);
+
+            use crate::{
+                mission::phase::{PHASE, PLAY},
+                render::packet::VIEW_INDEX,
+            };
+            r.set_u32(PHASE, PLAY);
+            r.set_u32(PLAYER_COUNT, 2);
+            r.set_local(Some(1), None);
+            r.set_u32(VIEW_INDEX, 1);
+            r.set_u32(CURSOR, at);
+            sight(r, &Screen(2), [[0; 3]; 3]);
+            assert_eq!(r.u16(Packet(at).xy(0)), 143);
+            assert_eq!(r.u16(Packet(at + BYTES).xy(0)), 740);
+            assert_eq!(r.u16(Packet(at + BYTES).xy(1)), 1940);
         });
     }
     #[test]

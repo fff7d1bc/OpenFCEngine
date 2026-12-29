@@ -25,6 +25,8 @@ void fc_game_release(uint32_t key);
 /* These adapters coexist with the other module tests' camera doubles. */
 void fc_check_restore(int full);
 void fc_wide_capture(int full_width);
+void fc_test_local_pilots(int focus,int owner);
+void real_wide_world_end(void);
 int real_wide_running(void);
 int real_wide_margin(void);
 int real_wide_packet_room(void);
@@ -55,9 +57,9 @@ enum { CAMERA=0x500000, GRID=0x500100, DIRECTORY=0x500300, SECTION=0x500400,
        MATERIAL=0x504100, UV=0x504200, PACKETS=0x505000 };
 static unsigned begin,sections,faces;
 static uint32_t decal_cells;
-static int margin,reject,emit_decal;
+static int margin,reject,emit_decal,focused_margin,original;
 int fc_scene_wide(void) { return margin; }
-int fc_scene_capturing(void) { return 1; }
+int fc_scene_capturing(void) { return !original; }
 
 void fc_shadow_begin(uint32_t z,uint32_t x,uint32_t table) {
     if (fc_wide_running()) return;
@@ -68,9 +70,9 @@ void fc_shadow_begin(uint32_t z,uint32_t x,uint32_t table) {
 }
 
 void fc_draw_margin_decals(uint32_t column,uint32_t row,uint32_t mask,uint32_t width) {
-    assert(width==(uint32_t)margin);
+    assert(width==(uint32_t)(focused_margin?focused_margin:margin));
     /* All shifted windows overlap on this small map. Visit each cell once. */
-    assert(fc_wide_running() && fc_wide_margin()==margin && mask);
+    assert(fc_wide_running() && fc_wide_margin()==(int)width && mask);
     assert(row<FC_VIEW_TILES && column<FC_VIEW_TILES);
     uint32_t bit=1u<<(row*FC_VIEW_TILES+column);
     assert(!(decal_cells&bit));
@@ -457,6 +459,53 @@ static void margin_effects(int split,int width) {
     assert(fc_get_u32(low)==256 && fc_get_u32(high)==16000 && fc_get_u32(FC_DRAW_CURSOR)==tail);
 }
 
+/* The software painter also needs expanded packets with no HD capture.
+   The physical camera still names the previous submission at this point. */
+static void focused(unsigned slot,int extra,int expected) {
+    margin=extra;
+    focused_margin=expected;
+    fc_test_local_pilots((int)slot,-1);
+    fc_set_u8(PC_SPLIT,1);
+    fc_set_u32(PC_PLAYER_COUNT,2);
+    for (unsigned pass=0;pass<3;pass++) {
+        int selected=pass!=1;
+        reject=pass==2;
+        unsigned view=selected?slot:1-slot;
+        fc_set_u32(PC_CAMERA_INDEX,1-view);
+        fc_set_u32(FC_DRAW_VIEW_INDEX,view);
+        fc_set_u32(FC_DRAW_CURSOR,PACKETS);
+        real_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
+        uint32_t point=fc_get_u32(FC_DRAW_CURSOR),hud=point+FC_DRAW_PACKET_BYTES;
+        fc_set_u32(point,2400);
+        fc_set_u8(point+FC_DRAW_COMMAND,0x51);
+        fc_set_u16(fc_draw_x(point,0),640);
+        fc_set_u32(FC_DRAW_CURSOR,hud);
+        real_wide_world_end();
+        real_wide_hud_next(-1);
+        fc_set_u32(hud,0);
+        fc_set_u8(hud+FC_DRAW_COMMAND,0x55);
+        fc_set_u16(fc_draw_x(hud,0),19);
+        fc_set_u32(FC_DRAW_CURSOR,hud+FC_DRAW_PACKET_BYTES);
+        real_wide_hud_next(0);
+        fc_wide_capture(0);
+        assert(!!decal_cells==(selected && !reject));
+        assert((fc_wide_head(PACKETS)>=FC_DRAW_SCRATCH)==(selected && !reject));
+        assert(fc_get_u16(fc_draw_x(fc_wide_address(point),0))==(selected?1280:640));
+        if (!reject) assert(fc_get_u16(fc_draw_x(point,0))==640);
+        assert(fc_get_u16(fc_draw_x(fc_wide_address(hud),0))==19);
+        assert(fc_wide_hud_side(fc_wide_address(hud))==-1);
+        assert(fc_get_u32(PC_CAMERA_INDEX)==1-view && fc_get_u32(FC_DRAW_VIEW_INDEX)==view);
+        assert(fc_get_u32(PC_VIEW)==CAMERA && fc_get_u32(PC_TERRAIN_POINTS)==POINTS);
+        assert(fc_get_u32(FC_DRAW_CURSOR)==hud+FC_DRAW_PACKET_BYTES);
+        /* A tactical submission cannot inherit the last world boundary. */
+        fc_set_u16(fc_draw_x(point,0),97);
+        fc_wide_capture(0);
+        assert(fc_wide_head(PACKETS)==PACKETS && fc_get_u16(fc_draw_x(point,0))==97);
+    }
+    reject=focused_margin=0;
+    fc_test_local_pilots(-1,-1);
+}
+
 int main(void) {
 #ifdef FC_FULL_RESTORE
     fc_check_restore(1);
@@ -491,6 +540,14 @@ int main(void) {
     margin_effects(0,256);
     margin_effects(1,214);
     margin_effects(1,128);
+    for (unsigned slot=0;slot<2;slot++) {
+        original=1;
+        focused(slot,0,640);
+        original=0;
+        focused(slot,0,640);
+        focused(slot,128,896);
+        focused(slot,214,1067);
+    }
     fc_wide_close();
     assert(!fc_game_readable(FC_DRAW_SCRATCH,1));
     fc_game_storage_end();

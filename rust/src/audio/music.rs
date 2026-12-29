@@ -1,6 +1,6 @@
 //! A nine-segment PCM ring retains a single source packet. The queue
 //! counts attempted writes, even when the mixer rejected an upload.
-use super::{Audio, CENTER, Mix, Mixer, Pool, Slot};
+use super::{Audio, CENTER, Mix, Mixer, Output, Pool, Slot};
 
 const SEGMENT: u32 = 0x5fc0;
 const SEGMENTS: u32 = 9;
@@ -99,7 +99,14 @@ impl Music {
         self.refill(cx, buffer);
         cx.mixer.rewind(buffer);
         cx.mixer.play(buffer, true);
-        pool.levels(cx.mixer, slot, CENTER, self.volume);
+        pool.levels(
+            cx.mixer,
+            slot,
+            Output::Shared {
+                pan: CENTER,
+                gain: self.volume,
+            },
+        );
         true
     }
     pub fn stop(&mut self, pool: &Pool, cx: &Mix<'_, impl Mixer>) {
@@ -137,7 +144,14 @@ impl Audio {
         if self.music.playing
             && let Some(slot) = self.music.voice
         {
-            self.pool.levels(mixer, slot, CENTER, self.music.volume);
+            self.pool.levels(
+                mixer,
+                slot,
+                Output::Shared {
+                    pan: CENTER,
+                    gain: self.music.volume,
+                },
+            );
         }
     }
 }

@@ -10,7 +10,11 @@ use super::{
 use crate::{
     actors::{HEAD, class},
     contacts::{Shape, VOLUME_RADIUS},
-    render::glow::Glow,
+    render::{
+        glow::Glow,
+        packet::{BYTES, CAPACITY, CURSOR, RECORDS},
+        wide::{PilotView, pilot_view},
+    },
     terrain::GRID,
 };
 
@@ -35,21 +39,48 @@ pub trait Surface {
     );
 }
 
-fn clamp(r: Records<'_>, center: u32, half_width: i32) {
-    for (key, field, pad) in [
-        (center + 8, LOW_Z, half_width - 0x4000),
-        (center, LOW_X, 0x14000),
-    ] {
-        let v = r.u32(key) as i32;
-        let low = (r.u32(field) as i32).wrapping_add(pad);
-        let high = (r.u32(field + 4) as i32).wrapping_sub(pad);
-        // A small map can give inverted limits. Test the low edge first.
-        if v < low {
-            r.set_u32(key, low as u32);
-        } else if v > high {
-            r.set_u32(key, high as u32);
-        }
+fn bounded(r: Records<'_>, value: i32, field: u32, pad: i32) -> i32 {
+    let low = (r.u32(field) as i32).wrapping_add(pad);
+    let high = (r.u32(field + 4) as i32).wrapping_sub(pad);
+    // A small map can give inverted limits. Test the low edge first.
+    if value < low {
+        low
+    } else if value > high {
+        high
+    } else {
+        value
     }
+}
+
+fn window(r: Records<'_>, center: u32, expanded: bool) -> ([i32; 2], i32) {
+    // The following pan starts from the same center on both machines,
+    // even at a corner where the wider picture has to stop scrolling.
+    let logical = if r.u8(SPLIT) != 0 { 16 } else { 32 };
+    let z = bounded(
+        r,
+        r.u32(center + 8) as i32,
+        LOW_Z,
+        logical * TILE / 2 - 0x4000,
+    );
+    let x = bounded(r, r.u32(center) as i32, LOW_X, 0x14000);
+    r.set_u32(center + 8, z as u32);
+    r.set_u32(center, x as u32);
+    let (z, tiles) = if expanded {
+        (bounded(r, z, LOW_Z, 16 * TILE - 0x4000), 32)
+    } else {
+        (z, logical)
+    };
+    (
+        [z.wrapping_sub(tiles * TILE / 2), x.wrapping_sub(HEIGHT / 2)],
+        tiles,
+    )
+}
+
+fn display_limit(r: Records<'_>) -> u32 {
+    // Eight pings can use 32 triangles each. Leave room for the radar
+    // frame, labels, flash, radio strips and both viewport commands.
+    const TAIL: u32 = 8 * 32 + 64;
+    r.u32(RECORDS) + (CAPACITY - TAIL) * BYTES
 }
 
 fn vertices([x, y]: [i32; 2], kind: u8, out: &mut [[u16; 2]; 4]) {
@@ -96,7 +127,13 @@ fn faces(
     }
 }
 
-fn terrain(r: Records<'_>, surface: &impl Surface, [z, x]: [i32; 2], width: i32) {
+fn terrain(
+    r: Records<'_>,
+    surface: &impl Surface,
+    [z, x]: [i32; 2],
+    width: i32,
+    limit: Option<u32>,
+) {
     let first_z = z >> 13;
     let first_x = x >> 13;
     // A triangle leaves the fourth pair from the last quad intact,
@@ -105,6 +142,14 @@ fn terrain(r: Records<'_>, surface: &impl Surface, [z, x]: [i32; 2], width: i32)
     for row in (first_x >> 4)..=((first_x + 24) >> 4) {
         for col in (first_z >> 4)..=((first_z + width) >> 4) {
             let grid = r.u32(GRID);
+            if limit.is_some()
+                && (row as u32 >= r.u32(grid + 8).saturating_sub(1)
+                    || col as u32 >= r.u32(grid + 4).saturating_sub(1))
+            {
+                // The map has a sentinel row and column. Clear borders
+                // outside the playable sections remain empty.
+                continue;
+            }
             let cell = (row as u32)
                 .wrapping_mul(r.u32(grid + 4))
                 .wrapping_add(col as u32);
@@ -121,6 +166,11 @@ fn terrain(r: Records<'_>, surface: &impl Surface, [z, x]: [i32; 2], width: i32)
                 for j in 0..16 {
                     let u = 16 * col + j - first_z;
                     if (0..=width).contains(&u) {
+                        // One tile encodes up to fifteen faces. Never
+                        // start drawing it if the list cannot hold it.
+                        if limit.is_some_and(|end| r.u32(CURSOR) + 15 * BYTES > end) {
+                            return;
+                        }
                         faces(
                             r,
                             surface,
@@ -184,7 +234,7 @@ fn unit(r: Records<'_>, actor: u32, low: [i32; 2], high: [i32; 2], side: u8) {
     let kind = r.u8(actor + 22);
     // Squad squares remain visible on the radar beyond the map edge.
     if style & 0xe0 == 0x40 && kind == class::SQUAD && r.u32(r.u32(SESSION) + SESSION_MODE) == 1 {
-        let offset = if side != 0 && r.u8(SPLIT) != 0 {
+        let offset = if side != 0 && super::half_screen(r) {
             100
         } else {
             0
@@ -228,19 +278,16 @@ fn pings(r: Records<'_>, actor: u32, low: [i32; 2], width: i32) {
 }
 
 pub fn draw(r: Records<'_>, surface: &impl Surface, actor: u32, center: u32) {
-    let tiles = if r.u8(SPLIT) != 0 { 16 } else { 32 };
+    let expanded = pilot_view(r) == PilotView::Selected;
+    let limit = expanded.then(|| display_limit(r));
+    let (low, tiles) = window(r, center, expanded);
     let width = tiles * TILE;
-    clamp(r, center, width / 2);
-    let low = [
-        (r.u32(center + 8) as i32).wrapping_sub(width / 2),
-        (r.u32(center) as i32).wrapping_sub(HEIGHT / 2),
-    ];
     let high = [low[0].wrapping_add(width), low[1].wrapping_add(HEIGHT)];
     r.set_u8(LIGHT_GRID, 255);
-    terrain(r, surface, low, tiles);
+    terrain(r, surface, low, tiles, limit);
     let side = slot(r, actor);
     let mut key = r.u32(HEAD);
-    while key != 0 {
+    while key != 0 && limit.is_none_or(|end| r.u32(CURSOR) + 2 * BYTES <= end) {
         unit(r, key, low, high, side);
         key = r.u32(key);
     }
@@ -250,9 +297,79 @@ pub fn draw(r: Records<'_>, surface: &impl Surface, actor: u32, center: u32) {
     let h = extent(SCALE_X, HEIGHT);
     let mut left = (z + w).clamp(0, 53) - w;
     let top = (x + h).clamp(0, 53) - h;
-    if slot(r, actor) != 0 && r.u8(SPLIT) != 0 {
+    if side != 0 && super::half_screen(r) {
         left += 100;
     }
     panel(r, 0x7fff, [2 * left + 6, 2 * top + 6], [2 * w, 2 * h], true);
     pings(r, actor, low, width);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::records::fixture;
+
+    struct Grid;
+    impl Surface for Grid {
+        fn section(&self, _: Records<'_>, section: u32) {
+            assert_eq!(section, 0x501000);
+        }
+        fn material(&self, _: Records<'_>, _: u32, _: u32, _: u32, tile: u32, _: &[[u16; 2]; 4]) {
+            assert_eq!(tile, 0);
+        }
+    }
+
+    #[test]
+    fn expanded_map_skips_sentinels_and_reserves_the_overlay_tail() {
+        fixture(0x480000, 0xa0000, |r| {
+            let grid = 0x500000;
+            r.set_u32(GRID, grid);
+            r.set_u32(grid + 4, 2);
+            r.set_u32(grid + 8, 2);
+            r.set_u32(SECTIONS, 0x500400);
+            r.set_u32(0x500400, 0x501000);
+            for i in 1..4 {
+                r.set_u32(grid + 36 + 4 * i, 4); // no section in the sentinel cells
+            }
+            r.set_u16(0x501000 + 972, 15);
+            r.set_u32(RECORDS, 0x490000);
+            let end = display_limit(r);
+            for (room, emitted) in [(400, 15), (15, 15), (14, 0)] {
+                let at = end - room * BYTES;
+                r.set_u32(CURSOR, at);
+                terrain(r, &Grid, [-2 * TILE; 2], 32, Some(end));
+                assert_eq!(r.u32(CURSOR), at + emitted * BYTES);
+            }
+        });
+    }
+
+    #[test]
+    fn expanding_at_either_edge_never_moves_the_next_pan() {
+        fixture(0x480000, 0xa0000, |r| {
+            r.set_u8(SPLIT, 1);
+            let center = 0x505000;
+            let size = 96 * TILE;
+            r.set_u32(LOW_Z + 4, size as u32);
+            r.set_u32(LOW_X + 4, size as u32);
+            for z in [0, size / 2, size] {
+                let sample = |expanded| {
+                    r.set_u32(center, 0);
+                    r.set_u32(center + 8, z as u32);
+                    let (low, tiles) = window(r, center, expanded);
+                    ([r.u32(center), r.u32(center + 8)], low, tiles)
+                };
+                let (logical, small, width) = sample(false);
+                let (retained, large, full) = sample(true);
+                assert_eq!(logical, retained);
+                assert_eq!((width, full), (16, 32));
+                assert_eq!(small[1], large[1]);
+                let expected = match z {
+                    0 => -2 * TILE,
+                    z if z == size => size - 30 * TILE,
+                    _ => z - 16 * TILE,
+                };
+                assert_eq!(large[0], expected);
+            }
+        });
+    }
 }

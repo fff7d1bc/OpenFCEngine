@@ -5,12 +5,19 @@
 #include "gameplay/scripts/rewrite_messages.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/actor_lifecycle.h"
+#include "gameplay/actors/rewrite_actor_order.h"
+#include "gameplay/player/player_mounts.h"
+#include "gameplay/player/player_state.h"
+#include "initial_world.h"
 #include "random_check.h"
 #include <assert.h>
 #include <string.h>
 #include <stdlib.h>
 #include "platform/game_memory.h"
 #include "gameplay/mission_view.h"
+#include "rendering/models/player_draw.h"
+#include "rendering/opengl/local_lights.h"
+#include "rendering/rewrite_draw_layout.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "ui/local_play.h"
 #include "gameplay/actors/active_roster.h"
@@ -30,7 +37,9 @@ static uint32_t ram[0x520000/4];
 #define BYTE(key) (((uint8_t *)ram)[key])
 enum {
     PAGE=0x10000, USERS=0x12000, BOUND=0x12020, PLAYER=0x20000, STATE=0x30000, WORLD=0x40000,
-    BANK=0x50000, RULES=0x60000, TEST=0x70000, FIRE=0x70100
+    BANK=0x50000, RULES=0x60000, TEST=0x70000, FIRE=0x70100,
+    PROXY=0x80000, CAMERA=0x81000, GUN=0x82000, CLIP=0x82100, SHEET=0x82200, PACKETS=0x83000,
+    TABLE=0x90000, ENTRY=0x90100, ORDER=0x90200, TEMPLATE=0x90300, SPAWN=0x90400
 };
 static unsigned split,stage;
 static unsigned prepared,contacts,submitted,drawn,dividers;
@@ -42,6 +51,73 @@ static void draw_primary(void) {
     assert(fc_random_primary()==next);
 }
 #define RULE(row,field) WORD(pc_rule_field(RULES,row,field))
+
+/* Two pilots fire from opposite mounts. Each camera sees its own pilot's
+   flash and clips the other's. Both still draw from the live stream. */
+void fc_check_draw_player_proxy(uint32_t proxy);
+static unsigned lights;
+static void crossfire(void) {
+    fc_init_geometry((uint8_t *)ram+FC_WORLD_START);
+    WORD(fc_draw_sheet_slot(9))=SHEET;
+    WORD(GUN+8)=CLIP;
+    for (unsigned i=0;i<2;++i) {
+        uint32_t actor=PLAYER+1024*i,state=STATE+1024*i,proxy=PROXY+1024*i;
+        uint32_t camera=CAMERA+PC_VIEW_BYTES*i;
+        WORD(actor+PC_ACTOR_PROXY)=proxy;
+        WORD(proxy+PC_PROXY_OWNER)=actor;
+        WORD(actor+PC_ACTOR_X)=WORD(camera+PC_VIEW_EYE)=i*0x40000;
+        WORD(actor+PC_ACTOR_Z)=65536;
+        for (unsigned j=0;j<3;++j) WORD(camera+PC_VIEW_MATRIX+16*j)=65536;
+        BYTE(state+PC_PLAYER_INDEX)=i;
+        BYTE(state+PC_PLAYER_MUZZLE)=i;
+        WORD(state+PC_SHOT_PLAYER_MODEL+i*PC_SHOT_PLAYER_MODEL_BYTES+28)=65536;
+        WORD(state+PC_PLAYER_GUN_MODEL)=GUN;
+    }
+    WORD(PC_ORDER_TABLE)=TABLE;
+    WORD(TABLE)=1;
+    WORD(TABLE+4)=ENTRY;
+    WORD(ENTRY+PC_ORDER_DESCRIPTOR)=ORDER;
+    WORD(ORDER+PC_ORDER_REQUEST)=FC_ACTOR_SQUAD;
+    WORD(ORDER+PC_ORDER_TEMPLATE)=TEMPLATE;
+    fc_set_u16(ORDER+PC_ORDER_LIMIT,1);
+    fc_set_u16(ORDER+PC_ORDER_REMAINING,1);
+    fc_set_u16(ORDER+PC_ORDER_TIME,6);
+}
+int fc_wide_margin(void) { return 0; }
+int fc_wide_running(void) { return 0; }
+int fc_wide_fan_room(uint32_t cap) { (void)cap; return 1; }
+int fc_wide_model(uint32_t model,const void *flags,uint32_t groups) {
+    (void)model; (void)flags; (void)groups; return 1;
+}
+void fc_set_model_uv(uint32_t u,uint32_t v) { assert(!u && !v); }
+uint32_t trap_random_primary(void) { return fc_random_primary(); }
+void fc_model_socket(uint32_t model,uint32_t slot,void *out) {
+    unsigned pilot=(model-STATE)/1024;
+    assert(pilot<2);
+    uint32_t state=STATE+1024*pilot;
+    if (model==state+PC_PLAYER_GUN_MODEL) {
+        memset(out,0,12); /* Keep beacons behind the near plane. */
+        return;
+    }
+    assert(!slot && model==state+PC_SHOT_PLAYER_MODEL+pilot*PC_SHOT_PLAYER_MODEL_BYTES);
+    memcpy(out,fc_game_pointer(PLAYER+1024*pilot+PC_ACTOR_X),12);
+}
+void fc_light_emit(enum fc_light_kind kind,struct fc_light_position point,int radius,uint32_t color) {
+    (void)radius; (void)color;
+    assert(kind==FC_LIGHT_FLASH && (uint32_t)point.x==WORD(PLAYER+1024*submitted+PC_ACTOR_X));
+    ++lights;
+}
+static void draw_crossfire(unsigned view) {
+    WORD(PC_VIEW)=CAMERA+PC_VIEW_BYTES*view;
+    WORD(FC_DRAW_CURSOR)=PACKETS;
+    lights=0;
+    for (unsigned i=0;i<2;++i) {
+        uint32_t frame=fc_draw(&expected.stream[0]).value%3;
+        fc_check_draw_player_proxy(WORD(PLAYER+1024*i+PC_ACTOR_PROXY));
+        assert(random_matches(&expected) && WORD(PC_FLASH_UV)==WORD(PC_FLASH_FRAMES+4*frame));
+        assert(lights==(i>=view) && WORD(FC_DRAW_CURSOR)==PACKETS+lights*FC_DRAW_PACKET_BYTES);
+    }
+}
 
 /* Run the real timer and rule passes at the two actor boundaries. */
 void fc_begin_actor_update(enum FcSelectionView view) {
@@ -62,6 +138,11 @@ void fc_notify_nearest(void) {
 }
 void fc_service_spawns(uint32_t elapsed) {
     assert(stage==3 && elapsed==7 && RULE(0,FC_COUNTDOWN)==2);
+    if (WORD(PC_ORDER_TABLE)) {
+        fc_test_service_spawns(elapsed);
+        assert(WORD(PC_ACTOR_HEAD)==SPAWN && WORD(SPAWN+PC_ACTOR_ID));
+        assert(fc_get_u16(ORDER+PC_ORDER_LIVE)==1 && !fc_get_u16(ORDER+PC_ORDER_REMAINING));
+    }
     WORD(PC_MISSION_DELTA)=3;
     ++stage;
 }
@@ -127,9 +208,8 @@ void fc_draw_view(unsigned slot,uint32_t actor,const uint32_t basis[9]) {
     assert(actor==PLAYER+1024*slot && basis[0]==slot+1);
     assert(slot==submitted && (view_mask&(1u<<slot)) && contacts==(stage==2));
     drawn|=1u<<slot;
-    /* Model effects such as a muzzle flash consume the primary stream
-       during game drawing, even when the sprite itself is clipped. */
-    draw_primary();
+    if (WORD(actor+PC_ACTOR_PROXY)) draw_crossfire(slot);
+    else draw_primary();
 }
 void fc_draw_radar(uint32_t actor,uint32_t p,uint32_t r) {
     assert(actor==PLAYER+1024*submitted && p==actor+0x50 && r==actor+0xa0);
@@ -150,8 +230,17 @@ void fc_draw_panel(uint32_t ink,uint32_t x,uint32_t y,uint32_t w,uint32_t h,int 
 void fc_draw_text(const char *text,uint32_t x,uint32_t y,uint16_t ink) {
     (void)text; (void)x; (void)y; (void)ink; abort();
 }
+uint32_t fc_pool_alloc(uint32_t bytes,uint32_t kind) {
+    assert(bytes==512 && kind==3 && !WORD(SPAWN+PC_ACTOR_ID));
+    return SPAWN;
+}
 uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
-    (void)target; (void)message; abort();
+    assert(stage==3 && submitted==2 && target==FC_ACTOR_SQUAD);
+    if (message.method==FC_ACTOR_SIZE_METHOD) return 512;
+    assert(message.method==FC_ACTOR_INIT_METHOD && message.actor==SPAWN);
+    assert(message.argument==ORDER+PC_ORDER_REQUEST && random_matches(&expected));
+    draw_primary(); /* Constructor sees four flashes and the nearest pass. */
+    return 0;
 }
 uint32_t fc_stream_append(uint32_t key) { (void)key; abort(); }
 int fc_stream_request(uint32_t key,uint32_t owner,int force) {
@@ -213,8 +302,9 @@ static void mission(unsigned two,unsigned mode,unsigned maps,int held) {
     WORD(FC_LOCAL_ROLE)=UINT32_MAX;
     for (unsigned i=0;i<2;++i) {
         fc_test_set_player(i,PLAYER+1024*i);
-        WORD(PLAYER+1024*i+0xac)=STATE+1024*i;
+        WORD(PLAYER+1024*i+PC_ACTOR_PLAYER)=STATE+1024*i;
     }
+    if (two && mode && !maps) crossfire();
     WORD(PC_MISSION_DELTA)=8;
     WORD(PC_SCRIPT_TIMERS)=BANK;
     WORD(BANK)=13;

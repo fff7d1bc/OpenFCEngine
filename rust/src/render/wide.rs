@@ -5,6 +5,46 @@
 use crate::catalogue::models::POINT_CAPACITY;
 use core::cell::Cell;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PilotView {
+    Shared,
+    Selected,
+    Hidden,
+}
+
+/// A split camera sees 320 pixels. Restore 160 pixels per side, plus
+/// the full widescreen margin. Inputs and outputs are in quarter pixels.
+/// The two halves round up independently, so 214 restores 427, not 428.
+pub(crate) fn selected_margin(split: i32) -> i32 {
+    match split {
+        0 => 640,
+        128 => 640 + 256,
+        214 => 640 + 427,
+        _ => 0,
+    }
+}
+
+/// The packet slot is current from the first terrain packet through
+/// unlock. The submitted camera index still names the last view until
+/// submission. Boards and ordinary split play use the shared display.
+pub(crate) fn pilot_view(r: crate::records::Records<'_>) -> PilotView {
+    use crate::{
+        actors::PLAYER_COUNT,
+        mission::phase::{PHASE, PLAY, SPLIT},
+        render::packet::VIEW_INDEX,
+    };
+    let Some(slot) = r.focused() else {
+        return PilotView::Shared;
+    };
+    if r.u32(PHASE) != PLAY || r.u8(SPLIT) == 0 || r.u32(PLAYER_COUNT) != 2 {
+        PilotView::Shared
+    } else if r.u32(VIEW_INDEX) == slot {
+        PilotView::Selected
+    } else {
+        PilotView::Hidden
+    }
+}
+
 #[cfg(not(test))]
 mod camera;
 mod sort;
@@ -134,8 +174,46 @@ const _: () = {
 mod tests {
     use super::*;
     #[test]
+    fn focus_belongs_to_the_packet_slot_only_during_split_play() {
+        use crate::{
+            actors::PLAYER_COUNT,
+            mission::phase::{BOARD, PHASE, PLAY, SPLIT},
+            render::packet::VIEW_INDEX,
+        };
+        crate::records::fixture(0x480000, 0xa0000, |r| {
+            r.set_u32(PHASE, PLAY);
+            r.set_u8(SPLIT, 1);
+            r.set_u32(PLAYER_COUNT, 2);
+            assert_eq!(pilot_view(r), PilotView::Shared);
+            for slot in 0..=1 {
+                r.set_local(Some(slot), None);
+                r.set_u32(VIEW_INDEX, 1 - slot);
+                assert_eq!(pilot_view(r), PilotView::Hidden);
+                r.set_u32(VIEW_INDEX, slot);
+                assert_eq!(pilot_view(r), PilotView::Selected);
+            }
+            r.set_u32(PHASE, BOARD);
+            assert_eq!(pilot_view(r), PilotView::Shared);
+            r.set_u32(PHASE, PLAY);
+            r.set_u8(SPLIT, 0);
+            assert_eq!(pilot_view(r), PilotView::Shared);
+            r.set_u8(SPLIT, 1);
+            r.set_u32(PLAYER_COUNT, 1);
+            assert_eq!(pilot_view(r), PilotView::Shared);
+        });
+    }
+
+    #[test]
     fn only_a_private_arena_changes_the_game_clip() {
-        for (center, margin) in [(640, 128), (640, 214), (1280, 256), (1280, 427)] {
+        for (center, margin) in [
+            (640, 128),
+            (640, 214),
+            (640, 640),
+            (640, 896),
+            (640, 1067),
+            (1280, 256),
+            (1280, 427),
+        ] {
             let original = Target {
                 margin,
                 ..Target::default()

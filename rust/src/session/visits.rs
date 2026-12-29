@@ -3,10 +3,75 @@
 //! live on its first world update, never on a draw or an input sample.
 #![forbid(unsafe_code)]
 use crate::{
+    actors::{Actor, PLAYER_COUNT, SESSION},
+    camera::preferences::Preferences,
+    menu::VISIT_PLAYERS,
     mission::{flow::Status, phase},
+    records::Records,
     replay::endpoint::Boundary,
 };
 use core::ffi::CStr;
+
+/// A normal local visit shares its display and accepts both input tables.
+/// A dedicated screen and the pilot using local controls are independent.
+#[derive(Default)]
+pub struct PilotSetup {
+    pub focus: Option<u32>,
+    pub owner: Option<u32>,
+    pub cameras: Option<[crate::camera::Options; 2]>,
+}
+
+impl PilotSetup {
+    pub fn apply(self, r: Records<'_>, preferences: &mut Preferences) {
+        if select_pilots(r, self.focus, self.owner)
+            && (r.focused().is_some() || r.controlled_pilot().is_some() || self.cameras.is_some())
+        {
+            preferences.start_match(self.cameras);
+        }
+    }
+}
+
+/// A menu launch checks the archive before publishing the chosen players.
+/// A direct retry opens it after the game has reset its actor count to zero.
+/// The previous split flag and the saved player count can both be stale.
+fn select_pilots(r: Records<'_>, focus: Option<u32>, owner: Option<u32>) -> bool {
+    let players = match r.u32(PLAYER_COUNT) {
+        0 if r.u32(SESSION) != 0 => r.u32(r.u32(SESSION) + VISIT_PLAYERS),
+        count => count,
+    };
+    if players != 2 || !crate::mission::level::local(r) {
+        return false;
+    }
+    r.set_local(focus, owner);
+    true
+}
+
+pub fn close_pilots(r: Records<'_>, preferences: &mut Preferences) -> bool {
+    r.set_local(None, None);
+    preferences.finish_visit()
+}
+
+/// Actor creation is authoritative. A solo recording still owns its
+/// cameras. A live solo visit must always use the local profile.
+pub fn loaded_pilots(
+    r: Records<'_>,
+    preferences: &mut Preferences,
+    playback: bool,
+) -> Option<Actor> {
+    if r.u32(PLAYER_COUNT) == 2 {
+        return None;
+    }
+    r.set_local(None, None);
+    if playback || !preferences.temporary() {
+        return None;
+    }
+    let old = preferences.pair();
+    preferences.finish_visit();
+    (0..2).find_map(|i| {
+        let body = Actor::at(r.player_key(i))?;
+        (old[i as usize] != preferences.get(i)).then_some(body)
+    })
+}
 
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Visit {
@@ -25,6 +90,10 @@ impl Visit {
     }
     pub fn live(self) -> bool {
         self.first_update.is_some()
+    }
+
+    pub fn failed_load(self, custom: bool, temporary: bool) -> bool {
+        (custom || temporary) && (!self.active() || !self.live())
     }
 
     pub fn open(&mut self, archive: &'static CStr) {
@@ -127,6 +196,97 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{camera::Options, mission::level::ROLE, records::fixture};
+
+    #[test]
+    fn setup_and_retry_use_their_own_counts_and_clear_on_failure_and_close() {
+        fixture(0x490000, 0x90000, |r| {
+            let mut visit = Visit::default();
+            let mut cameras = Preferences::NEW;
+            let session = 0x491000;
+            r.set_u32(ROLE, u32::MAX);
+            r.set_u32(SESSION, session);
+            r.set_u32(session + VISIT_PLAYERS, 1);
+            r.set_u32(PLAYER_COUNT, 2);
+            visit.open(c"Conft");
+            PilotSetup {
+                focus: Some(0),
+                owner: Some(1),
+                cameras: None,
+            }
+            .apply(r, &mut cameras);
+            assert_eq!(loaded_pilots(r, &mut cameras, false), None);
+            assert_eq!((r.focused(), r.controlled_pilot()), (Some(0), Some(1)));
+            assert!(visit.failed_load(false, cameras.temporary()));
+            assert!(close_pilots(r, &mut cameras));
+            visit.close();
+            assert_eq!((r.focused(), r.controlled_pilot()), (None, None));
+            r.set_u32(PLAYER_COUNT, 0);
+            r.set_u32(session + VISIT_PLAYERS, 2);
+            visit.open(c"Conft");
+            PilotSetup {
+                focus: Some(1),
+                ..PilotSetup::default()
+            }
+            .apply(r, &mut cameras);
+            assert_eq!((r.focused(), r.controlled_pilot()), (Some(1), None));
+            r.set_u32(PLAYER_COUNT, 2);
+            visit.update(phase::PLAY, 1);
+            assert!(!visit.failed_load(true, cameras.temporary()));
+            visit.result(Status::Retry);
+            assert!(close_pilots(r, &mut cameras));
+            visit.close();
+            r.set_u32(PLAYER_COUNT, 1);
+            r.set_u8(phase::SPLIT, 1);
+            assert!(!select_pilots(r, Some(1), Some(0)));
+            assert_eq!((r.focused(), r.controlled_pilot()), (None, None));
+            r.set_u32(PLAYER_COUNT, 2);
+            PilotSetup::default().apply(r, &mut cameras);
+            assert!(!close_pilots(r, &mut cameras));
+            r.set_u32(ROLE, 0);
+            assert!(!select_pilots(r, Some(1), Some(1)));
+            assert_eq!(r.u8(phase::SPLIT), 1);
+            assert_eq!(r.u32(ROLE), 0);
+        });
+    }
+
+    #[test]
+    fn a_solo_map_uses_its_own_settings_even_after_a_paired_setup() {
+        fixture(0x490000, 0x90000, |r| {
+            let mut p = Preferences::NEW;
+            let paired = [Options {
+                start: 4,
+                ..Options::ORIGINAL
+            }; 2];
+            r.set_u32(ROLE, u32::MAX);
+            r.set_player(0, 0x491000);
+            for playback in [true, false] {
+                r.set_u32(PLAYER_COUNT, 2);
+                if playback {
+                    p.watch(paired);
+                }
+                PilotSetup {
+                    focus: None,
+                    owner: Some(1),
+                    cameras: Some(paired),
+                }
+                .apply(r, &mut p);
+                r.set_u32(PLAYER_COUNT, 1);
+                let changed = loaded_pilots(r, &mut p, playback);
+                assert_eq!(changed, (!playback).then(|| Actor::at(0x491000).unwrap()));
+                assert_eq!((r.focused(), r.controlled_pilot()), (None, None));
+                assert_eq!(
+                    p.pair(),
+                    if playback {
+                        paired
+                    } else {
+                        [Options::ORIGINAL; 2]
+                    }
+                );
+                assert_eq!(close_pilots(r, &mut p), playback);
+            }
+        });
+    }
     #[test]
     fn only_a_first_world_step_makes_a_live_visit() {
         let mut v = Visit::default();

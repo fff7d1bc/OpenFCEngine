@@ -283,7 +283,11 @@ fn home(o: Options, focus: &mut i32, dirty: bool, paused: bool) -> i32 {
         Page::Home(status),
     );
     if paused {
-        d.inactive = (1 << 3) | (1 << 5)
+        d.inactive = (1 << 3) | (1 << 5);
+        #[cfg(not(feature = "module-tests"))]
+        if crate::camera_ffi::preferences(|p| p.temporary()) {
+            d.inactive |= 1 << 4;
+        }
     }
     let lines: [Text<64>; 5] = [
         Text::new(format_args!(

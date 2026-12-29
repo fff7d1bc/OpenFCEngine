@@ -12,6 +12,12 @@ const COUNT: u8 = 7;
 
 pub use crate::profile::settings::Camera as Options;
 
+/// A script may select a profile outside the ordinary cycle. The notice
+/// follows that raw mode and expires when the signed countdown reaches zero.
+pub fn notice(r: Records<'_>, pilot: u32) -> Option<u8> {
+    (half(r, pilot + super::HOLD) > 0).then(|| r.u8(pilot + MODE))
+}
+
 impl Options {
     pub(super) const COUNT: u8 = COUNT;
     pub(crate) const REMEMBER: u8 = Self::COUNT;
@@ -159,6 +165,22 @@ pub(super) fn mode(r: Records<'_>, host: &mut impl Host, body: Actor, pilot: u32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn notice_uses_each_pilots_signed_timer_and_scripted_mode() {
+        crate::records::fixture(0x490000, 4096, |r| {
+            let first = 0x490000;
+            let second = first + 1024;
+            r.set_u8(first + MODE, 8);
+            r.set_u8(second + MODE, 4);
+            r.set_u16(second + crate::camera::HOLD, 1);
+            for left in [i16::MIN, -1, 0, 1, i16::MAX] {
+                r.set_u16(first + crate::camera::HOLD, left as u16);
+                assert_eq!(notice(r, first), (left > 0).then_some(8));
+                assert_eq!(notice(r, second), Some(4));
+            }
+        });
+    }
+
     #[test]
     fn every_button_list_wraps_in_ascending_order_even_from_a_scripted_view() {
         for cycle in 1..=Options::ALL {

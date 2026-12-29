@@ -132,6 +132,15 @@ pub(super) fn terrain(r: Records<'_>, z: u32, x: u32, table: u32, basis: Basis) 
 }
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]
+extern "C" fn real_wide_world_end() {
+    // SAFETY: the camera fixture still owns the live world packets.
+    unsafe { enter(world_end) }
+}
+pub(super) fn world_end(r: Records<'_>) {
+    with(|camera| camera.world_end(r));
+}
+#[cfg(feature = "module-tests")]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn real_wide_terrain(z: u32, x: u32, table: u32, basis: *const Basis) {
     // SAFETY: the fixture owns its table and a complete nine-word basis.
     unsafe { enter(|r| terrain(r, z, x, table, basis.read_unaligned())) }

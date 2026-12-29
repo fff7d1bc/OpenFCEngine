@@ -100,9 +100,13 @@ static void player(void) {
     fc_set_u8(PLAYER+0x2fc,255);
     fc_check_draw_player_proxy(PROXY);
     assert(models==5 && !random_calls && !flashes && !uv);
+    /* A clipped flash still selects its frame, even with no packet or light. */
     fc_set_u8(PLAYER+0x2fc,0);
+    flash_frame=2;
+    fc_set_u32(PC_FLASH_UV,UINT32_MAX);
     fc_check_draw_player_proxy(PROXY);
     assert(random_calls==1 && !flashes && fc_get_u32(FC_DRAW_CURSOR)==PACKETS);
+    assert(fc_get_u32(PC_FLASH_UV)==fc_get_u32(PC_FLASH_FRAMES+4*flash_frame));
 
     flash_depth=65536;
     for (flash_frame=0;flash_frame<3;flash_frame++) {
@@ -111,12 +115,12 @@ static void player(void) {
         fc_check_draw_player_proxy(PROXY);
         assert(random_calls==flash_frame+2 && flashes==flash_frame+1 && !beacons);
         assert(fc_get_u32(FC_DRAW_CURSOR)==PACKETS+FC_DRAW_PACKET_BYTES);
-        assert(fc_get_u32(0x48c530)==fc_get_u32(0x48c540+flash_frame*4));
+        assert(fc_get_u32(PC_FLASH_UV)==fc_get_u32(PC_FLASH_FRAMES+flash_frame*4));
         assert(fc_get_u32(PACKETS)==3896 && fc_get_u32(PACKETS+4)==0x090205dc);
         assert(fc_get_u32(PACKETS+16)==0x5290 && fc_get_u32(PACKETS+20)==0x1300);
         assert(fc_get_u16(PACKETS+40)==(flash_frame&1?640:1280));
-        assert(fc_get_u8(PACKETS+8)==fc_get_u8(0x48c530));
-        assert(fc_get_u8(PACKETS+9)==fc_get_u8(0x48c533));
+        assert(fc_get_u8(PACKETS+8)==fc_get_u8(PC_FLASH_UV));
+        assert(fc_get_u8(PACKETS+9)==fc_get_u8(PC_FLASH_UV+3));
     }
     fc_set_u8(PLAYER+0x2fc,255);
     fc_set_u32(PC_PLAYER_COUNT,2);

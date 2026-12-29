@@ -1,7 +1,7 @@
 //! A voice is in one lane, and optionally in a second queue for a sample
 //! with a concurrency limit. The reusable slot and generation travel together.
 use super::{
-    Mixer,
+    Mixer, Output,
     bank::{Bank, GROUPS, Sample, VARIANTS},
 };
 
@@ -33,8 +33,7 @@ struct Voice {
     score: i32,
     kind: Kind,
     owned: bool,
-    requested: u8,
-    pan: u8,
+    requested: Option<Output>,
 }
 
 impl Voice {
@@ -46,15 +45,13 @@ impl Voice {
         score: 0,
         kind: Kind::Transient,
         owned: false,
-        requested: 255,
-        pan: 0,
+        requested: None,
     };
 
-    fn levels(&mut self, mixer: &impl Mixer, duck: bool, pan: u8, gain: u8) {
-        self.pan = pan;
-        self.requested = gain;
+    fn levels(&mut self, mixer: &impl Mixer, duck: bool, output: Output) {
+        self.requested = Some(output);
         if self.buffer != 0 {
-            mixer.levels(self.buffer, (gain as i8) >> u32::from(duck), pan as i8);
+            output.send(mixer, self.buffer, duck, None);
         }
     }
 }
@@ -277,10 +274,10 @@ impl Pool {
             self.groups[s.0].remove(id);
         }
     }
-    pub fn levels(&mut self, mixer: &impl Mixer, slot: Slot, pan: u8, gain: u8) {
-        self.voices[slot.0].levels(mixer, self.duck, pan, gain);
+    pub fn levels(&mut self, mixer: &impl Mixer, slot: Slot, output: Output) {
+        self.voices[slot.0].levels(mixer, self.duck, output);
     }
-    pub fn play(&mut self, mixer: &impl Mixer, s: Sample, slot: Slot, pan: u8, gain: u8) -> bool {
+    pub fn play(&mut self, mixer: &impl Mixer, s: Sample, slot: Slot, output: Output) -> bool {
         let group = &mut self.bank[s];
         if group.count == 0 {
             return false;
@@ -290,8 +287,7 @@ impl Pool {
         let variant = &mut group.variants[group.cursor];
         let voice = &mut self.voices[slot.0];
         voice.variant = Some((s, group.cursor));
-        voice.pan = pan;
-        voice.requested = gain;
+        voice.requested = Some(output);
         let original = variant.buffer;
         voice.buffer = if variant.borrowed {
             mixer.duplicate(original)
@@ -302,10 +298,9 @@ impl Pool {
             return false;
         }
         mixer.rewind(voice.buffer);
-        if !mixer.play(voice.buffer, group.looped) {
+        if !output.send(mixer, voice.buffer, self.duck, Some(group.looped)) {
             return false;
         }
-        voice.levels(mixer, self.duck, pan, gain);
         if voice.buffer == original {
             variant.borrowed = true;
         }
@@ -322,8 +317,8 @@ impl Pool {
             }
             for &id in self.lanes[kind as usize].all() {
                 let v = &mut self.voices[id];
-                if v.requested != 255 {
-                    v.levels(mixer, enabled, v.pan, v.requested);
+                if let Some(output) = v.requested {
+                    v.levels(mixer, enabled, output);
                 }
             }
         }
