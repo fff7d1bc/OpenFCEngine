@@ -21,7 +21,6 @@ use core::ffi::{CStr, c_void};
 type Handle = *mut c_void;
 const MINIMIZED: u64 = 0x40;
 const MAXIMIZED: u64 = 0x80;
-const HIGH_PIXEL_DENSITY: u64 = 0x2000;
 
 unsafe extern "C" {
     #[cfg(feature = "module-tests")]
@@ -29,7 +28,6 @@ unsafe extern "C" {
     #[cfg(feature = "module-tests")]
     fn fc_test_profile_window(store: *const Store, rect: *mut Window, save: i32) -> i32;
 
-    fn SDL_SyncWindow(window: Handle) -> bool;
     fn SDL_GetWindowPosition(window: Handle, x: *mut i32, y: *mut i32) -> bool;
     fn SDL_GetWindowBordersSize(
         window: Handle,
@@ -38,7 +36,6 @@ unsafe extern "C" {
         bottom: *mut i32,
         right: *mut i32,
     ) -> bool;
-    fn SDL_GetDisplays(count: *mut i32) -> *mut u32;
     fn SDL_GetDisplayBounds(display: u32, rect: *mut Rect) -> bool;
     fn SDL_GetDisplayUsableBounds(display: u32, rect: *mut Rect) -> bool;
     fn SDL_SetWindowSize(window: Handle, width: i32, height: i32) -> bool;
@@ -57,6 +54,17 @@ pub(crate) enum Mode {
     Borderless = 2,
 }
 impl Mode {
+    // Wayland places top-level windows. A desktop-sized floating window
+    // can straddle monitors. Ask the compositor to cover one output while
+    // retaining the user's Borderless choice for preferences and F11.
+    fn surface(self, wayland: bool) -> Self {
+        if wayland && self == Self::Borderless {
+            Self::Fullscreen
+        } else {
+            self
+        }
+    }
+
     pub(crate) fn from_id(id: i32) -> Self {
         match id {
             1 => Self::Fullscreen,
@@ -117,6 +125,7 @@ fn report(action: &str) {
 #[derive(Default, Clone, Copy)]
 struct Desktop {
     window: Handle,
+    wayland: bool,
     profile: bool,
     #[cfg(feature = "module-tests")]
     fixture: *const Store,
@@ -195,11 +204,13 @@ impl Desktop {
             }
         }
     }
-    fn request(&self, x: i32, y: i32, w: i32, h: i32) -> bool {
-        // A compositor can reject a move even after accepting the size.
+    fn resize(&self, w: i32, h: i32) {
         if !unsafe { SDL_SetWindowSize(self.window, w, h) } {
             report("window size request failed")
         }
+    }
+    fn request(&self, x: i32, y: i32, w: i32, h: i32) -> bool {
+        self.resize(w, h);
         let ok = unsafe { SDL_SetWindowPosition(self.window, x, y) };
         if !ok {
             report("window position left to desktop")
@@ -208,25 +219,22 @@ impl Desktop {
     }
     fn client(&self, monitor: u32, request: Pixels) -> Pixels {
         let (mut points, mut output) = (Pixels::default(), Pixels::default());
-        // SAFETY: SDL retains the mode and renderer. Copy the density
-        // immediately, before any window or renderer query.
+        // SAFETY: copy the SDL-owned mode's density before querying the
+        // window. Its current render target can be a temporary texture.
         unsafe {
             if monitor != SDL_GetDisplayForWindow(self.window)
-                && SDL_GetWindowFlags(self.window) & HIGH_PIXEL_DENSITY != 0
+                && SDL_GetWindowFlags(self.window) & SDL_WINDOW_HIGH_PIXEL_DENSITY != 0
                 && let Some(mode) = SDL_GetDesktopDisplayMode(monitor).as_ref()
                 && mode.density > 0.
             {
                 return request.client(mode.density, points, output);
             }
             SDL_GetWindowSize(self.window, &mut points.w, &mut points.h);
-            let renderer = SDL_GetRenderer(self.window);
-            if !renderer.is_null() {
-                SDL_GetCurrentRenderOutputSize(renderer, &mut output.w, &mut output.h);
-            }
+            SDL_GetWindowSizeInPixels(self.window, &mut output.w, &mut output.h);
         }
         request.client(0., points, output)
     }
-    fn place(&mut self, monitor: u32, restore: bool, fullscreen: bool) {
+    fn placement(&self, monitor: u32, restore: bool) -> Option<Window> {
         let mut work = Rect::default();
         let (mut t, mut l, mut b, mut r) = (0, 0, 0, 0);
         // SAFETY: all outputs are writable for the duration of the query.
@@ -234,17 +242,14 @@ impl Desktop {
             if !SDL_GetDisplayUsableBounds(monitor, &mut work)
                 && !SDL_GetDisplayBounds(monitor, &mut work)
             {
-                return;
+                return None;
             }
             SDL_GetWindowBordersSize(self.window, &mut t, &mut l, &mut b, &mut r);
         }
-        let Some(area) = Area::from(work).inset(t, l, b, r) else {
-            return;
-        };
+        let area = Area::from(work).inset(t, l, b, r)?;
         let req = requested(self.height, self.aspect);
         let saved = self.normal.filter(|_| restore);
         let p = area.place(req, saved, || self.client(monitor, req));
-        self.normal = Some(p);
         crate::log!(
             "window placement screen={monitor} requested={}x{} client={}x{} at={},{} work={}x{}",
             req.w,
@@ -256,16 +261,39 @@ impl Desktop {
             work.w,
             work.h
         );
-        // Desktop fullscreen chooses its display from the current location.
-        // Only a pending inter-display move needs a synchronous wait here.
-        if self.request(p.x, p.y, p.width, p.height)
+        Some(p)
+    }
+    fn place(&mut self, mut monitor: u32, restore: bool, fullscreen: bool) -> u32 {
+        let Some(mut p) = self.placement(monitor, restore) else {
+            return monitor;
+        };
+        // Even when Wayland denies a top-level move, SDL uses the pending
+        // position to choose the output for the next fullscreen request.
+        let moved = self.request(p.x, p.y, p.width, p.height);
+        let pending = moved || (fullscreen && self.wayland);
+        if !pending {
+            // A compositor can accept a resize but refuse the saved display.
+            // Recompute from the original profile before remembering the
+            // proposed size. Leave positioning to the desktop.
+            let actual = unsafe { SDL_GetDisplayForWindow(self.window) };
+            if actual != 0 && actual != monitor {
+                monitor = actual;
+                if let Some(local) = self.placement(actual, restore) {
+                    p = local;
+                    self.resize(p.width, p.height);
+                }
+            }
+        } else if moved
             && fullscreen
             && unsafe {
                 SDL_GetDisplayForWindow(self.window) != monitor && !SDL_SyncWindow(self.window)
             }
         {
+            // Desktop fullscreen chooses its display from the current location.
             report("window move pending at fullscreen")
         }
+        self.normal = Some(p);
+        monitor
     }
     fn apply(&mut self, mut mode: Mode, mut monitor: u32, restore: bool, opening: bool) {
         let mut bounds = Rect::default();
@@ -274,14 +302,10 @@ impl Desktop {
             if monitor == 0 {
                 monitor = SDL_GetPrimaryDisplay()
             }
-            if mode == Mode::Borderless && !SDL_GetDisplayBounds(monitor, &mut bounds) {
-                crate::log!("window missing display bounds, using fullscreen");
-                mode = Mode::Fullscreen;
-            }
             if SDL_GetWindowFlags(self.window) & MAXIMIZED != 0 {
                 SDL_RestoreWindow(self.window);
             }
-            match self.mode {
+            match self.mode.surface(self.wayland) {
                 Mode::Fullscreen => fullscreen(false),
                 Mode::Borderless => {
                     SDL_SetWindowBordered(self.window, true);
@@ -290,15 +314,21 @@ impl Desktop {
                 Mode::Windowed => {}
             }
         }
+        let surface = mode.surface(self.wayland);
+        if opening || surface != Mode::Borderless {
+            monitor = self.place(monitor, restore, surface == Mode::Fullscreen);
+        }
+        // The saved display can differ from the one we could actually use.
+        if surface == Mode::Borderless && !unsafe { SDL_GetDisplayBounds(monitor, &mut bounds) } {
+            crate::log!("window missing display bounds, using fullscreen");
+            mode = Mode::Fullscreen;
+        }
         self.mode = mode;
         if mode != Mode::Windowed {
             self.previous = mode
         }
         update(|d| *d = *self);
-        if opening || mode != Mode::Borderless {
-            self.place(monitor, restore, mode == Mode::Fullscreen)
-        }
-        match mode {
+        match mode.surface(self.wayland) {
             Mode::Borderless => {
                 // Undecorated client without fullscreen's focus policy.
                 unsafe {
@@ -355,6 +385,9 @@ pub(crate) fn initialize(
         update(|s| *s = d);
         return;
     }
+    // SAFETY: the screen owns the video subsystem through this query.
+    let driver = unsafe { SDL_GetCurrentVideoDriver() };
+    d.wayland = !driver.is_null() && unsafe { CStr::from_ptr(driver) } == c"wayland";
     #[cfg(windows)]
     // Preserve SDL overrides while requesting a popup without a taskbar.
     unsafe {

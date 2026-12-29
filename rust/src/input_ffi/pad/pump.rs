@@ -117,7 +117,7 @@ impl Adapter {
         }
     }
     fn set_click(&mut self, down: bool) {
-        if down != self.click && events::click(self.window_id, self.pointer.position(), down) {
+        if down != self.click && events::click(self.window_id, self.pointer.click(), down) {
             self.click = down
         }
     }
@@ -178,8 +178,8 @@ impl Adapter {
     pub(super) fn pump(&mut self, options: &Options, mode: Mode, begin: bool) {
         gamepad::update();
         let (mut pending, focused) = inbox(|w| (mem::take(&mut w.pending), w.focused));
-        if let Some((x, y)) = pending.mouse {
-            self.pointer = Pointer(x.into(), y.into())
+        if let Some(point) = pending.mouse {
+            self.pointer = Pointer::from_mouse(point)
         }
         if pending.reset {
             self.held.gate = Gate::Wait;

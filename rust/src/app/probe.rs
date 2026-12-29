@@ -136,7 +136,7 @@ pub(super) fn capture(now: u32) -> bool {
         })
 }
 
-static POINTER: State<(i32, i32)> = State::new((0, 0));
+static POINTER: State<(f32, f32)> = State::new((0., 0.));
 
 pub(crate) fn inject(e: Event) {
     let Event {

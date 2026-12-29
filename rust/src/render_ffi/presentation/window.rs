@@ -5,7 +5,6 @@ use crate::sdl_ffi::gpu::{SDL_GetGPUDeviceDriver, SDL_GetGPURendererDevice};
 
 unsafe extern "C" {
     fn SDL_GetWindowDisplayScale(window: Handle) -> f32;
-    fn SDL_GetWindowSizeInPixels(window: Handle, w: *mut i32, h: *mut i32) -> bool;
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -26,33 +25,54 @@ fn fullscreen(window: Handle) -> bool {
     unsafe { SDL_GetWindowFlags(window) & 1 != 0 }
 }
 
-pub(super) fn measure(window: Handle) {
-    if window.is_null() {
-        return;
-    }
-    let s = state();
+fn dimensions(window: Handle) -> Screen {
     let mut next = Screen::default();
     // SAFETY: the screen owns the window and its renderer until close.
     unsafe {
         next.display = SDL_GetDisplayForWindow(window);
         next.fullscreen = fullscreen(window);
         SDL_GetWindowSize(window, &mut next.window.w, &mut next.window.h);
+        SDL_GetWindowSizeInPixels(window, &mut next.drawable.w, &mut next.drawable.h);
         let renderer = SDL_GetRenderer(window);
         if !renderer.is_null() {
-            SDL_GetCurrentRenderOutputSize(renderer, &mut next.renderer.w, &mut next.renderer.h);
-        }
-        if s.output.attached() {
-            SDL_GetWindowSizeInPixels(window, &mut next.drawable.w, &mut next.drawable.h);
+            SDL_GetRenderOutputSize(renderer, &mut next.renderer.w, &mut next.renderer.h);
         }
     }
+    next
+}
+
+/// A software visit has no HD scene swap to identify its actual drawable.
+/// Sample the window once after the first successful gameplay presentation.
+pub(crate) fn probe_software_frame() {
+    let s = dimensions(window());
+    crate::log!(
+        "software frame window={}x{} output={}x{} drawable={}x{}",
+        s.window.w,
+        s.window.h,
+        s.renderer.w,
+        s.renderer.h,
+        s.drawable.w,
+        s.drawable.h,
+    );
+}
+
+pub(super) fn measure(window: Handle) {
+    if window.is_null() {
+        return;
+    }
+    let s = state();
+    let next = dimensions(window);
     if DIRTY.swap(false, Ordering::Relaxed) || next != s.screen {
         // SAFETY: copy the SDL-owned mode before the next video call.
         let desktop = unsafe { SDL_GetDesktopDisplayMode(next.display).as_ref() }
             .map_or(Pixels::default(), |d| Pixels { w: d.w, h: d.h });
-        let dpi = unsafe { SDL_GetWindowDisplayScale(window) } * 96.;
+        // At 200% Windows can report scale 2 and density 1. The drawable
+        // above is authoritative even when fractional sizes round differently.
+        let scale = unsafe { SDL_GetWindowDisplayScale(window) };
+        let density = next.drawable.w as f32 / next.window.w.max(1) as f32;
         let target = s.timeline.target;
         crate::log!(
-            "video display={} desktop={}x{} dpi={dpi:.1} window={}x{} output={}x{} drawable={}x{} requested={}x{} fullscreen={}",
+            "video display={} desktop={}x{} display_scale={scale:.2} pixel_density={density:.2} window={}x{} output={}x{} drawable={}x{} requested={}x{} fullscreen={}",
             next.display,
             desktop.w,
             desktop.h,

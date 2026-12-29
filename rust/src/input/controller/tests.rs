@@ -206,10 +206,10 @@ fn the_watch_cancels_stale_actions_before_the_next_pump() {
     assert!(!watch.publish() && watch.pending.refresh && watch.focused);
     let _ = core::mem::take(&mut watch.pending);
     assert!(watch.publish());
-    watch.observe(Moved(13, 11, 15));
-    watch.observe(Moved(14, 100, 200));
+    watch.observe(Moved(13, 11., 15.));
+    watch.observe(Moved(14, 100., 200.));
     watch.observe(Remap(20));
-    assert_eq!(watch.pending.mouse, Some((11, 15)));
+    assert_eq!(watch.pending.mouse, Some((11., 15.)));
     assert!(!watch.publish() && watch.pending.refresh);
     watch.observe(Remove(20));
     assert!(!watch.publish() && watch.pending.removed);
@@ -234,8 +234,38 @@ fn shared_edges_use_dispatch_order_and_tolerate_a_cleared_keyboard() {
 }
 
 #[test]
+fn pad_click_keeps_the_hovered_map_row_until_the_stick_moves() {
+    use crate::render::{
+        output::{ORIGINAL, Pixels},
+        screen::{Layout, Scale},
+    };
+    let window = Pixels { w: 1280, h: 720 };
+    let output = Pixels { w: 2560, h: 1440 };
+    let layout = Layout::fit(ORIGINAL, output, Scale::Sharp);
+    let menu = |(x, y)| layout.pointer(window, output, x, y, false);
+    let mut watch = routing::Watch {
+        window: 7,
+        ..Default::default()
+    };
+    // The second catalogue row starts at y=123. At this density,
+    // losing half a window point would click the row above it.
+    watch.observe(routing::Change::Moved(7, 778.25, 184.5));
+    let mut pointer = routing::Pointer::from_mouse(watch.pending.mouse.unwrap());
+    assert_eq!(pointer.click(), (778.25, 184.5));
+    assert_eq!(menu(pointer.click()), (412, 123));
+    assert_eq!(menu((778., 184.)), (412, 122));
+
+    // Until the first whole-point motion the displayed pointer stays put.
+    let size = (window.w, window.h);
+    assert_eq!(pointer.advance(size, [1, 0], 2), None);
+    assert_eq!(pointer.click(), (778.25, 184.5));
+    assert_eq!(pointer.advance(size, [1, 0], 1), Some((778, 184)));
+    assert_eq!(pointer.click(), (779., 184.));
+}
+
+#[test]
 fn pointer_keeps_fractional_steps_and_clamps_to_the_window() {
-    let mut pointer = routing::Pointer(0., 0.);
+    let mut pointer = routing::Pointer::centered(0, 0);
     for _ in 0..3 {
         assert_eq!(pointer.advance((640, 480), [1, 0], 1), None);
     }

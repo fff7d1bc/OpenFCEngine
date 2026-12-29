@@ -161,10 +161,15 @@ python3 tests/desktop/smoke.py build/native/OpenFCEngine "$GAME_DIR" --require-d
 python3 tests/desktop/smoke.py build/native/OpenFCEngine "$GAME_DIR" --renderer opengl
 ```
 
-On macOS add `--require-retina` to check for a high-density backing
-surface. Keep the first run's log to compare shader setup and first
-presentation. The separate `--classic` test exercises software gameplay
-at 640×480 with SDL's 2D renderer. It cannot verify the HD backend.
+Add `--require-hidpi` on a Retina Mac or a scaled Wayland desktop.
+Linux tests run offscreen by default. This option opens a Wayland window.
+Check for `SDL_WAYLAND` in the CMake output. If it is off, install the
+Wayland development packages listed in the Linux build job and reconfigure.
+The test compares input coordinates with the actual output pixels.
+At 200% a 1920×1080 window can have a 3840×2160 drawable. Windows and
+X11 normally report both sizes in physical pixels, even at 200%.
+The separate `--classic` test exercises software gameplay at 640×480
+with SDL's 2D renderer. It cannot verify the HD backend.
 
 ### Changing the shaders
 

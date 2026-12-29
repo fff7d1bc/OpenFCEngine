@@ -2,21 +2,15 @@
 //! controller input. A window probe exercises the physical-input path.
 use super::{Event, KEY_DOWN, KEY_UP, MOTION, MOUSE_DOWN, MOUSE_UP, WHEEL, controller};
 use crate::{
-    dialogs::layout::fit,
-    render::output::{Pixels, menu_edge},
+    render::output::{Pixels, probe_pointer},
     sdl_ffi::{
-        video::{SDL_GetRenderer, SDL_GetWindowID, SDL_GetWindowSize},
+        video::{SDL_GetRenderOutputSize, SDL_GetRenderer, SDL_GetWindowID, SDL_GetWindowSize},
         window,
     },
     session::schedule::{self, scan_code},
 };
-use core::ffi::c_void;
 
-unsafe extern "C" {
-    fn SDL_GetRenderOutputSize(renderer: *mut c_void, w: *mut i32, h: *mut i32) -> bool;
-}
-
-fn pointer(state: u32, scan: u32) -> (i32, i32) {
+fn pointer(state: u32, scan: u32) -> (f32, f32) {
     let win = window::current();
     let mut size = Pixels { w: 1280, h: 960 };
     let mut output = Pixels::default();
@@ -38,28 +32,14 @@ fn pointer(state: u32, scan: u32) -> (i32, i32) {
             h: size.h.max(1),
         };
     }
-    let view = fit(output);
-    // Fit in output pixels, then send SDL events in window points.
-    let points = |p: i32, w: i32, extent: i32| {
-        ((i64::from(p) * i64::from(w) + i64::from(extent) / 2) / i64::from(extent)) as i32
-    };
-    let x = points(
-        view.x.saturating_add(menu_edge(state as i32, 640, view.w)),
-        size.w,
-        output.w,
-    );
-    let y = points(
-        view.y.saturating_add(menu_edge(scan as i32, 480, view.h)),
-        size.h,
-        output.h,
-    );
+    let (x, y) = probe_pointer(size, output, state as i32, scan as i32);
     if size.w != 1280 || size.h != 960 {
         crate::log!("probe pointer window={}x{} at={x},{y}", size.w, size.h);
     }
     (x, y)
 }
 
-pub(crate) fn push(command: schedule::Event, last: &mut (i32, i32)) -> Result<(), i32> {
+pub(crate) fn push(command: schedule::Event, last: &mut (f32, f32)) -> Result<(), i32> {
     let schedule::Event {
         key, state, scan, ..
     } = command;
@@ -84,16 +64,16 @@ pub(crate) fn push(command: schedule::Event, last: &mut (i32, i32)) -> Result<()
             e.header.kind = MOTION;
             e.motion.window = id;
             *last = pointer(state, scan);
-            e.motion.x = last.0 as f32;
-            e.motion.y = last.1 as f32;
+            e.motion.x = last.0;
+            e.motion.y = last.1;
         }
         1 => {
             e.header.kind = if pressed { MOUSE_DOWN } else { MOUSE_UP };
             e.button.window = id;
             e.button.button = 1;
             e.button.down = pressed.into();
-            e.button.x = last.0 as f32;
-            e.button.y = last.1 as f32;
+            e.button.x = last.0;
+            e.button.y = last.1;
         }
         _ => {
             let Some(scan) = scan_code(key) else {

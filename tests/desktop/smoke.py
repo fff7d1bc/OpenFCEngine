@@ -97,21 +97,29 @@ def display_evidence(log, driver, classic, renderer):
             raise SystemExit(f"UNVERIFIED requested {renderer}, got {actual}")
         print(f"HD renderer {actual}")
 
-    # SDL sends input in window coordinates. Compare them to the renderer's
-    # pixels, independently of the game's 640x480 or 1920x1080 scene target.
-    # The first measurement can precede creation of the HD context.
-    samples = re.findall(r"^video display=.* window=(\d+)x(\d+) output=(\d+)x(\d+) "
-                         r"drawable=(\d+)x(\d+)", log, re.MULTILINE)
-    for sample in reversed(samples):
-        w, h, out_w, out_h, draw_w, draw_h = map(int, sample)
-        if min(w, h, out_w, out_h) < 1:
-            continue
-        if not classic and ((draw_w, draw_h) != (out_w, out_h) or
-                            f"scene display={draw_w}x{draw_h} " not in log):
-            continue
-        print(f"Input {w}x{h}, output {out_w}x{out_h} pixels, scale {out_w/w:.2f} x {out_h/h:.2f}")
-        return driver == "cocoa" and out_w > w and out_h > h and out_w*h == out_h*w
-    raise SystemExit("UNVERIFIED no matching window and renderer dimensions for this mode")
+    # Check the window at gameplay presentation. A later resize back at
+    # the menu could otherwise pass for a high-density game window.
+    visit = log.partition("\nvisit-result ")[0]
+    if classic:
+        prefix = r"^software frame"
+    else:
+        prefix = r"^video display=.*"
+        before, marker, size = visit.rpartition("\nscene display=")
+        if not marker:
+            raise SystemExit("UNVERIFIED missing HD presentation")
+        visit = before
+    samples = re.findall(prefix + r" window=(\d+)x(\d+) output=(\d+)x(\d+) "
+                         r"drawable=(\d+)x(\d+)", visit, re.MULTILINE)
+    if not samples:
+        raise SystemExit("UNVERIFIED missing window dimensions")
+    w, h, out_w, out_h, draw_w, draw_h = map(int, samples[-1])
+    if min(w, h, out_w, out_h) < 1 or (draw_w, draw_h) != (out_w, out_h):
+        raise SystemExit("UNVERIFIED renderer output and drawable must match")
+    if not classic and not size.startswith(f"{draw_w}x{draw_h} "):
+        raise SystemExit("UNVERIFIED scene presentation and drawable must match")
+    print(f"Input {w}x{h}, output {out_w}x{out_h} pixels, scale {out_w/w:.2f} x {out_h/h:.2f}")
+    # Fractional desktop scales can round each drawable axis independently.
+    return out_w > w and out_h > h and abs(out_w*h - out_h*w) <= w + h
 
 
 def main():
@@ -127,12 +135,17 @@ def main():
                       help="leave the renderer unset and require Metal on macOS or Vulkan on Linux")
     parser.add_argument("--require-retina", action="store_true",
                         help="require a high-density Cocoa backing surface")
+    parser.add_argument("--require-hidpi", action="store_true",
+                        help="require backing pixels above 1x on Cocoa or a live Wayland display")
     args = parser.parse_args()
     if sys.platform not in ("darwin", "linux"):
         parser.error("Use a native Linux or macOS build")
     apple = sys.platform == "darwin"
     if args.require_retina and not apple:
         parser.error("--require-retina needs a macOS display")
+    wayland = args.require_hidpi and not apple
+    if wayland and not (os.environ.get("WAYLAND_DISPLAY") and os.environ.get("XDG_RUNTIME_DIR")):
+        parser.error("--require-hidpi on Linux needs WAYLAND_DISPLAY and XDG_RUNTIME_DIR")
     with tempfile.TemporaryDirectory(prefix="ofc-probe-") as work:
         tmp = Path(work).resolve()
         copy_data(args.install, tmp)
@@ -155,7 +168,10 @@ def main():
             env.update(FC_HD_TEST="21", FC_TEXTURE_TEST="3")
             if args.renderer:
                 env["OPENFC_RENDERER"] = args.renderer
-        if not apple:
+        if wayland:
+            env.update(SDL_VIDEO_DRIVER="wayland", WAYLAND_DISPLAY=os.environ["WAYLAND_DISPLAY"],
+                       XDG_RUNTIME_DIR=os.environ["XDG_RUNTIME_DIR"], XDG_CACHE_HOME=str(cache))
+        elif not apple:
             env.update(XDG_RUNTIME_DIR=str(tmp), XDG_CACHE_HOME=str(cache))
         try:
             check_session_logs(exe, tmp, env)
@@ -179,7 +195,7 @@ def main():
 def check_visit(args, log, returncode, driver):
     for line in log.splitlines():
         if "Couldn't create renderer" in line or line.startswith(("engine sha256=", "preview sha256=", "[screen] ", "video display=", "window placement ",
-                            "scene ", "texture ready", "appearance freeze",
+                            "scene ", "software frame ", "texture ready", "appearance freeze",
                             "appearance preview", "appearance comparison", "visit-render ",
                             "visit-end ", "HD details ", "wide totals", "exit=", "startup failed")):
             print(line)
@@ -203,11 +219,11 @@ def check_visit(args, log, returncode, driver):
     expected_renderer = args.renderer
     if args.require_default_gpu:
         expected_renderer = "metal" if driver == "cocoa" else "vulkan"
-    retina = display_evidence(log, driver, args.classic, expected_renderer)
-    if retina:
-        print("Observed high-density Cocoa backing pixels.")
-    elif args.require_retina:
-        raise SystemExit("UNVERIFIED no high-density Cocoa sample")
+    high_density = display_evidence(log, driver, args.classic, expected_renderer)
+    if high_density:
+        print(f"Observed high-density backing pixels on {driver}.")
+    elif args.require_retina or args.require_hidpi:
+        raise SystemExit(f"UNVERIFIED no high-density backing pixels on {driver}")
     elif driver == "cocoa":
         print("Retina unverified. No high-density Cocoa sample.")
     if args.classic:

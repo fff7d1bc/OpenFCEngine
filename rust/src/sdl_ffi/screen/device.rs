@@ -1,24 +1,44 @@
 //! Window startup tries the user's renderer, then OpenGL when GPU
 //! selection failed, and finally software. SDL owns every accepted handle.
 use super::*;
-use crate::sdl_ffi::runtime::{SDL_InitSubSystem, SDL_QuitSubSystem};
+use crate::sdl_ffi::runtime::{SDL_InitSubSystem, SDL_QuitSubSystem, SDL_free};
 use crate::sdl_ffi::{callbacks, ticks};
 use core::ptr;
 
 const VIDEO: u32 = 0x20;
 const RESIZABLE: u64 = 0x20;
-const HIGH_PIXEL_DENSITY: u64 = 0x2000;
 
 unsafe extern "C" {
     fn getenv(key: *const c_char) -> *const c_char;
     fn atoi(number: *const c_char) -> i32;
-    fn SDL_GetCurrentVideoDriver() -> *const c_char;
     fn SDL_CreateWindow(title: *const c_char, width: i32, height: i32, flags: u64) -> Handle;
     fn SDL_DestroyWindow(window: Handle);
     fn SDL_CreateRenderer(window: Handle, name: *const c_char) -> Handle;
     fn SDL_DestroyRenderer(renderer: Handle);
     fn SDL_SetDefaultTextureScaleMode(renderer: Handle, mode: i32) -> bool;
     fn SDL_SetRenderVSync(renderer: Handle, interval: i32) -> bool;
+}
+
+// Wayland can report the primary display until it maps the first buffer.
+// The first commit negotiates scale, then the compositor can assign the
+// configured surface to its output. Resolve both before restoring a size.
+fn map_wayland(window: Handle, renderer: Handle) {
+    // SAFETY: the screen owns both handles. No game frame is in flight.
+    unsafe {
+        let mut count = 0;
+        SDL_free(SDL_GetDisplays(&mut count).cast());
+        if count < 2 {
+            return;
+        }
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        for _ in 0..2 {
+            if !SDL_RenderClear(renderer) || !SDL_RenderPresent(renderer) || !SDL_SyncWindow(window)
+            {
+                crate::log!("[screen] initial Wayland placement pending");
+                break;
+            }
+        }
+    }
 }
 
 #[cfg(not(feature = "module-tests"))]
@@ -149,16 +169,21 @@ pub(crate) unsafe extern "C" fn fc_screen_open(title: *const c_char, headless: i
                 s.video = true;
                 s.thread = owner
             });
-            let window = SDL_CreateWindow(title, 1280, 960, RESIZABLE | HIGH_PIXEL_DENSITY);
+            let window =
+                SDL_CreateWindow(title, 1280, 960, RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if !window.is_null() {
                 update(|s| s.window = window);
                 let renderer = renderer(window);
                 if !renderer.is_null() {
                     update(|s| s.renderer = renderer);
                     SDL_HideCursor();
+                    let driver = CStr::from_ptr(SDL_GetCurrentVideoDriver());
+                    if driver == c"wayland" {
+                        map_wayland(window, renderer);
+                    }
                     crate::log!(
                         "[screen] {}, renderer {}, scaling {} (F12), fullscreen F11",
-                        CStr::from_ptr(SDL_GetCurrentVideoDriver()).to_string_lossy(),
+                        driver.to_string_lossy(),
                         CStr::from_ptr(SDL_GetRendererName(renderer)).to_string_lossy(),
                         settings().scale.name().to_string_lossy()
                     );

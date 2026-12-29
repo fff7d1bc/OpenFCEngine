@@ -4,6 +4,10 @@
 use core::ffi::c_char;
 use core::ffi::c_void;
 
+// Request native backing pixels. SDL window coordinates may still be
+// logical points (Cocoa, Wayland) or physical pixels (Windows, X11).
+pub(crate) const SDL_WINDOW_HIGH_PIXEL_DENSITY: u64 = 0x2000;
+
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(crate) struct Rect {
@@ -85,9 +89,13 @@ pub(crate) struct DisplayMode {
 unsafe extern "C" {
     pub(crate) fn SDL_GetDisplayForWindow(window: *mut c_void) -> u32;
     pub(crate) fn SDL_GetWindowFlags(window: *mut c_void) -> u64;
+    pub(crate) fn SDL_GetCurrentVideoDriver() -> *const c_char;
+    pub(crate) fn SDL_GetDisplays(count: *mut i32) -> *mut u32;
+    pub(crate) fn SDL_SyncWindow(window: *mut c_void) -> bool;
     pub(crate) fn SDL_GetCurrentDisplayMode(display: u32) -> *const DisplayMode;
     pub(crate) fn SDL_GetWindowID(window: *mut c_void) -> u32;
     pub(crate) fn SDL_GetWindowSize(window: *mut c_void, w: *mut i32, h: *mut i32) -> bool;
+    pub(crate) fn SDL_GetWindowSizeInPixels(window: *mut c_void, w: *mut i32, h: *mut i32) -> bool;
     pub(crate) fn SDL_GetDesktopDisplayMode(display: u32) -> *const DisplayMode;
     pub(crate) fn SDL_GetTicksNS() -> u64;
 }
@@ -116,6 +124,12 @@ unsafe extern "C" {
         pitch: i32,
     ) -> bool;
     pub(crate) fn SDL_SetRenderTarget(renderer: *mut c_void, texture: *mut c_void) -> bool;
+    #[cfg(not(feature = "module-tests"))]
+    pub(crate) fn SDL_GetRenderOutputSize(
+        renderer: *mut c_void,
+        width: *mut i32,
+        height: *mut i32,
+    ) -> bool;
     pub(crate) fn SDL_GetCurrentRenderOutputSize(
         renderer: *mut c_void,
         width: *mut i32,

@@ -298,11 +298,13 @@ pub(crate) fn game(w: i32, h: i32, out_w: i32, out_h: i32) -> bool {
 }
 
 pub(crate) unsafe fn pixels(renderer: *mut c_void) {
-    let begin = if frame(|f| f.visit.output.pending().is_some()) {
-        micros()
-    } else {
-        0
-    };
+    let (measuring, first) = frame(|f| {
+        (
+            f.visit.output.pending().is_some(),
+            f.visit.timing.submitted == 1,
+        )
+    });
+    let begin = if measuring { micros() } else { 0 };
     // SAFETY: called by the owning screen with its live SDL renderer.
     let shown = unsafe { SDL_RenderPresent(renderer) };
     if let Some(s) = frame(|f| f.visit.output.pending()) {
@@ -312,6 +314,11 @@ pub(crate) unsafe fn pixels(renderer: *mut c_void) {
                 .output
                 .presented(if shown { s.update } else { 0 }, begin, end)
         });
+    }
+    // An offscreen probe can present successfully without keyboard focus,
+    // so it has no pending timing sample.
+    if first && shown && crate::app::probe() && original_play() {
+        scene::window::probe_software_frame();
     }
 }
 

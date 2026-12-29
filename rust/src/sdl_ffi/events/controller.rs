@@ -64,11 +64,9 @@ impl Event {
                 FOCUS_GAINED | FOCUS_LOST => {
                     Change::Focus(self.window.id, self.kind() == FOCUS_GAINED)
                 }
-                MOTION if self.motion.which != TAG => Change::Moved(
-                    self.motion.window,
-                    self.motion.x as i32,
-                    self.motion.y as i32,
-                ),
+                MOTION if self.motion.which != TAG => {
+                    Change::Moved(self.motion.window, self.motion.x, self.motion.y)
+                }
                 _ => return None,
             })
         }
@@ -108,7 +106,7 @@ pub(crate) fn key(window: u32, scan: u32, down: bool) -> bool {
     e.key.key = unsafe { SDL_GetKeyFromScancode(scan, 0, true) };
     e.push()
 }
-pub(crate) fn click(window: u32, (x, y): (i32, i32), down: bool) -> bool {
+pub(crate) fn click(window: u32, (x, y): (f32, f32), down: bool) -> bool {
     let mut e = Event { space: [0; 16] };
     e.header.kind = if down { MOUSE_DOWN } else { MOUSE_UP };
     e.button.window = window;
@@ -116,8 +114,8 @@ pub(crate) fn click(window: u32, (x, y): (i32, i32), down: bool) -> bool {
     e.button.down = down.into();
     e.button.button = 1;
     e.button.clicks = 1;
-    e.button.x = x as f32;
-    e.button.y = y as f32;
+    e.button.x = x;
+    e.button.y = y;
     e.push()
 }
 pub(crate) unsafe fn motion(window: *mut c_void, id: u32, (x, y): (i32, i32), old: (i32, i32)) {

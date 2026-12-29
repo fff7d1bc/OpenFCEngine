@@ -11,7 +11,7 @@ pub(crate) enum Change {
     Axis(u32, u8, i16),
     Button(u32, u8, bool),
     Focus(u32, bool),
-    Moved(u32, i32, i32),
+    Moved(u32, f32, f32),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -28,7 +28,7 @@ pub(crate) struct Pending {
     pub refresh: bool,
     pub other_input: bool,
     pub other_reset: bool,
-    pub mouse: Option<(i32, i32)>,
+    pub mouse: Option<(f32, f32)>,
 }
 #[derive(Default)]
 pub(crate) struct Watch {
@@ -113,10 +113,34 @@ impl Sources {
 }
 
 #[derive(Default)]
-pub(crate) struct Pointer(pub f64, pub f64);
+pub(crate) struct Pointer {
+    x: f64,
+    y: f64,
+    // Click at the last visible position. A mouse can land between
+    // window points, while the stick only publishes whole-point moves.
+    displayed: (f32, f32),
+}
 impl Pointer {
+    pub fn centered(w: i32, h: i32) -> Self {
+        Self {
+            x: f64::from(w) / 2.,
+            y: f64::from(h) / 2.,
+            displayed: ((w / 2) as f32, (h / 2) as f32),
+        }
+    }
+    pub fn from_mouse((x, y): (f32, f32)) -> Self {
+        // Keep the stick's existing whole-point starting position.
+        Self {
+            x: f64::from(x as i32),
+            y: f64::from(y as i32),
+            displayed: (x, y),
+        }
+    }
+    pub fn click(&self) -> (f32, f32) {
+        self.displayed
+    }
     pub fn position(&self) -> (i32, i32) {
-        (self.0 as i32, self.1 as i32)
+        (self.x as i32, self.y as i32)
     }
     pub fn advance(
         &mut self,
@@ -135,9 +159,14 @@ impl Pointer {
             y *= DIAGONAL;
         }
         let step = (f64::from(w) * 0.75).min(f64::from(h)) * 0.625 * f64::from(elapsed) / 1000.;
-        self.0 = (self.0 + x * step).clamp(0., f64::from(w.saturating_sub(1).max(0)));
-        self.1 = (self.1 + y * step).clamp(0., f64::from(h.saturating_sub(1).max(0)));
-        (self.position() != old).then_some(old)
+        self.x = (self.x + x * step).clamp(0., f64::from(w.saturating_sub(1).max(0)));
+        self.y = (self.y + y * step).clamp(0., f64::from(h.saturating_sub(1).max(0)));
+        let next = self.position();
+        if next == old {
+            return None;
+        }
+        self.displayed = (next.0 as f32, next.1 as f32);
+        Some(old)
     }
 }
 

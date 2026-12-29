@@ -173,7 +173,7 @@ impl Input {
             actions: 0,
             click: false,
             click_sources: Sources::default(),
-            pointer: Pointer(f64::from(width) / 2., f64::from(height) / 2.),
+            pointer: Pointer::centered(width, height),
             last: ticks(),
             scanned: 0,
             _owner: owner,
