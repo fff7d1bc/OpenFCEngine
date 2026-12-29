@@ -18,6 +18,18 @@ fn joined() -> (Room, Room) {
     (host, guest)
 }
 
+#[test]
+fn a_peer_can_cancel_before_it_has_seen_the_return_to_lobby() {
+    let (mut host, mut guest) = joined();
+    for (visit, index) in [(VISIT, 0), (1, 18_392)] {
+        let cancel = Item::new(Kind::Cancel, visit, index, &[]).unwrap();
+        assert_eq!(host.receive(cancel), Err(Failure::Disconnected));
+        assert_eq!(guest.receive(cancel), Err(Failure::Disconnected));
+        let invalid = Item::new(Kind::Cancel, visit, index, &[1]).unwrap();
+        assert_eq!(host.receive(invalid), Err(Failure::Invalid));
+    }
+}
+
 fn agree(host: &Room, guest: &Room, ready: [bool; 2]) {
     let a = host.snapshot();
     let b = guest.snapshot();

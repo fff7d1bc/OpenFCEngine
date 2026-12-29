@@ -219,9 +219,14 @@ pub(crate) fn taken(count: u32) {
 }
 
 pub(crate) fn close(end: End) -> RoundEnd {
+    let in_room = reserved();
     let Some((next, playing, error)) = change(|s| {
         let s = s.as_ref()?;
-        let next = Next::at_close(end, s.visit.board.decision());
+        // A direct link has no lobby. Both devices must have confirmed
+        // the pause decision before we can carry a live room across it.
+        let paused = in_room && s.visit.votes.status() == Pause::Decided(true);
+        let decision = s.visit.board.decision().or(paused.then_some(Next::Lobby));
+        let next = Next::at_close(end, decision);
         Some((next, s.visit.playing, s.error))
     }) else {
         return RoundEnd::Local;
@@ -257,13 +262,15 @@ pub(crate) fn close(end: End) -> RoundEnd {
         "lan close visit={visit} samples={n} batches={blocks} retry={} error={error:?}",
         u8::from(next == Next::Rematch)
     );
-    match closed {
-        RoundEnd::Agreed(Next::Rematch) => {}
-        RoundEnd::Agreed(Next::Lobby) => {
-            let finished = change(Option::take).expect("active LAN match");
-            visit::park(finished.peer);
+    if closed != RoundEnd::Agreed(Next::Rematch) {
+        let finished = change(Option::take).expect("active LAN match");
+        if in_room
+            && !input_ffi::closing()
+            && let Some(route) =
+                closed.lobby(finished.peer.host, finished.visit.board.close_requested)
+        {
+            visit::park(finished.peer, route);
         }
-        _ => change(|s| *s = None),
     }
     closed
 }

@@ -265,6 +265,13 @@ impl Room {
         let peer = self.local ^ 1;
         let old = self.offers[peer];
         match item.kind {
+            Kind::Cancel => {
+                // Our peer can still be waiting for the last match ACK.
+                // The queue already checked its token and sequence, so
+                // cancellation applies even across the return to lobby.
+                item.read::<0>(Kind::Cancel, item.visit, item.index)?;
+                return Err(Failure::Disconnected);
+            }
             Kind::Offer => {
                 let [packed, mask, map, seat] = if peer == 0 {
                     item.read(Kind::Offer, VISIT, item.index)?

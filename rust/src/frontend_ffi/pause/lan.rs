@@ -29,9 +29,14 @@ impl Updating for Menu {
         };
         let status = match self.submitted {
             Some(false) => "YOU ARE READY. WAITING FOR THE OTHER PLAYER.",
-            Some(true) => "LEAVING THE MATCH. WAITING FOR THE OTHER PLAYER.",
+            Some(true) => "RETURNING TO THE LOBBY...",
             None if partner => "THE OTHER PLAYER IS READY TO RESUME.",
             None => "BOTH PLAYERS MUST CHOOSE RESUME TO CONTINUE.",
+        };
+        let exit = if self.submitted.is_some() {
+            "END MATCH NOW DISCONNECTS THE GUEST."
+        } else {
+            "RETURN TO LOBBY BRINGS BOTH PILOTS BACK."
         };
         let recording = recording();
         self.recording = recording == 1;
@@ -41,7 +46,7 @@ impl Updating for Menu {
             _ => "RECORDING STOPPED. CHECK FREE SPACE AND PERMISSIONS.",
         };
         let body = Text::new(format_args!(
-            "{}\n{status}\nLEAVING ENDS THE MATCH FOR BOTH PLAYERS.\n\x01{notice}",
+            "{}\n{status}\n{exit}\n\x01{notice}",
             text(mission().as_c_str())
         ));
         let redraw = self.body.as_c_str() != body.as_c_str();
@@ -57,7 +62,7 @@ impl Updating for Menu {
             menu.push(c"END MATCH NOW");
         } else {
             menu.push(c"RESUME");
-            menu.push(c"LEAVE MATCH");
+            menu.push(c"RETURN TO LOBBY");
             menu.push(c"ADD REPLAY BOOKMARK");
             menu.push(c"ADD BOOKMARK WITH NOTE");
             if !self.recording {

@@ -18,15 +18,39 @@ pub enum RoundEnd {
     Failed(Failure),
 }
 
+/// Closing a match and closing its room are separate choices. Only a
+/// joint return can reuse the guest's endpoint and outstanding messages.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum LobbyReturn {
+    Together,
+    Waiting,
+}
+
 impl RoundEnd {
     pub fn allows_retry(self) -> bool {
         matches!(self, Self::Local | Self::Agreed(Next::Rematch))
     }
+
+    pub(crate) fn lobby(self, host: bool, close_requested: bool) -> Option<LobbyReturn> {
+        if close_requested {
+            return None;
+        }
+        match self {
+            Self::Agreed(Next::Lobby) => Some(LobbyReturn::Together),
+            Self::Agreed(Next::Leave)
+            | Self::Failed(Failure::Disconnected | Failure::Timeout | Failure::Cancelled)
+                if host =>
+            {
+                Some(LobbyReturn::Waiting)
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Next {
-    /// Only the mission can commit a retry. The board distinguishes the
-    /// two destinations that use the same Camera command.
+    /// Only the mission can commit a retry. The lobby destination can
+    /// come from the results board or a shared pause decision.
     pub fn at_close(end: End, decision: Option<Self>) -> Self {
         match end {
             End::Retry => Self::Rematch,
@@ -142,6 +166,35 @@ mod tests {
     use alloc::vec::Vec;
 
     #[test]
+    fn the_host_can_keep_a_room_without_keeping_its_previous_guest() {
+        use RoundEnd::{Agreed, Failed, Local};
+        for end in [
+            Agreed(Leave),
+            Failed(Failure::Disconnected),
+            Failed(Failure::Timeout),
+            Failed(Failure::Cancelled),
+        ] {
+            assert_eq!(end.lobby(true, false), Some(LobbyReturn::Waiting));
+            assert_eq!(end.lobby(false, false), None);
+            assert_eq!(end.lobby(true, true), None);
+        }
+        for host in [true, false] {
+            assert_eq!(
+                Agreed(Lobby).lobby(host, false),
+                Some(LobbyReturn::Together)
+            );
+            for end in [
+                Local,
+                Agreed(Rematch),
+                Failed(Failure::Mismatch(crate::lan::Kind::State)),
+                Failed(Failure::Socket),
+            ] {
+                assert_eq!(end.lobby(host, false), None);
+            }
+        }
+    }
+
+    #[test]
     fn closed_words_and_retry_follow_the_committed_mission() {
         let finished = End::Finish(c"pa-win");
         assert!(RoundEnd::Local.allows_retry());
@@ -152,6 +205,7 @@ mod tests {
             (finished, Some(Lobby), Lobby, 2),
             (finished, Some(Leave), Leave, 0),
             (finished, Some(Rematch), Leave, 0),
+            (End::Finish(c"leave"), Some(Lobby), Lobby, 2),
             (End::Finish(c"leave"), None, Leave, 0),
         ] {
             let mut sent = None;
@@ -175,19 +229,22 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_exchange_cannot_keep_a_match_or_park_its_peer() {
+    fn a_failed_exchange_never_reuses_the_peer() {
         let disconnected = Failure::Disconnected;
         let closed = Rematch.close(Some(disconnected), |_| unreachable!(), || unreachable!());
         assert_eq!(closed, RoundEnd::Failed(disconnected));
+        assert_eq!(closed.lobby(true, false), Some(LobbyReturn::Waiting));
         for route in [Rematch, Lobby, Leave] {
             let mismatch = Failure::Mismatch(crate::lan::Kind::Closed);
             let closed = route.close(None, |_| Err(mismatch), || unreachable!());
             assert_eq!(closed, RoundEnd::Failed(mismatch));
             assert!(!closed.allows_retry());
+            assert_eq!(closed.lobby(true, false), None);
         }
         // Agreement alone is insufficient when the peer will be dropped.
         let closed = Leave.close(None, |_| Ok(()), || Err(Failure::Timeout));
         assert_eq!(closed, RoundEnd::Failed(Failure::Timeout));
+        assert_eq!(closed.lobby(true, true), None);
     }
 
     fn emit(b: &mut Ballot, choice: Option<Next>) -> Vec<u32> {

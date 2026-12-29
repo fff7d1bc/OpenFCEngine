@@ -1,6 +1,6 @@
 //! Passive measurements for one visit. All times are wall microseconds.
 //! Match a hitch by confirmed turn. Command numbers and local clocks can
-//! differ. Keep only the largest gaps and write them on close.
+//! differ. Keep the largest gaps and recent slow stretches until close.
 use super::{MAX_PACKET, Queue};
 
 #[derive(Default)]
@@ -46,6 +46,75 @@ struct Frame {
     rtt_max: u64,
 }
 
+#[derive(Default, Clone, Copy)]
+struct Delay {
+    first: u32,
+    last: u32,
+    frames: u32,
+    over50: u32,
+    peak: Frame,
+}
+
+/// A burst of long waits can fill every worst-frame slot. Keep recent
+/// shorter dips separately, with the turn and cost breakdown of the peak.
+#[derive(Default)]
+struct Recent {
+    delays: [Delay; 16],
+    interrupted: bool,
+}
+
+impl Recent {
+    fn observe(&mut self, frame: Frame) {
+        if frame.gap <= 33_000 {
+            return;
+        }
+        // At 37.5 turns/s, split after about a second without a slow
+        // frame. Also split continuous slowdown every eight seconds.
+        let last = &self.delays[0];
+        if last.frames == 0
+            || self.interrupted
+            || frame.sample.saturating_sub(last.last) > 38
+            || frame.sample.saturating_sub(last.first) >= 300
+        {
+            self.interrupted = false;
+            self.delays.rotate_right(1);
+            self.delays[0] = Delay {
+                first: frame.sample,
+                ..Delay::default()
+            };
+        }
+        let delay = &mut self.delays[0];
+        delay.last = frame.sample;
+        delay.frames += 1;
+        delay.over50 += u32::from(frame.gap > 50_000);
+        if frame.gap > delay.peak.gap {
+            delay.peak = frame;
+        }
+    }
+
+    fn report(&self, visit: u32, host: u8) {
+        for d in self.delays.iter().rev().filter(|d| d.frames != 0) {
+            let f = d.peak;
+            crate::log!(
+                "lan delay visit={visit} host={host} first={} last={} frames={} over50={} peak={} gap_us={} pre_us={} wait_us={} sync_us={} work_us={} rechecks={} poll_gap_ms={} rx_burst={}",
+                d.first,
+                d.last,
+                d.frames,
+                d.over50,
+                f.sample,
+                f.gap,
+                f.pre,
+                f.wait,
+                f.sync,
+                f.work,
+                f.rechecks,
+                f.poll_gap_ms,
+                f.rx_burst
+            );
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Timing {
     through: u32,
@@ -66,6 +135,7 @@ pub(crate) struct Timing {
     gaps: Measure,
     over50: u64,
     hitches: [Frame; 8],
+    recent: Recent,
 }
 
 impl Timing {
@@ -179,6 +249,7 @@ impl Timing {
     }
 
     pub fn interrupt(&mut self) {
+        self.recent.interrupted = true;
         self.current = None;
         self.previous_end = None;
         self.probe = None;
@@ -205,6 +276,7 @@ impl Timing {
         self.wait.add(frame.wait);
         self.work.add(frame.work);
         self.gaps.add(frame.gap);
+        self.recent.observe(frame);
         if frame.gap > 50_000 {
             self.over50 += 1;
             for saved in &mut self.hitches {
@@ -256,6 +328,7 @@ impl Timing {
                 f.rx_burst
             );
         }
+        self.recent.report(visit, host);
     }
 }
 
@@ -440,6 +513,64 @@ mod tests {
         assert_eq!((a.wait, b.wait), (120_000, 120_000));
         assert_eq!((a.rechecks, a.poll_gap_ms, a.rx_burst), (120, 1, 10));
         assert_eq!((b.rechecks, b.poll_gap_ms, b.rx_burst), (2, 119, 1));
+    }
+
+    #[test]
+    fn a_big_burst_cannot_hide_a_later_dip_below_fifty_ms() {
+        let mut t = Timing::default();
+        let mut now = 0;
+        for sample in 1..=104 {
+            t.begin(sample, 4, now);
+            now += match sample {
+                2..=11 => {
+                    t.blocked(120_000);
+                    135_000
+                }
+                100..=102 => 37_000,
+                103 => 33_000,
+                104 => 49_000,
+                _ => 26_667,
+            };
+            t.finish(now);
+        }
+        assert!(t.hitches.iter().all(|f| f.wait == 120_000));
+        let [new, old, ..] = t.recent.delays;
+        assert_eq!(
+            (old.first, old.last, old.frames, old.over50),
+            (2, 11, 10, 10)
+        );
+        assert_eq!(
+            (new.first, new.last, new.frames, new.over50),
+            (100, 104, 4, 0)
+        );
+        assert_eq!((new.peak.sample, new.peak.work), (104, 49_000));
+        t.interrupt();
+        for sample in 105..=106 {
+            t.begin(sample, 4, now);
+            now += 60_000;
+            t.finish(now);
+        }
+        assert_eq!(t.recent.delays[0].first, 106);
+        assert_eq!(t.recent.delays[1].last, 104);
+    }
+
+    #[test]
+    fn continuous_slowdown_keeps_only_recent_eight_second_windows() {
+        let mut recent = Recent::default();
+        for sample in 1..=5_000 {
+            recent.observe(Frame {
+                sample,
+                gap: 50_000,
+                ..Frame::default()
+            });
+        }
+        let newest = recent.delays.first().unwrap();
+        let oldest = recent.delays.last().unwrap();
+        assert_eq!(
+            (newest.first, newest.last, newest.over50),
+            (4_801, 5_000, 0)
+        );
+        assert_eq!((oldest.first, oldest.last), (301, 600));
     }
 
     #[test]

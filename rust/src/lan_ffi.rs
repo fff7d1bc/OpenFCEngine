@@ -7,6 +7,7 @@ use crate::{
     lan::{
         Failure, Item, Kind, Result,
         queue::{MAX_PACKET, Queue, timing::Timing},
+        results::LobbyReturn,
     },
     lifecycle, sdl_ffi,
 };
@@ -27,7 +28,7 @@ pub(crate) use start::{archive, begin, close, limit, seed, taken};
 /// Both operations are non-blocking. A busy port reports zero bytes on
 /// receive or false on send. The link keeps outstanding messages.
 pub(crate) trait Port: Send {
-    fn resume(self: Box<Self>, _queue: Queue) -> Option<lobby::Lobby> {
+    fn resume(self: Box<Self>, _queue: Queue, _route: LobbyReturn) -> Option<lobby::Lobby> {
         None
     }
     fn send(&mut self, packet: &[u8]) -> Result<bool>;

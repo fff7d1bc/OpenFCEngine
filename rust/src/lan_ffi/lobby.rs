@@ -278,11 +278,10 @@ impl Lobby {
                 let Some(item) = s.queue.pop() else {
                     break;
                 };
-                if item.kind == Kind::Cancel {
-                    item.read::<0>(Kind::Cancel, VISIT, 0)?;
-                    return self.guest_left(Failure::Disconnected);
+                match self.room.receive(item) {
+                    Err(reason @ Failure::Disconnected) => return self.guest_left(reason),
+                    result => result?,
                 }
-                self.room.receive(item)?;
             }
             let n = s.queue.packet(now, &mut packet);
             if n > 0 && self.socket.send_to(s.remote, &packet[..n])? {
@@ -380,15 +379,33 @@ struct Connected {
 }
 
 impl Port for Connected {
-    fn resume(mut self: Box<Self>, queue: Queue) -> Option<Lobby> {
+    fn resume(mut self: Box<Self>, queue: Queue, route: LobbyReturn) -> Option<Lobby> {
         let now = sdl_ffi::ticks();
-        self.room.reset_votes();
         let target = if self.hosting {
             Target::Listen
         } else {
             Target::Join(alloc::vec![self.remote.ip])
         };
-        crate::log!("lan lobby resumed host={}", u8::from(self.hosting));
+        let session = match route {
+            LobbyReturn::Together => {
+                self.room.reset_votes();
+                crate::log!("lan lobby resumed host={}", u8::from(self.hosting));
+                Some(Session {
+                    queue,
+                    quality: Quality::default(),
+                    remote: self.remote,
+                    greeting: self.greeting,
+                    heard: now,
+                    confirmed: true,
+                })
+            }
+            LobbyReturn::Waiting => {
+                // Retain the listening socket and host choices only. A
+                // new greeting gets its own token, queue and ping history.
+                self.room.release_guest().ok()?;
+                None
+            }
+        };
         Some(Lobby {
             socket: self.socket,
             room: self.room,
@@ -398,14 +415,7 @@ impl Port for Connected {
             request: self.greeting.request,
             began: now,
             next: 0,
-            session: Some(Session {
-                queue,
-                quality: Quality::default(),
-                remote: self.remote,
-                greeting: self.greeting,
-                heard: now,
-                confirmed: true,
-            }),
+            session,
         })
     }
     fn send(&mut self, packet: &[u8]) -> Result<bool> {

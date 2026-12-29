@@ -13,7 +13,7 @@ use crate::{
 
 struct Match {
     peer: Option<Peer>,
-    returning: Option<Peer>,
+    returning: Option<(Peer, LobbyReturn)>,
     settings: Settings,
     saved: Option<Draft>,
     error: Option<Failure>,
@@ -56,8 +56,8 @@ pub(super) fn take() -> Option<Peer> {
     edit(|s| s.as_mut()?.peer.take())
 }
 
-pub(super) fn park(peer: Peer) {
-    edit(|s| s.as_mut().expect("connected room").returning = Some(peer));
+pub(super) fn park(peer: Peer, route: LobbyReturn) {
+    edit(|s| s.as_mut().expect("connected room").returning = Some((peer, route)));
 }
 
 fn cancel_pending() {
@@ -170,7 +170,9 @@ pub(crate) fn restore(r: Records<'_>) -> Return {
     }
     Return {
         issue: prior.error,
-        lobby: prior.returning.and_then(|p| p.port.resume(p.queue)),
+        lobby: prior
+            .returning
+            .and_then(|(p, route)| p.port.resume(p.queue, route)),
     }
 }
 
@@ -178,10 +180,10 @@ pub(crate) fn report(result: Return) {
     if input_ffi::closing() {
         return;
     }
-    if let Some(room) = result.lobby
-        && result.issue.is_none()
-    {
-        frontend_ffi::network::resume(room);
+    if let Some(room) = result.lobby {
+        // A lost guest still ends the tape as a failure. The host can
+        // show the reason in the lobby without blocking a new invitation.
+        frontend_ffi::network::resume(room, result.issue);
     } else if let Some(e) = result.issue
         && e != Failure::Cancelled
     {

@@ -318,14 +318,18 @@ impl Updating for Screen {
     }
 }
 
-fn visit(lobby: Lobby, destination: Option<String>) -> Result<bool> {
+fn visit(
+    lobby: Lobby,
+    destination: Option<String>,
+    changed: Option<&'static [u8]>,
+) -> Result<bool> {
     let host = lobby.hosting();
     let mut screen = Screen {
         host,
         ip: 0,
         shown: lobby.snapshot(),
         offer_changed: false,
-        changed: None,
+        changed,
         destination,
         lobby,
         address: Text::EMPTY,
@@ -355,8 +359,23 @@ fn lobby_failure(error: Failure) {
     notice(c"NETWORK PLAY", error.message());
 }
 
-pub(crate) fn resume(lobby: Lobby) {
-    if let Err(e) = visit(lobby, None)
+pub(crate) fn resume(lobby: Lobby, issue: Option<Failure>) {
+    let message: Option<&[u8]> = if lobby.hosting() && !lobby.snapshot().joined {
+        let (reason, note): (_, &[u8]) = match issue {
+            Some(Failure::Timeout) => ("Timeout", b"GUEST TIMED OUT. WAITING FOR A NEW PILOT."),
+            Some(Failure::Cancelled) => ("Cancelled", b"MATCH ENDED. WAITING FOR A NEW PILOT."),
+            Some(_) => (
+                "Disconnected",
+                b"GUEST DISCONNECTED. WAITING FOR A NEW PILOT.",
+            ),
+            None => ("Leave", b"GUEST LEFT. WAITING FOR A NEW PILOT."),
+        };
+        crate::log!("lan lobby waiting host=1 reason={reason}");
+        Some(note)
+    } else {
+        None
+    };
+    if let Err(e) = visit(lobby, None, message)
         && !closing()
     {
         lobby_failure(e);
@@ -397,7 +416,8 @@ pub(super) fn open() {
         if closing() {
             break;
         }
-        match Lobby::open(remote, primary_kit()).and_then(|lobby| visit(lobby, text.clone())) {
+        match Lobby::open(remote, primary_kit()).and_then(|lobby| visit(lobby, text.clone(), None))
+        {
             Ok(true) => break,
             Ok(false) => {}
             Err(error) if !closing() => {

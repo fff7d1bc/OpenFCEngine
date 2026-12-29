@@ -89,11 +89,15 @@ fn record(r: Records<'_>, continuation: bool) -> bool {
         recording::answer(0);
         return true;
     }
-    let choice = choose(Panel::new(
+    ask_to_record(Panel::new(
         c"RECORD THIS MATCH?",
         c"SAVE INPUTS AND EVENTS FOR REPLAY.\nTHIS CHOICE INCLUDES AUTOMATIC RETRIES.",
         &[c"RECORD MATCH", c"PLAY WITHOUT RECORDING", c"BACK"],
-    ));
+    ))
+}
+
+fn ask_to_record(panel: Panel<'_>) -> bool {
+    let choice = choose(panel);
     if choice < 0 || choice == 2 || closing() {
         return false;
     }
@@ -105,7 +109,13 @@ fn record(r: Records<'_>, continuation: bool) -> bool {
 // at the loading screen for a private recording decision.
 #[cfg(not(feature = "module-tests"))]
 pub(super) fn network_record() -> bool {
-    records(|r| record(r, false))
+    automatic()
+        || policy() != 2
+        || ask_to_record(Panel::new(
+            c"RECORD LOBBY MATCHES?",
+            c"THIS CHOICE APPLIES TO ALL MATCHES\nUNTIL YOU LEAVE THE LOBBY.",
+            &[c"RECORD MATCHES", c"PLAY WITHOUT RECORDING", c"BACK"],
+        ))
 }
 
 use crate::stock::archive;

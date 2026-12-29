@@ -15,6 +15,16 @@ pub(super) struct Votes {
     received: Option<bool>,
 }
 
+impl Votes {
+    pub(super) fn status(&self) -> Pause {
+        match (self.sent, self.received) {
+            (Some(a), Some(b)) => Pause::Decided(a || b),
+            (_, Some(false)) => Pause::PartnerReady,
+            _ => Pause::Waiting,
+        }
+    }
+}
+
 pub(crate) fn prepare_pause(r: crate::records::Records<'_>) {
     if !active() {
         return;
@@ -80,11 +90,7 @@ fn update(s: &mut Link, action: Option<bool>) -> Result<Pause> {
     if now.saturating_sub(s.heard) >= TIMEOUT_MS {
         return Err(Failure::Timeout);
     }
-    Ok(match (s.visit.votes.sent, s.visit.votes.received) {
-        (Some(a), Some(b)) => Pause::Decided(a || b),
-        (_, Some(false)) => Pause::PartnerReady,
-        _ => Pause::Waiting,
-    })
+    Ok(s.visit.votes.status())
 }
 
 pub(crate) fn vote(action: Option<bool>) -> Pause {

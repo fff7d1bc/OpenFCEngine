@@ -13,6 +13,7 @@ use crate::{
 pub(super) struct Board {
     neutral: u8,
     decision: Option<Next>,
+    pub(super) close_requested: bool,
     sent: bool,
 }
 
@@ -34,6 +35,7 @@ impl Board {
 
 #[derive(Default)]
 struct Footer {
+    hosting: bool,
     ballot: Ballot,
     result: Option<Result<Next>>,
 }
@@ -81,7 +83,12 @@ impl Footer {
             let choice = match hit {
                 Some(0) => Next::Rematch,
                 Some(1 | -1) => Next::Lobby,
-                Some(2) => Next::Leave,
+                Some(2) => {
+                    // The ballot echoes a peer's Leave. Only this local
+                    // selection asks the host to stop listening.
+                    link(|s| s.visit.board.close_requested = true);
+                    Next::Leave
+                }
                 Some(_) => continue,
                 None => return Err(Failure::Cancelled),
             };
@@ -131,7 +138,12 @@ impl Updating for Footer {
             },
             ..Dialog::default()
         };
-        d.labels[..3].copy_from_slice(&[b"REMATCH", b"RETURN TO LOBBY", b"LEAVE"]);
+        let leave: &[u8] = if self.hosting {
+            b"CLOSE LOBBY"
+        } else {
+            b"LEAVE LOBBY"
+        };
+        d.labels[..3].copy_from_slice(&[b"REMATCH", b"RETURN TO LOBBY", leave]);
         d
     }
 }
@@ -157,7 +169,11 @@ pub(super) fn presented(r: Records<'_>) {
     }
     link(|s| s.visit.timing.interrupt());
     let start = crate::clock_ffi::now();
-    let result = Footer::default().choose();
+    let result = Footer {
+        hosting: host(),
+        ..Footer::default()
+    }
+    .choose();
     let elapsed = crate::clock_ffi::now().saturating_sub(start);
     crate::session_ffi::fc_timing_break();
     if input_ffi::closing() {
