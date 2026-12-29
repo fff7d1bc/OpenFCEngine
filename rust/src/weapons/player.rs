@@ -4,7 +4,10 @@ use super::{
     ammo::{self, Bank, Slot},
     *,
 };
-use crate::actors::fields;
+use crate::actors::{
+    fields,
+    pilots::{ACTIONS, MAP_OPEN, buttons},
+};
 
 const HEAVY: u32 = 1;
 const SPECIAL: u32 = 2;
@@ -258,16 +261,16 @@ pub fn trigger(r: Records<'_>, host: &impl Controls, actor: Actor, index: u32) {
 
 pub fn fire(r: Records<'_>, host: &impl Controls, actor: Actor) {
     let player = r.u32(actor.key() + PLAYER_DATA);
-    if r.u8(player + 784) != 0 {
+    if r.u8(player + MAP_OPEN) != 0 {
         return;
     }
     // Only the gun and heavy buttons use the first sample. Latch callbacks
     // can change the action word before the next button is examined.
-    let actions = r.u32(player + 48);
-    host.latch(r, actions, player + 60);
-    host.latch(r, r.u32(player + 48), player + 52);
-    host.latch(r, r.u32(player + 48), player + 76);
-    if r.u32(player + 56) == 0 {
+    let actions = r.u32(player + ACTIONS);
+    host.latch(r, actions, buttons::USE.address(player));
+    host.latch(r, r.u32(player + ACTIONS), buttons::TARGET.address(player));
+    host.latch(r, r.u32(player + ACTIONS), buttons::SPECIAL.address(player));
+    if buttons::TARGET.pressed(r, player) {
         host.cycle(r, actor);
     }
     if actions & crate::input::Actions::GUN != 0 {
@@ -276,7 +279,7 @@ pub fn fire(r: Records<'_>, host: &impl Controls, actor: Actor) {
     if actions & crate::input::Actions::HEAVY != 0 {
         trigger(r, host, actor, HEAVY);
     }
-    if r.u32(player + 80) == u32::from(r.u8(player + WEAPON_LATCH)) {
+    if buttons::SPECIAL.state(r, player) == u32::from(r.u8(player + WEAPON_LATCH)) {
         trigger(r, host, actor, SPECIAL);
     }
 }

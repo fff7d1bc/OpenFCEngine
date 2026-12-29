@@ -314,6 +314,7 @@ rust/src/input/edges/tests.rs
 rust/src/input/inspection.rs
 rust/src/input/keyboard.rs
 rust/src/input/keyboard/tests.rs
+rust/src/input/latch.rs
 rust/src/input/opening.rs
 rust/src/input/scan.rs
 rust/src/input/session.rs

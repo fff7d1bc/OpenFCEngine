@@ -4,6 +4,8 @@ use super::{
     CAPTAIN, CLOCK, PHASE, PLAYER_COUNT, Records, SESSION, SLOT_INDEX, font::Label, panel, player,
 };
 use crate::{
+    actors::pilots::buttons,
+    input::Latch,
     mission::phase::LEAVE,
     mission::{
         level::{RESULTS, ROLE},
@@ -11,8 +13,6 @@ use crate::{
     },
 };
 const STRINGS: u32 = 0x4871c4;
-const CAMERA: u32 = 72;
-const MAP: u32 = 800;
 const CACHE_WORDS: u32 = 50;
 
 /// Values shown for both sides, in the order the board drew them.
@@ -168,20 +168,20 @@ fn prompt(r: Records<'_>) {
 }
 
 fn exit(r: Records<'_>, first: u32, second: u32) -> u32 {
-    let pressed = |pilot, latch| r.u32(pilot + latch) == 0;
-    let either = |latch| pressed(first, latch) || second != 0 && pressed(second, latch);
-    if !either(CAMERA) && !either(MAP) {
+    let either =
+        |button: Latch| button.pressed(r, first) || second != 0 && button.pressed(r, second);
+    if !either(buttons::CAMERA) && !either(buttons::MAP) {
         return BOARD;
     }
     let side = r.u32(ROLE);
     if side as i32 >= 0 {
         let owner = if side & 15 != 0 { second } else { first };
-        if owner != 0 && pressed(owner, CAMERA) {
+        if owner != 0 && buttons::CAMERA.pressed(r, owner) {
             LEAVE
         } else {
             BOARD
         }
-    } else if either(MAP) {
+    } else if either(buttons::MAP) {
         RELOAD
     } else {
         LEAVE
@@ -276,6 +276,62 @@ mod tests {
         }
     }
 
+    fn empty_board_scripts(r: Records<'_>) {
+        for script in [0x4871c8, 0x4871e0, 0x4871f0, 0x487200, 0x487210, 0x487228] {
+            r.set_u8(script, 27);
+        }
+    }
+
+    #[test]
+    fn lan_results_obey_the_previous_joint_vote_even_with_a_stale_camera_press() {
+        use crate::actors::pilots::{ACTIONS, BLOCK};
+        use crate::input::{Actions, keyboard::BUTTONS};
+
+        fixture(0x480000, 0xa0000, |r| {
+            let (first, second) = (0x501000, 0x509000);
+            for (slot, actor, pilot) in [(0, 0x500000, first), (1, 0x508000, second)] {
+                r.set_player(slot, actor);
+                r.set_u32(actor + BLOCK, pilot);
+                buttons::CAMERA.bind(r, pilot);
+                buttons::MAP.bind(r, pilot);
+            }
+            buttons::CAMERA.sample(r, first, Actions::CAMERA);
+            r.set_u32(PLAYER_COUNT, 2);
+            r.set_u32(ROLE, u32::MAX);
+            r.set_u32(SESSION, 0x502000);
+            r.set_u32(STRINGS, 0x505000);
+            r.set_u32(CURSOR, 0x506000);
+            empty_board_scripts(r);
+            let step = |ballot: Option<&mut AgreedInput>, a, b| {
+                r.set_u32(PHASE, BOARD);
+                r.set_u32(BUTTONS, a);
+                r.set_u32(BUTTONS + 4, b);
+                // Map panning may have replaced the actor's current actions.
+                r.set_u32(first + ACTIONS, Actions::LEFT);
+                r.set_u32(second + ACTIONS, Actions::RIGHT);
+                board(r, ballot, |_| 0x503000);
+                r.u32(PHASE)
+            };
+            // A local board still follows the first pilot's camera latch.
+            assert_eq!(step(None, 0, 0), LEAVE);
+            for (vote, outcome) in [(Actions::MAP, RELOAD), (Actions::CAMERA, LEAVE)] {
+                let mut ballot = AgreedInput::default();
+                assert_eq!(step(Some(&mut ballot), 0, 0), BOARD);
+                assert_eq!(
+                    step(Some(&mut ballot), Actions::MAP, Actions::CAMERA),
+                    BOARD
+                );
+                assert_eq!(step(Some(&mut ballot), vote, vote), BOARD);
+                assert_eq!(step(Some(&mut ballot), 0, 0), outcome);
+                assert_eq!(step(Some(&mut ballot), 0, 0), BOARD);
+            }
+            // In local play either pilot can request a rematch, even when
+            // the other pilot has a pending Camera press.
+            buttons::MAP.sample(r, second, Actions::MAP);
+            assert_eq!(step(None, 0, 0), RELOAD);
+        });
+    }
+
     #[test]
     fn a_board_reuses_the_first_frame_values_but_refreshes_input() {
         fixture(0x480000, 0xa0000, |r| {
@@ -291,9 +347,7 @@ mod tests {
             r.set_u32(0x505000 + 8, 0x505100);
             r.set_u32(session + 76, 2);
             r.set_u32(session + 68, 1);
-            for script in [0x4871c8, 0x4871e0, 0x4871f0, 0x487200, 0x487210, 0x487228] {
-                r.set_u8(script, 27);
-            }
+            empty_board_scripts(r);
             r.write_bytes(0x487200, &[64, 27]);
             r.set_u16(pilot, 42);
             board(r, None, |count| {

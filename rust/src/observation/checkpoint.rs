@@ -3,7 +3,11 @@
 #![forbid(unsafe_code)]
 use super::{Entry, Records, Streams, actors, class, handler};
 use crate::{
-    actors::{orders, pilots, storage::CHANNEL_ACTIVE},
+    actors::{
+        orders,
+        pilots::{self, buttons},
+        storage::CHANNEL_ACTIVE,
+    },
     input::keyboard::BUTTONS,
     menu,
     mission::{flow, flow::frame, level, loadout, phase},
@@ -118,12 +122,20 @@ fn pilot(r: Records<'_>, session: u32, seat: u32) -> Digest {
         r.u16(p + pilots::GRANT).into(),
         r.u16(p + pilots::SHAKE).into(),
         r.u8(p + 164).into(), // Camera mode
-        r.u8(p + 784).into(), // Tactical map open
-        r.u8(p + 786).into(), // Map toggle permission
+        r.u8(p + pilots::MAP_OPEN).into(),
+        r.u8(p + pilots::MAP_GATE).into(),
     ]);
     d.add(body.position(r).map(|v| v as u32));
-    // Target, use, camera, special and map latches from player::setup.
-    d.add([56, 64, 72, 80, 800].map(|offset| r.u32(p + offset)));
+    d.add(
+        [
+            buttons::TARGET,
+            buttons::USE,
+            buttons::CAMERA,
+            buttons::SPECIAL,
+            buttons::MAP,
+        ]
+        .map(|button| button.state(r, p)),
+    );
     // A discarded target leaves the previous ID behind.
     if r.u32(p + pilots::TARGET) != 0 {
         d.add([r.u32(p + pilots::TARGET_ID)]);

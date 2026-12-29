@@ -4,8 +4,9 @@
 use crate::{
     actors::{
         CLOCK, PLAYER_COUNT, SESSION, SESSION_MODE,
-        pilots::{BLOCK, INDEX as SLOT_INDEX},
+        pilots::{ACTIONS, BLOCK, INDEX as SLOT_INDEX},
     },
+    input::{Actions, keyboard::BUTTONS},
     mission::phase::{PHASE, PLAY},
     records::Records,
     render::{
@@ -67,8 +68,8 @@ fn triple(r: Records<'_>, at: u32, colour: [u8; 3]) {
 }
 
 pub(crate) fn actions(r: Records<'_>, pilot: u32, slot: u32) -> u32 {
-    let actions = crate::input::Actions::from_published(r.u32(0x511f38 + 4 * slot)).0;
-    r.set_u32(pilot + 48, actions);
+    let actions = Actions::from_published(r.u32(BUTTONS + 4 * slot)).0;
+    r.set_u32(pilot + ACTIONS, actions);
     actions
 }
 

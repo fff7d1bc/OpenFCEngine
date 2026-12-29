@@ -4,16 +4,14 @@ use super::{
     Actions, Actor, BLOCKED, Driver, FORM, HEIGHT, HOVER_IDLE, LOST, POSITION, PROXY,
     REQUESTED_FORM, STEERING, Selection, Services, Track, Transition, add, vector,
 };
-use crate::actors::pilots::{ACTIONS, BLEND, IMPACT_TIME};
+use crate::actors::pilots::{ACTIONS, BLEND, IMPACT_TIME, MAP_OPEN, buttons};
+use crate::camera::GUIDE;
 use crate::movement::refresh_shape;
 
 const MARKER: u32 = 240;
 
 const DIRECTION: u32 = 192;
 pub(super) const DISPLACEMENT: u32 = 224;
-pub(super) const MAP_OPEN: u32 = 784;
-const MAP_LATCH: u32 = 800;
-use crate::camera::GUIDE;
 
 const WALKER: u8 = 0;
 const HOVER: u8 = 1;
@@ -156,7 +154,7 @@ impl Driver<'_> {
                 // A retirement script can still inspect the active guide
                 // and change the buttons before Map becomes held.
                 world.dismiss(guide);
-                r.set_u32(self.pilot + MAP_LATCH, 3);
+                buttons::MAP.mark_held(r, self.pilot);
                 r.set_u32(GUIDE, 0);
             }
         } else if r.u16(self.pilot + IMPACT_TIME) as i16 <= 0 && r.u8(self.live() + LOST) == 0 {

@@ -1,3 +1,5 @@
+//! Translate action words for both standalone controllers and live pilots.
+
 /// Published buttons have five different destinations on an actor.
 pub mod published {
     pub const ESCAPE: u32 = 1 << 16;
@@ -64,6 +66,7 @@ pub extern "C" fn fc_actor_actions(published: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn published_buttons_move_once_and_unassigned_bits_never_leak() {
         let map = [

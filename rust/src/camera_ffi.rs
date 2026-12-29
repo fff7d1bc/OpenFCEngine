@@ -96,7 +96,7 @@ pub fn update(r: Records<'_>, body: Actor, elapsed: u32, steps: u32) {
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fc_sample_latch(buttons: u32, key: u32) {
-    unsafe { enter(|r| camera::latch(r, buttons, key)) }
+    unsafe { enter(|r| crate::input::Latch::sample_at(r, buttons, key)) }
 }
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]

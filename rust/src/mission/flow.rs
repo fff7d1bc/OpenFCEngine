@@ -6,7 +6,7 @@ use crate::actors::pilots::PROXY;
 use crate::mission::phase::{ASSAULT, RESULT_A, RESULT_B};
 use crate::{
     actors::{Actor, CAPTAIN, CLOCK, DELTA, PLAYER_COUNT, SESSION, pilots},
-    camera,
+    input::{Latch, published},
     mission::phase::{
         ALT_RESULT, BOARD, COUNTDOWN, FROZEN, LEAVE, OPEN, PHASE, PLAY, RELOAD, RESULT, RETRY,
         SUCCESS,
@@ -59,14 +59,17 @@ impl Status {
     }
 }
 
+fn pause_button(slot: u32) -> Latch {
+    Latch::new(8 * slot, published::ESCAPE)
+}
+
 pub fn reset(r: Records<'_>) {
     r.set_u32(PLAYER_COUNT, 0);
     r.set_u32(CAPTAIN, 0);
     for i in 0..2 {
         r.set_u16(EXIT_AGE + 2 * i, 0);
         r.set_u16(FLASH + 2 * i, 0);
-        r.set_u32(MENU_KEYS + 8 * i, 1 << 16);
-        r.set_u32(MENU_KEYS + 8 * i + 4, 2);
+        pause_button(i).bind(r, MENU_KEYS);
     }
     r.set_u32(PHASE, OPEN);
     Status::Other.publish(r);
@@ -102,14 +105,14 @@ pub fn wants_pause(r: Records<'_>) -> bool {
     use crate::actors::pilots::ACTIONS;
     let sample = |i: u32| {
         let block = r.u32(r.player_key(i) + pilots::BLOCK);
-        camera::latch(r, r.u32(block + ACTIONS), MENU_KEYS + 8 * i);
+        pause_button(i).sample(r, MENU_KEYS, r.u32(block + ACTIONS));
     };
     sample(0);
     let count = r.u32(PLAYER_COUNT);
     if count as i32 > 1 {
         sample(1);
     }
-    r.u32(MENU_KEYS + 4) == 0 || (count != 1 && r.u32(MENU_KEYS + 12) == 0)
+    pause_button(0).pressed(r, MENU_KEYS) || (count != 1 && pause_button(1).pressed(r, MENU_KEYS))
 }
 
 /// A result selected in the menu takes precedence over both the old

@@ -242,7 +242,12 @@ int main(void) {
 
     players[0]=players[1]=fc_camera_defaults();
     spawn(0,0,330,256);
-    for (unsigned i=1;i<=4;i++) assert(press()==i);
+    /* A tap rearms on the first release. After a hold, one sample up
+       followed by another press must leave the camera where it was. */
+    assert(update(1)==1 && update(0)==1 && update(1)==2);
+    assert(update(1)==2 && update(0)==2 && update(1)==2);
+    assert(update(0)==2 && update(0)==2 && update(1)==3);
+    assert(press()==4);
     assert(press()==0);
     fc_set_u32(PC_REGION_HEAD,REGION);
     mission(5,5,1);

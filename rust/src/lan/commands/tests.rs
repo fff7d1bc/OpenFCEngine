@@ -196,7 +196,7 @@ mod queued_fire {
 
     impl player::Controls for Launcher {
         fn latch(&self, r: Records<'_>, actions: u32, key: u32) {
-            crate::camera::latch(r, actions, key);
+            crate::input::Latch::sample_at(r, actions, key);
         }
         fn cycle(&self, _: Records<'_>, _: Actor) {
             unreachable!()
@@ -332,7 +332,7 @@ fn two_release_samples_rearm_the_real_camera_latch() {
         }
         for state in [0, 3, 1, 2, 0] {
             assert!(p.host.queued());
-            crate::camera::latch(r, p.tick(0), key);
+            crate::input::Latch::sample_at(r, p.tick(0), key);
             assert_eq!(r.u32(key + 4), state);
         }
         assert!(!p.host.queued());

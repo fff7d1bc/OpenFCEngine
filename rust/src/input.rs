@@ -9,9 +9,11 @@ pub mod device;
 pub mod edges;
 pub mod inspection;
 pub mod keyboard;
+mod latch;
 pub mod opening;
 pub mod scan;
 pub mod session;
 pub mod window;
 
 pub use buttons::{Actions, published};
+pub(crate) use latch::Latch;

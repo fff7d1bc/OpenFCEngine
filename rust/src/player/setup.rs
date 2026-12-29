@@ -9,8 +9,8 @@ use crate::actors::fields;
 use crate::actors::fields::{KILLER, POSITION, RETIRE_SCRIPT as RETURN_SCRIPT};
 use crate::actors::messages;
 use crate::actors::pilots::{
-    ACTIONS, BLEND, CHANGING, FORM, GRANT, HEADING, JUMP_FLAGS, MOVE_REMAINDER, SHAKE, SUPPORT,
-    TARGET,
+    ACTIONS, BLEND, CHANGING, FORM, GRANT, HEADING, JUMP_FLAGS, MAP_OPEN, MOVE_REMAINDER, SHAKE,
+    SUPPORT, TARGET, buttons,
 };
 use crate::actors_ffi::player as host;
 use crate::camera;
@@ -31,7 +31,6 @@ const LEFT_MOUNT: u32 = 376;
 const MODEL_BYTES: u32 = 76;
 const REQUESTED: u32 = 765;
 const TRACKING: u32 = 768;
-const MAP_OPEN: u32 = 784;
 const CAMERA_OVERRIDE: u32 = 785;
 
 #[derive(Clone, Copy)]
@@ -79,17 +78,7 @@ pub fn pose(r: Records<'_>, actor: Actor, player: u32, heading: i16) {
     r.set_u8(player + FORM, alternate.into());
 }
 
-fn bind(r: Records<'_>, key: u32, mask: u32) {
-    r.set_u32(key, mask);
-    r.set_u32(key + 4, 2); // released
-}
-
 pub fn spawn(r: Records<'_>, body: Actor, definition: Definition) {
-    const CAMERA: u32 = 0x40000;
-    const MAP: u32 = 0x80000;
-    const TARGET_CHANGE: u32 = 0x800000;
-    const SPECIAL: u32 = 0x1000000;
-    const USE: u32 = 0x2000000;
     #[cfg(feature = "module-tests")]
     crate::module_tests::player::camera(0, body, 0);
     camera::prepare(r);
@@ -109,7 +98,7 @@ pub fn spawn(r: Records<'_>, body: Actor, definition: Definition) {
     r.set_u16(player + GRANT, 0);
     r.set_u8(player + CHANGING, 0);
     r.set_u32(player + BLEND, 0);
-    bind(r, player + 68, CAMERA);
+    buttons::CAMERA.bind(r, player);
     let mut view = camera_ffi::Host(r);
     let mode = camera::opening(r, &mut view, player, index);
     r.set_u16(player + super::IMPACT_TIME, 0);
@@ -120,13 +109,13 @@ pub fn spawn(r: Records<'_>, body: Actor, definition: Definition) {
     let height =
         terrain_ffi::query(r, position, false, false, false).map_or(0, |floor| floor.height);
     r.set_u32(body.key() + POSITION + 4, height as u32);
-    bind(r, player + 52, TARGET_CHANGE);
-    bind(r, player + 76, SPECIAL);
+    buttons::TARGET.bind(r, player);
+    buttons::SPECIAL.bind(r, player);
     r.set_u8(player + LATCH, 3);
     r.set_u32(player + ACTIONS, 0);
-    bind(r, player + 796, MAP);
+    buttons::MAP.bind(r, player);
     r.set_u8(player + MAP_OPEN, 0);
-    bind(r, player + 60, USE);
+    buttons::USE.bind(r, player);
     crate::actors_ffi::vitals::reset(r, player + METER);
     r.set_u16(body.key() + AIM, 0);
     r.set_u16(body.key() + AIM + 2, 0);

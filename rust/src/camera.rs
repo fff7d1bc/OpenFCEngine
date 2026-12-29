@@ -3,8 +3,8 @@
 //! selection after publishing the player's pose.
 #![forbid(unsafe_code)]
 use crate::actors::fields::POSITION;
-use crate::actors::pilots::MUZZLE;
 use crate::actors::pilots::{BLOCK as PLAYER, CAMERA_ID as ID, CHANGING, GRANT, HEADING, SHAKE};
+use crate::actors::pilots::{MAP_GATE, MUZZLE};
 use crate::actors::{Actor, SESSION};
 use crate::contacts::{store_vector, vector};
 use crate::geometry::Vec3;
@@ -33,7 +33,6 @@ const CHASE: u32 = 176;
 const HEIGHT: u32 = 212;
 const SPEED: u32 = 216;
 const OVERRIDE: u32 = 785;
-const MAP_GATE: u32 = 786;
 
 const RISING: u32 = 1;
 const FIXED: u32 = 2;
@@ -60,19 +59,6 @@ fn preset(index: i32) -> u32 {
 }
 fn profile(mode: i32) -> u32 {
     0x48c468u32.wrapping_add_signed(mode.wrapping_mul(8))
-}
-
-pub fn latch(r: Records<'_>, buttons: u32, key: u32) {
-    let down = buttons & r.u32(key) != 0;
-    let previous = r.u32(key + 4);
-    let next = match (down, previous) {
-        (true, 2) => 0, // pressed
-        (true, _) => 3,
-        (false, 3) => 1,
-        (false, 2) => return,
-        (false, _) => 2,
-    };
-    r.set_u32(key + 4, next);
 }
 
 pub fn shake(r: Records<'_>, actor: Actor, impulse: i32) {

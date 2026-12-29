@@ -33,6 +33,8 @@ pub const INDEX: u32 = 193;
 pub const SHAKE: u32 = 208;
 pub const JUMP_FLAGS: u32 = 223;
 pub const MUZZLE: u32 = 764;
+pub const MAP_OPEN: u32 = 784;
+pub const MAP_GATE: u32 = 786;
 pub const RESPAWN: u32 = 792;
 pub const IMPACT_TIME: u32 = 794;
 pub const BLINK: u32 = 804;
@@ -48,10 +50,19 @@ pub fn shielded(r: Records<'_>, block: u32) -> bool {
     r.u16(block + SHIELD) as i16 > 0
 }
 
-/// Only a fresh press leaves the use button's latch state at zero.
+/// A callback can change the next sample, so only the layout lives here.
+pub(crate) mod buttons {
+    use crate::input::{Actions, Latch};
+
+    pub const TARGET: Latch = Latch::new(52, Actions::TARGET);
+    pub const USE: Latch = Latch::new(60, Actions::USE);
+    pub const CAMERA: Latch = Latch::new(68, Actions::CAMERA);
+    pub const SPECIAL: Latch = Latch::new(76, Actions::SPECIAL);
+    pub const MAP: Latch = Latch::new(796, Actions::MAP);
+}
+
 pub fn use_pressed(r: Records<'_>, pilot: Actor) -> bool {
-    const USE_STATE: u32 = 64;
-    r.u32(r.u32(pilot.key() + BLOCK) + USE_STATE) == 0
+    buttons::USE.pressed(r, r.u32(pilot.key() + BLOCK))
 }
 
 pub fn can_touch(r: Records<'_>, pilot: Actor, other: u32) -> bool {

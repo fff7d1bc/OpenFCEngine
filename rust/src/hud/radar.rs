@@ -5,6 +5,7 @@ use super::{
     slot, start, triple,
 };
 use crate::{
+    actors::pilots::MAP_OPEN,
     geometry::sincos,
     render::packet::{BYTES, Packet},
     terrain::GRID,
@@ -19,7 +20,6 @@ pub(super) use crate::terrain::level::MAP_Z as LOW_Z;
 pub(super) use crate::terrain::level::SCALE_X;
 pub(super) use crate::terrain::level::SCALE_Z;
 const RECTS: u32 = 0x48c5e0;
-const SUPPRESS: u32 = 784;
 
 pub(super) enum Layer {
     Compass = 1,
@@ -166,7 +166,7 @@ pub fn draw(r: Records<'_>, actor: u32, position: u32, direction: u32) {
     } else {
         0
     };
-    let overview = || r.u8(player(r, actor) + SUPPRESS) != 0;
+    let overview = || r.u8(player(r, actor) + MAP_OPEN) != 0;
     if overview() {
         flat(r, offset);
     } else {

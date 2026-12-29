@@ -3,10 +3,9 @@
 //! pauses both players when either map is open.
 use crate::actors::SESSION_MODE as MODE;
 use crate::actors::fields::{FLAGS, POSITION};
-use crate::actors::pilots::ACTIONS;
+use crate::actors::pilots::{ACTIONS, MAP_GATE, MAP_OPEN, buttons};
 use crate::{
     actors::{SESSION, pilots::BLOCK},
-    camera,
     records::Records,
 };
 
@@ -17,11 +16,8 @@ use crate::mission::level::ROLE as LOCAL_ROLE;
 use crate::mission::phase::{PHASE, PLAY};
 const SESSION_PLAYERS: u32 = 12;
 const MAP_CENTER: u32 = 772;
-const OPEN: u32 = 784;
-const GATE: u32 = 786;
 const SPEED_Z: u32 = 788;
 const SPEED_X: u32 = 790;
-const LATCH: u32 = 796;
 const END_GUARD: u32 = 0x01000000;
 
 fn body(r: Records<'_>, slot: u32) -> u32 {
@@ -34,11 +30,11 @@ fn pilot(r: Records<'_>, body: u32) -> u32 {
 fn toggle(r: Records<'_>, slot: u32, split: bool, sound: &mut impl FnMut(u32)) {
     let actor = body(r, slot);
     let mut player = pilot(r, actor);
-    camera::latch(r, r.u32(player + ACTIONS), player + LATCH);
+    buttons::MAP.sample(r, player, r.u32(player + ACTIONS));
     if split {
         player = pilot(r, actor);
     }
-    if r.u32(player + LATCH + 4) != 0 || r.u32(PHASE) != PLAY || r.u8(player + GATE) != 255 {
+    if !buttons::MAP.pressed(r, player) || r.u32(PHASE) != PLAY || r.u8(player + MAP_GATE) != 255 {
         return;
     }
     if !split {
@@ -53,8 +49,8 @@ fn toggle(r: Records<'_>, slot: u32, split: bool, sound: &mut impl FnMut(u32)) {
             r.u32(origin + POSITION + offset),
         );
     }
-    let open = r.u8(player + OPEN) == 0;
-    r.set_u8(player + OPEN, open.into());
+    let open = r.u8(player + MAP_OPEN) == 0;
+    r.set_u8(player + MAP_OPEN, open.into());
     if split {
         let session = r.u32(SESSION);
         if !open || (r.u32(session + MODE) == 1 && r.u32(session + SESSION_PLAYERS) == 2) {
@@ -65,7 +61,7 @@ fn toggle(r: Records<'_>, slot: u32, split: bool, sound: &mut impl FnMut(u32)) {
 
 fn visible(r: Records<'_>, slot: u32) -> bool {
     let actor = body(r, slot);
-    r.u32(actor + FLAGS) & END_GUARD == 0 && r.u8(pilot(r, actor) + OPEN) != 0
+    r.u32(actor + FLAGS) & END_GUARD == 0 && r.u8(pilot(r, actor) + MAP_OPEN) != 0
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,7 +91,7 @@ impl Views {
     pub fn pause_owner(self, r: Records<'_>) -> u32 {
         let second = self.split
             && if r.u32(r.u32(SESSION) + MODE) != 0 {
-                r.u8(pilot(r, body(r, 0)) + GATE) != 0
+                r.u8(pilot(r, body(r, 0)) + MAP_GATE) != 0
             } else {
                 self.maps & 1 == 0
             };
@@ -119,9 +115,8 @@ mod tests {
             r.set_player(i, actor);
             r.set_u32(actor + BLOCK, block);
             r.set_u32(actor + POSITION, 123 + i);
-            r.set_u32(block + LATCH, Actions::MAP);
-            r.set_u32(block + LATCH + 4, 2);
-            r.set_u8(block + GATE, 255);
+            buttons::MAP.bind(r, block);
+            r.set_u8(block + MAP_GATE, 255);
         }
     }
     #[test]

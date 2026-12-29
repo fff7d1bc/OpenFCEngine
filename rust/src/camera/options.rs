@@ -1,11 +1,9 @@
 //! Camera cycling, including both region-only Crowd Control views.
-use super::{Actor, Host, Records, half, latch};
+use super::{Actor, Host, Records, half};
 use crate::actors::fields;
-use crate::actors::pilots::{ACTIONS, INDEX};
+use crate::actors::pilots::{ACTIONS, INDEX, MAP_OPEN, buttons};
 
-const CAMERA_BUTTON: u32 = 68;
 const MODE: u32 = 164;
-const MAP_OPEN: u32 = 784;
 use crate::mission::phase::{PHASE, PLAY};
 const CROWD: u8 = 5;
 const COUNT: u8 = 7;
@@ -132,8 +130,8 @@ fn contains(position: i32, center: i32, half: i32, margin: i32) -> bool {
 }
 
 pub(super) fn mode(r: Records<'_>, host: &mut impl Host, body: Actor, pilot: u32) -> u8 {
-    latch(r, r.u32(pilot + ACTIONS), pilot + CAMERA_BUTTON);
-    let manual = r.u32(pilot + CAMERA_BUTTON + 4) == 0 && r.u8(pilot + MAP_OPEN) == 0;
+    buttons::CAMERA.sample(r, pilot, r.u32(pilot + ACTIONS));
+    let manual = buttons::CAMERA.pressed(r, pilot) && r.u8(pilot + MAP_OPEN) == 0;
     let index = r.u8(pilot + INDEX);
     let mut mode = r.u8(pilot + MODE);
     let mut options = Options::ORIGINAL;

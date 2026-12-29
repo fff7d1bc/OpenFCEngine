@@ -219,7 +219,7 @@ impl<const PROBE: bool> Controls for Services<PROBE> {
         if let Some(callback) = crate::module_tests::camera::hooks().latch {
             return callback(actions, key);
         }
-        crate::camera::latch(r, actions, key);
+        crate::input::Latch::sample_at(r, actions, key);
     }
 }
 
