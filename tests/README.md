@@ -4,6 +4,25 @@ Run the commands from the repository root. Use a disposable checkout if
 you want to try the edits. The gameplay examples work offline without
 the game files, SDL, a display or speakers.
 
+## Follow one game tick
+
+Start at [`play`](../rust/src/mission_ffi/flow.rs#L215). Each turn
+starts with input and calls [`advance`](../rust/src/actors_ffi/tick.rs#L73).
+In ordinary play, [`begin`](../rust/src/actors_ffi/tick.rs#L29) advances
+timers, processes pending commands and sends the update to active actors.
+Health and effects follow. The engine prepares each player's view before
+handling spawn requests and running mission rules.
+
+An actor can disappear during a callback. A new one can take its slot
+before the callback returns. [`with_pilot`](../rust/src/bindings.rs#L158)
+looks up the current pilot and releases the roster before running the
+callback. Try the [slot reuse test](../rust/src/lifetime.rs#L342) to see
+what happens to an old reference.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml --locked --offline old_callbacks_cannot_touch_a_reused_slot
+```
+
 ## Find the code behind an actor
 
 On Linux or macOS, use Python 3.12 or later, a C11 compiler and a native
@@ -57,7 +76,7 @@ so you can change one input at a time.
 | --- | --- | --- | --- |
 | Which fork does a tank take? | `Csac` 75, class 5 · [`fc_animated_actor_method`](../rust/src/actors_ffi/vehicle.rs) | [`score`](../rust/src/actors/vehicle/route/junction.rs) compares exits. Traffic can turn the best score into a tie. | [`native_route_policy`](gameplay/ai/native_route_policy_rules_test.c) |
 | When does it slow down? | Same tank · [`drive`](../rust/src/actors/vehicle/route/drive.rs) | [`corner_factor`](../rust/src/actors/vehicle/route/speed.rs) sets the target for the next update. Watch the speed one tick later. | [`rewrite_route_policy`](gameplay/ai/rewrite_route_policy_test.c) |
-| What if an aircraft's target is gone? | `Csac` 33, class 9 · [`fc_aircraft_method`](../rust/src/actors_ffi/aircraft.rs) | [`retarget`](../rust/src/flight/motion.rs) checks identity. [`vertical`](../rust/src/flight/motion.rs) adjusts the flight path during movement. | [`flight_strategy`](gameplay/ai/rewrite_flight_strategy_test.c), [`flight_motion`](gameplay/ai/rewrite_flight_motion_test.c) |
+| What if an aircraft's target is gone? | `Csac` 33, class 9 · [`fc_aircraft_method`](../rust/src/actors_ffi/aircraft.rs) | [`retarget`](../rust/src/flight/motion.rs#L71) calls [`track`](../rust/src/flight.rs#L194) to check the saved target ID. [`vertical`](../rust/src/flight/motion.rs#L141) adjusts the flight path. | [`flight_strategy`](gameplay/ai/rewrite_flight_strategy_test.c), [`flight_motion`](gameplay/ai/rewrite_flight_motion_test.c) |
 | Can a turret turn after firing? | `Csac` 18, class 8 · [`fc_aiming_component_method`](../rust/src/actors_ffi/component.rs) | [`update`](../rust/src/actors/component/pose.rs) calls the weapon before checking the tracking flags. The call can change them. | [`rewrite_turret`](gameplay/combat/rewrite_turret_test.c) |
 | What does Sky Captain chase or buy? | `Cact` 295, class 37 · [`fc_sky_captain_method`](../rust/src/actors_ffi/aircraft.rs) | [`pursuit`](../rust/src/flight/strategy/scan.rs) picks a course. [`patrol_orders`](../rust/src/flight/strategy/orders.rs) pays for an order that can still fail. | [`strategy`](gameplay/ai/rewrite_flight_strategy_test.c), [`paid_order`](gameplay/missions/rewrite_paid_order_test.c) |
 | How does destroying a gun advance Hell's Gate? | `M1a1`, region 85 · [`contact`](../rust/src/regions.rs) runs the script that enables the order for `Csac` 82, a class 28 owner. | [`retire`](../rust/src/actors_ffi.rs) runs the retirement script. The [mission scheduler](../rust/src/schedule.rs) tests the count on a later update. | [`prison`](gameplay/combat/rewrite_prison_turret_test.c) |
