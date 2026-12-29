@@ -30,9 +30,21 @@ speedrunners have finished all eight Crime War missions and found they
 could still play from muscle memory. Thanks to everyone who tested the
 game, shared their replays and helped get the controls and timing right.
 
-**Experimental LAN play** supports two players on the original Precinct
-Assault maps. Use the same build on both computers and play on a trusted
-local network. Internet play isn't available yet.
+## Getting started
+
+Put `OpenFCEngine.exe` next to `FCopLAPD.exe` and run `OpenFCEngine.exe`.
+Keep the original EXE around for its nine menu sounds. To upgrade from
+v0.3.0, replace only `OpenFCEngine.exe`. Keep `OpenFCEngine-profile` for
+saves and settings, `OpenFCEngine-replays` for recordings and `controls.txt`
+for keyboard bindings. Older builds may reject new recordings that include
+LAN play or in-game keyboard shortcuts.
+
+**Experimental LAN play** supports two players on the six original
+Precinct Assault maps. Use the same build on both computers and a trusted
+local network. Open **Network** on both computers. Choose **Host Lobby**
+on one and **Join Lobby** on the other. Enter the host's displayed IP
+address without a port. Pick your weapons and select **Ready** on both.
+The game uses UDP port 32998. Internet play isn't available yet.
 
 ## Modernization
 
@@ -54,8 +66,8 @@ The Mini Gun's muzzle flash was visible on PlayStation, but a bug in
 the 1998 Windows release could hide it even in the middle of the screen.
 It's back in 480p Original, Classic and Enhanced. Both HD presets also
 fix cases where walls showed through moving lifts or parts of a target
-obscured its own explosion. Open **Pause > Compare Appearance** to see
-the same frame in Original and HD.
+obscured its own explosion. In local play with HD available, open
+**Pause > Compare Appearance** to see the same frame in Original and HD.
 
 Keeping the original activation range means some distant objects can
 still pop into view. Burning debris can still sink into the ground, too.
@@ -85,3 +97,8 @@ You can build offline without the original game files.
 cmake --preset native
 cmake --build --preset native
 ```
+
+On Linux and macOS, copy `build/native/OpenFCEngine` into the game
+directory or point `FC_GAME_DIR` at that directory. The offline
+[gameplay examples](tests/README.md) show how a tank picks a turn
+and how damage works. They run without the game files.
