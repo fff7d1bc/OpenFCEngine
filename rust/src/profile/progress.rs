@@ -1,6 +1,7 @@
 //! Both campaigns and both local players share a 68-byte progress record.
 //! Only values used as indices or selectors participate in admission.
 use super::{Error, Result};
+use crate::mission::loadout::{MENU_ROWS, PROTECTED};
 #[cfg(any(test, feature = "module-tests"))]
 use core::fmt::{self, Write};
 
@@ -22,8 +23,6 @@ pub(crate) const LEVEL: usize = 13;
 pub(crate) const PLAYERS: usize = 19;
 pub(crate) const OPTION: usize = 20;
 pub(crate) const GUN: usize = 22;
-const HEAVY: usize = 24;
-const SPECIAL: usize = 26;
 pub(crate) const COMPLETE: usize = 36;
 
 pub struct Selection {
@@ -53,8 +52,21 @@ pub fn custom_source(p: &Progress, name: &str) -> bool {
     p[PLAYERS] == 1 && p[MODE] == 0 && p[PA] as usize == CUSTOM && name == ASSAULT[CUSTOM]
 }
 
-fn valid_loadout([gun, heavy, special]: [u32; 3]) -> bool {
-    matches!(gun, 0..=3 | 5) && matches!(heavy, 16 | 18..=21) && matches!(special, 32..=36)
+/// Saves and replay headers store both guns, both heavies, then both specials.
+pub(crate) const fn weapon_index(seat: usize, group: usize) -> usize {
+    GUN + 2 * group + seat
+}
+
+pub(crate) fn weapons(save: &Progress, seat: usize) -> [u8; 3] {
+    [0, 1, 2].map(|group| save[weapon_index(seat, group)])
+}
+
+fn valid_loadout(weapons: [u32; 3]) -> bool {
+    // All authored weapons are admissible, including locally hidden rows.
+    MENU_ROWS
+        .iter()
+        .zip(weapons)
+        .all(|(group, id)| group.contains(&id))
 }
 
 /// Ignore an uninitialized slot, including an inactive second player.
@@ -66,7 +78,9 @@ pub fn capture(save: &mut Progress, players: u32, loadouts: Option<[[u32; 3]; 2]
     let Some(gear) = loadouts else { return };
     for (i, loadout) in gear.into_iter().enumerate() {
         if valid_loadout(loadout) {
-            [save[GUN + i], save[HEAVY + i], save[SPECIAL + i]] = loadout.map(|x| x as u8);
+            for (group, id) in loadout.into_iter().enumerate() {
+                save[weapon_index(i, group)] = id as u8;
+            }
         }
     }
 }
@@ -80,12 +94,7 @@ pub fn supported(p: &Progress) -> bool {
         && p[COMPLETE] <= 1
         && (0..ASSAULT.len()).all(|i| p[RANK + i] <= 10 && p[LEVEL + i] < 10)
         && (0..2).all(|i| {
-            p[OPTION + i] <= 3
-                && valid_loadout([
-                    p[GUN + i] as u32,
-                    p[HEAVY + i] as u32,
-                    p[SPECIAL + i] as u32,
-                ])
+            p[OPTION + i] <= PROTECTED as u8 && valid_loadout(weapons(p, i).map(u32::from))
         })
 }
 

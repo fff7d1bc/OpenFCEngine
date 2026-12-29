@@ -18,7 +18,7 @@ use crate::{
     replay::endpoint::Boundary,
     replay_ffi::reader::visit as tape,
     sdl_ffi,
-    session::visits::{Visit, Window},
+    session::visits::{End, Visit, Window},
     session_ffi as timing,
     viewer::session as viewer,
 };
@@ -26,11 +26,11 @@ use core::ffi::CStr;
 
 mod archives;
 mod pause;
-pub(crate) use archives::{archive, failure, menu, result, scoreboard};
+pub(crate) use archives::{archive, cancel_launch, menu, result, scoreboard};
 pub(crate) use pause::pause;
 
 pub(crate) use crate::observation_ffi::events::{assist, bookmark};
-pub(crate) use tape::map_clock;
+pub(crate) use tape::{confirm_launch, map_clock};
 pub(crate) fn replay_load() -> bool {
     tape::load() != 0
 }
@@ -92,6 +92,12 @@ pub(crate) fn mark() {
 }
 
 pub(crate) fn publish() -> bool {
+    // Both LAN controls are final now, including on the results board.
+    // Closing a window while collecting proposals or waiting for the
+    // other player must leave the last committed recording intact.
+    if crate::lan_ffi::active() {
+        tape::command_input();
+    }
     tape::publish();
     !tape::replaying()
 }
@@ -183,7 +189,7 @@ pub(crate) fn seed(live: u32) -> u32 {
     if wide::running() {
         live
     } else {
-        tape::seed(live)
+        tape::seed(crate::lan_ffi::seed(live))
     }
 }
 
@@ -198,6 +204,16 @@ pub(crate) fn timed_replay() -> bool {
 }
 
 pub(crate) fn sample() -> InputVisit {
+    begin_sample(true)
+}
+
+/// Count a logical tick even if its LAN command was already captured.
+/// Physical edges are consumed once when the command is created.
+pub(crate) fn network_sample() {
+    begin_sample(false);
+}
+
+fn begin_sample(physical: bool) -> InputVisit {
     if wide::running() {
         return InputVisit::default();
     }
@@ -209,8 +225,14 @@ pub(crate) fn sample() -> InputVisit {
     if crate::app::tracing() {
         crate::app::replay(index);
     }
-    input_ffi::session::fc_begin_input();
-    tape::command_input();
+    if physical {
+        input_ffi::session::fc_begin_input();
+    }
+    // Local playback needs its recorded clock before binding the keys.
+    // LAN can still pump events and cancel before it commits this tick.
+    if !crate::lan_ffi::active() {
+        tape::command_input();
+    }
     current()
 }
 
@@ -296,7 +318,7 @@ pub(crate) fn shutdown(code: i32) {
         // Keep a failed recording as a prefix without a playable footer.
         crate::capture_ffi::fc_capture_fail();
     }
-    archives::close(normal.unwrap_or(c"exit"));
+    archives::close(End::Finish(normal.unwrap_or(c"exit")));
     tape::shutdown();
 }
 

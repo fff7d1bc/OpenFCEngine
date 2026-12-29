@@ -65,7 +65,7 @@ impl Output {
     }
 }
 
-struct Note<'a>(&'a Mark);
+pub(crate) struct Note<'a>(pub(crate) &'a Mark);
 impl fmt::Display for Note<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "tick={} kind=bookmark", self.0.tick)?;

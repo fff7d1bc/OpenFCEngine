@@ -1,6 +1,7 @@
 //! Two players share the campaign and map selection. Each loadout is
 //! stored by slot in the profile and by player in the live mission.
 use super::*;
+use crate::mission::loadout::{self, MENU_ROWS, REWARD_ROW, weapon};
 
 const MODE_ROW: u32 = 0x4876c0;
 const OTHER_MODE: u32 = 0x4879e0;
@@ -9,10 +10,7 @@ const PLAYERS_VALUE: u32 = 0x48791e;
 const VISIT_MODE: u32 = 92;
 
 fn saved_weapon(player: u32, group: u32) -> u32 {
-    PROGRESS + progress::GUN as u32 + 2 * group + player
-}
-fn weapon(player: u32, group: u32) -> u32 {
-    phase::LOADOUT + 12 * player + 4 * group
+    PROGRESS + progress::weapon_index(player as usize, group as usize) as u32
 }
 
 impl<H: Front> Menu<'_, H> {
@@ -44,7 +42,7 @@ impl<H: Front> Menu<'_, H> {
         let r = self.r;
         self.layout(false);
         for offset in VISIT_OPTIONS {
-            r.set_u32(self.session() + offset, 1);
+            r.set_u32(self.session() + offset, loadout::NORMAL);
         }
         for (player, offset) in VISIT_OPTIONS.into_iter().enumerate() {
             self.select(
@@ -65,7 +63,7 @@ impl<H: Front> Menu<'_, H> {
     }
 
     pub fn commit_gear(&self, player: u32) {
-        for (group, items) in (0u32..).zip(ITEMS) {
+        for (group, items) in (0u32..).zip(MENU_ROWS) {
             let Some(&id) = items.get(self.choice(icon(player, group)) as usize) else {
                 continue;
             };
@@ -76,7 +74,7 @@ impl<H: Front> Menu<'_, H> {
 
     fn show_gear(&self) {
         for player in 0..2 {
-            for (group, items) in (0u32..).zip(ITEMS) {
+            for (group, items) in (0u32..).zip(MENU_ROWS) {
                 let id = self.r.u32(self.session() + weapon(player, group));
                 let Some(choice) = items.iter().position(|&item| item == id) else {
                     continue;
@@ -96,7 +94,7 @@ impl<H: Front> Menu<'_, H> {
             let shelf = if r.u8(MODE) == 1 {
                 0x487620u32.wrapping_add_signed(15 * i32::from(r.u8(UNLOCKED) as i8))
             } else {
-                crate::observation::start::PA_SHELF
+                loadout::PA_SHELF
             } + 5 * group;
             let old = self.choice(row);
             r.set_u8(PENDING + 3 * player + group, 1);
@@ -105,7 +103,7 @@ impl<H: Front> Menu<'_, H> {
             for _ in 0..5 {
                 self.step(row, id < 3);
                 let choice = self.choice(row);
-                if choice == 4 && r.u8(REWARDS + group) == 0 {
+                if choice == REWARD_ROW as i16 && r.u8(REWARDS + group) == 0 {
                     continue;
                 }
                 if (0..5).contains(&choice) && r.u8(shelf + choice as u32) != 0 {
@@ -137,9 +135,9 @@ impl<H: Front> Menu<'_, H> {
             self.select(OTHER_MODE, i16::from(campaign));
             self.select_title(campaign);
             for player in 0..2 {
-                for group in 0..3 {
+                for (group, id) in (0..).zip(loadout::defaults()) {
                     self.r
-                        .set_u32(self.session() + weapon(player, group), 16 * group);
+                        .set_u32(self.session() + weapon(player, group), id.into());
                 }
             }
             self.show_gear();

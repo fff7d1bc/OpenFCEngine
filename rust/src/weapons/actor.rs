@@ -1,11 +1,10 @@
 //! Actor shots can be probed before being committed. A successful probe
 //! plays its sound, but only a commitment spends charges or launches a child.
 use super::{cadence as timer, *};
-use crate::actors::fields;
 use crate::actors::fields::FORWARD;
+use crate::actors::{class, fields, pilots};
 use crate::geometry::{dot, normalize};
 
-const BLINK: u32 = 804;
 const SEGMENT_KIND: u32 = 31;
 const DESCRIPTORS: u32 = 32;
 const POINT_EFFECT: u32 = 26;
@@ -35,13 +34,13 @@ fn allowed(flags: u16, projection: i32) -> bool {
     flags & direction == 0
 }
 
-fn blinking(r: Records<'_>, target: Actor) -> bool {
+fn target_blinking(r: Records<'_>, target: Actor) -> bool {
     let actor = match target.class(r) {
-        18 => r.u32(target.key() + crate::actors::pilots::OWNER),
-        1 => target.key(),
+        class::PLAYER_PROXY => pilots::owner(r, target),
+        class::PLAYER => target.key(),
         _ => return false,
     };
-    (r.u16(r.u32(actor + PLAYER_DATA) + BLINK) as i16) > 0
+    pilots::blinking(r, r.u32(actor + PLAYER_DATA))
 }
 
 struct Shot {
@@ -121,7 +120,7 @@ impl Shot {
             return vector(r, self.actor.key() + FORWARD);
         };
         let point = target.shape().center(r);
-        if kind == 2 && !blinking(r, target) {
+        if kind == 2 && !target_blinking(r, target) {
             host.lead(
                 r,
                 Prediction {

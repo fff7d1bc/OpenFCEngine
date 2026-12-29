@@ -3,7 +3,8 @@
 //! the rest of the tail with it, even if the later leaves still have color.
 #![forbid(unsafe_code)]
 use super::{
-    ATTACHMENT, DEFER, FLAGS, METHOD, POLICY, POSE, REMOVE, RecordPool, SELECTOR, WIDTH, pose,
+    ATTACHMENT, DEFER, FLAGS, METHOD, POLICY, POSE, POSE_ORIGIN as ORIGIN, REMOVE, RecordPool,
+    SELECTOR, WIDTH, links, pose,
 };
 use crate::{
     contacts::{Shape, basis, packed, store_vector, vector},
@@ -20,7 +21,6 @@ const LEAVES: u32 = 40;
 const LEAF_BYTES: u32 = 48;
 const RIBBON: u32 = 7;
 const OFFSET: u32 = 40;
-const ORIGIN: u32 = POSE + 36;
 const POOL: u32 = 100;
 const FIRST: u32 = POOL + 4;
 const WIDTH_RATE: u32 = 112;
@@ -33,8 +33,6 @@ const JITTER: u32 = 148;
 const ACCELERATION: u32 = 150;
 const DRAG: u32 = 152;
 const FLOW: u32 = 154;
-const SOURCE: u32 = 52;
-const HANDLER: u32 = 72;
 
 pub(crate) const LOCAL: u16 = 0x100;
 const RETIRE_EMPTY: u16 = 1;
@@ -206,7 +204,7 @@ impl<'a> Trail<'a> {
         if link == 0 {
             return 0;
         }
-        let handler = self.r.u32(link + HANDLER);
+        let handler = self.r.u32(link + links::HANDLER);
         if handler == 0 {
             return 0;
         }
@@ -216,7 +214,7 @@ impl<'a> Trail<'a> {
         let Self { r, owner } = self;
         let policy = r.u16(owner + POLICY);
         let link = r.u32(owner + ATTACHMENT);
-        let source = if link == 0 { 0 } else { r.u32(link + SOURCE) };
+        let source = links::model(r, link);
         if policy & LOCAL != 0 {
             pose::anchor(r, source, policy.into(), true, link, owner + POSE);
         } else {

@@ -104,7 +104,9 @@ impl display::Host for Host {
     }
     fn invalidate(&self, r: Records<'_>) {
         input_ffi::invalidate();
-        let _ = input_ffi::window::poll(r);
+        // A resize can receive the only Close event during loading.
+        // Consume it through the same exit path as an ordinary frame.
+        input_ffi::window::process(r);
     }
 }
 

@@ -1,7 +1,7 @@
 //! Progress is captured before a mission. Carry words are captured later,
 //! when its archive opens. Scripts can tell these two instants apart.
 #![forbid(unsafe_code)]
-use crate::mission::phase::LOADOUT;
+use crate::mission::loadout::{self, FUSION, PLASMA};
 use crate::{
     actors::{PLAYER_COUNT, SESSION},
     profile::{
@@ -14,9 +14,6 @@ use crate::{
 use core::fmt;
 
 pub const PROGRESS: u32 = 0x511e00;
-pub(crate) const PA_SHELF: u32 = 0x487610;
-pub(crate) const FUSION: u32 = PA_SHELF + 8;
-pub(crate) const PLASMA: u32 = PA_SHELF + 12;
 pub(crate) const CARRY: [u32; 8] = [25, 26, 27, 28, 40, 41, 42, 43];
 
 /// A new recording can start between changing maps and publishing the
@@ -25,13 +22,7 @@ pub fn snapshot(r: Records<'_>, replaying: bool) -> Progress {
     let mut p = core::array::from_fn(|i| r.u8(PROGRESS + i as u32));
     if !replaying {
         let session = r.u32(SESSION);
-        let gear = (session != 0).then(|| {
-            core::array::from_fn(|player| {
-                core::array::from_fn(|slot| {
-                    r.u32(session + LOADOUT + player as u32 * 12 + slot as u32 * 4)
-                })
-            })
-        });
+        let gear = (session != 0).then(|| [0, 1].map(|seat| loadout::weapons(r, session, seat)));
         progress::capture(&mut p, r.u32(PLAYER_COUNT), gear);
     }
     p
@@ -99,9 +90,11 @@ pub struct Start {
     pub linked: u8,
 }
 
+/// Freeze all fields at archive admission. Setup can publish a different
+/// loadout before the live writer starts, even on a direct retry.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Header<'a> {
-    progress: &'a Progress,
+pub struct Header {
+    progress: Progress,
     carry: Option<[u32; 8]>,
     cameras: Option<[Camera; 2]>,
     assisted: bool,
@@ -109,10 +102,11 @@ pub struct Header<'a> {
     pub pads: bool,
     pub spawns: bool,
     pub debris: bool,
+    pub ballot: bool,
 }
 
 impl Start {
-    pub fn header(&self, r: Records<'_>, source: Option<&Recording>) -> Result<Header<'_>, Error> {
+    pub fn header(&self, r: Records<'_>, source: Option<&Recording>) -> Result<Header, Error> {
         if self.linked != 0 && source.is_some_and(|s| self.progress != s.progress) {
             return Err(Error::ChangedProgress);
         }
@@ -120,7 +114,7 @@ impl Start {
             s.has_cameras != 0
         });
         Ok(Header {
-            progress: &self.progress,
+            progress: self.progress,
             carry: carry(r, source, self.linked != 0)?,
             cameras: include.then_some(self.cameras),
             assisted: source.map_or(self.assisted != 0, |s| s.assisted != 0),
@@ -128,6 +122,7 @@ impl Start {
             pads: source.map_or(self.progress[progress::MODE] == 0, |s| s.pads != 0),
             spawns: source.is_none_or(|s| s.spawns != 0),
             debris: source.is_none_or(|s| s.debris != 0),
+            ballot: source.is_some_and(|s| s.ballot != 0),
         })
     }
 }
@@ -149,7 +144,7 @@ impl fmt::Display for CameraPair {
     }
 }
 
-impl fmt::Display for Header<'_> {
+impl fmt::Display for Header {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str("progress=")?;
         for byte in self.progress {
@@ -176,6 +171,9 @@ impl fmt::Display for Header<'_> {
         if self.debris {
             out.write_str(" debris=1")?
         }
+        if self.ballot {
+            out.write_str(" ballot=1")?
+        }
         if let Some(cameras) = self.cameras {
             write!(out, "{}", CameraPair(cameras))?;
         }
@@ -186,6 +184,7 @@ impl fmt::Display for Header<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mission::phase::LOADOUT;
     use crate::records::fixture;
     fn start() -> Start {
         Start {
@@ -230,6 +229,37 @@ mod tests {
     }
 
     #[test]
+    fn direct_retry_preserves_progress_before_reset_and_carry_at_archive_open() {
+        fixture(0x480000, 0xb0000, |r| {
+            let session = 0x490080;
+            r.set_u32(SESSION, session);
+            r.set_u32(PLAYER_COUNT, 2);
+            for (i, id) in [3, 18, 36, 1, 21, 33].into_iter().enumerate() {
+                r.set_u32(session + LOADOUT + 4 * i as u32, id);
+            }
+            // On a direct retry the visit starts before its archive opens.
+            let initial = snapshot(r, false);
+            crate::mission::flow::reset(r);
+            let word = session + 4 * CARRY[0];
+            r.set_u32(word, 91);
+            let header = {
+                let mut launch = start();
+                launch.progress = initial;
+                launch.cameras[1].start = 4;
+                launch.header(r, None).unwrap()
+            };
+            // The writer can start later without consulting the world again.
+            r.set_u32(word, 98);
+            r.set_u32(PLAYER_COUNT, 1);
+            r.set_u32(session + LOADOUT, 5);
+            assert_eq!(header.progress[progress::PLAYERS], 2);
+            assert_eq!(&header.progress[22..28], &[3, 1, 18, 21, 36, 33]);
+            assert_eq!(header.carry.unwrap()[0], 91);
+            assert_eq!(header.cameras.unwrap()[1].start, 4);
+        });
+    }
+
+    #[test]
     fn continuation_compares_without_repairing_even_one_changed_word() {
         fixture(0x510000, 65536, |r| {
             let mut s = start();
@@ -250,6 +280,20 @@ mod tests {
             assert_eq!(r.u32(world + 41 * 4), 99);
             source.progress[67] = 1;
             assert_eq!(s.header(r, Some(&source)), Err(Error::ChangedProgress));
+        });
+    }
+
+    #[test]
+    fn replay_keeps_the_results_rule_that_recorded_the_match() {
+        fixture(0x510000, 65536, |r| {
+            let mut s = start();
+            s.progress[progress::PLAYERS] = 2;
+            let mut source = Recording::empty();
+            source.progress = s.progress;
+            let old = s.header(r, Some(&source)).unwrap().to_string();
+            source.ballot = 1;
+            let voted = s.header(r, Some(&source)).unwrap().to_string();
+            assert_eq!(voted, format!("{old} ballot=1"));
         });
     }
 

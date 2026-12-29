@@ -4,6 +4,7 @@ use super::{
     Actor, Aircraft, ESCORT_DREADNOUGHT_RANGE, ESCORT_TANK_RANGE, HOME, LEVEL, OTHER_TEAM,
     POSITION, pilots, range,
 };
+use crate::actors::class::{AIRCRAFT, ANIMATED, CAPTURE, PLAYER, SQUAD, TURRET};
 use crate::records::Records;
 use core::ops::Index;
 
@@ -59,21 +60,26 @@ impl Survey {
             return;
         }
         let kind = actor.class(r);
-        if !matches!(kind, 1 | 5 | 8 | 9 | 28 | 36) {
+        if !matches!(
+            kind,
+            PLAYER | ANIMATED | TURRET | AIRCRAFT | SQUAD | CAPTURE
+        ) {
             return;
         }
         let side = actor.team(r);
         let owner = captain.state();
         let other = r.u8(owner + OTHER_TEAM);
-        let heavy = kind == 9 && actor.damage_kind(r) >= 10;
+        // This comparison includes accumulated impact channels. For example,
+        // an aircraft with a damage byte of 0x12 counts as heavy.
+        let heavy = kind == AIRCRAFT && actor.damage_byte(r) >= 10;
         let own = side == captain.team();
-        if side != other && (kind != 36 || own) && kind != 8 {
+        if side != other && (kind != CAPTURE || own) && kind != TURRET {
             if own {
                 let score = range(r, actor, owner);
                 let (choice, weight) = match kind {
-                    5 if score <= ESCORT_TANK_RANGE => (AlliedTank, 1),
-                    28 if score <= ESCORT_DREADNOUGHT_RANGE => (AlliedDreadnought, 10),
-                    9 if heavy => (AlliedHeavyAircraft, 0),
+                    ANIMATED if score <= ESCORT_TANK_RANGE => (AlliedTank, 1),
+                    SQUAD if score <= ESCORT_DREADNOUGHT_RANGE => (AlliedDreadnought, 10),
+                    AIRCRAFT if heavy => (AlliedHeavyAircraft, 0),
                     _ => return,
                 };
                 // Every improvement counts, even when a later ally wins.
@@ -84,16 +90,16 @@ impl Survey {
             return;
         }
 
-        if matches!(kind, 5 | 8 | 28) {
+        if matches!(kind, ANIMATED | TURRET | SQUAD) {
             let distance = range(r, actor, owner + HOME);
             match kind {
-                5 if distance <= 0x80000 => {
+                ANIMATED if distance <= 0x80000 => {
                     self.improve(HomeTank, actor, distance);
                 }
-                28 if distance <= 0x90000 => {
+                SQUAD if distance <= 0x90000 => {
                     self.improve(HomeDreadnought, actor, distance);
                 }
-                8 if own && distance < 0x200000 => {
+                TURRET if own && distance < 0x200000 => {
                     self.home_count = self.home_count.wrapping_add(1);
                 }
                 _ => {}
@@ -102,22 +108,22 @@ impl Survey {
         let penalty = 9i32.wrapping_sub(captain.amount(LEVEL)) << 12;
         let score = range(r, actor, captain.key() + POSITION).wrapping_add(penalty);
         let choice = match kind {
-            1 => {
+            PLAYER => {
                 if self[Player].is_some_and(|incumbent| incumbent.score <= score) {
                     return;
                 }
                 let player = r.u32(actor.key() + pilots::BLOCK);
-                if r.u16(player + 804) as i16 > 0 || r.u16(player + 806) as i16 > 0 {
+                if pilots::blinking(r, player) || pilots::shielded(r, player) {
                     return;
                 }
                 Player
             }
-            5 => EnemyTank,
-            28 => EnemyDreadnought,
-            9 if heavy => HeavyAircraft,
-            9 => LightAircraft,
-            36 if side == other => EnemyPost,
-            36 if !own => {
+            ANIMATED => EnemyTank,
+            SQUAD => EnemyDreadnought,
+            AIRCRAFT if heavy => HeavyAircraft,
+            AIRCRAFT => LightAircraft,
+            CAPTURE if side == other => EnemyPost,
+            CAPTURE if !own => {
                 // Spend the first draw too. An incumbent keeps the
                 // adjustment even when this challenger loses.
                 let adjustment = (draw() & 0x3fff) as i32;

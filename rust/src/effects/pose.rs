@@ -1,11 +1,11 @@
 //! Effect poses can be inherited, placed relative to a model socket or
 //! drawn from a supplied position. Some outputs overlap their inputs.
 use super::{
-    ATTACHMENT, CUE, DELAY, DURATION, FLAGS, LIMIT, METHOD, MODE, POLICY, POSE, REPEAT_TIMER,
-    REPEATS, SELECTOR, SUCCESSOR, WIDTH, duration, period,
+    ATTACHMENT, CUE, DELAY, DURATION, FLAGS, LIMIT, METHOD, MODE, POLICY, POSE, POSE_ORIGIN,
+    REPEAT_TIMER, REPEATS, SELECTOR, SUCCESSOR, WIDTH, duration, links, period, request::overrides,
 };
 use crate::{
-    contacts::{Shape, basis, store_vector, vector},
+    contacts::{BASIS, CENTER, ORIGIN, Shape, basis, store_vector, vector},
     geometry::{rotate, world_axes},
     random,
     records::Records,
@@ -13,6 +13,7 @@ use crate::{
 
 pub(super) use crate::contacts::IDENTITY;
 const ANCHOR: u32 = 0x4a1390;
+const ROTATE: u32 = 4;
 const RELATIVE: u32 = 0x100;
 
 pub fn source_pose(r: Records<'_>, owner: u32) -> u32 {
@@ -20,8 +21,8 @@ pub fn source_pose(r: Records<'_>, owner: u32) -> u32 {
     if link == 0 {
         return owner + POSE;
     }
-    let source = r.u32(link + 52);
-    (if source == 0 { link } else { source }) + 4
+    let source = links::model(r, link);
+    (if source == 0 { link } else { source }) + BASIS
 }
 
 pub fn initialize(r: Records<'_>, owner: u32, def: u32) {
@@ -31,7 +32,7 @@ pub fn initialize(r: Records<'_>, owner: u32, def: u32) {
         r.set_u32(owner + POSE + 4 * i, r.u32(IDENTITY + 4 * i));
     }
     r.clear(owner + 40, 12);
-    r.clear(owner + 88, 12);
+    r.clear(owner + POSE_ORIGIN, 12);
     r.set_u16(owner + DURATION, duration(r.u32(def + 32)) as u16);
     r.set_u16(owner + DELAY, duration(r.u32(def + 36)) as u16);
     r.set_u8(owner + REPEATS, r.u8(def + 40));
@@ -62,7 +63,7 @@ pub fn origin(
         return None;
     }
     for i in 0..3 {
-        let start = r.u32(source + 40 + 4 * i);
+        let start = r.u32(source + ORIGIN + 4 * i);
         r.set_u32(
             ANCHOR + 36 + 4 * i,
             start.wrapping_add(component(i as usize)),
@@ -85,7 +86,7 @@ pub fn anchor(
     if rotate_axes {
         // Snapshot the parent basis once, then read one local axis per write.
         let model = if source == 0 { link } else { source };
-        let axes = basis(r, model + 4);
+        let axes = basis(r, model + BASIS);
         for i in 0..3 {
             store_vector(r, ANCHOR + 12 * i, rotate(&axes, vector(r, pose + 12 * i)));
         }
@@ -136,7 +137,7 @@ pub fn socket(
     let asset = r.u32(model);
     if asset == 0 {
         for i in 0..3 {
-            put(i, r.u32(model + 52 + 4 * i as u32) as i32);
+            put(i, r.u32(model + CENTER + 4 * i as u32) as i32);
         }
         return;
     }
@@ -167,6 +168,11 @@ pub trait Placement {
     fn set_selector(&mut self, value: u8);
     fn option(&self, offset: usize) -> Option<u8>;
 
+    fn has_override(&self, field: u8) -> bool {
+        self.option(overrides::FLAGS)
+            .is_some_and(|flags| flags & field != 0)
+    }
+
     fn override_word(&self, offset: usize) -> i32 {
         i32::from_le_bytes(core::array::from_fn(|i| {
             self.option(offset + i).expect("placement override")
@@ -182,7 +188,7 @@ fn axes(r: Records<'_>, def: u32, parent: u32, out: &mut impl Placement) {
         let pitch = angle(r, angles + 2);
         if yaw != 0 || pitch != 1024 {
             let local = world_axes(r, yaw, 1024 - pitch, 0);
-            let parent = (parent != 0).then(|| basis(r, parent + 4));
+            let parent = (parent != 0).then(|| basis(r, parent + BASIS));
             for (i, column) in local.into_iter().enumerate() {
                 let axis = parent.as_ref().map_or(column, |p| rotate(p, column));
                 for (j, word) in axis.into_iter().enumerate() {
@@ -192,7 +198,11 @@ fn axes(r: Records<'_>, def: u32, parent: u32, out: &mut impl Placement) {
             return;
         }
     }
-    let source = if parent == 0 { IDENTITY } else { parent + 4 };
+    let source = if parent == 0 {
+        IDENTITY
+    } else {
+        parent + BASIS
+    };
     for i in 0..9 {
         out.put(i, r.u32(source + 4 * i as u32) as i32);
     }
@@ -227,9 +237,9 @@ fn radial(r: Records<'_>, def: u32, origin: u32, add: bool, out: &mut impl Place
 
 fn place(r: Records<'_>, def: u32, link: u32, out: &mut impl Placement) {
     if link == 0 {
-        if out.option(73).is_some_and(|flags| flags & 4 != 0) {
+        if out.has_override(overrides::POSITION) {
             for i in 0..3 {
-                out.put(9 + i, out.override_word(16 + 4 * i));
+                out.put(9 + i, out.override_word(overrides::POSITION_OFFSET + 4 * i));
             }
         } else {
             radial(r, def, 0, false, out);
@@ -237,7 +247,7 @@ fn place(r: Records<'_>, def: u32, link: u32, out: &mut impl Placement) {
         axes(r, def, 0, out);
         return;
     }
-    let model = r.u32(link + 52);
+    let model = links::model(r, link);
     let flags = u32::from(r.u16(def + 50));
     let relative = flags & RELATIVE != 0;
     if model != 0 {
@@ -245,16 +255,19 @@ fn place(r: Records<'_>, def: u32, link: u32, out: &mut impl Placement) {
             out.put(9 + i, v)
         });
         radial(r, def, 0, true, out);
-        let rotated = !relative && flags & 4 != 0;
+        let rotated = !relative && flags & ROTATE != 0;
         if rotated {
             let local = core::array::from_fn(|i| out.word(9 + i));
-            for (i, v) in rotate(&basis(r, model + 4), local).into_iter().enumerate() {
+            for (i, v) in rotate(&basis(r, model + BASIS), local)
+                .into_iter()
+                .enumerate()
+            {
                 out.put(9 + i, v);
             }
         }
         if !relative {
             for i in 0..3 {
-                let origin = r.u32(model + 40 + 4 * i as u32) as i32;
+                let origin = r.u32(model + ORIGIN + 4 * i as u32) as i32;
                 out.put(9 + i, out.word(9 + i).wrapping_add(origin));
             }
         }
@@ -262,17 +275,26 @@ fn place(r: Records<'_>, def: u32, link: u32, out: &mut impl Placement) {
     } else {
         if flags & 1 != 0 {
             for i in 0..3 {
-                out.put(9 + i, r.u32(link + 40 + 4 * i as u32) as i32);
+                out.put(9 + i, r.u32(link + ORIGIN + 4 * i as u32) as i32);
             }
         } else {
-            radial(r, def, if relative { 0 } else { link + 40 }, false, out);
+            radial(r, def, if relative { 0 } else { link + ORIGIN }, false, out);
         }
-        axes(r, def, if flags & 0x104 != 0 { link } else { 0 }, out);
+        axes(
+            r,
+            def,
+            if flags & (RELATIVE | ROTATE) != 0 {
+                link
+            } else {
+                0
+            },
+            out,
+        );
     }
 }
 
 fn width(r: Records<'_>, def: u32, out: &impl Placement) -> u16 {
-    if out.option(73).is_some_and(|flags| flags & 1 != 0) {
+    if out.has_override(overrides::SCALE) {
         return (out.override_word(0) >> 4) as u16;
     }
     match r.u8(def + 4) {
@@ -293,8 +315,8 @@ pub fn refresh(r: Records<'_>, def: u32, parent: u32, link: u32, out: &mut impl 
         return;
     }
     out.set_width(width(r, def, out));
-    let flags = out.option(73);
-    let selector = if flags.is_some_and(|v| v & 32 != 0) {
+    let flags = out.option(overrides::FLAGS);
+    let selector = if flags.is_some_and(|v| v & overrides::SOCKET != 0) {
         out.option(72).expect("socket override")
     } else {
         let socket = r.u8(def + 30);
@@ -307,12 +329,16 @@ pub fn refresh(r: Records<'_>, def: u32, parent: u32, link: u32, out: &mut impl 
     out.set_selector(selector);
     let width = i32::from(out.width() as i16);
     if width == 0 {
-        out.set_width(if link == 0 { 0 } else { r.u16(link + 60) });
+        out.set_width(if link == 0 {
+            0
+        } else {
+            r.u16(link + links::SCALE)
+        });
     } else if width < 0 {
         let scaled = if link == 0 {
             256
         } else {
-            (-i32::from(r.u16(link + 60) as i16) * width) >> 12
+            (-i32::from(r.u16(link + links::SCALE) as i16) * width) >> 12
         };
         out.set_width(scaled as u16);
     }

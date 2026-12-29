@@ -6,7 +6,6 @@ use crate::actors::fields::{BANDS, DAMAGE_KIND as KIND, HEALTH, MAX_HEALTH, SPEE
 use crate::{
     geometry::{Vec3, normalize},
     records::Records,
-    weapons::impact,
 };
 use core::array::from_fn;
 
@@ -76,6 +75,10 @@ fn higher_priority(attacker: u8, incumbent: u8) -> bool {
     attacker & 15 > incumbent & 15
 }
 
+pub(crate) fn draw_groups(r: Records<'_>, actor: Actor) -> u8 {
+    r.u8(actor.key() + GROUPS)
+}
+
 impl<H: Events> Patrol<'_, H> {
     fn key(&self) -> u32 {
         self.actor.key()
@@ -90,7 +93,7 @@ impl<H: Events> Patrol<'_, H> {
     }
 
     pub fn groups(&self) -> u8 {
-        self.r.u8(self.key() + GROUPS)
+        draw_groups(self.r, self.actor)
     }
 
     pub fn goal(&self) -> i16 {
@@ -222,10 +225,6 @@ impl<H: Events> Patrol<'_, H> {
         }
     }
 
-    fn mask(&self) -> u8 {
-        (self.r.u8(self.key() + KIND) >> 3) & 0x1e
-    }
-
     fn direction(&self) -> Option<Vec3> {
         let r = self.r;
         let killer = self.actor.killer(r)?;
@@ -241,8 +240,12 @@ impl<H: Events> Patrol<'_, H> {
 
     fn finish(&self, direction: Option<Vec3>) {
         let (r, a) = (self.r, self.key());
-        let code = impact::secondary(r, self.actor).unwrap_or(91);
-        // Only a directed request can still see the actor's bands.
+        let code = self
+            .actor
+            .effect_group(r)
+            .and_then(|group| group.patrol_death(r))
+            .unwrap_or(91);
+        // Only a directed request can still see the actor's effect selector.
         if direction.is_none() {
             r.set_u8(a + BANDS, 0);
         }
@@ -258,10 +261,8 @@ impl<H: Events> Patrol<'_, H> {
         if let Some(direction) = self.direction() {
             return self.finish(Some(direction));
         }
-        match self.mask() {
-            0 if i32::from(self.actor.health(r))
-                <= -4 * i32::from(r.u16(a + MAX_HEALTH) as i16) =>
-            {
+        match self.actor.impact_channels(r) {
+            0 if i32::from(self.actor.health(r)) <= -4 * i32::from(self.actor.max_health(r)) => {
                 return self.finish(None);
             }
             8 => {

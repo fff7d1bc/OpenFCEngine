@@ -152,7 +152,7 @@ fn signed_headings_speed_and_socket_selection_use_the_authored_halfwords() {
                     1u32 << (bits & 31)
                 },
             );
-            r.set_u8(OWNER + LEVEL, flags);
+            r.set_u8(OWNER + DAMAGE_KIND, flags);
             r.set_u16(DEFINITION + 72, bits);
             r.set_u16(DEFINITION + 74, bits);
             r.set_u8(DEFINITION + 76, flags);
@@ -171,7 +171,7 @@ fn signed_headings_speed_and_socket_selection_use_the_authored_halfwords() {
                 if matches!(flags % 8, 2 | 3) { 2 } else { 0 }
             );
             assert_eq!(r.u8(CHILD + 166), if flags & 4 == 0 { 101 } else { 0 });
-            assert_eq!(r.u8(CHILD + LEVEL), flags % 16);
+            assert_eq!(r.u8(CHILD + DAMAGE_KIND), flags % 16);
         }
     });
 }

@@ -4,7 +4,7 @@ use super::{
     Light, Lighting, bolts, camera, in_range, project_local, pulses, ribbons, rings, strands,
 };
 use crate::{
-    actors::{Actor, center, class},
+    actors::{center, class},
     contacts::{DRAW_FLAGS, ORIGIN, packed, vector},
     effects::{
         ATTACHMENT, Bucket, DEFER, FLAGS, POLICY, POLICY_HIGH, POSE, WIDTH, links,
@@ -43,7 +43,7 @@ fn models(r: Records<'_>, scene: &impl Scene, eye: Vec3) {
     let mut attributes = 0;
     let mut link = r.u32(links::ATTACHMENTS);
     while link != 0 {
-        let model = r.u32(link + links::SOURCE);
+        let model = links::model(r, link);
         if model != 0
             && r.u8(link + links::FLAGS) & links::OWNS_MODEL != 0
             && in_range(vector(r, model + ORIGIN), eye, r.u32(model + 64) as i32)
@@ -56,7 +56,7 @@ fn models(r: Records<'_>, scene: &impl Scene, eye: Vec3) {
             if links::shifts(r, link).is_some() {
                 scene.shifts(r, [0; 2]);
             }
-            let live = r.u32(link + links::SOURCE);
+            let live = links::model(r, link);
             if r.u8(live + DRAW_FLAGS) & 16 != 0 {
                 scene.shadow(r, live);
             }
@@ -123,9 +123,7 @@ fn cloud(r: Records<'_>, scene: &impl Scene, owner: u32, eye: Vec3) {
 fn light(r: Records<'_>, scene: &impl Scene, owner: u32, pose: u32, first: u32, kind: Light) {
     let radius = i32::from(r.u16(owner + WIDTH) as i16) << 4;
     let link = r.u32(owner + ATTACHMENT);
-    let shell = link != 0
-        && r.u8(link + links::KIND) == 0
-        && Actor::at(r.u32(link + 4)).is_some_and(|actor| actor.class(r) == class::SPLIT);
+    let shell = links::actor(r, link).is_some_and(|actor| actor.class(r) == class::SPLIT);
     let packet = Packet(first);
     let core = r.u32(packet.colour(0));
     let colour = if shell && core >> 8 == 0 {
@@ -156,11 +154,7 @@ pub(crate) fn light_shape(r: Records<'_>, owner: u32, width: i32) -> Glow {
 
 fn glow(r: Records<'_>, scene: &impl Scene, owner: u32, eye: Vec3) {
     let link = r.u32(owner + ATTACHMENT);
-    let model = if link == 0 {
-        0
-    } else {
-        r.u32(link + links::SOURCE)
-    };
+    let model = links::model(r, link);
     let anchor = pose::anchor(
         r,
         model,

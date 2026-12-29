@@ -7,11 +7,11 @@ use crate::weapons::{
 };
 use crate::{
     actors::Actor,
+    effects::request::Placement,
     geometry::{self, Vec3},
     records::Records,
     targeting,
 };
-#[cfg(feature = "module-tests")]
 use core::ffi::c_void;
 use core::ptr;
 
@@ -25,6 +25,17 @@ pub(crate) mod requests;
 #[cfg(not(feature = "module-tests"))]
 pub(crate) use crate::effects_ffi::request::fc_request_effect;
 pub(crate) use requests::debris;
+
+pub(crate) fn placement_data(placement: Option<&Placement>) -> *const c_void {
+    placement.map_or(ptr::null(), |p| p.words().as_ptr().cast())
+}
+
+pub(crate) fn emit_effect(owner: u32, code: u8, placement: Option<&Placement>, bank: u32) {
+    // SAFETY: this synchronous request finishes before the placement expires.
+    unsafe {
+        fc_request_effect(owner, code.into(), placement_data(placement), bank, 0);
+    }
+}
 
 unsafe extern "C" {
     #[cfg(feature = "module-tests")]

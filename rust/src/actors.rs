@@ -2,6 +2,7 @@
 //! runtime ID identifies this occupant, including temporary gameplay tags.
 //! Its number is a 16-bit selector written by the mission author.
 #![forbid(unsafe_code)]
+use crate::effects::groups::Group;
 use crate::records::Records;
 use core::num::NonZeroU32;
 
@@ -24,7 +25,6 @@ pub mod class {
     pub const ANIMATED: u8 = 5;
     pub const SPLIT: u8 = 7;
     pub const TURRET: u8 = 8;
-    #[cfg(not(test))]
     pub const AIRCRAFT: u8 = 9;
     #[cfg(not(test))]
     pub const MOVING_SUPPORT: u8 = 10;
@@ -213,11 +213,32 @@ impl Actor {
     pub fn position(self, r: Records<'_>) -> crate::geometry::Vec3 {
         crate::contacts::vector(r, self.key() + fields::POSITION)
     }
-    pub fn damage_kind(self, r: Records<'_>) -> u8 {
+    /// Sky Captain compares this whole byte when classifying aircraft.
+    pub fn damage_byte(self, r: Records<'_>) -> u8 {
         r.u8(self.key() + fields::DAMAGE_KIND)
     }
-    pub fn bands(self, r: Records<'_>) -> u8 {
+    /// Target priority and child actors use the authored kind alone.
+    pub fn damage_kind(self, r: Records<'_>) -> u8 {
+        self.damage_byte(r) & 15
+    }
+    /// The upper nibble accumulates channels 1 through 4. Channel zero
+    /// is the default when none of those channels supplies an effect.
+    pub fn impact_channels(self, r: Records<'_>) -> u8 {
+        (self.damage_byte(r) >> 3) & 0x1e
+    }
+    pub fn clear_impact_channels(self, r: Records<'_>) {
+        r.set_u8(self.key() + fields::DAMAGE_KIND, self.damage_kind(r));
+    }
+    pub fn add_impact_channels(self, r: Records<'_>, kind: u8) {
+        let combined = self.damage_byte(r) | ((kind & !1) << 3);
+        r.set_u8(self.key() + fields::DAMAGE_KIND, combined);
+    }
+    pub fn effect_selector(self, r: Records<'_>) -> u8 {
         r.u8(self.key() + fields::BANDS)
+    }
+    /// A selector eligible for automatic effects. Its row may be absent.
+    pub(crate) fn effect_group(self, r: Records<'_>) -> Option<Group> {
+        Group::automatic(self.effect_selector(r), self.flags(r))
     }
     pub fn max_health(self, r: Records<'_>) -> i16 {
         r.u16(self.key() + fields::MAX_HEALTH) as i16

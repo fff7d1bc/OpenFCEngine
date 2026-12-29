@@ -15,7 +15,11 @@ use core::ffi::{CStr, c_char};
 pub(crate) mod desktop;
 #[cfg(feature = "module-tests")]
 use crate::module_tests::frontend::desktop;
+#[cfg(not(feature = "module-tests"))]
+mod address;
 mod editor;
+#[cfg(not(feature = "module-tests"))]
+pub(crate) mod network;
 pub(crate) mod pause;
 pub(crate) mod preferences;
 #[cfg(not(feature = "module-tests"))]
@@ -56,6 +60,11 @@ static UI: State<Ui> = State::new(Ui {
 
 fn ui<T>(f: impl FnOnce(&mut Ui) -> T) -> T {
     UI.try_with(f).expect("recursive frontend operation")
+}
+
+#[cfg(not(feature = "module-tests"))]
+pub(crate) fn setup<T>(f: impl FnOnce(&mut Setup) -> T) -> T {
+    ui(|u| f(&mut u.setup))
 }
 
 fn automatic() -> bool {
@@ -178,8 +187,16 @@ pub(crate) extern "C" fn fc_assisted_progress() -> i32 {
 
 pub(crate) fn network(host: bool) {
     crate::log!("frontend dialog={}", if host { 168 } else { 167 });
-    if !automatic() {
-        notice(c"NETWORK PLAY", c"OPENFCENGINE SUPPORTS LOCAL PLAY ONLY.");
+    #[cfg(not(feature = "module-tests"))]
+    if !automatic() && !crate::lan_ffi::reserved() {
+        if slots::chooser::fc_custom_active() != 0 {
+            notice(
+                c"NETWORK PLAY",
+                c"RETURN TO A STANDARD MAP FIRST.\nLAN PLAY USES ORIGINAL PRECINCT ASSAULT MAPS.",
+            );
+        } else {
+            network::open();
+        }
     }
 }
 

@@ -158,14 +158,46 @@ pub fn advance_countdown(r: Records<'_>, service: impl FnOnce(), mut sound: impl
     r.set_u32(PHASE, BOARD);
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Key(u32),
+    Confirm(u32),
+}
+
+impl Shortcut {
+    /// A replay owns both pilots even when it contains no shortcuts.
+    pub fn sample(
+        role: i32,
+        paired: bool,
+        replay: bool,
+        poll: impl FnOnce() -> u32,
+        recorded: impl FnOnce() -> Option<u32>,
+    ) -> Option<Self> {
+        if role >= 0 || paired {
+            None
+        } else if replay {
+            recorded().map(Self::Confirm)
+        } else {
+            Some(Self::Key(poll()))
+        }
+    }
+}
+
 pub fn shortcut(
     r: Records<'_>,
     player: u32,
-    command: u32,
+    command: Shortcut,
     apply: impl FnOnce(u32) -> bool,
     mut cue: impl FnMut(u32, u32),
 ) {
     let input = INPUT + 4 * player;
+    let command = match command {
+        Shortcut::Key(key) => key,
+        Shortcut::Confirm(digits) => {
+            r.set_u32(input, digits);
+            5
+        }
+    };
     match command {
         1..=4 => r.set_u32(
             input,

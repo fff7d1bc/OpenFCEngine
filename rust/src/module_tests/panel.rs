@@ -113,6 +113,14 @@ extern "C" fn fc_test_panel_row(row: i32) -> Row {
                         cycle = *mask;
                         6
                     }
+                    Page::Network => 7,
+                    Page::Join(_) => 8,
+                    Page::Keypad(_) => 10,
+                    Page::Results => 11,
+                    Page::Lobby(v) => {
+                        status = v.status;
+                        9
+                    }
                 };
                 Row {
                     title: copied(d.title),

@@ -1,5 +1,8 @@
 use super::*;
-use crate::{actors::wreckage::Tick, records::fixture};
+use crate::{
+    actors::{PLAYER_COUNT, SESSION, wreckage::Tick},
+    records::fixture,
+};
 use core::cell::Cell;
 
 const ITEM: u32 = 0x10000;
@@ -16,6 +19,7 @@ struct Observe<'a> {
     retirements: Cell<u32>,
     restores: Cell<u32>,
     replace: bool,
+    mode_after_meter: Option<u32>,
 }
 
 impl Events for Observe<'_> {
@@ -26,6 +30,11 @@ impl Events for Observe<'_> {
     }
     fn meter(&self, block: u32, health: i32) {
         self.meter.set(health);
+        if block == BLOCK
+            && let Some(mode) = self.mode_after_meter
+        {
+            self.r.set_u32(self.r.u32(SESSION) + 92, mode);
+        }
         if self.replace && block == BLOCK {
             self.r.set_player(1, REPLACEMENT);
             self.r.set_u8(FIRST + 32, 1);
@@ -65,6 +74,7 @@ fn actors(f: impl FnOnce(Records<'_>, Observe<'_>, Actor, Actor)) {
             retirements: Cell::new(0),
             restores: Cell::new(0),
             replace: false,
+            mode_after_meter: None,
         };
         r.set_player(0, FIRST);
         r.set_player(1, SECOND);
@@ -177,6 +187,19 @@ fn recheck_the_next_slot_and_the_one_shot_bit_after_health_callbacks() {
         assert_eq!((r.u16(BLOCK + 804), r.u16(BLOCK + 806)), (13500, 6000));
         assert_eq!(r.u32(BLOCK + 2804), 0);
         assert_eq!(events.retirements.get(), 1);
+    });
+}
+
+#[test]
+fn partner_eligibility_uses_the_mode_after_the_first_meter_update() {
+    actors(|r, mut events, _, player| {
+        for (start, after, expected) in [(0, 1, 40), (1, 0, 47)] {
+            r.set_u32(0x20000 + 92, start);
+            events.mode_after_meter = Some(after);
+            r.set_u16(SECOND + 28, 40);
+            Amount::immediate(7).award(r, &events, Some(player), HEALTH);
+            assert_eq!(r.u16(SECOND + 28), expected);
+        }
     });
 }
 

@@ -5,9 +5,18 @@ use super::{
     viewer, wide, world,
 };
 use crate::{
-    app, camera_ffi, developer_ffi, frontend::controls::Keyboard, game_files_ffi,
-    input::scan::Scan, input_ffi::pad, maps_ffi::chooser, mixer_ffi,
-    render_ffi::presentation as scene, report_ffi as reports, session::visits, stdio::Text,
+    app, camera_ffi, developer_ffi,
+    frontend::controls::Keyboard,
+    game_files_ffi,
+    input::scan::Scan,
+    input_ffi::pad,
+    lan::results::RoundEnd,
+    maps_ffi::chooser,
+    mixer_ffi,
+    render_ffi::presentation as scene,
+    report_ffi as reports,
+    session::visits::{self, End},
+    stdio::Text,
 };
 use core::{
     ffi::CStr,
@@ -47,12 +56,13 @@ fn snapshot(point: &'static CStr) {
     }
 }
 
-pub(super) fn close(reason: &'static CStr) {
+pub(super) fn close(end: End) -> RoundEnd {
     let now = state();
     let v = now.visit;
     let Some(archive) = v.archive else {
-        return;
+        return RoundEnd::Local;
     };
+    let reason = end.reason();
     let totals = timing::fc_timing_end(v.id);
     scene::diagnostics::fc_scene_report(v.id);
     crate::log!(
@@ -73,6 +83,15 @@ pub(super) fn close(reason: &'static CStr) {
     // Closing a linked recording can read the next header and install its
     // camera choices. Discard only the visit that just finished.
     let temporary = world(|r| camera_ffi::preferences(|p| visits::close_pilots(r, p)));
+    let closed = crate::lan_ffi::close(end);
+    // Archive admission can fail before the recorder opens. Only the
+    // window-close path has its own validated recording boundary.
+    if matches!(closed, RoundEnd::Failed(_))
+        && reason != c"window-close"
+        && super::capture::fc_capture_active()
+    {
+        crate::capture_ffi::fc_capture_fail();
+    }
     tape::close(reason, v.outcome == Some(c"success"));
     if !temporary && !tape::replaying() {
         frontend::preferences::flush_camera();
@@ -80,18 +99,19 @@ pub(super) fn close(reason: &'static CStr) {
     if viewer::watching() {
         scene::fc_scene_clear();
     }
-    if reason != c"retry" {
+    if end != End::Retry {
         chooser::fc_custom_release();
     }
     developer_ffi::fc_dev_reset();
     change(|s| s.visit.close());
+    closed
 }
 
 pub(crate) fn archive(name: &'static CStr) {
     if state().visit.archive == Some(name) {
         return;
     }
-    close(c"change");
+    close(End::Finish(c"change"));
     // A standalone Lax1 viewer stops on the transfer. Don't open Lax2.
     if viewer::watching() && tape::finished() {
         return;
@@ -100,8 +120,6 @@ pub(crate) fn archive(name: &'static CStr) {
         s.visit.open(name);
         s.visit.id
     });
-    let setup = visits::PilotSetup::default();
-    world(|r| camera_ffi::preferences(|p| setup.apply(r, p)));
     let archive = name.to_str().expect("canonical archive");
     let mut sha = [0; 65];
     // SAFETY: name is a static archive name. The picker returns the pinned
@@ -122,12 +140,14 @@ pub(crate) fn archive(name: &'static CStr) {
     let digest = CStr::from_bytes_until_nul(&sha).unwrap();
     let text = digest.to_str().unwrap();
     let assisted = frontend::fc_assisted_progress() != 0;
-    let hash = app::identity();
-    let engine = core::ffi::CStr::from_bytes_until_nul(&hash)
-        .expect("engine identity")
-        .to_str()
-        .expect("hexadecimal engine identity");
-    tape::open(archive, text, id, engine, app::probe(), assisted);
+    let setup = visits::PilotSetup::default();
+    let setup = if tape::replaying() {
+        setup
+    } else {
+        crate::lan_ffi::archive(archive, text, custom || assisted).unwrap_or(setup)
+    };
+    world(|r| camera_ffi::preferences(|p| setup.apply(r, p)));
+    tape::open(archive, sha, id, app::identity(), app::probe(), assisted);
     if !tape::replaying() {
         reports::visit(id, name, digest);
     }
@@ -243,25 +263,33 @@ pub(crate) fn result() {
         label.to_str().unwrap()
     );
     if status == flow::Status::Retry {
-        close(c"retry");
-        if !tape::retry(mode().into(), v.phase) {
+        let closed = close(End::Retry);
+        if !closed.allows_retry() || !tape::retry(mode().into(), v.phase) {
             world(|r| r.set_u8(crate::mainmenu::layout::PATH, 0));
         }
     }
 }
 
-pub(crate) fn failure() {
+pub(crate) fn cancel_launch(r: crate::records::Records<'_>) {
+    // A finished replay can still need the result picture to locate Quit.
     if wide::running() || tape::replaying() {
         return;
     }
-    let v = state().visit;
-    let custom = chooser::fc_custom_active() != 0;
-    if v.failed_load(custom, camera_ffi::preferences(|p| p.temporary())) {
-        close(c"load-failed");
-        if custom {
-            chooser::fc_custom_release();
+    match state().visit.at_setup() {
+        visits::Setup::Played => return, // menu() closes the live result after setup is restored.
+        visits::Setup::FailedLoad => {
+            close(End::Finish(c"load-failed"));
+        }
+        visits::Setup::NoVisit => {
+            // The archive never opened. There is no visit to close, but
+            // a direct retry can already have a snapshot and a pinned map.
+            tape::discard_pending();
+            if chooser::fc_custom_active() != 0 {
+                chooser::fc_custom_release();
+            }
         }
     }
+    crate::menu_ffi::discard_loading_card(r);
 }
 
 pub(crate) fn menu() {
@@ -269,7 +297,7 @@ pub(crate) fn menu() {
         return;
     }
     if let Some(reason) = state().visit.menu_reason() {
-        close(reason);
+        close(End::Finish(reason));
         snapshot(c"menu");
     }
     world(frontend::preferences::return_to_menu);

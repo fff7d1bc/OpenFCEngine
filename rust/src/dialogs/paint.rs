@@ -5,6 +5,7 @@ use crate::panel::Text;
 mod comparison;
 pub use comparison::Image;
 mod controls;
+mod network;
 mod replay;
 mod settings;
 
@@ -39,6 +40,13 @@ pub struct Frame<'a> {
 }
 
 impl<C: Canvas> Paint<'_, C> {
+    fn monitor(&mut self, x: i32, y: i32, ink: u32) {
+        self.rect(x - 25, y - 19, 50, 33, ink);
+        self.rect(x - 21, y - 15, 42, 25, INK);
+        self.rect(x - 4, y + 14, 8, 4, ink);
+        self.rect(x - 15, y + 18, 30, 4, ink)
+    }
+
     fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
         self.0.fill(Rect::new(x, y, w, h), color)
     }
@@ -290,6 +298,11 @@ impl<C: Canvas> Paint<'_, C> {
             Page::Guide => self.guide(f),
             Page::Control(v) => self.controls(f, v),
             Page::Home(status) => self.preferences(f, status),
+            Page::Network => self.network(f, None),
+            Page::Join(ip) => self.network(f, Some(ip)),
+            Page::Keypad(ip) => self.network(f, Some(ip)),
+            Page::Lobby(room) => self.lobby(f, room),
+            Page::Results => self.results(f),
             Page::Display(v) => self.display(f, v),
             Page::Audio(steps) => self.audio(f, steps),
             Page::Camera(cycle) => self.camera(f, *cycle),

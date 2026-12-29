@@ -84,6 +84,32 @@ pub struct Visit {
     pub outcome: Option<&'static CStr>,
 }
 
+/// Only entering setup ends an unfinished launch. An archive can also
+/// be opened again by the loader, or directly after a retry or transfer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Setup {
+    NoVisit,
+    FailedLoad,
+    Played,
+}
+
+/// A retry is a request from the mission, independent of the scoreboard
+/// outcome. The other endings only supply a label for the recording.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    Retry,
+    Finish(&'static CStr),
+}
+
+impl End {
+    pub fn reason(self) -> &'static CStr {
+        match self {
+            Self::Retry => c"retry",
+            Self::Finish(reason) => reason,
+        }
+    }
+}
+
 impl Visit {
     pub fn active(self) -> bool {
         self.archive.is_some()
@@ -92,8 +118,14 @@ impl Visit {
         self.first_update.is_some()
     }
 
-    pub fn failed_load(self, custom: bool, temporary: bool) -> bool {
-        (custom || temporary) && (!self.active() || !self.live())
+    pub fn at_setup(self) -> Setup {
+        if !self.active() {
+            Setup::NoVisit
+        } else if self.live() {
+            Setup::Played
+        } else {
+            Setup::FailedLoad
+        }
     }
 
     pub fn open(&mut self, archive: &'static CStr) {
@@ -217,7 +249,7 @@ mod tests {
             .apply(r, &mut cameras);
             assert_eq!(loaded_pilots(r, &mut cameras, false), None);
             assert_eq!((r.focused(), r.controlled_pilot()), (Some(0), Some(1)));
-            assert!(visit.failed_load(false, cameras.temporary()));
+            assert_eq!(visit.at_setup(), Setup::FailedLoad);
             assert!(close_pilots(r, &mut cameras));
             visit.close();
             assert_eq!((r.focused(), r.controlled_pilot()), (None, None));
@@ -232,7 +264,7 @@ mod tests {
             assert_eq!((r.focused(), r.controlled_pilot()), (Some(1), None));
             r.set_u32(PLAYER_COUNT, 2);
             visit.update(phase::PLAY, 1);
-            assert!(!visit.failed_load(true, cameras.temporary()));
+            assert_eq!(visit.at_setup(), Setup::Played);
             visit.result(Status::Retry);
             assert!(close_pilots(r, &mut cameras));
             visit.close();
@@ -288,6 +320,37 @@ mod tests {
         });
     }
     #[test]
+    fn setup_ends_a_failed_stock_launch_before_the_same_map_can_open_again() {
+        let mut v = Visit::default();
+        assert_eq!(v.at_setup(), Setup::NoVisit);
+        v.open(c"M2c");
+        assert_eq!(v.result(Status::Other), c"unclassified");
+        assert_eq!(v.menu_reason(), None); // A redraw is not a return to setup.
+        assert_eq!(v.at_setup(), Setup::FailedLoad);
+        assert_eq!(v.update_count(4), 0);
+        v.close();
+        assert_eq!(v.at_setup(), Setup::NoVisit);
+        assert_eq!(v.archive, None);
+
+        v.open(c"M2c");
+        assert_eq!(v.id, 2);
+        assert_eq!(v.outcome, None);
+        assert!(v.update(phase::PLAY, 5));
+        assert_eq!(v.result(Status::Retry), c"retry");
+        assert_eq!(v.at_setup(), Setup::Played);
+        v.close();
+        // A missing archive on a direct retry leaves the old update
+        // count intact. It must not be closed as another failed visit.
+        assert!(v.live());
+        assert_eq!(v.at_setup(), Setup::NoVisit);
+        v.open(c"M2c");
+        assert_eq!(v.id, 3);
+        assert!(v.update(phase::PLAY, 6));
+        assert_eq!(v.result(Status::Leave), c"leave");
+        assert_eq!(v.menu_reason(), Some(c"leave"));
+    }
+
+    #[test]
     fn only_a_first_world_step_makes_a_live_visit() {
         let mut v = Visit::default();
         assert!(!v.update(phase::PLAY, 4));
@@ -330,6 +393,8 @@ mod tests {
             v.scoreboard(phase::BOARD, a, b ^ 1);
             assert_eq!(v.result(Status::Retry), expect);
             assert_eq!(v.menu_reason(), Some(expect));
+            assert_eq!(End::Finish(expect).reason(), expect);
+            assert_eq!(End::Retry.reason(), c"retry");
             v.close();
             v.open(c"Mp");
             assert_eq!(v.result(Status::Defeat), c"defeat");

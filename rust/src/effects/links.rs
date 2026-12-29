@@ -1,47 +1,104 @@
 //! When an actor is replaced, its attached effects retain either a
 //! private model or a settled pose. The last retained effect can settle
 //! that model while other owners still use the link.
-use super::{Storage, World, pose};
-use crate::{actors::Actor, pool::Route, records::Records};
+use super::{ATTACHMENT, MODE, STOP, Storage, World, pose};
+use crate::{
+    actors::Actor,
+    contacts::{BASIS, ORIGIN},
+    pool::Route,
+    records::Records,
+};
 
 pub(crate) const ATTACHMENTS: u32 = 0x4a13e4;
+// A bound link keeps the actor key and ID where a detached pose stores
+// its first two basis words. A detached pose and a model share the same
+// basis and origin offsets. The source pointer can name a private copy.
+pub(crate) const ACTOR_KEY: u32 = BASIS;
+pub(super) const ACTOR_ID: u32 = ACTOR_KEY + 4;
 pub(crate) const SOURCE: u32 = 52;
 pub(crate) const KIND: u32 = 56;
 pub(crate) const FLAGS: u32 = 57;
+pub(super) const COUNT: u32 = 58;
+pub(super) const SCALE: u32 = 60;
+pub(super) const RETAINED: u32 = 62;
+pub(super) const U_SHIFT: u32 = 64;
+pub(super) const V_SHIFT: u32 = 65;
 pub(crate) const GROUPS: u32 = 66;
+pub(crate) const HANDLER: u32 = 72;
+
+// KIND says how to interpret the actor words. DETACHED records the later
+// loss of a live actor. A link created without an actor has no such loss.
+pub(crate) const BOUND: u8 = 0;
+pub(super) const UNBOUND: u8 = 1;
+pub(super) const DETACHED: u8 = 1;
+pub(crate) const OWNS_MODEL: u8 = 2;
+pub(super) const FIXED_POSE: u8 = 4;
+pub(super) const SETTLE: u8 = 8;
+
+/// Only the link update checks for a recycled actor slot. Other readers
+/// use the current binding until that update detaches it.
+pub(crate) fn actor(r: Records<'_>, link: u32) -> Option<Actor> {
+    if link == 0 || r.u8(link + KIND) != BOUND {
+        return None;
+    }
+    Actor::at(r.u32(link + ACTOR_KEY))
+}
+
+pub(crate) fn model(r: Records<'_>, link: u32) -> u32 {
+    if link == 0 { 0 } else { r.u32(link + SOURCE) }
+}
 
 pub(crate) fn shifts(r: Records<'_>, link: u32) -> Option<[u8; 2]> {
     if link == 0 {
         return None;
     }
-    let uv = [r.u8(link + 64), r.u8(link + 65)];
+    let uv = [r.u8(link + U_SHIFT), r.u8(link + V_SHIFT)];
     (uv != [0, 0]).then_some(uv)
 }
 
-const COUNT: u32 = 58;
-const RETAINED: u32 = 62;
-const DETACHED: u8 = 1;
-pub(crate) const OWNS_MODEL: u8 = 2;
-const FIXED_POSE: u8 = 4;
-const SETTLE: u8 = 8;
+/// Every owner keeps the link alive. Only owners without STOP count
+/// toward the decision to settle a private model during the link update.
+pub(super) fn add_owner(r: Records<'_>, owner: u32, link: u32, mode: u8) {
+    r.set_u32(owner + ATTACHMENT, link);
+    if link == 0 {
+        return;
+    }
+    r.set_u16(link + COUNT, r.u16(link + COUNT).wrapping_add(1));
+    if mode & STOP == 0 {
+        r.set_u16(link + RETAINED, r.u16(link + RETAINED).wrapping_add(1));
+    }
+}
+
+pub(super) fn remove_owner(r: Records<'_>, owner: u32) {
+    let link = r.u32(owner + ATTACHMENT);
+    if link == 0 {
+        return;
+    }
+    r.set_u16(link + COUNT, r.u16(link + COUNT).wrapping_sub(1));
+    // The first store can change either the mode or the link itself.
+    if r.u8(owner + MODE) & STOP == 0 {
+        let link = r.u32(owner + ATTACHMENT);
+        r.set_u16(link + RETAINED, r.u16(link + RETAINED).wrapping_sub(1));
+    }
+}
 
 fn settle(r: Records<'_>, link: u32, model: u32) {
     let mut snapshot = crate::contacts::Shape::at(model).pose(r);
     pose::socket(r, model, 255, false, |i, v| {
         snapshot.origin[i] = snapshot.origin[i].wrapping_add(v)
     });
-    crate::contacts::store_basis(r, link + 4, snapshot.basis);
-    crate::contacts::store_vector(r, link + 40, snapshot.origin);
+    crate::contacts::store_basis(r, link + BASIS, snapshot.basis);
+    crate::contacts::store_vector(r, link + ORIGIN, snapshot.origin);
     r.set_u32(link + SOURCE, 0);
 }
 
 impl<H: Storage> World<'_, H> {
     fn detach(&self, link: u32) {
         let r = self.r;
-        let Some(actor) = Actor::at(r.u32(link + 4)) else {
+        let Some(actor) = Actor::at(r.u32(link + ACTOR_KEY)) else {
             return;
         };
-        if actor.id(r) == r.u32(link + 8) {
+        if actor.id(r) == r.u32(link + ACTOR_ID) {
             return;
         }
         let mut flags = r.u8(link + FLAGS);
@@ -58,7 +115,7 @@ impl<H: Storage> World<'_, H> {
         } else {
             settle(r, link, model);
         }
-        r.set_u8(link + KIND, 1);
+        r.set_u8(link + KIND, UNBOUND);
         r.set_u8(link + FLAGS, flags | DETACHED);
     }
 
@@ -78,7 +135,7 @@ impl<H: Storage> World<'_, H> {
             if link == 0 {
                 break;
             }
-            if r.u8(link + KIND) == 0 {
+            if r.u8(link + KIND) == BOUND {
                 self.detach(link);
             }
             let mut flags = r.u8(link + FLAGS);
@@ -90,7 +147,7 @@ impl<H: Storage> World<'_, H> {
                 settle(r, link, model);
                 self.host.free(model);
                 flags = (flags & !(OWNS_MODEL | SETTLE)) | DETACHED;
-                r.set_u8(link + KIND, 1);
+                r.set_u8(link + KIND, UNBOUND);
             }
             r.set_u8(link + FLAGS, flags);
             if r.u16(link + COUNT) != 0 {
@@ -231,7 +288,7 @@ mod tests {
 
     #[test]
     fn failed_replacement_preserves_a_definition_but_releases_an_aggregate() {
-        use super::super::{catalogue::AGGREGATES, definition};
+        use super::super::{definition, groups::AGGREGATES};
         visit(|w| {
             let r = w.r;
             r.set_u8(DEF + 20, 4);

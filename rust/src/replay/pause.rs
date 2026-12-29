@@ -65,7 +65,7 @@ pub enum Choice {
     Mark,
     Note,
     Frame,
-    Speed(Speed),
+    Speed { rate: Speed, focus: i32 },
     Back,
     Compare,
     Next,
@@ -135,11 +135,63 @@ fn speed_label(speed: Speed) -> &'static str {
     speed.label().to_str().unwrap_or_default()
 }
 
+/// A mode says which panel needs input next. Playing here visits cached
+/// pictures. Only returning to the caller can advance the simulation.
 enum Mode {
     Menu(i32),
     Inspect,
     Play(u64),
     Compare { inspect: bool },
+    Leave(Leave),
+}
+
+struct Cursor {
+    head: u32,
+    at: Point,
+    selected: u32,
+    status: &'static CStr,
+}
+
+impl Cursor {
+    fn message(&mut self, status: &'static CStr) -> Mode {
+        self.status = status;
+        Mode::Menu(0)
+    }
+
+    fn destination(&self, after: AfterSeek) -> Destination {
+        Destination {
+            point: self.at,
+            bookmark: self.selected,
+            after,
+            restarted: true,
+        }
+    }
+
+    fn compare(&mut self, screen: &mut impl Screen, armed: u32, inspect: bool) -> Mode {
+        match screen.compare(self.at, self.head, armed) {
+            Comparison::Done if inspect => {
+                self.status = c"";
+                Mode::Inspect
+            }
+            Comparison::Done => self.message(c""),
+            Comparison::Unavailable => self.message(c"THIS FRAME CANNOT BE COMPARED."),
+            Comparison::Stop => Mode::Leave(Leave::Stop),
+            Comparison::Restart => {
+                let seek = self.destination(AfterSeek::Compare { inspect });
+                Mode::Leave(Leave::Restart(seek))
+            }
+        }
+    }
+}
+
+/// A timeline jump comes with its own clock, a step identifies a picture
+/// by tick and timed playback also carries the next presentation deadline.
+enum Move {
+    Jump(Point),
+    Bookmark(u32),
+    Rewind { inspect: bool },
+    Step(u32),
+    Play { tick: u32, deadline: u64 },
 }
 
 impl Review<'_> {
@@ -172,305 +224,307 @@ impl Review<'_> {
         true
     }
 
-    pub fn run(&mut self, screen: &mut impl Screen, head: u32, reached: bool) -> Leave {
-        let mut at = Point {
-            tick: head,
-            elapsed: self.playback.head.elapsed,
-        };
+    fn begin(&mut self, head: u32, reached: bool) -> (Cursor, Mode) {
         let p = &mut *self.playback;
         let seek = core::mem::take(&mut p.destination);
-        let mut selected = if reached { seek.bookmark } else { 0 };
-        let mut status = if reached && head > seek.point.tick && selected == 0 {
+        p.pause = false;
+        p.next_preview = 0;
+        p.pacing = Pacing::default();
+        let mut cursor = Cursor {
+            head,
+            at: Point {
+                tick: head,
+                elapsed: p.head.elapsed,
+            },
+            selected: 0,
+            status: c"",
+        };
+        if !reached {
+            return (cursor, Mode::Menu(0));
+        }
+
+        cursor.selected = seek.bookmark;
+        cursor.status = if head > seek.point.tick && seek.bookmark == 0 {
             c"NEXT AVAILABLE FRAME."
-        } else if seek.restarted && reached {
+        } else if seek.restarted {
             c"REWOUND."
-        } else if selected != 0 {
+        } else if seek.bookmark != 0 {
             c"BOOKMARK REACHED."
         } else {
             c""
         };
-        let mut mode = match (reached, seek.after) {
-            (true, AfterSeek::Inspect) => Mode::Inspect,
-            (true, AfterSeek::Compare { inspect })
-                if seek.compare_at(at, self.positions.latest()) =>
+        let mode = match seek.after {
+            AfterSeek::Pause => Mode::Menu(0),
+            AfterSeek::Inspect => Mode::Inspect,
+            AfterSeek::Compare { inspect }
+                if seek.compare_at(cursor.at, self.positions.latest()) =>
             {
                 Mode::Compare { inspect }
             }
-            (true, AfterSeek::Compare { .. }) => {
-                status = c"NO MATCHING PICTURE AT THE REQUESTED TICK.";
-                Mode::Menu(0)
+            AfterSeek::Compare { .. } => {
+                cursor.message(c"NO MATCHING PICTURE AT THE REQUESTED TICK.")
             }
-            _ => Mode::Menu(0),
         };
-        p.pause = false;
-        p.next_preview = 0;
-        p.pacing = Pacing::default();
-        if core::mem::take(&mut p.mark) && self.add(screen, at, false) {
-            status = c"BOOKMARK ADDED.";
+        (cursor, mode)
+    }
+
+    fn bookmark(&mut self, screen: &mut impl Screen, cursor: &mut Cursor, note: bool) -> Mode {
+        if !self.add(screen, cursor.at, note) {
+            return cursor.message(c"");
+        }
+        cursor.selected = 0;
+        cursor.message(if note {
+            c"NOTE ADDED."
+        } else {
+            c"BOOKMARK ADDED."
+        })
+    }
+
+    fn choose(&self, screen: &mut impl Screen, cursor: &Cursor, focus: i32) -> (Choice, u32) {
+        let at = cursor.at;
+        let head = cursor.head;
+        let marks = self.details.bookmarks(at.tick, cursor.selected);
+        let next = marks.next_row;
+        let pick = screen.menu(Menu {
+            at,
+            head,
+            status: cursor.status,
+            marks,
+            back: self.positions.back(at).tick,
+            focus,
+            speed: self.playback.speed,
+            details: self.details,
+            drift: self.edits.drift,
+            edited: self.prior || self.edits.count != 0,
+            picture: at.tick != head || at.tick == self.positions.latest(),
+            armed_tick: self.playback.armed_tick,
+            elapsed: self.playback.head.elapsed,
+        });
+        (pick, next)
+    }
+
+    fn menu(&mut self, screen: &mut impl Screen, cursor: &mut Cursor, focus: i32) -> Mode {
+        let (pick, next) = self.choose(screen, cursor, focus);
+        if screen.closed() {
+            return Mode::Leave(Leave::Stop);
+        }
+        let at = cursor.at;
+        let head = cursor.head;
+        let movement = match pick {
+            Choice::Resume if at.tick == head => return Mode::Leave(Leave::Resume),
+            Choice::Resume => {
+                let start = screen.now() * SECOND;
+                screen.log(format_args!(
+                    "viewer review play from={} to={} speed={}",
+                    at.tick,
+                    head,
+                    speed_label(self.playback.speed)
+                ));
+                return Mode::Play(start);
+            }
+            Choice::Speed { rate, focus } => {
+                if self.playback.speed != rate {
+                    self.playback.speed = rate;
+                    screen.log(format_args!(
+                        "viewer speed={} tick={}",
+                        speed_label(rate),
+                        at.tick
+                    ));
+                }
+                return Mode::Menu(focus);
+            }
+            Choice::Focus(n) => return Mode::Menu(n),
+            Choice::Stop => return Mode::Leave(Leave::Stop),
+            Choice::Compare => return Mode::Compare { inspect: false },
+            Choice::Frame => return Mode::Inspect,
+            Choice::Mark | Choice::Note => {
+                return self.bookmark(screen, cursor, pick == Choice::Note);
+            }
+            Choice::Next if next == 0 => return Mode::Menu(0),
+            Choice::Next => Move::Bookmark(next),
+            Choice::Back => Move::Rewind { inspect: false },
+            Choice::Seek(index) => {
+                let Some(to) = self.positions.seek(index) else {
+                    return Mode::Menu(0);
+                };
+                screen.log(format_args!(
+                    "viewer seek from={} target={} position={} speed={}",
+                    at.tick,
+                    to.tick,
+                    index,
+                    speed_label(self.playback.speed)
+                ));
+                if to.tick == at.tick {
+                    return cursor.message(c"ALREADY HERE.");
+                }
+                Move::Jump(to)
+            }
+        };
+        self.move_to(screen, cursor, movement)
+    }
+
+    fn inspect(
+        &mut self,
+        screen: &mut impl Screen,
+        cursor: &mut Cursor,
+        play: Option<u64>,
+    ) -> Mode {
+        let at = cursor.at;
+        let next = screen.next(at.tick);
+        let deadline = match (play, next) {
+            (Some(_), None) => return Mode::Leave(Leave::Resume),
+            (Some(time), Some(p)) => Some(
+                time + self
+                    .playback
+                    .speed
+                    .duration(p.elapsed.saturating_sub(at.elapsed)),
+            ),
+            (None, _) => None,
+        };
+        let step = screen.inspect(deadline.unwrap_or(0).div_ceil(SECOND));
+        if screen.closed() {
+            return Mode::Leave(Leave::Stop);
         }
 
-        while !screen.closed() {
-            let back = self.positions.back(at);
-            let mut dest = Destination {
-                point: Point {
-                    tick: 0,
-                    elapsed: at.elapsed,
-                },
-                ..Destination::default()
-            };
-            let mut inspect = false;
-            let mut action = match core::mem::replace(&mut mode, Mode::Menu(0)) {
-                Mode::Compare { inspect: keep } => {
-                    inspect = keep;
-                    Choice::Compare
-                }
-                Mode::Inspect => Choice::Frame,
-                Mode::Play(time) => {
-                    mode = Mode::Play(time);
-                    Choice::Frame
-                }
-                Mode::Menu(focus) => {
-                    let marks = self.details.bookmarks(at.tick, selected);
-                    let next = marks.next_row;
-                    let pick = screen.menu(Menu {
-                        at,
-                        head,
-                        status,
-                        marks,
-                        back: back.tick,
-                        focus,
-                        speed: self.playback.speed,
-                        details: self.details,
-                        drift: self.edits.drift,
-                        edited: self.prior || self.edits.count != 0,
-                        picture: at.tick != head || at.tick == self.positions.latest(),
-                        armed_tick: self.playback.armed_tick,
-                        elapsed: self.playback.head.elapsed,
-                    });
-                    if screen.closed() {
-                        return Leave::Stop;
-                    }
-                    match pick {
-                        Choice::Resume if at.tick == head => return Leave::Resume,
-                        Choice::Resume => {
-                            mode = Mode::Play(screen.now() * SECOND);
-                            screen.log(format_args!(
-                                "viewer review play from={} to={} speed={}",
-                                at.tick,
-                                head,
-                                speed_label(self.playback.speed)
-                            ));
-                            continue;
-                        }
-                        Choice::Speed(rate) => {
-                            mode = Mode::Menu(4);
-                            if self.playback.speed != rate {
-                                self.playback.speed = rate;
-                                screen.log(format_args!(
-                                    "viewer speed={} tick={}",
-                                    speed_label(rate),
-                                    at.tick
-                                ));
-                            }
-                            continue;
-                        }
-                        Choice::Focus(n) => {
-                            mode = Mode::Menu(n);
-                            continue;
-                        }
-                        Choice::Stop => return Leave::Stop,
-                        Choice::Next => {
-                            if next == 0 {
-                                continue;
-                            }
-                            dest.bookmark = next;
-                            dest.point = Point {
-                                tick: self.details.mark_tick(next),
-                                elapsed: self.details.marks[(next - 1) as usize].elapsed,
-                            };
-                        }
-                        Choice::Seek(index) => {
-                            let Some(to) = self.positions.seek(index) else {
-                                continue;
-                            };
-                            screen.log(format_args!(
-                                "viewer seek from={} target={} position={} speed={}",
-                                at.tick,
-                                to.tick,
-                                index,
-                                speed_label(self.playback.speed)
-                            ));
-                            if to.tick == at.tick {
-                                status = c"ALREADY HERE.";
-                                continue;
-                            }
-                            dest.point = to;
-                        }
-                        _ => {}
-                    }
-                    pick
-                }
-            };
-            if action == Choice::Frame {
-                let next = screen.next(at.tick);
-                let until = if let Mode::Play(ref mut time) = mode {
-                    let Some(next) = next else {
-                        return Leave::Resume;
-                    };
-                    *time += self
-                        .playback
-                        .speed
-                        .duration(next.elapsed.saturating_sub(at.elapsed));
-                    time.div_ceil(SECOND)
-                } else {
-                    0
+        let movement = match step {
+            Step::Forward | Step::Play if at.tick == cursor.head => {
+                return self.step_world(cursor);
+            }
+            Step::Forward | Step::Play => {
+                let Some(next) = next else {
+                    return cursor.message(c"FRAME UNAVAILABLE.");
                 };
-                let step = screen.inspect(until);
-                if screen.closed() {
-                    return Leave::Stop;
-                }
-                if step != Step::Play {
-                    mode = Mode::Menu(0);
-                }
-                match step {
-                    Step::Forward | Step::Play => {
-                        inspect = step == Step::Forward;
-                        if at.tick == head {
-                            if head < self.details.ticks {
-                                self.playback.destination = Destination {
-                                    point: Point {
-                                        tick: head + 1,
-                                        elapsed: 0,
-                                    },
-                                    after: AfterSeek::Inspect,
-                                    ..Destination::default()
-                                };
-                                return Leave::Resume;
-                            }
-                            status = c"LAST FRAME.";
-                            continue;
-                        }
-                        if let Some(next) = next {
-                            if matches!(mode, Mode::Play(_)) && next.tick == head {
-                                screen.log(format_args!("viewer review caught up tick={head}"));
-                                return Leave::Resume;
-                            }
-                            dest.point.tick = next.tick;
-                        }
+                if step == Step::Play
+                    && let Some(deadline) = deadline
+                {
+                    if next.tick == cursor.head {
+                        screen.log(format_args!("viewer review caught up tick={}", cursor.head));
+                        return Mode::Leave(Leave::Resume);
                     }
-                    Step::Previous => {
-                        dest.point.tick = screen
-                            .previous(at.tick)
-                            .unwrap_or(self.positions.previous());
-                        if dest.point.tick == 0 {
-                            status = c"FIRST FRAME.";
-                            continue;
-                        }
-                        inspect = true;
+                    Move::Play {
+                        tick: next.tick,
+                        deadline,
                     }
-                    Step::Rewind => {
-                        if back.tick == 0 {
-                            status = c"FIRST FRAME.";
-                            continue;
-                        }
-                        action = Choice::Back;
-                        inspect = true;
-                    }
-                    Step::Compare => {
-                        inspect = true;
-                        action = Choice::Compare;
-                    }
-                    Step::Note => action = Choice::Note,
-                    Step::Mark => action = Choice::Mark,
-                    Step::Unavailable => {
-                        status = c"FRAME UNAVAILABLE.";
-                        continue;
-                    }
-                    Step::Back => {
-                        status = c"";
-                        continue;
-                    }
-                }
-            }
-            match action {
-                Choice::Compare => {
-                    match screen.compare(at, head, self.playback.armed_tick) {
-                        Comparison::Done => {
-                            status = c"";
-                            if inspect {
-                                mode = Mode::Inspect;
-                            }
-                        }
-                        Comparison::Unavailable => status = c"THIS FRAME CANNOT BE COMPARED.",
-                        Comparison::Stop => return Leave::Stop,
-                        Comparison::Restart => {
-                            return Leave::Restart(Destination {
-                                point: at,
-                                bookmark: selected,
-                                after: AfterSeek::Compare { inspect },
-                                restarted: true,
-                            });
-                        }
-                    }
-                    continue;
-                }
-                Choice::Mark | Choice::Note => {
-                    if self.add(screen, at, action == Choice::Note) {
-                        status = if action == Choice::Note {
-                            c"NOTE ADDED."
-                        } else {
-                            c"BOOKMARK ADDED."
-                        };
-                        selected = 0;
-                    } else {
-                        status = c"";
-                    }
-                    continue;
-                }
-                Choice::Back => dest.point = back,
-                _ => {}
-            }
-            let want = dest.point.tick;
-            if want > head {
-                self.playback.destination = dest;
-                return Leave::Resume;
-            }
-            if let Some(shown) = screen.show(want) {
-                if !matches!(mode, Mode::Play(_)) {
-                    screen.log(format_args!(
-                        "viewer recent from={} target={} inspect={} speed={} bytes={}",
-                        at.tick,
-                        want,
-                        u8::from(inspect),
-                        speed_label(self.playback.speed),
-                        screen.bytes()
-                    ));
-                    screen.log(format_args!("viewer paused tick={want} target=1"));
-                }
-                if inspect {
-                    mode = Mode::Inspect;
-                }
-                at = shown;
-                selected = dest.bookmark;
-                status = if selected != 0 {
-                    c"BOOKMARK REACHED."
-                } else if action == Choice::Back {
-                    c"REWOUND."
                 } else {
-                    c""
-                };
-            } else if want != 0 && want < head {
-                dest.restarted = true;
-                if inspect {
-                    dest.after = AfterSeek::Inspect;
+                    Move::Step(next.tick)
                 }
-                return Leave::Restart(dest);
-            } else {
-                status = c"FRAME UNAVAILABLE.";
-                mode = Mode::Menu(0);
+            }
+            Step::Previous => {
+                let tick = screen
+                    .previous(at.tick)
+                    .unwrap_or_else(|| self.positions.previous());
+                if tick == 0 {
+                    return cursor.message(c"FIRST FRAME.");
+                }
+                Move::Step(tick)
+            }
+            Step::Rewind => Move::Rewind { inspect: true },
+            Step::Compare => return Mode::Compare { inspect: true },
+            Step::Note | Step::Mark => return self.bookmark(screen, cursor, step == Step::Note),
+            Step::Unavailable => return cursor.message(c"FRAME UNAVAILABLE."),
+            Step::Back => return cursor.message(c""),
+        };
+        self.move_to(screen, cursor, movement)
+    }
+
+    /// The caller consumes exactly one more input and reopens inspection.
+    fn step_world(&mut self, cursor: &mut Cursor) -> Mode {
+        if cursor.head >= self.details.ticks {
+            return cursor.message(c"LAST FRAME.");
+        }
+        self.playback.destination = Destination {
+            point: Point {
+                tick: cursor.head + 1,
+                elapsed: 0,
+            },
+            after: AfterSeek::Inspect,
+            ..Destination::default()
+        };
+        Mode::Leave(Leave::Resume)
+    }
+
+    fn move_to(&mut self, screen: &mut impl Screen, cursor: &mut Cursor, movement: Move) -> Mode {
+        let mut dest = Destination::default();
+        let mut status = c"";
+        match movement {
+            Move::Jump(point) => dest.point = point,
+            Move::Bookmark(row) => {
+                let Some(mark) = Destination::start(self.details, row) else {
+                    return Mode::Menu(0);
+                };
+                dest = mark;
+                status = c"BOOKMARK REACHED.";
+            }
+            Move::Rewind { inspect } => {
+                dest.point = self.positions.back(cursor.at);
+                if inspect && dest.point.tick == 0 {
+                    return cursor.message(c"FIRST FRAME.");
+                }
+                status = c"REWOUND.";
+            }
+            Move::Step(tick) | Move::Play { tick, .. } => {
+                dest.point = Point {
+                    tick,
+                    elapsed: cursor.at.elapsed,
+                };
             }
         }
-        Leave::Stop
+        let tick = dest.point.tick;
+        if tick > cursor.head {
+            self.playback.destination = dest;
+            return Mode::Leave(Leave::Resume);
+        }
+
+        let inspect = matches!(movement, Move::Step(_) | Move::Rewind { inspect: true });
+        let Some(shown) = screen.show(tick) else {
+            if tick == 0 || tick == cursor.head {
+                return cursor.message(c"FRAME UNAVAILABLE.");
+            }
+            dest.restarted = true;
+            if inspect {
+                dest.after = AfterSeek::Inspect;
+            }
+            return Mode::Leave(Leave::Restart(dest));
+        };
+        let from = cursor.at.tick;
+        cursor.at = shown;
+        cursor.selected = dest.bookmark;
+        cursor.status = status;
+        if let Move::Play { deadline, .. } = movement {
+            return Mode::Play(deadline);
+        }
+        screen.log(format_args!(
+            "viewer recent from={from} target={tick} inspect={} speed={} bytes={}",
+            u8::from(inspect),
+            speed_label(self.playback.speed),
+            screen.bytes()
+        ));
+        screen.log(format_args!("viewer paused tick={tick} target=1"));
+        if inspect {
+            Mode::Inspect
+        } else {
+            Mode::Menu(0)
+        }
+    }
+
+    pub fn run(&mut self, screen: &mut impl Screen, head: u32, reached: bool) -> Leave {
+        let (mut cursor, mut mode) = self.begin(head, reached);
+        if core::mem::take(&mut self.playback.mark) && self.add(screen, cursor.at, false) {
+            cursor.status = c"BOOKMARK ADDED.";
+        }
+
+        loop {
+            mode = match mode {
+                Mode::Leave(exit) => return exit,
+                _ if screen.closed() => return Leave::Stop,
+                Mode::Menu(focus) => self.menu(screen, &mut cursor, focus),
+                Mode::Inspect => self.inspect(screen, &mut cursor, None),
+                Mode::Play(time) => self.inspect(screen, &mut cursor, Some(time)),
+                Mode::Compare { inspect } => {
+                    cursor.compare(screen, self.playback.armed_tick, inspect)
+                }
+            };
+        }
     }
 }
 

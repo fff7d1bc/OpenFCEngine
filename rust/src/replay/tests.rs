@@ -3,8 +3,17 @@ use crate::{file_crc::crc32, profile::progress};
 use std::fmt::Write;
 
 fn tape(rows: &[&str]) -> String {
+    tape_for(1, rows)
+}
+
+fn tape_for(players: u8, rows: &[&str]) -> String {
+    tape_with(players, 0, "", rows)
+}
+
+fn tape_with(players: u8, mode: u8, extension: &str, rows: &[&str]) -> String {
     let mut progress = [0u8; progress::BYTES];
-    progress[19] = 1;
+    progress[progress::PLAYERS] = players;
+    progress[progress::MODE] = mode;
     progress[24..26].fill(16);
     progress[26..28].fill(32);
     let hex = progress.iter().fold(String::new(), |mut s, b| {
@@ -12,7 +21,7 @@ fn tape(rows: &[&str]) -> String {
         s
     });
     let head = format!(
-        "H version=1 exe={:064x} archive=Slim sha={:064x} progress={hex}",
+        "H version=1 exe={:064x} archive=Slim sha={:064x} progress={hex}{extension}",
         1, 2
     );
     let mut text = String::new();
@@ -27,6 +36,10 @@ fn tape(rows: &[&str]) -> String {
 }
 
 fn read(text: &str) -> Option<Recording> {
+    indexed(text, None)
+}
+
+fn indexed(text: &str, shortcuts: Option<&mut v1::Shortcuts>) -> Option<Recording> {
     let mut input = text.as_bytes();
     let len = input.len();
     let lines = v1::Lines::new(
@@ -37,12 +50,100 @@ fn read(text: &str) -> Option<Recording> {
         },
         len,
     )?;
-    v1::scan(lines, false, None, None)
+    v1::scan(lines, false, None, None, shortcuts)
 }
 
 const SEED: &str = "S seed=7";
 const INPUT: &str = "T tick=1 clock=8 delta=8 a=22 b=44 other=9";
 const END: &str = "Z tick=1 reason=leave";
+const JUMP: &str = "K tick=1 player=0 code=003fd863";
+const HEAL: &str = "K tick=1 player=1 code=0000004e";
+
+#[test]
+fn shared_results_are_opt_in_and_only_for_two_player_assault() {
+    let rows = [SEED, INPUT, END];
+    let plan = |players, mode, ext| read(&tape_with(players, mode, ext, &rows));
+    assert_eq!(plan(2, 0, "").unwrap().ballot, 0);
+    assert_eq!(plan(2, 0, " ballot=1").unwrap().ballot, 1);
+    for bad in [" ballot=1 ballot=1", " ballot=0", " ballot=2"] {
+        assert!(plan(2, 0, bad).is_none());
+    }
+    assert!(plan(1, 0, " ballot=1").is_none());
+    assert!(plan(2, 1, " ballot=1").is_none());
+}
+
+#[test]
+fn original_shortcuts_are_ordered_per_listener_and_independent_of_pause_actions() {
+    let rows = [
+        SEED,
+        INPUT,
+        "P tick=1",
+        JUMP,
+        HEAL,
+        "A tick=1 action=2",
+        "D tick=1 action=resume",
+        "E tick=1 kind=menu-clock clock=17",
+        "T tick=2 clock=16 delta=8 a=0 b=0 other=17",
+        "T tick=3 clock=24 delta=8 a=0 b=0 other=25",
+        "T tick=4 clock=32 delta=8 a=0 b=0 other=33",
+        "E tick=4 kind=map-clock clock=20",
+        "K tick=4 player=1 code=0000004e",
+        "Z tick=4 reason=leave",
+    ];
+    let mut keys = v1::Shortcuts::default();
+    let plan = indexed(&tape_for(2, &rows), Some(&mut keys)).unwrap();
+    assert_eq!(
+        (plan.ticks, plan.states, plan.map_clocks, plan.assisted),
+        (4, 1, 1, 0)
+    );
+    for tick in 0..=5 {
+        for player in 0..2 {
+            assert_eq!(
+                keys.due(tick, player),
+                tick == 1 || (tick == 4 && player == 1)
+            );
+        }
+    }
+    // Linked visits start with an empty schedule, even if an index is reused.
+    indexed(&tape(&[SEED, INPUT, END]), Some(&mut keys)).unwrap();
+    assert!(!keys.due(1, 0) && !keys.due(4, 1));
+}
+
+#[test]
+fn misplaced_unrecognized_or_ambiguous_shortcuts_reject_the_visit() {
+    assert!(read(&tape(&[SEED, INPUT, HEAL, END])).is_none());
+    assert!(
+        read(&tape(&[
+            SEED,
+            "K tick=0 player=0 code=0000004e",
+            INPUT,
+            END
+        ]))
+        .is_none()
+    );
+    for invalid in [
+        vec![HEAL, JUMP],
+        vec![JUMP, JUMP],
+        vec![HEAL, HEAL],
+        vec!["K tick=1 player=2 code=0000004e"],
+        vec!["K tick=1 player=00 code=0000004e"],
+        vec!["K tick=1 player=0 code=00000000"],
+        vec!["K tick=1 player=0 code=0000004E"],
+        vec!["K tick=1 player=0 code=4e"],
+        vec!["K tick=1 player=0 code=0000004e extra=0"],
+        vec!["K tick=2 player=0 code=0000004e"],
+        vec!["D tick=1 action=leave", JUMP],
+        vec!["D tick=1 action=resume", JUMP],
+        vec!["A tick=1 action=2", JUMP],
+        vec![JUMP, "P tick=1"],
+        vec![JUMP, "E tick=1 kind=map-clock clock=8"],
+    ] {
+        let mut rows = vec![SEED, INPUT];
+        rows.extend(invalid);
+        rows.push(END);
+        assert!(read(&tape_for(2, &rows)).is_none(), "{rows:?}");
+    }
+}
 
 #[test]
 fn command_sequence_crosses_io_blocks_without_retaining_the_visit() {
@@ -77,6 +178,51 @@ fn observations_are_neither_commands_nor_ticks() {
     );
     assert!(read(&tape(&[INPUT, END])).is_none());
     assert!(read(&tape(&[SEED, INPUT, END, SEED])).is_none());
+}
+
+#[test]
+fn menu_clocks_follow_one_dialog_on_the_same_sample() {
+    let resume = "D tick=1 action=resume cameras=007f010007110004";
+    let leave = "D tick=1 action=leave";
+    let clock = "E tick=1 kind=menu-clock clock=4294967295";
+    let map = "E tick=1 kind=map-clock clock=40";
+    for action in [resume, leave] {
+        let r = read(&tape(&[SEED, INPUT, map, action, clock, END])).unwrap();
+        assert_eq!((r.ticks, r.map_clocks), (1, 1));
+        assert!(read(&tape(&[SEED, INPUT, action, END])).is_some());
+    }
+    let next = "T tick=2 clock=20 delta=8 a=1 b=2 other=30";
+    assert!(
+        read(&tape(&[
+            SEED,
+            INPUT,
+            resume,
+            clock,
+            next,
+            "D tick=2 action=leave",
+            "E tick=2 kind=menu-clock clock=0",
+            "Z tick=2 reason=leave",
+        ]))
+        .is_some()
+    );
+    for invalid in [
+        vec![clock],
+        vec![resume, map, clock],
+        vec![resume, clock, map],
+        vec![resume, clock, clock],
+        vec![resume, clock, leave, clock],
+        vec![resume, "E tick=2 kind=menu-clock clock=1"],
+        vec![resume, "E tick=1 kind=menu-clock clock=01"],
+        vec![resume, "E tick=1 kind=menu-clock clock=4294967296"],
+        vec![resume, "E tick=1 kind=menu-clock clock=0 extra=0"],
+        vec![resume, "E tick=1 clock=0 kind=menu-clock"],
+        vec![resume, "E kind=menu-clock tick=1 clock=0"],
+    ] {
+        let mut rows = vec![SEED, INPUT];
+        rows.extend(invalid);
+        rows.push(END);
+        assert!(read(&tape(&rows)).is_none(), "{rows:?}");
+    }
 }
 
 #[test]
@@ -116,7 +262,7 @@ fn inspect_the_last_note_even_when_the_list_is_full() {
 }
 #[test]
 fn annotation_preserves_equal_tick_order_and_every_existing_row() {
-    let source = tape(&[SEED, INPUT, "P tick=1", "E tick=1 kind=mark", END]);
+    let source = tape(&[SEED, INPUT, "P tick=1", JUMP, "E tick=1 kind=mark", END]);
     let mut data = source.as_bytes();
     let lines = v1::Lines::new(
         |buf| {
@@ -142,7 +288,7 @@ fn annotation_preserves_equal_tick_order_and_every_existing_row() {
         true
     })
     .unwrap();
-    assert_eq!(out.rows, 9);
+    assert_eq!(out.rows, 10);
     assert_eq!(out.bytes, copy.len());
     let saved = std::str::from_utf8(&copy).unwrap();
     assert_eq!(
@@ -152,6 +298,7 @@ fn annotation_preserves_equal_tick_order_and_every_existing_row() {
             "E tick=0 kind=bookmark text=58",
             INPUT,
             "P tick=1",
+            JUMP,
             "E tick=1 kind=mark",
             "E tick=1 kind=bookmark text=5a",
             "E tick=1 kind=bookmark text=41",
@@ -169,6 +316,19 @@ fn annotation_preserves_equal_tick_order_and_every_existing_row() {
         catalogue::tail(b"\n00000000 Z n=7 tick=1 reason=exit\n", 230),
         Err(catalogue::DAMAGED)
     );
+}
+
+#[test]
+fn rejected_load_is_identifiable_but_never_playable() {
+    let load = tape(&[SEED, "B blocks=4", "Z tick=0 reason=load-failed"]);
+    let status = |bytes: &[u8]| catalogue::tail(bytes, bytes.len() as u64);
+    assert_eq!(status(load.as_bytes()), Err(catalogue::LOAD_FAILED));
+    assert!(read(&load).is_none());
+    // Neither an unrelated empty ending nor a damaged checksum is a load failure.
+    let empty = tape(&[SEED, "Z tick=0 reason=leave"]);
+    assert_eq!(status(empty.as_bytes()), Err(catalogue::DAMAGED));
+    let broken = empty.replace("reason=leave", "reason=load-failed");
+    assert_eq!(status(broken.as_bytes()), Err(catalogue::DAMAGED));
 }
 
 #[test]

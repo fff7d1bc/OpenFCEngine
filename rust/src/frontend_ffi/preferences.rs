@@ -78,7 +78,7 @@ fn writable() -> bool {
 pub(super) fn failed() -> u32 {
     ui(|u| u.ordinary.as_ref().map_or(0, |s| s.failed))
 }
-fn publish(changes: Preferences) -> Result {
+fn publish(changes: Preferences) -> profile::PreferenceResult {
     ui(|u| {
         let s = u.ordinary.as_mut().ok_or(Error::Io)?;
         let mut failed = s.failed;
@@ -135,7 +135,7 @@ pub(crate) extern "C" fn flush_camera() {
     }) {
         crate::log!(
             "camera memory save failed reason={}",
-            text(profile::description(e as i32))
+            text(profile::description(e.reason as i32))
         );
         return;
     }
@@ -366,17 +366,12 @@ fn save(mut changes: Preferences) -> bool {
     );
     if let Err(e) = publish(changes) {
         crate::log!(
-            "preferences save failed reason={}",
-            text(profile::description(e as i32))
+            "preferences save failed file={} reason={}",
+            e.file.map_or("none", |kind| text(kind.path())),
+            text(profile::description(e.reason as i32))
         );
-        notice(
-            c"PREFERENCES",
-            if e == Error::Partial || failed() != 0 {
-                c"SOME FILES MAY HAVE CHANGED. ACTIVE SETTINGS UNCHANGED.\nCHECK THE PROFILE FOLDER. RETRY IN PREFERENCES."
-            } else {
-                c"COULD NOT SAVE PREFERENCES. NO CHANGES APPLIED.\nCHECK THE PROFILE FOLDER AND RETRY."
-            },
-        );
+        let body = frontend::preferences::save_notice(e, failed());
+        notice(c"PREFERENCES", body.as_c_str());
         return false;
     }
     update(|s| {

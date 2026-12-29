@@ -93,6 +93,7 @@ pub(crate) fn view(r: Records<'_>, slot: u32) {
         },
         |shape| crate::render::shadow::draw(r, &crate::render_ffi::Display, shape),
     );
+    crate::render_ffi::wide::margins(r, slot);
 }
 
 #[cfg(feature = "module-tests")]

@@ -453,7 +453,19 @@ class BuildBoundary(unittest.TestCase):
             first = path.stat().st_mtime_ns
             build.title(directory)
             self.assertIn('1970-01-01 | aaaaaaaaaaaa', path.read_text())
+            self.assertRegex(path.read_text(), r'#define FC_LAN_RULES 0x[0-9a-f]{16}ULL')
             self.assertEqual(path.stat().st_mtime_ns, first)
+
+    def test_lan_rules_ignore_platform_line_endings_and_track_source_changes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(build, 'ROOT', Path(tmp)), \
+                patch.object(sources, 'RUST', ('pilot.rs',)):
+            path = Path(tmp)/'pilot.rs'
+            path.write_bytes(b'fn manual() {}\r\n')
+            key = build.lan_rules()
+            path.write_bytes(b'fn manual() {}\n')
+            self.assertEqual(key, build.lan_rules())
+            path.write_bytes(b'fn assisted() {}\n')
+            self.assertNotEqual(key, build.lan_rules())
 
 
 if __name__ == '__main__':

@@ -14,6 +14,7 @@ use crate::{
     },
 };
 use core::{cell::Cell, ops::Range};
+mod actors;
 mod compose;
 mod depth;
 mod effects;
@@ -192,6 +193,7 @@ impl Counts {
 }
 
 pub struct Camera {
+    field: Option<terrain::Field>,
     check: Validation,
     allocated: bool,
     margin: u32,
@@ -216,6 +218,7 @@ pub struct Camera {
 impl Camera {
     pub const fn new() -> Self {
         Self {
+            field: None,
             check: Validation(Cell::new(0)),
             allocated: false,
             margin: 0,
@@ -252,6 +255,7 @@ impl Camera {
         self.counts.refused = self.counts.refused.wrapping_add(1);
     }
     fn begin(&mut self, capture: u32) {
+        self.field = None;
         self.margin = 0;
         self.world = 0..0;
         self.head = None;

@@ -3,9 +3,9 @@
 //! taken at a specific point in their parent's update.
 use super::{Actor, Records, class, handler, messages};
 use crate::actors::fields::{
-    BANDS, CENTER, CHANNEL, CLASS, CONTACT_DAMAGE as DAMAGE, DAMAGE_KIND as LEVEL, DIRECTION,
-    EVENT_SCRIPT, GROUP, HEALTH, HIT_SCRIPT, KILLER, MARKER, MAX_HEALTH as LIMIT, NUMBER, POSITION,
-    REMAINS, RETIRE_SCRIPT, TEAM, U_SHIFT, V_SHIFT, VOICE,
+    BANDS, CENTER, CHANNEL, CLASS, CONTACT_DAMAGE as DAMAGE, DAMAGE_KIND, DIRECTION, EVENT_SCRIPT,
+    GROUP, HEALTH, HIT_SCRIPT, KILLER, MARKER, MAX_HEALTH as LIMIT, NUMBER, POSITION, REMAINS,
+    RETIRE_SCRIPT, TEAM, U_SHIFT, V_SHIFT, VOICE,
 };
 use crate::contacts::{Shape, store_vector, vector};
 use crate::geometry::Vec3;
@@ -173,7 +173,7 @@ fn bind(r: Records<'_>, body: Actor, definition: u32, seed: Option<Seed>) {
     r.set_u16(actor + NUMBER, half(0, |s| s.number));
     r.set_u8(actor + GROUP, byte(29, |s| s.group));
     r.set_u8(actor + CLASS, byte(4, |s| s.kind));
-    r.set_u8(actor + LEVEL, byte(31, |s| s.damage_kind).min(15));
+    r.set_u8(actor + DAMAGE_KIND, byte(31, |s| s.damage_kind).min(15));
     r.set_u8(actor + BANDS, byte(32, |s| s.bands));
     r.set_u8(actor + CHANNEL, byte(33, |s| s.channel));
     r.set_u8(actor + VOICE, 255);

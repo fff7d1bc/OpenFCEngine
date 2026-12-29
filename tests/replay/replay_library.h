@@ -5,7 +5,9 @@
 #include "replay_note.h"
 
 enum { FC_REPLAY_MARK_LIMIT=128 };
-enum fc_replay_status { FC_REPLAY_READY, FC_REPLAY_INCOMPLETE, FC_REPLAY_DAMAGED };
+enum fc_replay_status {
+    FC_REPLAY_READY, FC_REPLAY_INCOMPLETE, FC_REPLAY_DAMAGED, FC_REPLAY_LOAD_FAILED
+};
 
 typedef struct {
     uint32_t tick;

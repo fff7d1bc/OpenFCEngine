@@ -5,6 +5,10 @@
 use crate::{
     actors::Actor,
     contacts::{basis, packed, store_basis, store_vector, vector},
+    effects::{
+        ATTACHMENT, DEFER, DEFINITION, DURATION, FINAL_TIMER, FLAGS, MODE, POLICY, POSE, REMOVE,
+        links,
+    },
     geometry::{Joint, Pose, Rig, Vec3, guidance, model_vector, normalize, rotate, world_axes},
     pool::Route,
     records::Records,
@@ -20,21 +24,11 @@ mod motion;
 #[cfg(test)]
 mod tests;
 
-const FINAL_TIMER: u32 = 12;
-const FLAGS: u32 = 15;
-const MODE: u32 = 16;
-const DURATION: u32 = 22;
-const POLICY: u32 = 26;
-const ATTACHMENT: u32 = 28;
-const DEFINITION: u32 = 32;
-const POSE: u32 = 52;
 const SUCCESSOR: u32 = 100;
 const CHILD: u32 = 101;
 const PIECE_FLAGS: u32 = 123;
 const MODEL_STATE: u32 = 128; // loose faces reuse this for a material table
 const HEAD: u32 = 132;
-const REMOVE: u8 = 1;
-const DEFER: u8 = 8;
 const WHOLE: u8 = 8;
 const BREAKUP: u8 = 16;
 
@@ -83,9 +77,6 @@ fn signed(r: Records<'_>, field: u32) -> i32 {
 }
 fn bank(r: Records<'_>, owner: u32) -> u32 {
     u32::from((r.u8(owner + MODE) >> 1) & 1)
-}
-fn source(r: Records<'_>, link: u32) -> u32 {
-    if link == 0 { 0 } else { r.u32(link + 52) }
 }
 fn finish(r: Records<'_>, owner: u32) {
     r.set_u8(owner + FLAGS, r.u8(owner + FLAGS) | REMOVE);

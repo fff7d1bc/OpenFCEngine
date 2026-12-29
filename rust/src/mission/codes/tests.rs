@@ -1,4 +1,5 @@
 use super::*;
+use crate::actors::fields::BANDS;
 use crate::{records::fixture, weapons::ammo::Bank};
 use core::cell::Cell;
 
@@ -44,6 +45,29 @@ fn mission(body: impl FnOnce(Records<'_>, Actor, &Meter)) {
             },
         );
     })
+}
+
+#[test]
+fn original_accumulators_retain_their_meaning_with_earlier_keys() {
+    use Action::*;
+    for (word, action) in [
+        (0xfeac, Boost(0)),
+        (0x15ee, Boost(1)),
+        (0x1d27, Boost(2)),
+        (0x722d, Refill(0)),
+        (0xe1e1, Refill(1)),
+        (0x11d2, Refill(2)),
+        (0x3786, Points),
+        (0x4eb1, ChangeTexture),
+        (0x7788, Finish),
+        (0xf0c9, Override),
+        (0x3fd863, Jump),
+        (0x4e, Restore),
+        (0x28f14, RaiseLimit),
+    ] {
+        assert_eq!(decode(word), Some(action));
+        assert_eq!(decode(0xffc00000 | word), Some(action));
+    }
 }
 
 #[test]

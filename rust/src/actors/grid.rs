@@ -285,6 +285,39 @@ pub fn prepare(r: Records<'_>, events: &mut impl pairs::Events) {
     visit(r, area, events);
 }
 
+/// Query the active roster without admitting anything to the contact grid.
+/// The two views use different admission rules. Consult the actual draw
+/// list for the requested slot instead of guessing which rule applied.
+pub(crate) fn missing_models(
+    r: Records<'_>,
+    slot: u32,
+    mut in_view: impl FnMut(i32, i32, u32) -> bool,
+    mut visit: impl FnMut(Actor),
+) {
+    let camera = Camera::at(r, slot);
+    if !(0..LIST_LIMIT).contains(&camera.count) {
+        return;
+    }
+    let mut keys = [0; LIST_LIMIT as usize];
+    let drawn = &mut keys[..camera.count as usize];
+    for (i, key) in drawn.iter_mut().enumerate() {
+        *key = r.u32(camera.list + 4 * i as u32);
+    }
+    for actor in participants(r, Extent::Initial) {
+        if drawn.contains(&actor.key()) {
+            continue;
+        }
+        let shape = actor.shape();
+        let [x, _, z] = shape.center(r);
+        let radius = shape.volume_radius(r);
+        let x = edge(x, camera.x, radius);
+        let z = edge(z, camera.z, radius);
+        if in_view(x >> 17, z >> 17, bit(x, z)) {
+            visit(actor);
+        }
+    }
+}
+
 /// The model pass takes its count and list once. It can replace either
 /// before shadows are cast. Entries within each list remain live.
 pub fn draw(
@@ -455,6 +488,51 @@ mod tests {
         fn hit(&mut self, _: Actor, _: u32, _: Actor, _: u32) {
             panic!("unexpected collision")
         }
+    }
+
+    #[test]
+    fn wider_models_are_read_only_and_respect_each_slots_actual_list() {
+        fixture(0x400000, 0x130000, |r| {
+            let gun = Actor::at(0x405000).unwrap();
+            let base = Actor::at(0x406000).unwrap();
+            r.set_u32(SESSION, 0x403000);
+            r.set_u32(PLAYER_COUNT, 2);
+            r.set_u32(CELLS, 0x400000);
+            r.set_u32(LISTS, 0x410000);
+            r.set_u32(LISTS + 4, 0x411000);
+            r.active().set_count(2);
+            // Same placement, different radii. The nearer edges straddle
+            // the subcell boundary. View two admits the whole tile.
+            for (i, actor, radius) in [(0, gun, 110), (1, base, 90)] {
+                r.active().set(i, Some(actor));
+                r.set_u32(actor.key() + fields::ID, i + 1);
+                r.set_u32(actor.shape().key() + crate::contacts::CENTER, 32768 + 100);
+                r.set_u32(actor.shape().key() + crate::contacts::VOLUME_RADIUS, radius);
+            }
+            r.set_u32(FIELDS, 0x8000);
+            r.set_u32(FIELDS + 20 * TILES * TILES, 0x8000);
+            prepare(r, &mut Alone);
+            let collect = |slot, mask| {
+                let mut out = Vec::new();
+                missing_models(
+                    r,
+                    slot,
+                    |x, z, bit| x == 0 && z == 0 && mask & bit != 0,
+                    |actor| out.push(actor),
+                );
+                out
+            };
+            assert!(collect(0, 0x8000).is_empty());
+            assert_eq!(collect(0, 0x8800), [base]);
+            assert!(collect(1, 0x8800).is_empty());
+            assert_eq!(r.u32(COUNTS), 1);
+            assert_eq!(r.u32(COUNTS + 4), 2);
+            assert_eq!(r.u32(0x410000), gun.key());
+            assert_eq!(r.u32(FIELDS), 0x8000);
+            assert_eq!(r.u32(node(1)), gun.key());
+            r.set_u32(base.key() + fields::ID, 0);
+            assert!(collect(0, 0xffff).is_empty());
+        });
     }
 
     #[test]

@@ -1,20 +1,22 @@
 //! Reacquisition precedes source validation. Companion searches run after
 //! validation and can see changes made by each preceding launch and effect.
 use super::{
-    Actor, MODE, Motion, NOMINAL, POSITION, PROXY, PROXY_OWNER, RANGE, Records, SOURCE, SPEED,
-    STRAIGHT, SUBTYPE, TARGET, TARGET_ID, TIMER, TRACK, Vec3, half, normalize, vector,
+    Actor, Motion, POSITION, PROXY, PROXY_OWNER, Records, SPEED, Vec3, half, normalize, vector,
 };
 use crate::actors::fields;
-use crate::actors::fields::{BANDS, DAMAGE_KIND};
 use crate::geometry::dot;
 use crate::targeting::search::Query;
 use crate::weapons::launch::{Guided, Projectile, Spec};
+use crate::weapons::projectile::layout::{
+    SOURCE,
+    shot::{
+        ACCELERATION, BLAST, CHILD_EFFECT, GUIDANCE_TICKS, MODE, NOMINAL, OPERAND, OPTIONS, RANGE,
+        SELECTOR, STRAIGHT, SUBTYPE, TARGET, TIMER, TRACK,
+    },
+};
 
-const SELECTOR: u32 = 221;
-pub(super) const OPERAND: u32 = 216;
 const ENEMY_SCAN: u8 = 255;
 const CHILD: u8 = 3;
-const CHILD_EFFECT: u32 = 115;
 
 pub trait Guidance: Motion {
     fn impact(&self, r: Records<'_>, actor: Actor, selector: u8, mask: u16);
@@ -33,7 +35,7 @@ pub trait Guidance: Motion {
 }
 
 fn target(r: Records<'_>, actor: Option<Actor>) -> Option<Actor> {
-    Actor::at(r.u32(actor?.key() + TARGET))
+    Actor::at(r.u32(actor?.key() + TARGET.key))
 }
 
 fn select(
@@ -45,7 +47,7 @@ fn select(
 ) -> Option<Actor> {
     let a = shot.key();
     let selector = r.u8(a + SELECTOR);
-    let source = Actor::at(r.u32(a + SOURCE));
+    let source = Actor::at(r.u32(a + SOURCE.key));
     let range = (half(r, a + RANGE) << 8) as u32;
     if selector != ENEMY_SCAN {
         let query = Query {
@@ -70,16 +72,16 @@ fn select(
 
 pub(super) fn reacquire(r: Records<'_>, world: &impl Guidance, shot: Actor) {
     let a = shot.key();
-    let mask = (r.u8(a + DAMAGE_KIND) >> 3) & 0x1e;
-    world.impact(r, shot, r.u8(a + BANDS), mask.into());
+    let mask = shot.impact_channels(r);
+    world.impact(r, shot, shot.effect_selector(r), mask.into());
     let Some(next) = select(r, world, shot, Some(shot), false) else {
         r.set_u32(a + MODE, STRAIGHT);
         return;
     };
-    r.set_u16(a + TIMER, 1500);
+    r.set_u16(a + TIMER, GUIDANCE_TICKS);
     r.set_u32(a + MODE, TRACK);
-    r.set_u32(a + TARGET_ID, next.id(r));
-    r.set_u32(a + TARGET, next.key());
+    r.set_u32(a + TARGET.id, next.id(r));
+    r.set_u32(a + TARGET.key, next.key());
     // Reacquisition uses nominal speed before acceleration scales it.
     r.set_u32(a + SPEED, half(r, a + NOMINAL) as u32);
 }
@@ -98,11 +100,11 @@ pub(super) fn split(r: Records<'_>, world: &impl Guidance, shot: Actor) {
     let a = shot.key();
     let spec = Spec {
         rate: r.u16(a + NOMINAL),
-        amount: r.u16(a + 26),
-        acceleration: r.u16(a + 210),
+        amount: r.u16(a + fields::CONTACT_DAMAGE),
+        acceleration: r.u16(a + ACCELERATION),
         reach: r.u16(a + RANGE) << 4,
-        spread: (half(r, a + 208) >> 4) as u16,
-        bands: r.u8(a + BANDS),
+        spread: (half(r, a + BLAST) >> 4) as u16,
+        bands: shot.effect_selector(r),
         channel: 0,
     };
     let mut previous = None;
@@ -117,13 +119,13 @@ pub(super) fn split(r: Records<'_>, world: &impl Guidance, shot: Actor) {
         let Some(direction) = direction(r, shot, next, lane) else {
             break;
         };
-        let Some(source) = Actor::at(r.u32(a + SOURCE)) else {
+        let Some(source) = Actor::at(r.u32(a + SOURCE.key)) else {
             break;
         };
         let guided = Guided {
             direction,
             target: next.key(),
-            options: r.u32(a + 228),
+            options: r.u32(a + OPTIONS),
             operand: 0,
             subtype: CHILD,
             selector: 0,

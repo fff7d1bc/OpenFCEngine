@@ -5,7 +5,7 @@ use super::{
     aiming::{self, Armed, CLOCK, FRAME, TARGET, WEAPON, signed},
     messages,
 };
-use crate::actors::fields::{DIRECTION, SPEED};
+use crate::actors::fields::{DIRECTION, HEALTH, SPEED};
 use crate::{
     contacts::{store_vector, vector},
     geometry::{Vec3, folded_length, product, world_axes},
@@ -89,6 +89,10 @@ fn fraction(distance: i32, span: i32) -> i32 {
     product((0x8000_0000u32 / divisor) as i32, distance)
 }
 
+pub(crate) fn draw_groups(r: Records<'_>, actor: Actor) -> u8 {
+    r.u8(actor.key() + GROUPS)
+}
+
 impl<H: Events> Deployment<'_, H> {
     fn key(&self) -> u32 {
         self.actor.key()
@@ -103,7 +107,7 @@ impl<H: Events> Deployment<'_, H> {
         self.r.u32(self.r.u32(self.actor.shape().key()) + 16)
     }
     pub fn groups(&self) -> u8 {
-        self.r.u8(self.key() + GROUPS)
+        draw_groups(self.r, self.actor)
     }
 
     fn path(&self, def: u32) {
@@ -400,7 +404,7 @@ impl<H: Events> Deployment<'_, H> {
             let packet = self.host.step(elapsed);
             self.host.bounds(r.u16(a + FRAME) as i16);
             if packet & !1 == 6 {
-                r.set_u16(a + 28, u16::MAX);
+                r.set_u16(a + HEALTH, u16::MAX);
                 r.set_u8(a + STATE, FINISHED);
             }
             return;
@@ -438,12 +442,12 @@ impl<H: Events> Deployment<'_, H> {
         }
         self.host.select(code.into(), true);
         let flags = self.actor.flags(r);
-        let bands = r.u8(a + 32);
+        let selector = self.actor.effect_selector(r);
         self.actor.set_flags(r, flags | 1);
-        let mask = (r.u8(a + 25) >> 3) & 0x1e;
-        r.set_u16(a + 28, 1);
+        let mask = self.actor.impact_channels(r);
+        r.set_u16(a + HEALTH, 1);
         r.set_u8(a + STATE, DYING);
-        self.host.impact(bands, mask);
+        self.host.impact(selector, mask);
         true
     }
 }

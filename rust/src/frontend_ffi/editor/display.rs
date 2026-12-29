@@ -6,6 +6,7 @@ use crate::{
         Display,
         picture::{self, Edit, Picture, RATIOS, RESOLUTION, TEXTURES},
     },
+    frontend::display::{Control, MENU},
     profile::settings::FLASH,
     render::{classic::brightness, output, screen::Scale},
 };
@@ -67,30 +68,6 @@ pub(super) fn sized(page: Dialog<'_>, focus: &mut i32) -> i32 {
     )
 }
 
-const PRESET: usize = 5;
-const HD: [Edit; 6] = [
-    Edit::Preset,
-    Edit::Hud,
-    Edit::Shadows,
-    Edit::Filter,
-    Edit::Upscaling,
-    Edit::Msaa,
-];
-const TIPS: [Line<'static>; 13] = [
-    b"BORDERLESS FILLS THE MONITOR. F11 SWITCHES IN PLAY.",
-    b"480P ORIGINAL USES THE CPU. HD USES THE GPU.",
-    b"CHOOSE THE SHAPE OF THE GAME VIEW.",
-    b"F12 CYCLES THE FIVE FILTERS DURING 480P PLAY.",
-    b"BLACK OR BLURRED BORDERS AROUND MENUS AND 480P PLAY.",
-    b"CLASSIC AND ENHANCED BOTH USE HD GPU RENDERING.",
-    b"MOVE THE HUD TO THE SIDES OF THE WIDESCREEN VIEW.",
-    b"SURFACE SHADOWS FOLLOW THE GROUND BELOW EACH UNIT.",
-    b"SOFT FILTERING BLENDS NEARBY PIXELS DURING PLAY.",
-    b"ENLARGE WORLD TEXTURES WHEN THE MISSION LOADS.",
-    b"4X MSAA SMOOTHS EDGES AND USES MORE VIDEO MEMORY.",
-    b"BRIGHTNESS, SCREEN FLASH, LIGHTING AND HD EFFECTS.",
-    b"CHOOSE SAVE CHANGES IN PREFERENCES TO APPLY.",
-];
 fn status(o: Options, paused: bool) -> Line<'static> {
     let p = o.picture;
     if paused {
@@ -117,55 +94,14 @@ pub(super) fn page(o: Options, paused: bool) -> Dialog<'static> {
     let view = Display {
         width: size.w,
         height: size.h,
-        first_hd: PRESET as i32,
         locked: paused,
         aspect,
-        pickers: 0b1111 | 1 << PRESET | 1 << 9,
         status: status(o, paused),
         ..Display::default()
     };
-    let mut d = dialog(
-        b"DISPLAY",
-        b"",
-        &[
-            b"WINDOW MODE",
-            b"RESOLUTION",
-            b"ASPECT RATIO",
-            b"480P SCALING",
-            b"SIDE BARS",
-            b"HD PRESET",
-            b"HUD",
-            b"SHADOWS",
-            b"TEXTURE FILTERING",
-            b"TEXTURE UPSCALING",
-            b"EDGES",
-            b"PICTURE OPTIONS",
-            BACK_TO_PREFS,
-        ],
-        Page::Display(view),
-    );
-    let mut hints: [Line<'_>; MAX_ROWS] = [b""; MAX_ROWS];
-    hints[..TIPS.len()].copy_from_slice(&TIPS);
-    d.hints = Some(hints);
-    d.values[..PRESET].copy_from_slice(&[
-        Some(mode(o.mode).as_bytes()),
-        Some(RESOLUTION[p.height as usize]),
-        Some(aspect),
-        Some(Scale::ALL[o.scale as usize].name().to_bytes()),
-        Some(if o.bars != 0 { b"BLUR" } else { b"BLACK" }),
-    ]);
-    d.inactive = if p.height == 0 { 1 << 2 } else { 1 << 3 };
-    for (i, edit) in HD.into_iter().enumerate() {
-        d.values[PRESET + i] = Some(p.value(edit));
-        if p.height == 0 || (edit == Edit::Hud && p.aspect == 0) {
-            d.inactive |= 1 << (PRESET + i);
-        }
-    }
-    if paused {
-        d.inactive |= 0b111;
-    }
-    d
+    MENU.page(o, mode(o.mode).as_bytes(), view)
 }
+
 fn size(p: &mut Picture, resolution: bool, title: Line<'_>, current: Line<'_>) {
     let labels = if resolution {
         RESOLUTION.as_slice()
@@ -208,13 +144,16 @@ pub(super) fn edit(o: &mut Options, paused: bool) {
         let d = page(*o, paused);
         let choice = sized(d, &mut focus);
         let (row, _) = setting(choice);
-        if closing() || !(0..d.rows - 1).contains(&row) {
+        if closing() {
             return;
         }
+        let Some(control) = MENU.control(row) else {
+            return;
+        };
         let (title, current) = (d.label(row), d.value(row).unwrap_or_default());
         let p = &mut o.picture;
-        match row {
-            0 => {
+        match control {
+            Control::Window => {
                 if let Some(mode) = pick(
                     title,
                     current,
@@ -225,8 +164,10 @@ pub(super) fn edit(o: &mut Options, paused: bool) {
                     o.mode = mode;
                 }
             }
-            1 | 2 => size(p, row == 1, title, current),
-            3 => {
+            Control::Resolution | Control::Aspect => {
+                size(p, control == Control::Resolution, title, current)
+            }
+            Control::Scaling => {
                 if let Some(scale) = pick(
                     title,
                     current,
@@ -237,8 +178,8 @@ pub(super) fn edit(o: &mut Options, paused: bool) {
                     o.scale = scale;
                 }
             }
-            4 => o.bars ^= 1,
-            5 => {
+            Control::Bars => o.bars ^= 1,
+            Control::Adjust(Edit::Preset) => {
                 if let Some(next) = pick(
                     title,
                     current,
@@ -250,7 +191,7 @@ pub(super) fn edit(o: &mut Options, paused: bool) {
                     p.apply(next)
                 }
             }
-            9 => {
+            Control::Adjust(Edit::Upscaling) => {
                 let selected = TEXTURES
                     .iter()
                     .position(|&t| t == p.texture)
@@ -265,8 +206,9 @@ pub(super) fn edit(o: &mut Options, paused: bool) {
                     p.texture = TEXTURES[next as usize]
                 }
             }
-            11 => effects(p),
-            _ => p.adjust(HD[row as usize - PRESET], false, 0),
+            Control::Effects => effects(p),
+            Control::Adjust(edit) => p.adjust(edit, false, 0),
+            Control::Back => return,
         }
     }
 }
@@ -299,7 +241,7 @@ fn effects(p: &mut Picture) {
         } else {
             b"AT 480P THIS CHANGES THE WHOLE GAME PICTURE."
         },
-        b"REDUCES THE BRIGHT FLASH WHEN YOU RESPAWN.",
+        b"DIMS FLASHES FROM NEARBY BLASTS AND TELEPORTS.",
         b"FADE SHARP EDGES WHERE GLOWS MEET UNEVEN GROUND.",
         b"FLASHES AND FIRE LIGHT NEARBY SURFACES.",
         b"WORKS WITH OR WITHOUT DYNAMIC LIGHTS ON THE GROUND.",

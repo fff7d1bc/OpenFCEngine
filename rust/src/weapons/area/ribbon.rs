@@ -22,7 +22,10 @@ use core::array::from_fn;
 mod chain;
 
 use crate::actors::PLAYER_COUNT;
-use crate::effects::MODES;
+use crate::effects::{
+    ATTACHMENT, DEFINITION, FLAGS as FX_FLAGS, METHOD as FX_METHOD, MODE as FX_MODE, MODES, links,
+    request::Placement,
+};
 pub(crate) const PENDING: u32 = 0x4a2cb4;
 const FLOW: u32 = 0x4a2c60;
 
@@ -40,11 +43,6 @@ const STOP_ON_HIT: u8 = 4;
 const SKIP: u8 = 8;
 const POINT_DURATION: u32 = 50;
 
-const FX_FLAGS: u32 = 15;
-const FX_MODE: u32 = 16;
-const ATTACHMENT: u32 = 28;
-const DEFINITION: u32 = 32;
-const FX_METHOD: u32 = 36;
 const FIRST_LEAF: u32 = 104;
 const FLAGS: u32 = 142;
 const SPACING: u32 = 144;
@@ -199,8 +197,8 @@ fn project(dot: i32, scale: i32) -> i32 {
 
 fn flow(r: Records<'_>, owner: u32, origin: u32) -> u32 {
     let link = r.u32(owner + ATTACHMENT);
-    let node = r.u32(r.u32(link + 72));
-    let basis = if link == 0 { 0 } else { r.u32(link + 52) };
+    let node = r.u32(r.u32(link + links::HANDLER));
+    let basis = links::model(r, link);
     let source = r.u32(node + SOURCE);
     if source == 0 || basis == 0 {
         r.set_u16(FLOW, 0);
@@ -258,12 +256,15 @@ impl Request<'_> {
     }
 
     fn issue(&self, host: &mut impl Host, leaf: u32, point: Vec3) -> u32 {
-        let mut place = [0u32; 19];
-        place[0] = (half(self.r, leaf + RADIUS) << 4) as u32;
-        place[4..7].copy_from_slice(&point.map(|x| x as u32));
-        place[18] = 5 << 8;
+        let place = Placement::point(point, half(self.r, leaf + RADIUS) << 4);
         let player = bank(self.r, self.source());
-        host.request(0, self.r.u8(self.node + EFFECT), Some(&place), player, 0)
+        host.request(
+            0,
+            self.r.u8(self.node + EFFECT),
+            Some(place.words()),
+            player,
+            0,
+        )
     }
 
     fn point_contact(&self, host: &mut impl Host, actor: Actor, leaf: u32) {
@@ -507,7 +508,7 @@ impl Kind {
             Self::Chain => CHAIN_FLAGS,
         };
         let ribbon = || r.u8(r.u32(owner + DEFINITION) + 4) == 0x57;
-        let node = || r.u32(r.u32(r.u32(owner + ATTACHMENT) + 72));
+        let node = || r.u32(r.u32(r.u32(owner + ATTACHMENT) + links::HANDLER));
         match method {
             1 if ribbon() => {
                 let request = Request { r, node: node() };

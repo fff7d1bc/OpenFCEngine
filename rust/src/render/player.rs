@@ -5,7 +5,7 @@ use crate::actors::pilots::BLEND;
 use crate::{
     actors::{
         Actor, CLOCK,
-        pilots::{self, BLINK, RESPAWN},
+        pilots::{self, RESPAWN},
     },
     contacts::Shape,
     geometry::Vec3,
@@ -85,27 +85,46 @@ fn beacons(r: Records<'_>, scene: &impl Scene, gun: Shape) {
     }
 }
 
-pub fn draw(r: Records<'_>, scene: &impl Scene, proxy: Actor) {
-    let pilot = Actor::at(pilots::owner(r, proxy)).expect("live player proxy");
+/// The same assembly supplies both a live draw and a read-only projection.
+/// Only the live draw below may emit effects or consume random numbers.
+pub(crate) fn models(
+    r: Records<'_>,
+    proxy: Actor,
+    mut uv: impl FnMut((u8, u8)),
+    mut present: impl FnMut(Shape, Actor, u8),
+) -> Option<(Actor, u32, Shape)> {
+    let pilot = Actor::at(pilots::owner(r, proxy))?;
     let player = r.u32(pilot.key() + pilots::BLOCK);
-    if r.u16(player + RESPAWN) as i16 > 0 {
-        return;
+    if player == 0 || r.u16(player + RESPAWN) as i16 > 0 {
+        return None;
     }
 
     let (u, mut v) = pilot.shifts(r);
-    if r.u16(player + BLINK) as i16 > 0 {
+    if pilots::blinking(r, player) {
         v = ((r.u32(CLOCK) >> 2) & 63) as u8;
     }
-    scene.uv(r, (u, v));
+    uv((u, v));
     let [base, upper] = groups(r.u32(player + BLEND));
-    scene.present(r, pilot.shape(), pilot, base);
-    scene.present(r, proxy.shape(), proxy, upper);
+    present(pilot.shape(), pilot, base);
+    present(proxy.shape(), proxy, upper);
     for mount in [LEFT, RIGHT] {
-        scene.present(r, Shape::at(player + mount), proxy, 1);
+        present(Shape::at(player + mount), proxy, 1);
     }
-    scene.uv(r, (0, 0));
+    uv((0, 0));
     let gun = Shape::at(player + GUN);
-    scene.present(r, gun, proxy, 1);
+    present(gun, proxy, 1);
+    Some((pilot, player, gun))
+}
+
+pub fn draw(r: Records<'_>, scene: &impl Scene, proxy: Actor) {
+    let Some((pilot, player, gun)) = models(
+        r,
+        proxy,
+        |shifts| scene.uv(r, shifts),
+        |shape, owner, groups| scene.present(r, shape, owner, groups),
+    ) else {
+        return;
+    };
     marker::draw(r, scene, pilot, player);
     beacons(r, scene, gun);
     flash::draw(r, scene, player);

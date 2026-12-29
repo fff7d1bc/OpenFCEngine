@@ -5,7 +5,7 @@ use crate::{
     panel::{self, Caption, PER_PAGE as PAGE, Panel, REVERSE, Replay, Text, Values},
     replay::{
         Details, MARKS, Mark, NOTE,
-        catalogue::{Entry, INCOMPLETE, READY},
+        catalogue::{Entry, INCOMPLETE, LOAD_FAILED, READY},
         pause::Edits,
         shelf::{Filter, Shelf},
     },
@@ -50,13 +50,15 @@ fn choice<'a>(mut menu: Panel<'_>, view: Replay<'a>, status: Option<&'a CStr>) -
 }
 
 fn name(e: &Entry) -> &'static CStr {
-    if e.status == INCOMPLETE {
+    if e.status == LOAD_FAILED {
+        c"LOAD FAILED"
+    } else if e.status == INCOMPLETE {
         c"UNFINISHED"
     } else if e.status != READY {
         c"UNREADABLE"
     } else if e.continuation() {
         c"LAX SPACEPORT PART 2"
-    } else if e.archive_name().eq_ignore_ascii_case(b"Lax1") {
+    } else if e.first_part() {
         c"LAX SPACEPORT PART 1"
     } else if e.custom != 0 {
         c"CUSTOM MAP"

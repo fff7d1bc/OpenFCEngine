@@ -13,8 +13,8 @@ from startup import header, require
 
 
 SYSTEM_DLLS = frozenset('''
-    advapi32 bcrypt gdi32 imm32 kernel32 msvcrt ole32 oleaut32 opengl32
-    rpcrt4 setupapi shell32 user32 usp10 version winmm
+    advapi32 bcrypt gdi32 imm32 iphlpapi kernel32 msvcrt ole32 oleaut32 opengl32
+    rpcrt4 setupapi shell32 user32 usp10 version winmm ws2_32
 '''.split())
 
 

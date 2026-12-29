@@ -62,6 +62,26 @@ so you can change one input at a time.
 | What does Sky Captain chase or buy? | `Cact` 295, class 37 · [`fc_sky_captain_method`](../rust/src/actors_ffi/aircraft.rs) | [`pursuit`](../rust/src/flight/strategy/scan.rs) picks a course. [`patrol_orders`](../rust/src/flight/strategy/orders.rs) pays for an order that can still fail. | [`strategy`](gameplay/ai/rewrite_flight_strategy_test.c), [`paid_order`](gameplay/missions/rewrite_paid_order_test.c) |
 | How does destroying a gun advance Hell's Gate? | `M1a1`, region 85 · [`contact`](../rust/src/regions.rs) runs the script that enables the order for `Csac` 82, a class 28 owner. | [`retire`](../rust/src/actors_ffi.rs) runs the retirement script. The [mission scheduler](../rust/src/schedule.rs) tests the count on a later update. | [`prison`](gameplay/combat/rewrite_prison_turret_test.c) |
 
+## Follow a hit from impact to destruction
+
+Why does a target with zero health survive a hit? Start at
+[`receive`](../rust/src/actors_ffi/damage.rs). For an ordinary actor,
+an impact goes to [`contact`](../rust/src/damage.rs), which updates health
+and records the impact channel. [`health`](../rust/src/actors/active.rs)
+sends the death message only when health drops **below** zero. Otherwise
+a pending injury can [start or stop an effect](../rust/src/effects/actors.rs).
+
+```sh
+cargo test --offline --locked --manifest-path rust/Cargo.toml hit_heal_and_death
+```
+
+In [this test](../rust/src/effects.rs), a hit takes the target from 100
+to 25 health and starts effect 21. Healing to 75 stops it. The next hit
+leaves exactly zero health and starts 21 again. One more point of damage
+triggers death and effect 11. The [effect group](../rust/src/effects/groups.rs)
+in the test supplies those IDs. Try changing `< 0` to `<= 0` in `health`
+and check which assertion fails first.
+
 ## See how Sky Captain picks a target
 
 Try the pursuit rule together with the code that calls it.

@@ -18,6 +18,7 @@ use crate::{
     mainmenu::layout,
     mission::{
         level::ROLE,
+        loadout::VISIT_OPTIONS,
         phase::{self, PHASE},
     },
     observation::start::PROGRESS,
@@ -25,9 +26,18 @@ use crate::{
     records::Records,
     render::{self, display},
 };
-pub(crate) const ITEMS: [[u32; 5]; 3] =
-    [[0, 2, 1, 3, 5], [16, 18, 19, 20, 21], [32, 34, 33, 35, 36]];
 pub use mission::Briefing;
+
+/// Detach the picture before releasing it. A redraw or a second cleanup
+/// during the same return to setup must no longer see that allocation.
+pub(crate) fn take_loading_card(r: Records<'_>) -> Option<u32> {
+    let image = r.u32(crate::mainmenu::CARD);
+    if image == 0 {
+        return None;
+    }
+    r.set_u32(crate::mainmenu::CARD, 0);
+    Some(image)
+}
 
 pub const SAVE_EFFECTS: u32 = PROGRESS + 37;
 pub const SAVE_MUSIC: u32 = SAVE_EFFECTS + 1;
@@ -43,7 +53,6 @@ const OPTIONS: u32 = PROGRESS + progress::OPTION as u32;
 pub(crate) const PLAYERS: u32 = PROGRESS + progress::PLAYERS as u32;
 const COMPLETE: u32 = PROGRESS + progress::COMPLETE as u32;
 
-pub(crate) const VISIT_OPTIONS: [u32; 2] = [8, 152];
 pub(crate) const VISIT_PLAYERS: u32 = 12;
 pub(crate) const VISIT_LEVEL: u32 = 76;
 pub(crate) const VISIT_REWARDS: u32 = 140;

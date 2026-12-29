@@ -211,7 +211,10 @@ impl Desktop<'_> {
             return Choice::Stop;
         }
         if action % REVERSE == SPEED {
-            return Choice::Speed(choose_rate(action, speed));
+            return Choice::Speed {
+                rate: choose_rate(action, speed),
+                focus: SPEED,
+            };
         }
         if action >= REVERSE {
             return Choice::Focus(action % REVERSE);

@@ -29,7 +29,7 @@ fn player(test: impl FnOnce(Driver<'_>)) {
 }
 
 #[derive(Default)]
-struct Floor {
+pub(super) struct Floor {
     queries: usize,
     events: Vec<u32>,
 }
@@ -99,6 +99,27 @@ fn moving_support_translates_only_on_return_and_can_repeat_the_query() {
         assert_eq!(world.queries, 4);
         driver.carry(&mut world, None);
         assert_eq!(r.u32(ACTOR + 196), 0);
+    });
+}
+
+#[test]
+fn walker_velocity_wraps_before_the_fall_limit_and_steps_round_down() {
+    let velocity = forces::accelerated([i32::MAX, i32::MAX, -256], [1, 1, -1]);
+    assert_eq!(velocity, [i32::MIN, -0xc0000, -257]);
+    assert_eq!(velocity.map(ground::displacement), [-0x800000, -3072, -2]);
+    player(|driver| {
+        let r = driver.r;
+        use crate::terrain::level::{MAP_X, MAP_Z};
+        for key in [MAP_X, MAP_Z] {
+            r.set_u32(key + 4, 1 << 17);
+        }
+        let mut world = Floor::default();
+        store_vector(r, ACTOR + POSITION, [32768, 0, 32768]);
+        for distance in [384, 624, 774] {
+            let before = driver.position();
+            assert_eq!(driver.walk(&mut world, 1, Actions::FORWARD), 0);
+            assert_eq!(driver.position(), [32768, 0, before[2] + distance]);
+        }
     });
 }
 

@@ -3,6 +3,7 @@
 use crate::{
     actors::PLAYER_COUNT,
     menu,
+    mission::loadout,
     observation::start::PROGRESS,
     profile::progress,
     records::Records,
@@ -104,10 +105,13 @@ pub fn reset_progress(r: Records<'_>, audio: Option<[u8; 3]>, apply: impl FnOnce
     r.set_u32(PLAYER_COUNT, 1);
     r.set_u8(PROGRESS + progress::PLAYERS as u32, 1);
     for player in 0..2 {
-        r.set_u8(PROGRESS + progress::OPTION as u32 + player, 1);
-        for (group, gun) in [0, 16, 32].into_iter().enumerate() {
+        r.set_u8(
+            PROGRESS + progress::OPTION as u32 + player,
+            loadout::NORMAL as u8,
+        );
+        for (group, gun) in loadout::defaults().into_iter().enumerate() {
             r.set_u8(
-                PROGRESS + progress::GUN as u32 + 2 * group as u32 + player,
+                PROGRESS + progress::weapon_index(player as usize, group) as u32,
                 gun,
             );
         }

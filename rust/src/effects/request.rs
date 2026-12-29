@@ -3,11 +3,11 @@
 //! camera anchor, whose position can change during delivery.
 use super::{
     AT_LAST_REPEAT, ATTACHMENT, BANK, CUE, DEFINITION, DELAY_DONE, FLAGS, MODE, POLICY, POSE,
-    SELECTOR, STOP, SUCCESSOR, Storage, WIDTH, World, control, definition, pose,
+    SELECTOR, SUCCESSOR, Storage, WIDTH, World, control, definition, links, pose,
 };
 use crate::{
     actors::{Actor, grid::CENTERS},
-    contacts::vector,
+    contacts::{Shape, vector},
     geometry::{Vec3, distance3, folded_length},
     pool::Route,
     records::Records,
@@ -24,6 +24,65 @@ pub use presentation::Origin;
 pub use presentation::center;
 #[cfg(all(not(test), feature = "module-tests"))]
 pub use presentation::flash;
+
+const FIXED_ATTACHMENT: u8 = 64;
+
+/// Byte offsets and selection bits in the optional placement packet.
+/// Even a packet with no selected fields can affect socket inheritance.
+pub(crate) mod overrides {
+    pub const DIRECTION_OFFSET: usize = 4;
+    pub const POSITION_OFFSET: usize = 16;
+    pub const MAGNITUDE_OFFSET: usize = 64;
+    pub const MODEL_OFFSET: usize = 68;
+    pub const FLAGS: usize = 73;
+
+    pub const SCALE: u8 = 1;
+    pub const IMPULSE: u8 = 2;
+    pub const POSITION: u8 = 4;
+    pub const BASIS: u8 = 8;
+    pub const SOCKET: u8 = 32;
+    pub const MODEL: u8 = 64;
+}
+
+/// An immediate effect can override selected fields in a 76-byte packet.
+pub(crate) struct Placement([u32; 19]);
+
+impl Placement {
+    fn new(flags: u8) -> Self {
+        let mut words = [0; 19];
+        words[18] = u32::from(flags) << 8;
+        Self(words)
+    }
+
+    fn set_vector(&mut self, offset: usize, vector: Vec3) {
+        let start = offset / 4;
+        self.0[start..start + 3].copy_from_slice(&vector.map(|v| v as u32));
+    }
+
+    pub(crate) fn model(shape: Shape) -> Self {
+        let mut packet = Self::new(overrides::MODEL);
+        packet.0[overrides::MODEL_OFFSET / 4] = shape.key();
+        packet
+    }
+
+    pub(crate) fn impulse(direction: Vec3, magnitude: u16) -> Self {
+        let mut packet = Self::new(overrides::IMPULSE);
+        packet.set_vector(overrides::DIRECTION_OFFSET, direction);
+        packet.0[overrides::MAGNITUDE_OFFSET / 4] = magnitude.into();
+        packet
+    }
+
+    pub(crate) fn point(position: Vec3, radius: i32) -> Self {
+        let mut packet = Self::new(overrides::POSITION | overrides::SCALE);
+        packet.0[0] = radius as u32;
+        packet.set_vector(overrides::POSITION_OFFSET, position);
+        packet
+    }
+
+    pub(crate) fn words(&self) -> &[u32; 19] {
+        &self.0
+    }
+}
 
 pub trait Overrides: Copy + Default {
     fn byte(self, offset: usize) -> Option<u8>;
@@ -162,7 +221,7 @@ impl<H: Events> World<'_, H> {
         if def == 0 || !chain.visit(id) {
             return 0;
         }
-        let source = if link == 0 { 0 } else { r.u32(link + 52) };
+        let source = links::model(r, link);
         let pose = Pose::new(r, def, parent, link, data);
         let origin = pose.origin(r, def, source, link);
         if !origin.eligible(r, bank, id) {
@@ -181,13 +240,7 @@ impl<H: Events> World<'_, H> {
             mode |= BANK;
         }
         r.set_u8(owner + MODE, mode);
-        r.set_u32(owner + ATTACHMENT, link);
-        if link != 0 {
-            r.set_u16(link + 58, r.u16(link + 58).wrapping_add(1));
-            if mode & STOP == 0 {
-                r.set_u16(link + 62, r.u16(link + 62).wrapping_add(1));
-            }
-        }
+        links::add_owner(r, owner, link, mode);
         pose.install(r, owner, source);
         if self.host.dispatch(owner, 0, data) == 0 {
             self.host.dispatch(owner, 10, H::Data::default());
@@ -197,8 +250,11 @@ impl<H: Events> World<'_, H> {
         r.set_u32(owner, r.u32(super::NEWEST));
         r.set_u32(super::NEWEST, owner);
         self.play_cue(owner, id);
-        if link != 0 && r.u8(owner + POLICY) & 64 != 0 {
-            r.set_u8(link + 57, r.u8(link + 57) | 8);
+        if link != 0 && r.u8(owner + POLICY) & FIXED_ATTACHMENT != 0 {
+            r.set_u8(
+                link + links::FLAGS,
+                r.u8(link + links::FLAGS) | links::SETTLE,
+            );
         }
         if let Some(next) = successor(r, def, parent, id) {
             self.spawn_next(chain, owner, next, H::Data::default());

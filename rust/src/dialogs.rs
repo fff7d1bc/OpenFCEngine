@@ -146,6 +146,80 @@ pub struct Controls<'a> {
     pub keys: Keys<'a>,
 }
 
+#[derive(Clone, Copy)]
+pub struct LobbyPing<'a> {
+    pub time: Line<'a>,
+    pub grade: Line<'a>,
+    pub warning: bool,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Lobby<'a> {
+    pub pilot: usize,
+    pub joined: bool,
+    pub host: bool,
+    pub ready: [bool; 2],
+    pub map: Line<'a>,
+    pub team: Line<'a>,
+    pub compatible: bool,
+    pub weapons: [[Line<'a>; 3]; 2],
+    pub address: Line<'a>,
+    pub multiple_ips: bool,
+    pub ping: Option<LobbyPing<'a>>,
+    pub status: Line<'a>,
+}
+
+impl<'a> Lobby<'a> {
+    #[cfg_attr(feature = "module-tests", allow(dead_code))]
+    pub fn dialog(self) -> Dialog<'a> {
+        let fields: [Line<'_>; 5] = [b"MAP", b"YOUR TEAM", b"GUN", b"HEAVY", b"SPECIAL"];
+        let ready = fields.len() + usize::from(self.multiple_ips);
+        let mut d = Dialog {
+            title: b"PRECINCT ASSAULT",
+            body: if let Some(ping) = self.ping {
+                ping.time
+            } else if self.host {
+                b"LAN HOST      NORMAL FOR BOTH PILOTS"
+            } else {
+                b"LAN GUEST      NORMAL FOR BOTH PILOTS"
+            },
+            page: Page::Lobby(self),
+            rows: ready as i32 + 2,
+            ..Dialog::default()
+        };
+        d.labels[..fields.len()].copy_from_slice(&fields);
+        let pending = !self.host && !self.joined;
+        d.values[0] = Some(if pending { b"..." } else { self.map });
+        d.values[1] = Some(if pending { b"..." } else { self.team });
+        for (i, &weapon) in self.weapons[self.pilot].iter().enumerate() {
+            d.values[2 + i] = Some(weapon);
+        }
+        if self.multiple_ips {
+            d.values[fields.len()] = Some(self.address);
+        }
+        d.labels[ready] = if self.ready == [true; 2] {
+            b"STARTING"
+        } else if self.ready[self.pilot] {
+            b"UNREADY"
+        } else {
+            b"READY"
+        };
+        d.labels[ready + 1] = b"LEAVE LOBBY";
+        if self.ready[self.pilot] {
+            // Keep Ready focused. A second press must never activate Leave.
+            d.inactive = (1 << ready) - 1;
+        } else {
+            if !self.host {
+                d.inactive = 0b11;
+            }
+            if !self.joined || !self.compatible {
+                d.inactive |= 1 << ready;
+            }
+        }
+        d
+    }
+}
+
 #[derive(Default, Clone, Copy)]
 pub enum Page<'a> {
     #[default]
@@ -153,6 +227,17 @@ pub enum Page<'a> {
     Rows,
     Picker(i32),
     Home(Line<'a>),
+    // The module fixture does not establish a LAN connection.
+    #[cfg_attr(feature = "module-tests", allow(dead_code))]
+    Network,
+    #[cfg_attr(feature = "module-tests", allow(dead_code))]
+    Join(Line<'a>),
+    #[cfg_attr(feature = "module-tests", allow(dead_code))]
+    Keypad(Line<'a>),
+    #[cfg_attr(feature = "module-tests", allow(dead_code))]
+    Lobby(Lobby<'a>),
+    #[cfg_attr(feature = "module-tests", allow(dead_code))]
+    Results,
     Display(Display<'a>),
     Audio([i32; 3]),
     Replay(Replay<'a>),

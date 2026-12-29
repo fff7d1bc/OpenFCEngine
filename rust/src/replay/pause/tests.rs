@@ -31,6 +31,7 @@ struct Fixture {
     points: Vec<Point>,
     shown: Vec<u32>,
     pauses: Vec<(Point, i32)>,
+    messages: Vec<std::ffi::CString>,
     until: Vec<u64>,
     state: Vec<(Speed, u32, bool, u32)>,
 }
@@ -81,6 +82,7 @@ impl Screen for Fixture {
         self.state
             .push((view.speed, view.drift, view.edited, view.armed_tick));
         self.pauses.push((view.at, view.focus));
+        self.messages.push(view.status.to_owned());
         let Input::Pick(c) = self.pop() else {
             panic!("expected a menu selection")
         };
@@ -195,7 +197,10 @@ fn record_at_cursor_then_play_to_head_without_advancing_the_world() {
     let mut screen = Fixture::new([
         Pick(Choice::Seek(898)),
         Pick(Choice::Note),
-        Pick(Choice::Speed(Speed::Double)),
+        Pick(Choice::Speed {
+            rate: Speed::Double,
+            focus: 6,
+        }),
         Pick(Choice::Resume),
         Inspect(Step::Play),
         Inspect(Step::Play),
@@ -204,7 +209,7 @@ fn record_at_cursor_then_play_to_head_without_advancing_the_world() {
     assert!(matches!(scene.run(&mut screen), Leave::Resume));
     assert_eq!(screen.shown, [898, 899]);
     assert_eq!(screen.until, [1014, 1027]);
-    assert_eq!(screen.pauses.last(), Some(&(at(898), 4)));
+    assert_eq!(screen.pauses.last(), Some(&(at(898), 6)));
     assert_eq!(scene.playback.head, at(900));
     let note = &scene.edits.pending().unwrap()[0];
     assert_eq!((note.tick, note.elapsed, note.text[0]), (898, 7184, b'!'));
@@ -328,4 +333,88 @@ fn pacing_round_trips_the_existing_deadline_between_polls() {
     for deadline in [0, 1000, 910_000] {
         assert_eq!(Pacing::from_deadline(deadline).deadline(), deadline);
     }
+}
+
+#[test]
+fn interrupting_cached_play_marks_the_displayed_frame_and_keeps_quarter_speed() {
+    let mut scene = Scene::new();
+    let mut screen = Fixture::new([
+        Pick(Choice::Speed {
+            rate: Speed::Quarter,
+            focus: 4,
+        }),
+        Pick(Choice::Seek(896)),
+        Pick(Choice::Resume),
+        Inspect(Step::Play),
+        Inspect(Step::Note),
+        Pick(Choice::Back),
+    ])
+    .cache(890, 900);
+    let Leave::Restart(destination) = scene.run(&mut screen) else {
+        panic!("rewinding beyond the cached pictures needs a new viewer")
+    };
+    assert_eq!(screen.shown, [896, 897]);
+    assert_eq!(screen.until, [1107, 1214]);
+    assert_eq!(screen.messages.last().unwrap().as_c_str(), c"NOTE ADDED.");
+    let mark = &scene.edits.pending().unwrap()[0];
+    assert_eq!((mark.tick, mark.elapsed, mark.text[0]), (897, 7176, b'!'));
+    let mut request = Request::default();
+    request.restart(900, destination, scene.playback.speed);
+    let (speed, seek) = request.decode(&scene.details).unwrap();
+    assert_eq!((speed, seek.point), (Speed::Quarter, at(709)));
+    assert_eq!(seek.after, AfterSeek::Pause);
+    assert_eq!(scene.playback.head, at(900));
+    assert!(!scene.playback.destination.in_progress());
+}
+
+#[test]
+fn a_cached_bookmark_survives_comparison_restart_with_its_own_clock() {
+    let mut scene = Scene::new();
+    assert!(scene.details.merge(&[Mark {
+        tick: 897,
+        elapsed: at(897).elapsed,
+        ..NO_MARK
+    }]));
+    let mut screen = Fixture::new([
+        Pick(Choice::Seek(890)),
+        Pick(Choice::Next),
+        Pick(Choice::Compare),
+        Compare(Comparison::Restart),
+        // The old viewer can close as soon as it hands off the request.
+        Input::Close,
+    ])
+    .cache(890, 900);
+    let Leave::Restart(d) = scene.run(&mut screen) else {
+        panic!("expected an exact request for the other renderer")
+    };
+    assert_eq!(screen.shown, [890, 897]);
+    assert_eq!((d.point, d.bookmark), (at(897), 1));
+    assert_eq!(d.after, AfterSeek::Compare { inspect: false });
+    assert!(d.restarted);
+    assert_eq!(scene.playback.head, at(900));
+}
+
+#[test]
+fn inspection_stops_at_the_last_frame_and_close_wins_over_pending_input() {
+    let mut scene = Scene::new();
+    scene.details.ticks = 900;
+    let mut screen = Fixture::new([
+        Pick(Choice::Frame),
+        Inspect(Step::Compare),
+        Compare(Comparison::Done),
+        Inspect(Step::Forward),
+        Pick(Choice::Seek(900)),
+        Pick(Choice::Mark),
+        Input::Close,
+    ]);
+    assert!(matches!(scene.run(&mut screen), Leave::Stop));
+    assert_eq!(screen.until, [0, 0]);
+    assert_eq!(screen.messages[1].as_c_str(), c"LAST FRAME.");
+    assert_eq!(screen.messages[2].as_c_str(), c"ALREADY HERE.");
+    assert_eq!(scene.edits.count, 0);
+    assert!(!scene.playback.destination.in_progress());
+    let mut screen =
+        Fixture::new([Pick(Choice::Frame), Inspect(Step::Previous), Input::Close]).cache(890, 900);
+    assert!(matches!(scene.run(&mut screen), Leave::Stop));
+    assert!(screen.shown.is_empty());
 }

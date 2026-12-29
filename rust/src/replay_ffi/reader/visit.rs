@@ -3,7 +3,7 @@
 //! Desktop controls and the automatic comparison runner use the same cursor.
 use super::{
     Reader,
-    chain::{Advance, Ending},
+    chain::{Advance, Ending, text},
     fc_open_inputs,
     inputs::Inputs,
 };
@@ -13,7 +13,7 @@ use crate::{
     exclusive::State,
     lifecycle::world,
     maps_ffi::chooser,
-    observation::start::{self, Error, Start},
+    observation::start::{self, Error, Header, Start},
     observation_ffi::events,
     profile::progress::{self, Progress},
     replay::endpoint::{Boundary, Finish, Playback, Post},
@@ -32,10 +32,11 @@ mod control;
 #[path = "visit/samples.rs"]
 mod samples;
 pub(crate) use control::{
-    Source, attach, drive, pause_choice, pause_record, post_close, shutdown, window_exit,
+    Source, attach, drive, menu_clock, pause_choice, pause_record, post_close, shutdown,
+    window_exit,
 };
 pub(crate) use samples::{
-    command_input, map_clock, observe, picture, publish, seed, timed, timed_replay,
+    command_input, map_clock, observe, picture, publish, seed, shortcut, timed, timed_replay,
 };
 
 #[derive(Default)]
@@ -47,10 +48,20 @@ struct Evidence {
     visual: u32,
 }
 
+struct Opening {
+    id: u32,
+    retain: bool,
+    archive: &'static str,
+    digest: [u8; 65],
+    engine: [u8; 65],
+    header: Header,
+}
+
 struct Tape {
     reader: Reader,
     inputs: Inputs,
     initial: Progress,
+    opening: Option<Opening>,
     evidence: Evidence,
     next: Option<CString>,
     linked: bool,
@@ -70,6 +81,7 @@ impl Tape {
             reader: Reader::empty(),
             inputs: Inputs::default(),
             initial: [0; progress::BYTES],
+            opening: None,
             evidence: Evidence::default(),
             next: None,
             linked: false,
@@ -90,6 +102,11 @@ impl Tape {
     fn begin(&mut self) {
         self.inputs.begin();
         self.initial = world(|r| start::snapshot(r, self.replay()));
+    }
+
+    fn discard_pending(&mut self) {
+        self.opening = None;
+        self.inputs.discard_pending();
     }
 
     fn playback(&self, boundary: Boundary) -> Playback {
@@ -160,6 +177,9 @@ pub(crate) fn tick() -> u32 {
 pub(crate) fn replaying() -> bool {
     with(|v| v.replay())
 }
+pub(crate) fn recorded_ballot() -> bool {
+    with(|v| v.reader.playing() && v.reader.record.ballot != 0)
+}
 pub(crate) fn running() -> bool {
     with(|v| v.running())
 }
@@ -176,7 +196,8 @@ fn players() -> u8 {
 
 pub(crate) fn begin() {
     with(|v| {
-        if !v.running()
+        if v.opening.is_none()
+            && !v.running()
             && v.reader.finished == 0
             && (v.replay() || capture::fc_record_enabled())
             && (chooser::fc_custom_active() == 0 || players() == 1)
@@ -186,7 +207,18 @@ pub(crate) fn begin() {
     });
 }
 
-pub(crate) fn open(archive: &str, digest: &str, id: u32, exe: &str, probe: bool, assisted: bool) {
+pub(crate) fn discard_pending() {
+    with(Tape::discard_pending);
+}
+
+pub(crate) fn open(
+    archive: &'static str,
+    digest: [u8; 65],
+    id: u32,
+    engine: [u8; 65],
+    probe: bool,
+    assisted: bool,
+) {
     with(|v| {
         let replay = v.replay();
         let custom = chooser::fc_custom_active() != 0;
@@ -198,12 +230,12 @@ pub(crate) fn open(archive: &str, digest: &str, id: u32, exe: &str, probe: bool,
             }
             if custom && players() != 1 {
                 crate::log!("custom recording skipped players={}", players());
-                v.inputs.pending = 0;
+                v.discard_pending();
                 return;
             }
         } else if v.reader.started != 0
-            || archive != super::chain::text(&v.reader.record.archive)
-            || digest != super::chain::text(&v.reader.record.sha)
+            || archive != text(&v.reader.record.archive)
+            || text(&digest) != text(&v.reader.record.sha)
         {
             crate::log!("replay archive mismatch {archive}");
             fatal(c"replay archive mismatch");
@@ -228,34 +260,76 @@ pub(crate) fn open(archive: &str, digest: &str, id: u32, exe: &str, probe: bool,
                 fatal(c"replay reload state mismatch");
             }
         };
-        if !viewer::watching() && !capture::fc_start_recording(id, !probe && !replay) {
-            v.inputs = Inputs::default();
+        let opening = Opening {
+            id,
+            retain: !probe && !replay,
+            archive,
+            digest,
+            engine,
+            header,
+        };
+        if replay {
+            // The reader must apply carry and start before the next menu action.
+            v.start_recording(opening);
+        } else {
+            // A successful setup lookup alone cannot produce a playable file.
+            v.opening = Some(opening);
+        }
+    });
+}
+
+/// Both the archive and any LAN agreement are now confirmed. Arm capture
+/// before the first seed, load batch or event, including on a direct retry.
+pub(crate) fn confirm_launch() {
+    with(|v| {
+        if let Some(opening) = v.opening.take() {
+            v.start_recording(opening);
+        }
+    });
+}
+
+impl Tape {
+    fn start_recording(&mut self, opening: Opening) {
+        let replay = self.replay();
+        if !viewer::watching() && !capture::fc_start_recording(opening.id, opening.retain) {
+            self.inputs = Inputs::default();
             crate::log!("recording failed to open");
             if replay {
                 fatal(c"replay comparison log unavailable");
             }
             return;
         }
-        v.evidence = Evidence {
+        let mut header = opening.header;
+        if !replay {
+            header.ballot = crate::lan_ffi::reserved();
+        }
+        self.evidence = Evidence {
             pads: header.pads,
             spawns: header.spawns,
             debris: header.debris,
             ..Evidence::default()
         };
-        v.dialog = 0;
-        v.closed_paused = false;
+        self.dialog = 0;
+        self.closed_paused = false;
+        let exe = CStr::from_bytes_until_nul(&opening.engine)
+            .expect("engine identity")
+            .to_str()
+            .expect("hexadecimal engine identity");
+        let archive = opening.archive;
+        let digest = text(&opening.digest);
         push(
             b'H',
             format_args!("version=1 exe={exe} archive={archive} sha={digest} {header}"),
         );
-        fc_open_inputs(&mut v.inputs, false);
+        fc_open_inputs(&mut self.inputs, false);
         if replay {
-            v.reader.started = 1;
+            self.reader.started = 1;
         }
+        let source = replay.then_some(&self.reader.record);
         // SAFETY: the validated header is immutable during batch setup.
         unsafe { loading::fc_start_recorded_load(source.map_or(ptr::null(), ptr::from_ref)) };
         events::fc_record_events(0, capture::fc_capture_active().into(), header.pads.into());
-    });
+    }
 }
 
 pub(crate) fn retry(mode: u32, phase: u32) -> bool {
@@ -267,6 +341,7 @@ pub(crate) fn close(reason: &CStr, success: bool) {
     let stopping = watching && viewer::fc_watch_stopping() != 0;
     let complete = with(|v| {
         if !v.running() {
+            v.discard_pending();
             return false;
         }
         let replay = v.replay();
@@ -305,7 +380,7 @@ pub(crate) fn close(reason: &CStr, success: bool) {
         push(b'Z', format_args!("tick={tick} reason={action}{pause}"));
         capture::fc_end_recording();
         events::fc_record_events(0, 0, 0);
-        v.inputs.pending = 0;
+        v.discard_pending();
         v.inputs.timed = 0;
         v.inputs.publishing = 0;
         if replay {

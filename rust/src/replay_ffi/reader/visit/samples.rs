@@ -49,6 +49,23 @@ pub(crate) fn timed_replay() -> bool {
     with(|v| v.replay() && v.inputs.timed != 0)
 }
 
+/// Consume only the command at this listener. Release the visit before
+/// applying the effect, which may call back into the engine.
+pub(crate) fn shortcut(player: u32) -> Option<u32> {
+    with(|v| {
+        if !v.reader.shortcuts.due(v.inputs.tick, player) {
+            return None;
+        }
+        v.next_command(b'K');
+        Some(
+            v.reader
+                .cursor
+                .shortcut(player)
+                .unwrap_or_else(|| fatal(c"invalid replay shortcut")),
+        )
+    })
+}
+
 pub(crate) fn command_input() {
     let source = with(|v| {
         v.inputs.timed = 0;

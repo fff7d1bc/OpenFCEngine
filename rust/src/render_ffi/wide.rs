@@ -130,6 +130,9 @@ extern "C" fn fc_wide_running() -> i32 {
 pub(super) fn terrain(r: Records<'_>, z: u32, x: u32, table: u32, basis: Basis) {
     with(|camera| camera.terrain(r, &Host, z, x, table, basis));
 }
+pub(crate) fn margins(r: Records<'_>, slot: u32) {
+    with(|camera| camera.margins(r, &Host, slot));
+}
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]
 extern "C" fn real_wide_world_end() {

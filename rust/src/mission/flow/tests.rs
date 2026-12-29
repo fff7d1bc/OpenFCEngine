@@ -403,12 +403,12 @@ fn countdown_reads_after_service_and_marks_after_sound() {
 fn shortcut_keeps_accepted_digits_and_resamples_the_slot_between_cues() {
     visit(|r| {
         r.set_u32(INPUT, u32::MAX);
-        shortcut(r, 0, 3, |_| panic!(), |_, _| panic!());
+        shortcut(r, 0, Shortcut::Key(3), |_| panic!(), |_, _| panic!());
         let mut events = vec![];
         shortcut(
             r,
             0,
-            5,
+            Shortcut::Key(5),
             |digits| digits == u32::MAX - 1,
             |event, actor| {
                 events.push((event, actor));
@@ -417,8 +417,89 @@ fn shortcut_keeps_accepted_digits_and_resamples_the_slot_between_cues() {
         );
         assert_eq!(events, [(9, PILOT), (21, OTHER)]);
         assert_eq!(r.u32(INPUT), u32::MAX - 1);
-        shortcut(r, 0, 5, |_| false, |_, _| panic!());
+        shortcut(r, 0, Shortcut::Key(5), |_| false, |_, _| panic!());
         assert_eq!(r.u32(INPUT), 0);
+    })
+}
+
+#[test]
+fn shared_keyboard_confirms_once_per_press_and_repeats_until_cleared() {
+    use crate::{input::keyboard::Shortcuts, mission::codes};
+    visit(|r| {
+        r.set_player(1, OTHER);
+        let mut keys = Shortcuts::new();
+        let mut accepted = vec![];
+        let mut cues = vec![];
+        // One keyboard supplies both listeners. A held key cannot also
+        // enter a digit on the second pilot's turn.
+        for key in b"444423123145565" {
+            for down in [true, false] {
+                for player in 0..2 {
+                    let command = Shortcut::sample(
+                        -1,
+                        false,
+                        false,
+                        || keys.poll(|vk| vk == 0x79 || down && vk == 0x70 + key - b'1'),
+                        || panic!(),
+                    )
+                    .unwrap();
+                    shortcut(
+                        r,
+                        player,
+                        command,
+                        |digits| {
+                            if !codes::recognized(digits) {
+                                return false;
+                            }
+                            accepted.push((player, digits));
+                            true
+                        },
+                        |event, actor| cues.push((event, actor)),
+                    );
+                }
+            }
+        }
+        assert_eq!(accepted, [(0, 0x003fd863); 2]);
+        assert_eq!(cues, [(9, PILOT), (21, PILOT)].repeat(2));
+        assert_eq!((r.u32(INPUT), r.u32(INPUT + 4)), (0, 0));
+    })
+}
+
+#[test]
+fn replay_uses_only_recorded_confirmations_and_paired_sessions_ignore_both_sources() {
+    for (role, paired) in [(0, false), (-1, true)] {
+        for replay in [false, true] {
+            assert_eq!(
+                Shortcut::sample(role, paired, replay, || panic!(), || panic!()),
+                None
+            );
+        }
+    }
+    assert_eq!(
+        Shortcut::sample(-1, false, true, || panic!(), || None),
+        None
+    );
+    visit(|r| {
+        r.set_player(1, OTHER);
+        r.set_u32(INPUT, 11);
+        let command = Shortcut::sample(-1, false, true, || panic!(), || Some(0x4e)).unwrap();
+        let mut events = vec![];
+        shortcut(
+            r,
+            1,
+            command,
+            |digits| {
+                assert_eq!(digits, 0x4e);
+                assert_eq!(r.u32(INPUT + 4), digits);
+                true
+            },
+            |event, actor| {
+                events.push((event, actor));
+                r.set_player(1, BODY);
+            },
+        );
+        assert_eq!(events, [(9, OTHER), (21, BODY)]);
+        assert_eq!((r.u32(INPUT), r.u32(INPUT + 4)), (11, 0x4e));
     })
 }
 

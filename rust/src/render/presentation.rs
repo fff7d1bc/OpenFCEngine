@@ -4,6 +4,7 @@
 use super::{
     decoder::Stats,
     mode::{self, Pixels},
+    output::{FrameResult, PresentResult},
 };
 
 /// A split frame needs both players. During setup and teardown the split
@@ -138,6 +139,16 @@ pub enum Pause {
     Displayed(u32),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Swap {
+    /// Let the screen present the software surface.
+    Software,
+    /// Keep the front buffer through pause, an incomplete pair or a skipped swap.
+    Held,
+    /// The backend showed this submission. The serial can wrap to zero.
+    Shown(u32),
+}
+
 impl Timeline {
     pub fn finish_visit(&mut self) -> Self {
         let old = *self;
@@ -234,9 +245,25 @@ impl Timeline {
         self.counts.skipped = previous.wrapping_add(1);
         previous
     }
+    pub fn frame(
+        &mut self,
+        result: FrameResult,
+        tick: u32,
+        first: Option<View>,
+        view: View,
+    ) -> Option<(Image, Stats)> {
+        match result {
+            FrameResult::Complete => return Some(self.submit(tick, first, view)),
+            FrameResult::Buffered => self.first = Some(view),
+            FrameResult::Refused | FrameResult::Failed => {
+                self.skip();
+            }
+        }
+        None
+    }
     /// The backend accounts for art on the final view. Only the four
     /// draw-list counters are additive across decoded left and right lists.
-    pub fn submit(&mut self, tick: u32, first: Option<View>, view: View) -> (Image, Stats) {
+    fn submit(&mut self, tick: u32, first: Option<View>, view: View) -> (Image, Stats) {
         let mut stats = view.stats;
         self.visit.rendered(&stats);
         let mut image = Image {
@@ -261,10 +288,24 @@ impl Timeline {
         self.counts.submitted = self.counts.submitted.wrapping_add(1);
         (image, stats)
     }
-    pub fn shown(&mut self, texture: u32) {
-        self.counts.shown = self.counts.shown.wrapping_add(1);
-        self.displayed = self.counts.submitted;
-        self.display_texture = texture;
+    pub fn present(&mut self, result: PresentResult, texture: u32) -> Swap {
+        match result {
+            PresentResult::Shown => {
+                self.counts.shown = self.counts.shown.wrapping_add(1);
+                self.displayed = self.counts.submitted;
+                self.display_texture = texture;
+                Swap::Shown(self.displayed)
+            }
+            PresentResult::Hidden => {
+                self.skip();
+                Swap::Held
+            }
+            PresentResult::Retry => {
+                self.skip();
+                Swap::Software
+            }
+            PresentResult::Failed => Swap::Software,
+        }
     }
     pub fn pause(&self, backend: bool, decoded: bool) -> Option<Pause> {
         let pair = self.compare_ready(decoded, self.viewer_tick);

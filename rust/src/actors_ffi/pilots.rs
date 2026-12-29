@@ -9,6 +9,7 @@ use crate::{
     },
     bindings,
     damage::Recipient,
+    player::{Player, turn::Live},
     records::{Records, enter},
 };
 
@@ -42,9 +43,9 @@ fn pilot<const FULL: bool>(r: Records<'_>, call: Call) -> u32 {
         }
         Action::Tick => {
             assert!(FULL, "unexpected pilot tick in a hit");
-            bindings::tick(key, call.argument);
+            bindings::with_pilot(r, key, |pilot| pilot.tick(call.argument, &Live));
         }
-        Action::Down => bindings::down(key),
+        Action::Down => bindings::with_pilot(r, key, Player::down),
         Action::Release => release(r, key),
         Action::Damage => return damage::receive(r, call, Recipient::Player),
         Action::Ignore => (),

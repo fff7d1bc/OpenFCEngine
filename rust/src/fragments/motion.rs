@@ -43,8 +43,8 @@ impl<H: Events> World<'_, H> {
     fn move_model(&self, owner: u32, elapsed: u32) {
         let r = self.r;
         let link = r.u32(owner + ATTACHMENT);
-        let shape = if link != 0 && r.u8(link + 57) & 2 != 0 {
-            r.u32(link + 52)
+        let shape = if link != 0 && r.u8(link + links::FLAGS) & links::OWNS_MODEL != 0 {
+            links::model(r, link)
         } else {
             0
         };

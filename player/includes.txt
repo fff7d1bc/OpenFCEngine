@@ -9,6 +9,7 @@ src/platform/profile_store.h
 src/replay/replay_storage.h
 src/replay/replay_storage_win.h
 src/platform/mission_clock.h
+src/platform/lan.h
 src/platform/posix_digest.h
 src/replay/replay_session.h
 src/platform/win_output.h

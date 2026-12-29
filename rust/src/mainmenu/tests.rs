@@ -16,6 +16,21 @@ fn setup(page: u32, visit: impl FnOnce(Records<'_>, &mut Menu)) {
 }
 
 #[test]
+fn abandoning_a_launch_detaches_any_loading_picture_once_and_restores_input() {
+    setup(STORY, |r, menu| {
+        let scene = Scene::default();
+        for picture in [None, Some(0x500000)] {
+            r.set_u32(CARD, picture.unwrap_or(0));
+            assert_eq!(active(r), picture.is_none());
+            assert_eq!(crate::menu::take_loading_card(r), picture);
+            assert_eq!(crate::menu::take_loading_card(r), None);
+            assert!(active(r));
+            assert!(menu.read(r, scene, layout::Use::Input).is_some());
+        }
+    });
+}
+
+#[test]
 fn replay_opens_once_on_release_and_rechecks_the_current_page() {
     setup(SOLO, |r, menu| {
         let scene = Scene::default();
@@ -37,6 +52,28 @@ fn replay_opens_once_on_release_and_rechecks_the_current_page() {
         );
         r.set_u32(CURRENT, STORY);
         assert!(menu.replay_target(r, scene, true, true).is_none());
+    });
+}
+
+#[test]
+fn network_uses_the_pc_button_and_its_release_sound_on_all_four_pages() {
+    setup(STORY, |r, menu| {
+        let scene = Scene::default();
+        let point = Point { x: 157, y: 192 };
+        for page in [CW_SOLO, CW_TWO, PA_SOLO, PA_TWO] {
+            r.set_u32(CURRENT, page);
+            menu.focus = Some(REPLAYS);
+            let next = menu.key(r, scene, Scan::DOWN, true, Modifiers(0), false);
+            assert_eq!(next.highlight, Some((NETWORK, point)));
+            // Pad A sends Return. The PC scan owns the sound, so neither
+            // edge can request an additional chime from the overlay.
+            let press = menu.key(r, scene, Scan::RETURN, true, Modifiers(0), false);
+            assert_eq!(press.pointer, Some(Pointer::Press(point)));
+            let release = menu.key(r, scene, Scan::RETURN, false, Modifiers(0), true);
+            assert_eq!(release.pointer, Some(Pointer::Release(point)));
+            assert_eq!((press.sound, release.sound), (None, None));
+            assert!(!menu.take_replays(r, scene));
+        }
     });
 }
 

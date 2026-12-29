@@ -5,7 +5,7 @@ use crate::actors::fields::{HEALTH, ID, MAX_HEALTH as LIMIT};
 use crate::actors::pilots::{BLOCK as PROFILE, OWNER, PROXY};
 use crate::actors::{
     Actor, CLOCK, PLAYER_COUNT, SESSION, SESSION_MODE as MODE,
-    pilots::{BLINK, INDEX, RESPAWN},
+    pilots::{BLINK, IMPACT_TIME, INDEX, RESPAWN, SHIELD},
 };
 use crate::flight::STATE as CAPTAIN_STATE;
 use crate::lifetime::{Error, Pilot, Turn};
@@ -29,8 +29,6 @@ const KILLS: u32 = 20;
 const LOSSES: u32 = 22;
 const FIRST_LOSS: u32 = 32;
 const BOOSTS: u32 = 138;
-const IMPACT_TIME: u32 = 794;
-const PROTECTION: u32 = 806;
 const PLAYER_BYTES: usize = setup::BLOCK_BYTES as usize;
 
 #[derive(Clone, Copy)]
@@ -196,14 +194,11 @@ impl<'call> Player<'call> {
     }
 
     fn refresh(self, part: Part) -> Result<()> {
-        use crate::actors::fields::BANDS;
-        const SKIP_BANDS: u32 = 0x40000;
         let actor = match part {
             Part::Body => self.body,
             Part::Proxy => self.proxy()?,
         };
-        if self.records.u8(actor.key() + BANDS) != 0 && actor.flags(self.records) & SKIP_BANDS == 0
-        {
+        if actor.effect_group(self.records).is_some() {
             crate::actors_ffi::vitals::injury(self.records, actor, 0);
             self.checked_actor()?;
         }
@@ -304,6 +299,6 @@ impl<'call> Player<'call> {
     // Only the active path reaches the camera. Its writes must be visible.
     pub fn finish_turn(self, elapsed: u32) {
         self.countdown(BLINK, elapsed);
-        self.countdown(PROTECTION, elapsed);
+        self.countdown(SHIELD, elapsed);
     }
 }

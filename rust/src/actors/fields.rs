@@ -15,10 +15,12 @@ pub const NUMBER: u32 = 20;
 pub const CLASS: u32 = 22;
 pub const GROUP: u32 = 23;
 pub const TEAM: u32 = 24;
+/// Low nibble is the authored kind. High nibble records impact channels.
 pub const DAMAGE_KIND: u32 = 25;
 pub const CONTACT_DAMAGE: u32 = 26;
 pub const HEALTH: u32 = 28;
 pub const MAX_HEALTH: u32 = 30;
+/// A group selector, or a single effect ID when EXPLICIT_ID is set.
 pub const BANDS: u32 = 32;
 pub const CHANNEL: u32 = 33;
 pub const VOICE: u32 = 34;

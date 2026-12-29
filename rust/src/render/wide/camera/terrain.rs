@@ -23,10 +23,28 @@ struct Window {
     max_x: u32,
 }
 struct Draw {
+    field: Field,
     terrain: u32,
     total: u32,
     sections: u32,
     extra: u32,
+}
+
+/// The wider terrain pass has already projected every visible cell.
+/// Retain its exact mask for models, including the extra ring of tiles.
+#[derive(Clone, Copy)]
+pub(super) struct Field {
+    x: u32,
+    z: u32,
+    masks: [[u32; SPAN]; SPAN],
+}
+
+impl Field {
+    pub(super) fn contains(&self, x: i32, z: i32, bit: u32) -> bool {
+        let row = (1 + x - self.x as i32) as usize;
+        let col = (1 + z - self.z as i32) as usize;
+        row < SPAN && col < SPAN && self.masks[row][col] & bit != 0
+    }
 }
 
 impl Validation {
@@ -155,6 +173,11 @@ impl Validation {
             return Err("terrain output cursor");
         }
         Ok(Draw {
+            field: Field {
+                x: window.x,
+                z: window.z,
+                masks,
+            },
             terrain,
             total: (r.u32(CURSOR) - BASE) / STRIDE,
             sections,
@@ -235,6 +258,7 @@ impl Camera {
             Err(reason) => return self.refuse(reason),
         };
         self.margin = margin;
+        self.field = Some(draw.field);
         self.original = base;
         self.terrain_count = draw.terrain;
         self.append(begin..end, draw.total);

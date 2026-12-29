@@ -18,6 +18,7 @@ pub const MAX_ENTRIES: usize = 512;
 pub const READY: u32 = 0;
 pub const INCOMPLETE: u32 = 1;
 pub const DAMAGED: u32 = 2;
+pub const LOAD_FAILED: u32 = 3;
 
 /// A snapshot, never an open file or a live cursor. Reopen by identity
 /// before playing, deleting, or publishing an annotated copy.
@@ -139,8 +140,16 @@ pub fn tail(bytes: &[u8], size: u64) -> Result<u32, u32> {
         return Err(INCOMPLETE);
     }
     let (row, footer) = v1::decode(line).ok_or(DAMAGED)?;
+    if !(1..=999_999_999).contains(&row) {
+        return Err(DAMAGED);
+    }
+    // A loader can reject a map after its seed and load batches were
+    // recorded. This footer explains the attempt, but cannot end playback.
+    if footer.fields == "tick=0 reason=load-failed" {
+        return Err(LOAD_FAILED);
+    }
     let (ticks, _, _) = v1::ending(footer.fields).ok_or(DAMAGED)?;
-    if u64::from(ticks) > size / 16 || row <= ticks || row > 999_999_999 {
+    if u64::from(ticks) > size / 16 || row <= ticks {
         return Err(DAMAGED);
     }
     Ok(ticks)

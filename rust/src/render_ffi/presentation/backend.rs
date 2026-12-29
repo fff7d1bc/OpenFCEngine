@@ -4,6 +4,7 @@ use crate::{
     render::{
         atlas::Page,
         decoder::{Camera, Stats},
+        output::{FrameResult, PresentResult},
     },
     render_ffi::decoder::Frame,
     sdl_ffi::video::{Rect, Surface},
@@ -13,8 +14,8 @@ use core::ffi::{c_char, c_void};
 pub(crate) type Handle = *mut c_void;
 type Command = unsafe extern "C" fn(Handle);
 
-/// Until both renderers are native this table also matches scene_backend.h.
-/// A zeroed table selects the software display.
+/// Both backends supply Rust callbacks. The standalone C fixtures share
+/// this layout. A zeroed table selects the software display.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(crate) struct Backend {
@@ -29,14 +30,14 @@ pub(crate) struct Backend {
     pub setup: Option<unsafe extern "C" fn(Handle, bool) -> bool>,
     pub warm: Option<unsafe extern "C" fn(Handle, i32, i32) -> i32>,
     pub prepare: Option<unsafe extern "C" fn(Handle, i32, *const Page, *mut Stats)>,
-    pub frame: Option<unsafe extern "C" fn(Handle, *const Frame, *mut Stats) -> i32>,
+    pub frame: Option<unsafe extern "C" fn(Handle, *const Frame, *mut Stats) -> FrameResult>,
     pub image: Option<unsafe extern "C" fn(Handle) -> u32>,
     pub preview: Option<unsafe extern "C" fn(Handle, i32, i32, *mut Stats) -> u32>,
     pub decoded: Handle,
     pub redraw:
         Option<unsafe extern "C" fn(Handle, *const Camera, *const Camera, *mut Stats) -> u32>,
     pub ribbon: Option<unsafe extern "C" fn(Handle, *const Surface, i32, i32) -> bool>,
-    pub present: Option<unsafe extern "C" fn(Handle, *const Rect) -> i32>,
+    pub present: Option<unsafe extern "C" fn(Handle, *const Rect) -> PresentResult>,
     pub read: Option<unsafe extern "C" fn(Handle, u32) -> *mut Surface>,
 }
 

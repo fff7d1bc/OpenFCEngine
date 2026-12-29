@@ -139,6 +139,30 @@ impl Store {
     }
 }
 
+#[cfg(not(feature = "module-tests"))]
+impl Store {
+    pub(crate) fn lan_host(&self) -> Result<crate::lan::address::Saved> {
+        let mut bytes = [0; crate::lan::address::LIMIT + 2];
+        // SAFETY: the profile reader enforces this exact byte count.
+        result(unsafe {
+            fc_read_profile_file(
+                self,
+                c"lan.fcp".as_ptr(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+            )
+        })?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn remember_host(&self, bytes: &crate::lan::address::Saved) -> Result {
+        if self.lan_host().as_ref() == Ok(bytes) {
+            return Ok(());
+        }
+        publication::write(self, c"lan.fcp", bytes, true).map_err(|e| e.kind)
+    }
+}
+
 impl Files for Store {
     fn now(&self) -> u64 {
         // SAFETY: no borrowed storage.
@@ -158,7 +182,7 @@ impl Files for Store {
         r: &Record,
         overwrite: bool,
     ) -> core::result::Result<(), WriteError> {
-        publication::write(self, name, r, overwrite)
+        publication::write(self, name, &r.0, overwrite)
     }
     fn remove(&self, name: &CStr) {
         // SAFETY: the transaction supplies only fixed record filenames.
@@ -307,7 +331,7 @@ mod adapters {
         let mut failed = s.failed;
         let result = draft.apply(s, &mut failed);
         s.failed = failed;
-        status(result)
+        status(result.map_err(|e| e.reason))
     }
 
     // Each adapter moves a complete variant. A load never inspects the output,

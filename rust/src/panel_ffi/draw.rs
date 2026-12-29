@@ -270,7 +270,9 @@ pub(super) unsafe extern "C" fn overlay(
                     return;
                 }
                 brush.failed = !SDL_SetRenderDrawBlendMode(renderer, 1);
-                if !brush.failed {
+                if !brush.failed
+                    && live.view(|d| matches!(d.page, dialogs::Page::Results)) != Some(true)
+                {
                     brush.fill_box(shade, tint)
                 }
                 if !brush.failed {

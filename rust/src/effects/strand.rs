@@ -1,6 +1,6 @@
 //! A strand connects two points or sockets. Its rows share a clock and
 //! repeat budget, but each row has its own random walk and color fade.
-use super::{Storage, World};
+use super::{Storage, World, links};
 use crate::{
     actors::Actor, geometry::Vec3, pool::Route, random, records::Records, weapons::beam::Style,
 };
@@ -217,7 +217,7 @@ impl<H: Events> World<'_, H> {
     fn start_strand(&self, owner: u32) -> bool {
         let r = self.r;
         let link = r.u32(owner + super::ATTACHMENT);
-        let source = if link == 0 { 0 } else { r.u32(link + 52) };
+        let source = links::model(r, link);
         let def = r.u32(owner + super::DEFINITION);
         let width = r.u16(owner + super::WIDTH);
         let bits = r.u16(def + 74);
@@ -227,11 +227,7 @@ impl<H: Events> World<'_, H> {
         // Fixed and attached paths allocate in opposite orders. In both
         // cases the second endpoint becomes the head of the strand.
         let (first, second) = if source != 0 {
-            let actor = if r.u8(link + 56) != 0 {
-                0
-            } else {
-                r.u32(link + 4)
-            };
+            let actor = links::actor(r, link).map_or(0, Actor::key);
             if r.u8(owner + super::POLICY_HIGH) & 1 != 0 {
                 flags |= ATTACHED;
             }
@@ -240,7 +236,7 @@ impl<H: Events> World<'_, H> {
             let second = self.actor_endpoint(actor, source, selector, 0, radius, b);
             (first, second)
         } else {
-            let read = |i: usize| r.u32(owner + 88 + 4 * i as u32) as i32;
+            let read = |i: usize| r.u32(owner + super::POSE_ORIGIN + 4 * i as u32) as i32;
             let second = self.fixed_endpoint(read, 0, radius, b);
             let first = self.fixed_endpoint(read, width, first_radius, a);
             (first, second)

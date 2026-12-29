@@ -1,4 +1,54 @@
-//! The presentation and Pause use the same integer edge rounding.
+//! Window output and the integer edge rounding shared with Pause.
+
+/// A split left camera waits for its partner. A refusal skips this frame,
+/// while a failed draw retires the backend. The numeric values here and
+/// below are part of the standalone renderer fixtures' C interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub(crate) enum FrameResult {
+    Failed = -1,
+    Refused = 0,
+    Complete = 1,
+    Buffered = 2,
+}
+
+/// A completed image may still fail to reach the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub(crate) enum PresentResult {
+    #[cfg_attr(
+        feature = "module-tests",
+        allow(dead_code, reason = "offscreen GL has no window blit")
+    )]
+    Failed = -1,
+    Retry = 0,
+    Shown = 1,
+    Hidden = 2,
+}
+
+impl PresentResult {
+    pub fn sdl(blit: bool, present: impl FnOnce() -> bool, hidden: impl FnOnce() -> bool) -> Self {
+        if !blit || !present() {
+            Self::Retry
+        } else if hidden() {
+            Self::Hidden
+        } else {
+            Self::Shown
+        }
+    }
+
+    #[cfg(not(feature = "module-tests"))]
+    pub fn gl(error: u32, swap: impl FnOnce() -> bool) -> Self {
+        if error != 0 {
+            Self::Failed
+        } else if swap() {
+            Self::Shown
+        } else {
+            Self::Retry
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct Pixels {
@@ -81,6 +131,38 @@ pub(crate) fn probe_pointer(window: Pixels, output: Pixels, x: i32, y: i32) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_renderer_codes_match_the_c_callbacks() {
+        use FrameResult::*;
+        assert_eq!(
+            [Failed, Refused, Complete, Buffered].map(|r| r as i32),
+            [-1, 0, 1, 2]
+        );
+        use PresentResult as P;
+        assert_eq!(
+            [P::Failed, P::Retry, P::Shown, P::Hidden].map(|r| r as i32),
+            [-1, 0, 1, 2]
+        );
+    }
+
+    #[test]
+    fn sdl_checks_visibility_only_after_a_successful_present() {
+        use PresentResult as P;
+        assert_eq!(P::sdl(false, || panic!(), || panic!()), P::Retry);
+        assert_eq!(P::sdl(true, || false, || panic!()), P::Retry);
+        assert_eq!(P::sdl(true, || true, || true), P::Hidden);
+        assert_eq!(P::sdl(true, || true, || false), P::Shown);
+    }
+
+    #[test]
+    fn gl_retires_on_blit_error_but_can_retry_a_failed_swap() {
+        use PresentResult as P;
+        assert_eq!(P::gl(0x0502, || panic!()), P::Failed);
+        assert_eq!(P::gl(0, || false), P::Retry);
+        assert_eq!(P::gl(0, || true), P::Shown);
+    }
+
     #[test]
     fn window_probe_round_trips_menu_axes_at_high_and_fractional_density() {
         use crate::render::screen::{Layout, Scale};

@@ -1,7 +1,7 @@
 //! Authored selectors serve aircraft, turrets, routes and guided shots.
 //! They also support friendly targets and a draw from the active list.
 use super::{Actor, Cone, Extent, PLAYER, Records, TEAM, active};
-use crate::actors::fields::{DAMAGE_KIND, GROUP};
+use crate::actors::fields::GROUP;
 use crate::geometry::Vec3;
 use core::mem::{align_of, offset_of, size_of};
 
@@ -42,7 +42,7 @@ impl Query {
 
     fn rank(self, r: Records<'_>, target: Actor) -> u8 {
         if self.prefer_priority != 0 {
-            r.u8(target.key() + DAMAGE_KIND) & 15
+            target.damage_kind(r)
         } else {
             0
         }

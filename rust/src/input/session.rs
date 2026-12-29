@@ -95,21 +95,46 @@ pub trait Session {
     fn arm_camera(&self, enable: bool);
 }
 
-pub fn publish(r: Records<'_>, visit: Visit, host: &impl Session) {
+impl Visit {
+    fn play_pad(self, host: &impl Session) -> u32 {
+        if !self.direct {
+            return 0; // The legacy pad has already supplied synthetic keys.
+        }
+        // The first publication can precede the visit's first world
+        // update. Pause and tactical map samples stay in that visit.
+        let request = if self.published {
+            Sample::Play
+        } else {
+            Sample::First { poll: !self.live }
+        };
+        host.actions(request)
+    }
+}
+
+/// A pending LAN command owns the primary bindings on either seat.
+/// Release the keyboard before a first controller poll can post events.
+#[cfg(any(test, not(feature = "module-tests")))]
+pub(crate) fn local_word(
+    r: Records<'_>,
+    visit: Visit,
+    host: &impl Session,
+    primary: impl FnOnce() -> u32,
+) -> u32 {
+    if !visit.local(r) || r.u32(PHASE) != PLAY {
+        return 0;
+    }
+    let keys = primary();
+    keys | visit.play_pad(host)
+}
+
+/// Read only this machine's bindings. A live match may have to wait for
+/// another pilot before either set of commands belongs to the world.
+pub fn collect(r: Records<'_>, visit: Visit, host: &impl Session) {
     let owner = r.controlled_pilot();
     if (visit.direct || owner.is_some()) && visit.local(r) {
-        let actions = if !visit.direct {
-            0 // The legacy pad has already supplied synthetic keys.
-        } else if r.u32(PHASE) == PLAY {
-            // The first publication can precede the visit's first world
-            // update. Pause and tactical map samples stay in that visit.
-            let request = if visit.published {
-                Sample::Play
-            } else {
-                Sample::First { poll: !visit.live }
-            };
-            host.actions(request)
-        } else if visit.results(r) {
+        let actions = if r.u32(PHASE) == PLAY {
+            visit.play_pad(host)
+        } else if visit.direct && visit.results(r) {
             host.actions(Sample::Results)
         } else {
             0
@@ -125,6 +150,9 @@ pub fn publish(r: Records<'_>, visit: Visit, host: &impl Session) {
             r.set_u32(BUTTONS, r.u32(BUTTONS) | actions);
         }
     }
+}
+
+pub fn record(r: Records<'_>, host: &impl Session) {
     if host.record() {
         // Playback owns its own comparison tick. Only a live pause needs
         // side packets, including a pause requested by the second player.
@@ -134,6 +162,12 @@ pub fn publish(r: Records<'_>, visit: Visit, host: &impl Session) {
         }
         host.arm_camera(r.u32(PHASE) == PLAY && buttons & ESCAPE != 0);
     }
+}
+
+#[cfg(test)]
+fn publish(r: Records<'_>, visit: Visit, host: &impl Session) {
+    collect(r, visit, host);
+    record(r, host);
 }
 
 #[cfg(test)]

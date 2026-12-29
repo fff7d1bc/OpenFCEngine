@@ -8,10 +8,10 @@ use crate::{
         patrol::{Events, Patrol},
         vehicle,
     },
+    effects::request::Placement,
     geometry::Vec3,
-    weapons_ffi::fc_request_effect,
+    weapons_ffi::emit_effect,
 };
-use core::ptr;
 
 impl Events for Gun<'_> {
     fn drive(&self, elapsed: u32) {
@@ -21,19 +21,8 @@ impl Events for Gun<'_> {
         super::vehicle::pose(self.r, self.actor);
     }
     fn effect(&self, code: u8, direction: Option<Vec3>) {
-        let mut placement = [0u32; 19];
-        let data = if let Some(axis) = direction {
-            placement[1..4].copy_from_slice(&axis.map(|x| x as u32));
-            placement[16] = 50;
-            placement[18] = 2 << 8;
-            placement.as_ptr().cast()
-        } else {
-            ptr::null()
-        };
-        // SAFETY: a directed request reads its placement before returning.
-        unsafe {
-            fc_request_effect(self.actor.key(), code.into(), data, 0, 0);
-        }
+        let placement = direction.map(|axis| Placement::impulse(axis, 50));
+        emit_effect(self.actor.key(), code, placement.as_ref(), 0);
     }
     fn end(&self) {
         super::death::end(self.r, self.actor.key());

@@ -1,6 +1,6 @@
 //! Camera requests can publish a generator and all its descendants.
 //! A range exit only releases visible owners, leaving pending births alone.
-use super::{ATTACHMENT, PROXIMITY, Services, World, buckets, definition};
+use super::{ATTACHMENT, PROXIMITY, Services, World, buckets, definition, request::overrides};
 use crate::actors::fields;
 use crate::{
     actors::Actor,
@@ -22,8 +22,8 @@ fn position(r: Records<'_>, item: u32, actor: Option<Actor>, def: u32) -> u32 {
         return actor.key() + fields::POSITION;
     }
     let placement = r.u32(item + PLACEMENT);
-    if placement != 0 && r.u8(placement + 73) & 4 != 0 {
-        placement + 16
+    if placement != 0 && r.u8(placement + overrides::FLAGS as u32) & overrides::POSITION != 0 {
+        placement + overrides::POSITION_OFFSET as u32
     } else {
         def + 8
     }

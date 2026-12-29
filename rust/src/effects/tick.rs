@@ -1,6 +1,8 @@
 //! Age last frame's owners first. A geometry or proximity callback can
 //! enqueue more owners, which become visible together at the end.
-use super::{ATTACHMENT, DEFINITION, METHOD, NEWEST, PROXIMITY, World, buckets, create::Bucket};
+use super::{
+    ATTACHMENT, DEFINITION, METHOD, NEWEST, PROXIMITY, World, buckets, create::Bucket, links,
+};
 
 #[cfg(test)]
 mod tests;
@@ -51,7 +53,7 @@ impl<H: Steps> World<'_, H> {
         while owner != 0 {
             let link = r.u32(owner + ATTACHMENT);
             if link != 0 {
-                let handler = r.u32(link + 72);
+                let handler = r.u32(link + links::HANDLER);
                 if handler != 0 {
                     self.host.notify(r.u32(handler + 4), owner, 1, ticks);
                 }

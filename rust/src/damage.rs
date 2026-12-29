@@ -2,26 +2,20 @@
 //! current source, player proxy, partner slot or even the next recipient.
 #![forbid(unsafe_code)]
 use crate::actors::SESSION_MODE as MODE;
-use crate::actors::fields::{
-    BANDS, CONTACT_DAMAGE, DAMAGE_KIND as KIND, HEALTH, HIT_SCRIPT, KILLER, MAX_HEALTH as LIMIT,
-};
-use crate::actors::pilots::{BLOCK as PROFILE, PROXY};
-use crate::actors::{self, Actor, PLAYER_COUNT, SESSION};
+use crate::actors::fields::{CONTACT_DAMAGE, HEALTH, HIT_SCRIPT, KILLER};
+use crate::actors::pilots::{self, BLOCK as PROFILE, FEEDBACK, IMPACT_TIME, PROXY};
+use crate::actors::{self, Actor, SESSION};
 use crate::records::Records;
 
 pub mod area;
 
 const PUSH: u32 = 0x40;
 pub const REJECT: u32 = 0x80;
-pub(crate) const SKIP_BANDS: u32 = 0x40000;
 const HIT: u32 = 0x0200_0000;
 const IMPACT: u32 = 0x4000_0000;
 const SOURCE_MASK: u32 = 0x3fff_ffff;
 
 use crate::mission::codes::OVERRIDE;
-const FEEDBACK: u32 = 162;
-const EFFECT_TIME: u32 = 794;
-const PROTECTION: u32 = 806;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -59,10 +53,9 @@ impl Contact {
     }
 
     fn mark(self, r: Records<'_>, actor: Actor) {
-        let key = actor.key() + KIND;
         match self {
-            Self::Actor(_) => r.set_u8(key, r.u8(key) & 15),
-            Self::Impact { kind, .. } if kind > 1 => r.set_u8(key, r.u8(key) | ((kind & !1) << 3)),
+            Self::Actor(_) => actor.clear_impact_channels(r),
+            Self::Impact { kind, .. } if kind > 1 => actor.add_impact_channels(r, kind),
             _ => {}
         }
     }
@@ -90,7 +83,8 @@ fn script(r: Records<'_>, host: &mut impl Effects, actor: Actor, number: u32) {
 }
 
 fn injury(r: Records<'_>, host: &mut impl Effects, actor: Actor, previous: i16, flags: u32) {
-    if r.u8(actor.key() + BANDS) != 0 && flags & SKIP_BANDS == 0 {
+    // A contact keeps the flags it sampled before the protection callback.
+    if crate::effects::groups::Group::automatic(actor.effect_selector(r), flags).is_some() {
         host.injury(r, actor, previous);
     }
 }
@@ -191,7 +185,7 @@ fn reduce(r: Records<'_>, host: &mut impl Effects, player: Actor, amount: i32) {
     let slot = i32::from(player.player_slot(r) as i8);
     if r.u8(OVERRIDE.wrapping_add_signed(slot)) != 0
         || host.protected(r, player, Recipient::Player)
-        || r.u16(state + PROTECTION) as i16 > 0
+        || pilots::shielded(r, state)
     {
         return;
     }
@@ -200,7 +194,7 @@ fn reduce(r: Records<'_>, host: &mut impl Effects, player: Actor, amount: i32) {
     let remaining = (previous as u16).wrapping_sub(amount as u16);
     r.set_u16(player.key() + HEALTH, remaining);
     r.set_u16(body.key() + HEALTH, remaining);
-    let limit = r.u16(player.key() + LIMIT) as i16;
+    let limit = player.max_health(r);
     let impact = r.u32(player.key() + PROFILE) + FEEDBACK;
     let (stored, shake) = feedback(amount, limit, r.u16(impact) as i16);
     r.set_u16(impact, stored);
@@ -226,7 +220,7 @@ pub fn player_hit(r: Records<'_>, host: &mut impl Effects, player: Actor, amount
             .map_or(u32::MAX, |a| u32::from(a.number(r) & 0x3fff));
         script(r, host, player, number);
     }
-    if (r.u32(PLAYER_COUNT) as i32) <= 1 || alternate(r) {
+    if !r.cooperative() {
         return;
     }
     for i in 0..2 {
@@ -247,7 +241,7 @@ pub fn player_contact(r: Records<'_>, host: &mut impl Effects, player: Actor, hi
     let id = hit.killer(r).unwrap_or(0);
     let amount = hit.amount(r);
     if let Contact::Impact { kind: 16, .. } = hit {
-        r.set_u16(r.u32(player.key() + PROFILE) + EFFECT_TIME, 600);
+        r.set_u16(r.u32(player.key() + PROFILE) + IMPACT_TIME, 600);
         host.impact(player);
     }
     hit.mark(r, player);
@@ -282,6 +276,7 @@ pub fn player_packet(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actors::fields::{DAMAGE_KIND as KIND, MAX_HEALTH as LIMIT};
     use crate::records::fixture;
 
     const PLAYER: u32 = 0x4b0000;
@@ -407,7 +402,7 @@ mod tests {
                 (11, 3, 1, 13),
             ] {
                 r.set_u16(PLAYER + HEALTH, 10);
-                r.set_u16(STATE + PROTECTION, shield as u16);
+                r.set_u16(STATE + pilots::SHIELD, shield as u16);
                 host.bonus = bonus;
                 host.scripts.clear();
                 player_packet(r, host, player, || Packet {

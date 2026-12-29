@@ -5,6 +5,7 @@ use super::{World, captions};
 use crate::{
     mainmenu::layout,
     menu::{self, command},
+    mission::loadout,
     profile::progress,
 };
 const HOME: u32 = 0x4879b8;
@@ -150,14 +151,20 @@ impl World<'_> {
         ];
         for (i, (id, icon, card, first)) in weapons.into_iter().enumerate() {
             let bank = i / 5;
-            let position = menu::ITEMS[bank].iter().position(|&n| n == id).unwrap() as u32;
+            let position = loadout::MENU_ROWS[bank]
+                .iter()
+                .position(|&n| n == id)
+                .unwrap();
             self.words(0x486298 + 8 * i as u32, &[id, captions::EQUIPMENT[i].0]);
-            let index = 5 * bank as u32 + position;
-            self.bytes(0x487610 + index, &[u8::from(!matches!(id, 20 | 33))]);
+            self.bytes(
+                loadout::pa_slot(bank, position),
+                &[u8::from(loadout::stock_pa(bank, position))],
+            );
+            let index = (5 * bank + position) as u32;
             for stage in 0..=progress::CAMPAIGN.len() as u32 {
                 self.bytes(0x487620 + 15 * stage + index, &[u8::from(stage >= first)]);
             }
-            let offset = 24 * bank as u32 + 4 * position;
+            let offset = 24 * bank as u32 + 4 * position as u32;
             self.word(ICONS + offset, icon);
             self.word(CARDS + offset, card);
             self.word(CARDS + 72 + offset, card);

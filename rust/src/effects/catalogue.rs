@@ -1,9 +1,11 @@
 //! Cact and Csfx install two definition banks and one shared aggregate
 //! table. A placed effect still queues each instance of a reused definition.
-use super::{DEFINITIONS, Storage, World, bank_offset, control};
+use super::{
+    DEFINITIONS, Storage, World, bank_offset, control,
+    groups::{ALTERNATE, Group, IDS_BYTES, POLICY},
+    request::overrides,
+};
 use crate::{contacts::vector, geometry::world_axes, pool::Route};
-
-pub(crate) const AGGREGATES: u32 = 0x4a0f70;
 
 impl<H: Storage> World<'_, H> {
     fn place_definition(&self, def: u32, id: u8, bank: u32) -> bool {
@@ -12,7 +14,7 @@ impl<H: Storage> World<'_, H> {
         if placement == 0 {
             return false;
         }
-        r.set_u8(placement + 73, 4);
+        r.set_u8(placement + overrides::FLAGS as u32, overrides::POSITION);
         let half = |offset| i32::from(r.u16(def + offset) as i16);
         let (yaw, pitch, distance) = (half(24), half(26), half(28));
         let axis = world_axes(r, yaw, -pitch, 0)[2];
@@ -22,7 +24,7 @@ impl<H: Storage> World<'_, H> {
         for i in 0..3 {
             let offset = (axis[i] >> 4).wrapping_mul(distance) >> 8;
             r.set_u32(
-                placement + 16 + 4 * i as u32,
+                placement + overrides::POSITION_OFFSET as u32 + 4 * i as u32,
                 point[i].wrapping_add(offset) as u32,
             );
         }
@@ -62,7 +64,7 @@ impl<H: Storage> World<'_, H> {
 
     pub fn register_aggregate(&self, def: u32) -> bool {
         let r = self.r;
-        let slot = AGGREGATES + 4 * u32::from(r.u8(def + 20));
+        let slot = Group(r.u8(def + 20)).slot();
         let previous = r.u32(slot);
         // Unlike a definition, release the previous group before trying
         // to allocate its replacement. Failure leaves an empty slot.
@@ -74,9 +76,9 @@ impl<H: Storage> World<'_, H> {
         if group == 0 {
             return false;
         }
-        r.copy(def + 24, group, 24);
-        r.set_u16(group + 24, r.u16(def + 22));
-        r.set_u8(group + 26, r.u8(def + 21));
+        r.copy(def + 24, group, IDS_BYTES as usize);
+        r.set_u16(group + POLICY, r.u16(def + 22));
+        r.set_u8(group + ALTERNATE, r.u8(def + 21));
         true
     }
 }

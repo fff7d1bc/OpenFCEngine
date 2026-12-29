@@ -1,5 +1,6 @@
 //! Rules for the update on which a player can return to play.
 #![forbid(unsafe_code)]
+use crate::mission::loadout;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Countdown {
@@ -50,15 +51,15 @@ pub fn delay(show_effects: bool) -> u16 {
 pub fn initial_health(base: i16, cooperative: bool, option: u32) -> (i16, bool) {
     let base = i32::from(base);
     let start = if cooperative { base + base / 2 } else { base };
-    (scale(start, option) as i16, option == 3)
+    (scale(start, option) as i16, option == loadout::PROTECTED)
 }
 
 fn scale(start: i32, option: u32) -> i32 {
     let hundredths = match option {
-        0 => start.wrapping_mul(100),
-        1 => start.wrapping_mul(125),
-        2 => start.wrapping_mul(150),
-        3 => 3_276_700,
+        loadout::HARD => start.wrapping_mul(100),
+        loadout::NORMAL => start.wrapping_mul(125),
+        loadout::EASY => start.wrapping_mul(150),
+        loadout::PROTECTED => 3_276_700,
         _ => start,
     };
     (hundredths / 100).min(i32::from(i16::MAX))

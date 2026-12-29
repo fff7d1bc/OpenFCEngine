@@ -43,7 +43,7 @@ extern "C" fn fc_check_draw_radio(slot: u32) {
 }
 #[unsafe(no_mangle)]
 extern "C" fn fc_results_board() {
-    run(board);
+    run(|r| board(r, &mut hud::results::AgreedInput::default()));
 }
 #[repr(C)]
 struct Point {

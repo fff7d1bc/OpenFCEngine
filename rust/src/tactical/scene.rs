@@ -4,16 +4,9 @@
 use super::{
     ACTIONS, FLAGS, LOCAL_ROLE, MAP_CENTER, POSITION, SPEED_X, SPEED_Z, Views, body, pilot,
 };
-use crate::actors::pilots::{CAMERA_ID, PROXY};
+use crate::actors::pilots::{self, CAMERA_ID, PROXY};
 use crate::mission::level::NOTICE;
-use crate::{
-    actors::{DELTA, pilots::BLINK},
-    camera::GUIDE,
-    geometry::Basis,
-    hud,
-    input::Actions,
-    records::Records,
-};
+use crate::{actors::DELTA, camera::GUIDE, geometry::Basis, hud, input::Actions, records::Records};
 #[cfg(not(feature = "module-tests"))]
 pub mod camera;
 const MASK: u32 = 32;
@@ -86,7 +79,7 @@ fn pan(r: Records<'_>, screen: &impl Scene, slot: u32) {
 
 fn mask_peer(r: Records<'_>, slot: u32) -> bool {
     let actor = body(r, slot);
-    if actor == 0 || (r.u16(pilot(r, actor) + BLINK) as i16) <= 0 {
+    if actor == 0 || !pilots::blinking(r, pilot(r, actor)) {
         return false;
     }
     let original = r.u32(actor + FLAGS);
@@ -279,7 +272,7 @@ mod tests {
                 r.set_u32(actor + BLOCK, pilot);
                 r.set_u32(actor + PROXY, actor + 0x800);
                 r.set_u32(actor + POSITION, 132);
-                r.set_u16(pilot + BLINK, 1);
+                r.set_u16(pilot + pilots::BLINK, 1);
                 r.set_u8(pilot + CAMERA_ID, slot as u8);
                 r.set_u32(pilot + ACTIONS, Actions::USE);
             }

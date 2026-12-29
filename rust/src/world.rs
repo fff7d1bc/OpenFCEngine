@@ -6,7 +6,8 @@ pub enum Part {
 }
 
 use crate::actors::Actor;
-use crate::weapons_ffi::fc_request_effect;
+use crate::effects::request::Placement;
+use crate::weapons_ffi::{emit_effect, fc_request_effect};
 use core::ffi::c_char;
 
 unsafe extern "C" {
@@ -45,14 +46,7 @@ pub fn effect(actor: Actor, code: u32) {
 }
 
 pub fn transform(actor: Actor, proxy: Actor) {
-    // Only the source model is overridden.
-    let mut placement = [0u32; 19];
-    placement[17] = proxy.shape().key();
-    placement[18] = 0x4000;
-    // SAFETY: the request reads the 19-word placement synchronously.
-    unsafe {
-        fc_request_effect(actor.key(), 4, placement.as_ptr().cast(), 1, 0);
-    }
+    emit_effect(actor.key(), 4, Some(&Placement::model(proxy.shape())), 1);
 }
 #[cfg(feature = "module-tests")]
 mod probes {
@@ -138,7 +132,12 @@ mod probes {
     }
     #[unsafe(no_mangle)]
     extern "C" fn fc_test_tick_player(actor: u32, elapsed: u32, order: Order) {
-        crate::bindings::live(actor, |p| p.tick(elapsed, &order));
+        // SAFETY: the test owns the directory and all callbacks for this turn.
+        unsafe {
+            crate::records::enter(|r| {
+                crate::bindings::with_pilot(r, actor, |p| p.tick(elapsed, &order))
+            })
+        }
     }
 }
 #[cfg(feature = "module-tests")]

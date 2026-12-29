@@ -3,7 +3,7 @@
 //! verifies it before deciding whether it is still ours to roll back.
 use super::{Store, result};
 use crate::{
-    profile::{Error, Result, WriteError, record::Record},
+    profile::{Error, Result, WriteError},
     stdio::Text,
 };
 use core::{
@@ -122,11 +122,10 @@ impl Pending {
         Err(Error::Io)
     }
 
-    fn write_and_close(&self, record: &Record) -> Result {
+    fn write_and_close(&self, bytes: &[u8]) -> Result {
         // SAFETY: reserve handed us the only open handle. It is closed
         // exactly once even after a short write or a failed flush.
-        let written = unsafe { fc_profile_put(self, record.0.as_ptr(), record.0.len() as u32) }
-            != 0
+        let written = unsafe { fc_profile_put(self, bytes.as_ptr(), bytes.len() as u32) } != 0
             && !fault(c"after-write");
         #[cfg(windows)]
         let (flushed, closed) = unsafe {
@@ -158,7 +157,7 @@ impl Pending {
 pub(super) fn write(
     store: &Store,
     name: &CStr,
-    record: &Record,
+    record: &[u8],
     overwrite: bool,
 ) -> core::result::Result<(), WriteError> {
     let early = |kind| WriteError {

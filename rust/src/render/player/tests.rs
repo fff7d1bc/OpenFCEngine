@@ -85,7 +85,7 @@ fn a_clipped_first_socket_skips_the_half_cycle_but_a_shallow_fan_does_not() {
         r.set_u32(PILOT + pilots::BLOCK, PLAYER);
         r.set_u16(PILOT + 146, 0x554d);
         r.set_u32(PLAYER + BLEND, 65537);
-        r.set_u16(PLAYER + BLINK, 1);
+        r.set_u16(PLAYER + pilots::BLINK, 1);
         r.set_u8(PLAYER + pilots::MUZZLE, 255);
         r.set_u32(CLOCK, 380);
         r.set_u32(GUN_MODEL, BODY);

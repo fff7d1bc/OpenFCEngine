@@ -90,7 +90,11 @@ unsafe extern "C" fn hd_render_prepare(
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn hd_render_frame(handle: Handle, frame: *const Frame, out: *mut Stats) -> i32 {
+unsafe extern "C" fn hd_render_frame(
+    handle: Handle,
+    frame: *const Frame,
+    out: *mut Stats,
+) -> FrameResult {
     let mut s = Stats::default();
     // SAFETY: frame storage is valid through the call. A null result
     // discards statistics and a null renderer receives a refusal.
@@ -99,7 +103,7 @@ unsafe extern "C" fn hd_render_frame(handle: Handle, frame: *const Frame, out: *
             r.frame(frame, &mut s)
         } else {
             s.refuse(0, "missing renderer");
-            0
+            FrameResult::Refused
         };
         if !out.is_null() {
             out.write(s);

@@ -242,5 +242,11 @@ int main(void) {
     fc_players_end();
     fc_game_release(actor);
     fc_game_storage_end();
+    /* Late Tick and Down must stop at the empty roster. The caller still
+       owns the directory, but none of the pilot's pages remain mapped. */
+    assert(!fc_game_pointer(actor));
+    tick(actor,dt);
+    fc_player_death(actor);
+    assert(meters==5 && exits==1 && cameras==2 && shots==1);
     return 0;
 }

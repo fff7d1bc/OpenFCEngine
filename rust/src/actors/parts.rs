@@ -14,7 +14,6 @@ const EXTRA: u32 = 256;
 const DETACHED: u8 = 1;
 const HIDDEN: u8 = 32;
 const HIT: u32 = 0x0200_0000;
-const SKIP_BANDS: u32 = 0x0004_0000;
 use super::class::{CARRIER, SQUAD};
 pub const LINK_BYTES: u32 = 184;
 pub const PART_BYTES: u32 = 240;
@@ -129,6 +128,22 @@ pub enum Owner {
 }
 
 impl Owner {
+    /// Visit the live assembly in draw order. A draw can change a later slot.
+    pub(crate) fn models(self, r: Records<'_>, actor: u32, mut draw: impl FnMut(u32)) {
+        if r.u8(actor + FLAGS) & HIDDEN != 0 {
+            return;
+        }
+        draw(actor);
+        if self == Self::Carrier {
+            let part = r.u32(actor + PARTS);
+            if part != 0 {
+                draw(part);
+            }
+        } else {
+            visit(r, actor, |_, part| draw(part.key()));
+        }
+    }
+
     fn initialize(self, r: Records<'_>, actor: u32, host: &impl Events) {
         host.animated();
         let definition = host.definition();
@@ -165,20 +180,7 @@ impl Owner {
         match method {
             Method::Size => return if self == Self::Squad { 360 } else { 348 },
             Method::Init => self.initialize(r, actor, host),
-            Method::Draw => {
-                if r.u8(actor + FLAGS) & HIDDEN != 0 {
-                    return 0;
-                }
-                host.draw(actor);
-                if self == Self::Carrier {
-                    let part = r.u32(slot);
-                    if part != 0 {
-                        host.draw(part);
-                    }
-                } else {
-                    visit(r, actor, |_, part| host.draw(part.key()));
-                }
-            }
+            Method::Draw => self.models(r, actor, |key| host.draw(key)),
             Method::Release => {
                 if self == Self::Carrier {
                     let part = r.u32(slot);
@@ -242,7 +244,8 @@ fn share(r: Records<'_>, actor: u32, slot: u32, part: u32, host: &impl Events) {
     let hit = r.u32(actor + FLAGS) & HIT;
     r.set_u32(part + FLAGS, (r.u32(part + FLAGS) & !HIT) | hit);
     let part = r.u32(slot);
-    let check = r.u8(part + BANDS) != 0 && r.u32(part + FLAGS) & SKIP_BANDS == 0;
+    let check =
+        crate::effects::groups::Group::automatic(r.u8(part + BANDS), r.u32(part + FLAGS)).is_some();
     let previous = check.then(|| r.u16(part + HEALTH) as i16);
     r.set_u16(part + HEALTH, r.u16(actor + HEALTH));
     if let Some(previous) = previous {

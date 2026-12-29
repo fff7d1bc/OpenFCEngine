@@ -89,7 +89,7 @@ impl Page<'_> {
             return;
         }
         let selected = self.screen.focus == Some(id);
-        let muted = !selected && (!target.enabled || id == NETWORK);
+        let muted = !selected && !target.enabled;
         let Point { x, y } = target.center;
         self.screen
             .band(self.screen.area(x - w / 2, y - 9, w, 18), selected, muted);

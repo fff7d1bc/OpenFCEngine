@@ -18,7 +18,8 @@ pub const TOPICS: &[Topic] = &[
                 lines: &[
                     b"CRIME WAR AND PRECINCT ASSAULT KEEP THE PC",
                     b"MAPS, RULES AND GAME SPEED, EVEN IN HD.",
-                    b"NETWORK PLAY IS UNAVAILABLE IN OPENFCENGINE.",
+                    b"FOR TWO-PLAYER PRECINCT ASSAULT ON A TRUSTED",
+                    b"LAN, OPEN NETWORK TO HOST OR JOIN BY ADDRESS.",
                 ],
             },
             Section {

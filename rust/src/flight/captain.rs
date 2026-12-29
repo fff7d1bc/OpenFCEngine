@@ -6,7 +6,11 @@ use super::{
     SAVED_MOVEMENT, SAVED_SPEED, SAVED_STEERING, SECOND_GUN, SPEED, STEERING, THRESHOLD, countdown,
     range, vector, vitals,
 };
-use crate::actors::{CLOCK, DELTA, pickups, pilots, roster};
+use crate::actors::{
+    CLOCK, DELTA,
+    fields::{HEALTH, MAX_HEALTH},
+    pickups, pilots, roster,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Recovery {
@@ -35,7 +39,7 @@ fn cooldown(level: u32, mode: u8, draw: u32) -> u16 {
 
 impl Aircraft<'_> {
     pub(super) fn threshold(self, state: u32, draw: u32) {
-        let half = self.half(30) >> 1;
+        let half = self.half(MAX_HEALTH) >> 1;
         self.r
             .set_u16(state + THRESHOLD, (half - (draw & 63) as i32) as u16);
     }
@@ -54,15 +58,15 @@ impl Aircraft<'_> {
     }
 
     fn refresh_injury(self, previous: i32) {
-        if self.actor.bands(self.r) != 0 && self.actor.flags(self.r) & 0x40000 == 0 {
+        if self.actor.effect_group(self.r).is_some() {
             vitals::injury(self.r, self.actor, previous);
         }
     }
 
     pub fn restore(self, world: &impl Airspace) {
         let (r, a) = (self.r, self.key());
-        let previous = self.half(28);
-        r.set_u16(a + 28, r.u16(a + 30));
+        let previous = self.half(HEALTH);
+        r.set_u16(a + HEALTH, r.u16(a + MAX_HEALTH));
         self.refresh_injury(previous);
         self.reroll_threshold(world);
         r.set_u8(a + MOVEMENT, NORMAL);
@@ -139,7 +143,7 @@ impl Aircraft<'_> {
     pub fn update_captain(self, world: &impl Airspace, elapsed: u32) {
         // The meter sees incoming health even on the tick a pickup heals us.
         self.r
-            .set_u32(self.state() + METER + 4, self.half(28) as u32);
+            .set_u32(self.state() + METER + 4, self.half(HEALTH) as u32);
         let limit = threshold_for(self.mode(), self.r.u16(self.state() + THRESHOLD) as i16);
         let action = if self.actor.health(self.r) < limit {
             self.recover(world)
@@ -162,13 +166,13 @@ impl Aircraft<'_> {
     pub(super) fn land(self, world: &impl Airspace) {
         let (r, a) = (self.r, self.key());
         let periods = 14u16.wrapping_sub(r.u16(self.session() + LEVEL));
-        r.set_u16(a + 28, r.u16(a + 30));
+        r.set_u16(a + HEALTH, r.u16(a + MAX_HEALTH));
         r.set_u16(a + MOVEMENT_TIMER, periods.wrapping_mul(150));
         self.actor.set_flags(r, self.actor.flags(r) | 0x35);
         self.refresh_injury(0);
-        let mask = (r.u8(a + 25) >> 3) & 0x1e;
-        let selector = r.u8(a + 32);
-        r.set_u16(a + 28, u16::MAX);
+        let mask = self.actor.impact_channels(r);
+        let selector = self.actor.effect_selector(r);
+        r.set_u16(a + HEALTH, u16::MAX);
         world.impact(self.actor, selector, mask.into());
         let first = self.state() + 72;
         if r.u32(first) == 0 {
@@ -204,9 +208,9 @@ impl Aircraft<'_> {
 
     pub fn restart(self, world: &impl Airspace) {
         let (r, a) = (self.r, self.key());
-        r.set_u16(a + 28, r.u16(a + 30));
+        r.set_u16(a + HEALTH, r.u16(a + MAX_HEALTH));
         self.reroll_threshold(world);
-        r.set_u8(a + 25, r.u8(a + 25) & 15);
+        self.actor.clear_impact_channels(r);
         self.restore_motion();
         r.set_u8(a + MOVEMENT, RISING);
         self.actor.set_flags(r, self.actor.flags(r) & 0xfdff_ffca);

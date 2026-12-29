@@ -14,7 +14,9 @@ controls and behavior as the engine was rebuilt in stages.
 The translated game routines were replaced with native C implementations
 before the [first public commit](https://github.com/fff7d1bc/OpenFCEngine/commit/dc76b78db3188cd59265b046216cad52c0224e01).
 Earlier releases used a modified [PCRecomp runtime](port/notices/PCRecomp-LICENSE.txt).
-The engine now builds and runs independently of PCRecomp.
+The game logic is now written in Rust. C handles desktop services such
+as audio playback and file access. The engine builds and runs independently
+of PCRecomp.
 
 The original game files aren't included. You'll need **your own copy of
 the English Windows release** to play.
@@ -27,7 +29,10 @@ release tick for tick at 37.5 updates per second. Longtime players and
 speedrunners have finished all eight Crime War missions and found they
 could still play from muscle memory. Thanks to everyone who tested the
 game, shared their replays and helped get the controls and timing right.
-Network play is planned but isn't available yet.
+
+**Experimental LAN play** supports two players on the original Precinct
+Assault maps. Use the same build on both computers and play on a trusted
+local network. Internet play isn't available yet.
 
 ## Modernization
 

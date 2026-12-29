@@ -28,11 +28,16 @@ pub struct Reader {
     pub finished: c_int,
     pub close_posted: c_int,
     pub observed: u32,
+    // The C caller fixtures step commands explicitly. Only a running
+    // visit needs to schedule them at the correct listener.
+    #[cfg(not(feature = "module-tests"))]
+    shortcuts: crate::replay::v1::Shortcuts,
 }
 
 const _: () = {
     assert!(size_of::<Cursor>() == 1428);
-    assert!(size_of::<Reader>() == 3800);
+    #[cfg(feature = "module-tests")]
+    assert!(size_of::<Reader>() == 3808);
 };
 
 unsafe extern "C" {

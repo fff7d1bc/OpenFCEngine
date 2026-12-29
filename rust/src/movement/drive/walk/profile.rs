@@ -7,7 +7,7 @@ const DELAY: u32 = 194;
 const IDLE_TIME: u32 = 195;
 
 #[derive(Default)]
-pub(super) struct Profile {
+pub(in super::super) struct Profile {
     pub clip: u8,
     pub thrust: i32,
     pub brake: bool,

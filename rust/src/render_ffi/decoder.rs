@@ -6,6 +6,7 @@ use crate::render::{
     decoder::{
         self, Camera, Draw, LightWalls, Presentation, Scene, Source, Stats, Terrain, Vertex,
     },
+    output::FrameResult,
     overlay::{self, FirePass, LightPass, Occlusion},
     packet,
     wide::Impacts,
@@ -255,7 +256,7 @@ pub(super) unsafe extern "C" fn hd_scene_decode(
     scene: *mut Scene,
     frame: *const Frame,
     stats: *mut Stats,
-) -> i32 {
+) -> FrameResult {
     let mut local = Stats::default();
     // SAFETY: the host passes an exclusive scene, optional independent
     // statistics and a synchronous borrowed frame, or null for a refusal.
@@ -264,12 +265,12 @@ pub(super) unsafe extern "C" fn hd_scene_decode(
         *stats = Stats::default();
         let Some(scene) = scene.as_mut() else {
             stats.refuse(0, "missing scene");
-            return 0;
+            return FrameResult::Refused;
         };
         let source = frame.as_ref().map(Capture);
         scene
             .decode(source.as_ref().and_then(Capture::input), stats)
-            .unwrap_or(0)
+            .unwrap_or(FrameResult::Refused)
     }
 }
 #[cfg_attr(feature = "module-tests", unsafe(no_mangle))]

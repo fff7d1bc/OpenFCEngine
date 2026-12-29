@@ -97,6 +97,10 @@ mod hud;
 mod input;
 #[cfg(not(test))]
 mod input_ffi;
+#[cfg(any(test, not(feature = "module-tests")))]
+mod lan;
+#[cfg(all(not(test), not(feature = "module-tests")))]
+mod lan_ffi;
 #[cfg(all(not(test), not(feature = "module-tests")))]
 mod lifecycle;
 #[cfg(all(not(test), feature = "module-tests"))]

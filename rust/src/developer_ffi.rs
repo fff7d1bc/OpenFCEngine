@@ -3,7 +3,7 @@
 use crate::{
     actors::Actor,
     actors_ffi::vitals,
-    damage::{Recipient, SKIP_BANDS},
+    damage::Recipient,
     developer::{Change, Command, Tools},
     exclusive::State,
     records::{Records, enter},
@@ -26,6 +26,10 @@ pub(crate) fn reset() {
 }
 
 pub(crate) fn update(r: Records<'_>) {
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::active() {
+        return;
+    }
     if !tools(|t| t.update(r)) {
         crate::log!("developer unlimited refused missing weapon definition");
     }
@@ -36,6 +40,10 @@ pub(crate) fn on(command: Command) -> bool {
 }
 
 pub(crate) fn apply(r: Records<'_>, command: Command) -> bool {
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::active() || crate::lan_ffi::reserved() {
+        return false;
+    }
     let Some(change) = tools(|t| t.apply(r, command)) else {
         return false;
     };
@@ -51,7 +59,7 @@ pub(crate) fn apply(r: Records<'_>, command: Command) -> bool {
             amount,
         } => {
             vitals::meter(r, block, amount);
-            if actor.bands(r) != 0 && actor.flags(r) & SKIP_BANDS == 0 {
+            if actor.effect_group(r).is_some() {
                 vitals::injury(r, actor, i32::from(previous));
             }
         }
@@ -82,6 +90,10 @@ pub(crate) fn apply(r: Records<'_>, command: Command) -> bool {
 }
 
 pub(crate) fn protected(r: Records<'_>, actor: Actor, target: Recipient) -> bool {
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::active() {
+        return false;
+    }
     if !tools(|t| t.protected(r, actor, target)) {
         return false;
     }

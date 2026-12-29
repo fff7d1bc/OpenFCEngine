@@ -101,6 +101,13 @@ fn record(r: Records<'_>, continuation: bool) -> bool {
     true
 }
 
+// Answer before opening the lobby. Never make a ready partner wait
+// at the loading screen for a private recording decision.
+#[cfg(not(feature = "module-tests"))]
+pub(super) fn network_record() -> bool {
+    records(|r| record(r, false))
+}
+
 use crate::stock::archive;
 
 /// Validate Start before leaving setup. Refusing at archive load would
@@ -147,8 +154,17 @@ pub(crate) fn start_ok(r: Records<'_>, continuation: bool) -> bool {
         None => Some(c"INVALID MISSION SELECTION."),
     };
     let Some(problem) = problem else {
+        #[cfg(not(feature = "module-tests"))]
+        if crate::lan_ffi::reserved() {
+            return true;
+        }
         return record(r, continuation);
     };
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::reserved() {
+        // Close the pending link before a blocking error dialog.
+        return false;
+    }
     let problem = text(problem);
     crate::log!(
         "mission unavailable file=missions/{} reason={}",
@@ -192,6 +208,10 @@ fn row(developer: bool, slot: Slot) -> Result<Text<96>> {
 }
 
 fn choose_progress(r: Records<'_>, load: bool) -> bool {
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::reserved() {
+        return false;
+    }
     if ui(|u| u.ordinary.is_none()) {
         notice(c"PROFILE", c"PLAYER PROFILE UNAVAILABLE.");
         return false;

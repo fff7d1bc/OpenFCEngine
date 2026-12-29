@@ -11,7 +11,7 @@ typedef struct {
     fc_camera_options cameras[2];
     uint32_t carry[8];
     unsigned ticks,states,map_clocks,batch_count,close_tick;
-    uint8_t close_in_pause,complete,assisted,custom,pads,spawns,debris,has_cameras,has_carry;
+    uint8_t close_in_pause,complete,assisted,custom,pads,spawns,debris,has_cameras,has_carry,ballot;
     char close_reason[13];
     uint8_t progress[FC_SAVE_BYTES];
     char archive[16],sha[65],exe[65];
@@ -43,7 +43,7 @@ void fc_start_recorded_load(const FcRecording *header);
 FcLoadCounts fc_end_recorded_load(void);
 void fc_record_events(uint32_t tick,int writing,int pads);
 
-_Static_assert(sizeof(FcRecording)==2344,"replay metadata");
+_Static_assert(sizeof(FcRecording)==2348,"replay metadata");
 _Static_assert(sizeof(fc_watch_timeline)==16048,"seek index");
 _Static_assert(sizeof(fc_replay_entry)==(sizeof(wchar_t)==2?760:1272),"catalog entry");
 _Static_assert(sizeof(fc_replay_mark)==280 && sizeof(fc_replay_details)==35864,"replay notes");

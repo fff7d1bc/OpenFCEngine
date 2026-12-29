@@ -4,7 +4,11 @@ use super::{
     ATTACHMENT, Actor, CENTERS, CUE, DEFINITION, Events, PENDING, POLICY, Records, Vec3, World,
     control, distance3, folded_length, vector,
 };
-use crate::effects::proximity::PLAYER_COUNT;
+use crate::{
+    actors::fields::POSITION,
+    contacts::ORIGIN,
+    effects::{POSE_ORIGIN, links, proximity::PLAYER_COUNT},
+};
 
 #[derive(Clone, Copy)]
 pub enum Origin {
@@ -55,11 +59,12 @@ fn flash_power(distance: i32) -> u16 {
     (360 - ((distance - 0x6000) >> 8)).max(0) as u16
 }
 
+/// Each pilot has a separate flash, even when only one view is displayed.
 pub fn flash(r: Records<'_>, origin: Origin) {
     use crate::mission::flow::FLASH;
     for i in 0..r.u32(PLAYER_COUNT) as i32 {
         let actor = r.player_key(i as u32);
-        let range = distance3(delta(origin.sample(r), vector(r, actor + 80)));
+        let range = distance3(delta(origin.sample(r), vector(r, actor + POSITION)));
         r.set_u16(FLASH + 2 * i as u32, flash_power(range));
     }
 }
@@ -103,18 +108,25 @@ impl<H: Events> World<'_, H> {
             return;
         }
         let link = r.u32(owner + ATTACHMENT);
-        let source = if link == 0 { 0 } else { r.u32(link + 52) };
-        let point = vector(r, if source == 0 { owner + 88 } else { source + 40 });
+        let source = links::model(r, link);
+        let point = vector(
+            r,
+            if source == 0 {
+                owner + POSE_ORIGIN
+            } else {
+                source + ORIGIN
+            },
+        );
         if !local(id) {
             self.host.sound_point(cue, point);
             return;
         }
         let actor = r.player_key(0);
-        let first = distance3(delta(point, vector(r, actor + 80)));
+        let first = distance3(delta(point, vector(r, actor + POSITION)));
         // In split screen, only a strict lead by player one is audible.
         let play = if r.u32(PLAYER_COUNT) as i32 > 1 {
             let other = r.player_key(1);
-            listeners(first, distance3(delta(point, vector(r, other + 80))))
+            listeners(first, distance3(delta(point, vector(r, other + POSITION))))
         } else {
             within(first)
         };
@@ -154,5 +166,25 @@ mod tests {
         ] {
             assert_eq!(flash_power(range), value);
         }
+    }
+
+    #[test]
+    fn flash_reaches_each_pilot_by_distance_in_split_and_focused_views() {
+        use crate::{mission::flow::FLASH, records::fixture};
+        fixture(0x480000, 0xa0000, |r| {
+            let (red, blue) = (0x500000, 0x501000);
+            r.set_u32(PLAYER_COUNT, 2);
+            r.set_player(0, red);
+            r.set_player(1, blue);
+            r.set_u32(blue + POSITION, 0xf000);
+            let levels = || (r.u16(FLASH), r.u16(FLASH + 2));
+            for focus in [None, Some(0), Some(1)] {
+                r.set_local(focus, focus);
+                flash(r, Origin::Local([0, 0, 0]));
+                assert_eq!(levels(), (360, 216));
+                flash(r, Origin::Local([0x21000, 0, 0]));
+                assert_eq!(levels(), (0, 168));
+            }
+        });
     }
 }

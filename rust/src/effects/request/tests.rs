@@ -13,6 +13,30 @@ const OWNER: u32 = LINK + 256;
 const CHILD: u32 = OWNER + 256;
 const ANCHOR: u32 = 0x4a1390 + 36;
 
+#[test]
+fn placement_bytes_include_only_the_selected_fields() {
+    let bytes = |packet: Placement| packet.words().map(u32::to_le_bytes).as_flattened().to_vec();
+
+    let mut model = [0; 76];
+    model[68..72].copy_from_slice(&[0x78, 0x56, 0x34, 0x12]);
+    model[73] = 64;
+    assert_eq!(bytes(Placement::model(Shape::at(0x12345678))), model);
+
+    let vector = [6, -1, i32::MIN];
+    let axes = [6, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 128];
+    let mut impulse = [0; 76];
+    impulse[4..16].copy_from_slice(&axes);
+    impulse[64..66].copy_from_slice(&[0xfe, 0xca]);
+    impulse[73] = 2;
+    assert_eq!(bytes(Placement::impulse(vector, 0xcafe)), impulse);
+
+    let mut point = [0; 76];
+    point[..4].copy_from_slice(&[240, 255, 255, 255]);
+    point[16..28].copy_from_slice(&axes);
+    point[73] = 5;
+    assert_eq!(bytes(Placement::point(vector, -16)), point);
+}
+
 impl Overrides for Option<&[u8; 76]> {
     fn byte(self, offset: usize) -> Option<u8> {
         self.map(|bytes| bytes[offset])
@@ -54,6 +78,8 @@ impl Events for Host<'_> {
     fn groups(&self, actor: Actor) -> u8 {
         self.log.borrow_mut().push(Event::Groups);
         self.r.set_u16(actor.key() + 146, 0);
+        self.r.set_u32(actor.key() + 8, 41);
+        self.r.set_u32(actor.key() + 104, 0xffff_dfff);
         7
     }
     fn sprite(&self, _: u32) -> u32 {
@@ -165,13 +191,16 @@ fn queues_capture_only_a_live_actor_id_even_with_a_supplied_placement() {
 }
 
 #[test]
-fn captured_shifts_precede_group_dispatch_and_zero_identity_uses_a_sentinel() {
+fn attachment_captures_identity_and_shifts_before_groups_but_samples_scale_after() {
     scenario(0, |world| {
         let r = world.r;
         r.set_u16(ACTOR + 146, 0x9732);
-        r.set_u32(ACTOR + 104, 0xffff_dfff);
+        r.set_u32(ACTOR + 104, 0x1000);
         assert_eq!(world.request(ACTOR, 255, None, 1, 0), OWNER);
         assert_eq!(r.u16(ACTOR + 146), 0);
+        assert_eq!(r.u32(ACTOR + 8), 41);
+        // The group query replaced a zero identity. The attachment must
+        // still contain the sentinel for the actor that was present on entry.
         assert_eq!(r.u16(LINK + 64), 0x9732);
         assert_eq!(r.u8(LINK + 66), 7);
         assert_eq!(r.u32(LINK + 8), u32::MAX);
@@ -208,5 +237,39 @@ fn rigid_socket_accepts_a_negative_byte_index_but_articulated_rejects_it() {
         r.set_u32(SECOND, 256);
         assert!(!link::valid_socket(r, ACTOR, 255));
         assert!(link::valid_socket(r, ACTOR, 127));
+    });
+}
+
+#[test]
+fn detached_attachment_uses_the_actor_words_for_orientation() {
+    // The packet supplies an asymmetric basis, a position and a width.
+    // The generator must be able to read them back from the link alone.
+    const DATA: [u8; 76] = {
+        let mut bytes = [0; 76];
+        bytes[0] = 0x20;
+        bytes[16] = 31;
+        bytes[20] = 41;
+        bytes[24] = 51;
+        bytes[28] = 71;
+        bytes[32] = 72;
+        bytes[60] = 79;
+        bytes[73] = 1 | 4 | 8;
+        bytes
+    };
+    scenario(0, |world| {
+        let r = world.r;
+        r.set_u16(FIRST + 50, 4);
+        let link = world.attach(0, 255, 1, Some(&DATA), 17, false);
+        assert_eq!(link, LINK);
+        assert_eq!(r.u8(link + 56), 1);
+        assert_eq!((r.u32(link + 4), r.u32(link + 8)), (71, 72));
+        assert_eq!(r.u32(link + 52), 0);
+        assert_eq!(r.u32(link + 72), 17);
+        let owner = world.spawn(link, 0, 255, None, 1);
+        assert_eq!(owner, OWNER);
+        assert_eq!(pose::source_pose(r, owner), link + 4);
+        let words = core::array::from_fn::<_, 12, _>(|i| r.u32(owner + 52 + 4 * i as u32));
+        assert_eq!(words, [71, 72, 0, 0, 0, 0, 0, 0, 79, 31, 41, 51]);
+        assert_eq!(r.u16(owner + 18), 2);
     });
 }

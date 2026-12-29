@@ -1,3 +1,7 @@
+use super::layout::{
+    SOURCE, shell,
+    shot::{MODE, OPTIONS, RANGE, SUBTYPE},
+};
 use super::*;
 use crate::{
     damage::{Packet, area::Blast},
@@ -16,6 +20,8 @@ const CHILD: u32 = 0x495000;
 #[derive(Default)]
 struct World {
     lanes: Cell<u32>,
+    lose_owner: Cell<bool>,
+    replace_target: Cell<bool>,
     succeed: Cell<u32>,
     draws: Cell<u32>,
     events: RefCell<Vec<&'static str>>,
@@ -80,8 +86,22 @@ impl Guidance for World {
         self.events.borrow_mut().push("launch");
         Actor::at(CHILD)
     }
-    fn animate(&self, _: Records<'_>, _: Actor, _: u32, _: u32) {}
-    fn bounds(&self, _: Records<'_>, _: Actor, _: i32) {}
+    fn animate(&self, r: Records<'_>, actor: Actor, animation: u32, ticks: u32) {
+        assert_eq!((actor.key(), animation, ticks), (ACTOR, ACTOR + 232, 1));
+        self.events.borrow_mut().push("animate");
+        r.set_u16(animation + 12, (-7i16) as u16);
+        if self.lose_owner.get() {
+            r.set_u32(OWNER + 8, 0);
+        }
+        if self.replace_target.get() {
+            // The replacement occupies the same slot and shares the low ID word.
+            r.set_u32(OTHER + 8, 0x10047);
+        }
+    }
+    fn bounds(&self, _: Records<'_>, actor: Actor, frame: i32) {
+        assert_eq!((actor.key(), frame), (ACTOR, -7));
+        self.events.borrow_mut().push("bounds");
+    }
 }
 impl Explosions for World {
     fn blast(&self, r: Records<'_>, actor: Actor, blast: Blast) {
@@ -106,8 +126,8 @@ fn setup(f: impl FnOnce(Records<'_>, &World, Actor, Actor)) {
         r.set_u32(MODEL + 52, MODEL + 64);
         r.set_u16(ACTOR + HEALTH, 20);
         r.set_u16(ACTOR + POWER, 12);
-        r.set_u32(ACTOR + SOURCE, OWNER);
-        r.set_u32(ACTOR + SOURCE_ID, 42);
+        r.set_u32(ACTOR + SOURCE.key, OWNER);
+        r.set_u32(ACTOR + SOURCE.id, 42);
         r.set_u32(OWNER + 8, 42);
         r.set_u32(OTHER + 8, 71);
         r.set_u16(OTHER + 20, 7);
@@ -154,7 +174,7 @@ fn shell_scatter_keeps_allocator_links_and_draws_only_for_successes() {
 #[test]
 fn stale_split_source_stops_companions_even_with_a_fallback_target() {
     setup(|r, world, actor, _| {
-        r.set_u32(ACTOR + SOURCE_ID, 41);
+        r.set_u32(ACTOR + SOURCE.id, 41);
         r.set_u32(ACTOR + 196, OTHER);
         r.set_u8(ACTOR + SUBTYPE, 18);
         r.set_u8(ACTOR + 221, 255);
@@ -163,7 +183,7 @@ fn stale_split_source_stops_companions_even_with_a_fallback_target() {
         tick(r, world, handler::SHOT, actor, 1);
         assert!(world.events.take().is_empty());
         assert_eq!(r.u8(ACTOR + SUBTYPE), 3);
-        assert_eq!(r.u32(ACTOR + SOURCE), 0);
+        assert_eq!(r.u32(ACTOR + SOURCE.key), 0);
     });
 }
 
@@ -192,7 +212,7 @@ fn tagged_numbers_and_direct_parents_apply_to_distinct_handlers() {
             assert!(accepts(r, handler::SHOT, actor, other));
         }
         r.set_u8(OTHER + 22, 2);
-        r.set_u32(ACTOR + SOURCE, 0);
+        r.set_u32(ACTOR + SOURCE.key, 0);
         assert!(!accepts(r, handler::SHOT, actor, other));
         let packet = Packet {
             id: 0,
@@ -255,13 +275,13 @@ fn field_cost_is_signed_with_a_minimum_and_unsigned_falloff() {
 #[test]
 fn a_wrapped_distance_can_reach_only_the_saved_shell_target() {
     setup(|r, world, actor, _| {
-        r.set_u32(ACTOR + SHELL_TARGET, OTHER);
-        r.set_u32(ACTOR + SHELL_TARGET_ID, 70);
+        r.set_u32(ACTOR + shell::TARGET.key, OTHER);
+        r.set_u32(ACTOR + shell::TARGET.id, 70);
         r.set_u32(OTHER + 92, i32::MAX as u32);
         r.set_u32(OTHER + 96, 65536);
         detonate(r, world, handler::SPLIT, actor, 901);
         assert!(world.events.take().is_empty());
-        r.set_u32(ACTOR + SHELL_TARGET_ID, 71);
+        r.set_u32(ACTOR + shell::TARGET.id, 71);
         detonate(r, world, handler::SPLIT, actor, 901);
         assert_eq!(world.events.take(), ["direct"]);
         assert_eq!(r.u16(ACTOR + POWER), 0);
@@ -277,7 +297,7 @@ fn short_circuits_do_not_read_unmapped_contact_fields() {
         let base = Actor::at(0x490000).unwrap();
         let source = Actor::at(0x490100).unwrap();
         assert!(!accepts(r, handler::SPLIT, edge, base));
-        r.set_u32(base.key() + SOURCE, source.key());
+        r.set_u32(base.key() + SOURCE.key, source.key());
         assert!(!accepts(r, handler::MINE, base, edge));
         r.set_u8(source.key() + 22, 18);
         r.set_u32(source.key() + PROXY_OWNER, edge.key());
@@ -290,7 +310,7 @@ fn short_circuits_do_not_read_unmapped_contact_fields() {
         };
         assert!(packet_allowed(r, base, packet));
         let class_only = Actor::at(0x490000 - 22).unwrap();
-        r.set_u32(base.key() + SOURCE, 0);
+        r.set_u32(base.key() + SOURCE.key, 0);
         r.set_u8(class_only.key() + 22, 15);
         assert!(!accepts(r, handler::MINE, base, class_only));
     });
@@ -367,4 +387,61 @@ fn all_mine_state_bits_survive_wait_or_trigger_and_rearm() {
             assert_eq!(actor.health(r), -1);
         }
     });
+}
+
+#[test]
+fn reflected_shot_keeps_the_saved_target_id_and_copies_only_the_operand_word() {
+    setup(|r, world, shot, trigger| {
+        r.set_u32(OWNER + 8, 0x1234_abcd);
+        r.set_u32(ACTOR + 204, 0x1234_abcd);
+        r.set_u32(ACTOR + 192, trigger.id(r));
+        r.set_u32(ACTOR + 196, trigger.key());
+        r.set_u16(ACTOR + 218, 1500);
+        store_vector(r, ACTOR + MOTION, [-3, 5, 65_536]);
+
+        redirect(r, shot, trigger);
+        assert_eq!(r.u32(ACTOR + 200), trigger.key());
+        assert_eq!(r.u32(ACTOR + 204), trigger.id(r));
+        assert_eq!(r.u32(ACTOR + 196), OWNER);
+        assert_eq!(r.u32(ACTOR + 192), 71);
+        assert_eq!(r.u16(ACTOR + 216), 0xabcd);
+        assert_eq!(r.u16(ACTOR + 218), 1500);
+        assert_eq!(vector(r, ACTOR + MOTION), [-2, 2, 32_768]);
+        assert_eq!(r.u32(ACTOR + 224), 1);
+
+        // The old source has a different identity. The next update
+        // drops tracking while retaining the target pair for later use.
+        tick(r, world, handler::SHOT, shot, 1);
+        assert_eq!(r.u32(ACTOR + 224), 0);
+        assert_eq!((r.u32(ACTOR + 196), r.u32(ACTOR + 192)), (OWNER, 71));
+    });
+}
+
+#[test]
+fn guided_shot_checks_owner_and_target_after_animation() {
+    for lose_owner in [false, true] {
+        for replace_target in [false, true] {
+            setup(|r, world, shot, target| {
+                let clip = MODEL + 160;
+                r.set_u32(MODEL + 16, clip);
+                r.set_u32(ACTOR + 236, clip);
+                r.set_u8(clip + 1, 1);
+                r.set_u32(ACTOR + 192, target.id(r));
+                r.set_u32(ACTOR + 196, target.key());
+                r.set_u16(ACTOR + 218, 1500);
+                r.set_u32(ACTOR + 224, 1);
+                store_vector(r, OTHER + crate::actors::fields::CENTER, [0, 0, 65536]);
+                store_vector(r, ACTOR + MOTION, [0, 0, 65536]);
+                world.lose_owner.set(lose_owner);
+                world.replace_target.set(replace_target);
+
+                tick(r, world, handler::SHOT, shot, 1);
+                assert_eq!(world.events.take(), ["animate", "bounds"]);
+                assert_eq!(r.u32(ACTOR + 200), if lose_owner { 0 } else { OWNER });
+                assert_eq!(r.u32(ACTOR + 204), 42);
+                assert_eq!(r.u32(ACTOR + 224), u32::from(!replace_target));
+                assert_eq!((r.u32(ACTOR + 196), r.u32(ACTOR + 192)), (OTHER, 71));
+            });
+        }
+    }
 }

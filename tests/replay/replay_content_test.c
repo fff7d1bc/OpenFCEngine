@@ -275,6 +275,21 @@ static void check_limits(void){
     fclose(source);
 }
 
+static void check_failed_load(void){
+    /* A rejected map can reach the loader and record a seed, but never
+       reach the first input. Keep the evidence out of the playable list. */
+    FILE *attempt=tmpfile();
+    assert(attempt);
+    replay_output out=fixture_load(attempt);
+    assert(put_record(&out,'Z',"tick=0 reason=load-failed"));
+    fc_replay_entry e=preview(attempt);
+    assert(e.status==FC_REPLAY_LOAD_FAILED && !e.ticks);
+    fc_replay_details d;
+    assert(!fc_replay_validate(attempt) && !inspect(attempt,&d));
+    check_empty(&d);
+    fclose(attempt);
+}
+
 static void check_late_error(void){
     /* A full display list cannot turn a later malformed observation into
        a valid recording. The row checksum and final tick are both valid. */
@@ -323,6 +338,7 @@ int main(void){
     check_copy();
     check_note_lengths();
     check_limits();
+    check_failed_load();
     check_late_error();
     puts("replay library OK");
     return 0;

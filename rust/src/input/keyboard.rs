@@ -26,20 +26,24 @@ const POLLS: [(u32, u32); 14] = [
     (9, Actions::CAMERA),
 ];
 
+pub(crate) fn word(r: Records<'_>, player: u32, mut down: impl FnMut(u8) -> bool) -> u32 {
+    let start = TABLE + ROWS * ROW_BYTES * player;
+    let bindings = POLLS
+        .into_iter()
+        .map(|(slot, action)| (start + ROW_BYTES * slot, action));
+    let mut held = 0;
+    for (pair, action) in bindings.chain([(ESCAPE, published::ESCAPE)]) {
+        // Device zero denotes a keyboard or a pointer binding.
+        if r.u32(pair) == 0 && down(r.u32(pair + 4) as u8) {
+            held |= action;
+        }
+    }
+    held
+}
+
 pub fn sample(r: Records<'_>, mut down: impl FnMut(u8) -> bool) {
     for player in 0..2 {
-        let start = TABLE + ROWS * ROW_BYTES * player;
-        let bindings = POLLS
-            .into_iter()
-            .map(|(slot, action)| (start + ROW_BYTES * slot, action));
-        let mut held = 0;
-        for (pair, action) in bindings.chain([(ESCAPE, published::ESCAPE)]) {
-            // Device zero denotes a keyboard or a pointer binding.
-            if r.u32(pair) == 0 && down(r.u32(pair + 4) as u8) {
-                held |= action;
-            }
-        }
-        r.set_u32(BUTTONS + 4 * player, held);
+        r.set_u32(BUTTONS + 4 * player, word(r, player, &mut down));
     }
 }
 

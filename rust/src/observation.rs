@@ -1,6 +1,8 @@
-//! One v1 observation, after a world update. Reading the actors, the
-//! camera and the random streams must never advance any of them.
+//! The v1 recorder observes each world update. Live comparisons also see
+//! completed passes while the world is held. Neither can advance the game.
 #![forbid(unsafe_code)]
+#[cfg(any(test, not(feature = "module-tests")))]
+pub(crate) mod checkpoint;
 #[cfg(any(test, not(feature = "module-tests")))]
 pub mod contacts;
 pub mod picture;

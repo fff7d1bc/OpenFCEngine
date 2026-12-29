@@ -9,7 +9,7 @@ pub(super) const TABLE: u32 = 0x4c9678;
 pub(super) const ROW_BYTES: u32 = 84;
 pub(super) const LIMIT: u32 = 6;
 pub(crate) const COUNT: u32 = TABLE + ROW_BYTES * LIMIT;
-use crate::actors::SESSION;
+use crate::{actors::SESSION, mission::loadout};
 const START: u32 = 2;
 const CAPACITY: u32 = 4;
 const BURST: u32 = 6;
@@ -110,23 +110,20 @@ pub fn definition(r: Records<'_>, id: u8) -> Option<u32> {
         .find(|&row| r.u8(row) == id)
 }
 
-fn option(r: Records<'_>, side: u8) -> u32 {
-    r.u32(r.u32(SESSION) + if side == 0 { 8 } else { 152 })
-}
-
 fn supply(base: i16, option: u32) -> i32 {
     let base = i32::from(base);
     match option {
-        1 => base + (base >> 2),
-        2 => base + (base >> 1),
-        3 => 9999,
+        loadout::NORMAL => base + (base >> 2),
+        loadout::EASY => base + (base >> 1),
+        loadout::PROTECTED => 9999,
         _ => base,
     }
 }
 
 fn capacity(r: Records<'_>, player: u32, variant: u32) -> i32 {
     let base = r.u16(variant + CAPACITY) as i16;
-    supply(base, option(r, r.u8(player + PLAYER_INDEX)))
+    let side = r.u8(player + PLAYER_INDEX);
+    supply(base, loadout::difficulty(r, r.u32(SESSION), side))
 }
 
 fn swap(r: Records<'_>, weapon: u32) {
@@ -178,7 +175,8 @@ pub struct Missing {
 pub fn load(r: Records<'_>, actor: Actor, mut reserve: impl FnMut(u32)) -> Result<(), Missing> {
     let player = r.u32(actor.key() + PLAYER_DATA);
     let side = r.u8(player + PLAYER_INDEX);
-    let option = option(r, side);
+    // All slots use the difficulty sampled before any reserve callback.
+    let option = loadout::difficulty(r, r.u32(SESSION), side);
     for index in 0..3 {
         let slot = Slot { player, index };
         let id = slot.id(r);

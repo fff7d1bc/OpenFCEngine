@@ -1,8 +1,7 @@
 //! The compass uses a square exclusion area. The radar then narrows
 //! the plotted positions to a circle and applies its own blink gate.
 use super::{
-    BLEND, CLOCK, COMMAND, FORMAT, PLAYER_COUNT, Packet, Records, SESSION, SESSION_MODE, SLOT,
-    colour, half, player,
+    BLEND, CLOCK, COMMAND, FORMAT, Packet, Records, SLOT, colour, half, player,
     radar::{self, Layer},
     slot, start,
 };
@@ -52,7 +51,7 @@ fn compass(r: Records<'_>, actor: u32) {
         MIDDLE
     };
     pointer(r, center, -2048 - half(r, actor + 176), 0xf8f8f800, false);
-    if r.u32(PLAYER_COUNT) as i32 > 1 && r.u32(r.u32(SESSION) + SESSION_MODE) == 0 {
+    if r.cooperative() {
         let index = i32::from(slot(r, actor) as i8);
         let other = r.player_key((1 - index) as u32);
         if let Some(angle) = bearing(
@@ -196,6 +195,7 @@ mod tests {
     use super::*;
     use crate::render::projection::SPLIT;
     use crate::{
+        actors::PLAYER_COUNT,
         camera::VIEW,
         records::fixture,
         render::packet::{BYTES, CURSOR},

@@ -133,7 +133,7 @@ pub fn create_part(
     };
     let mut seed = inherit(r, owner, class::COMPOUND_PART);
     seed.flags &= !0x8000_2000;
-    seed.damage_kind = r.u8(owner.key() + LEVEL) & 15;
+    seed.damage_kind = owner.damage_kind(r);
     seed.u_shift = r.u8(owner.key() + U_SHIFT);
     seed.v_shift = r.u8(owner.key() + V_SHIFT);
     seed.bands = r.u8(definition + if squad { 80 } else { 77 } + index);

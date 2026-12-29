@@ -5,7 +5,7 @@ use super::{
     SLOT_INDEX, SPLIT, font::Label, half, marks, meters, panel, player, radar, slot,
 };
 use crate::{
-    mission::{codes::OVERRIDE, level::ROLE},
+    mission::{codes::OVERRIDE, level::ROLE, loadout},
     render::effects::Projection,
     weapons::ammo::{Bank, Slot},
 };
@@ -17,8 +17,8 @@ fn second_view(r: Records<'_>) -> bool {
 }
 
 fn peer_enabled(r: Records<'_>, actor: u32, session: u32) -> bool {
-    let side = slot(r, actor) as i8;
-    side >= 0 && r.u32(session + if side == 0 { 8 } else { 152 }) as i32 > 0
+    let side = slot(r, actor);
+    (side as i8) >= 0 && loadout::difficulty(r, session, side) as i32 > 0
 }
 
 fn opposing_badge(r: Records<'_>, actor: u32) -> bool {
@@ -233,6 +233,27 @@ mod tests {
     const PILOT: u32 = 0x501000;
     const MODE: u32 = 0x502000;
     const FIRST: u32 = 0x504000;
+
+    #[test]
+    fn seat_badge_checks_both_the_signed_index_and_signed_option() {
+        fixture(0x500000, 0x10000, |r| {
+            r.set_u32(ACTOR + super::super::BLOCK, PILOT);
+            r.set_u32(MODE + 8, 0);
+            for (seat, second, show) in [
+                (0, 1, false),
+                (1, 1, true),
+                (2, 0x100, true),
+                (127, 1, true),
+                (128, 1, false),
+                (255, 1, false),
+                (1, u32::MAX, false),
+            ] {
+                r.set_u8(PILOT + SLOT_INDEX, seat);
+                r.set_u32(MODE + 152, second);
+                assert_eq!(peer_enabled(r, ACTOR, MODE), show);
+            }
+        });
+    }
 
     #[test]
     fn either_pilot_uses_the_full_width_without_changing_the_other_pass() {

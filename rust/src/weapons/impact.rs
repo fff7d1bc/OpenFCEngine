@@ -1,6 +1,7 @@
 //! Impact effect selection. A request can replace the effect table, change
 //! the actor class or cause another impact before the next channel runs.
 #![forbid(unsafe_code)]
+use super::projectile::layout;
 use crate::{actors::Actor, records::Records};
 
 pub(super) const PLAYER: u8 = 1;
@@ -10,8 +11,7 @@ use super::MINE;
 pub(super) const PROXY: u8 = 18;
 const COMPOUND_PART: u8 = 21;
 
-use crate::effects::AGGREGATES as TABLES;
-const EXPLICIT_ID: u32 = 0x40000;
+use crate::effects::groups::{self, Column, EXPLICIT_ID, Group};
 const VARIANT: u32 = 2;
 
 /// The split's saved center overlaps the source field on a shot or mine.
@@ -19,31 +19,11 @@ const VARIANT: u32 = 2;
 pub fn player_bank(r: Records<'_>, actor: Actor) -> bool {
     let owner = match actor.class(r) {
         PLAYER | PROXY => return true,
-        SPLIT => 192,
-        SHOT | MINE => 200,
+        SPLIT => layout::shell::SOURCE.key,
+        SHOT | MINE => layout::SOURCE.key,
         _ => return false,
     };
     Actor::at(r.u32(actor.key() + owner)).is_some_and(|source| source.class(r) == PROXY)
-}
-
-pub fn aggregate(r: Records<'_>, selector: u8) -> u32 {
-    r.u32(TABLES + 4 * u32::from(selector))
-}
-
-/// The first two aggregate bytes select setup and patrol death effects.
-pub fn automatic(r: Records<'_>, actor: Actor, offset: u32) -> Option<u8> {
-    let bands = actor.bands(r);
-    if bands == 0 || actor.flags(r) & EXPLICIT_ID != 0 {
-        return None;
-    }
-    let row = aggregate(r, bands);
-    (row != 0)
-        .then(|| r.u8(row + offset))
-        .filter(|&code| code != 0)
-}
-
-pub fn secondary(r: Records<'_>, actor: Actor) -> Option<u8> {
-    automatic(r, actor, 1)
 }
 
 /// Only flash generators receive the amount. Creation may update either
@@ -84,56 +64,37 @@ pub fn emit(
     };
     if actor.flags(r) & EXPLICIT_ID != 0 {
         // Explicit actor effects can request zero.
-        send(actor.bands(r));
+        send(actor.effect_selector(r));
         return;
     }
-    let table = || aggregate(r, selector);
-    let initial = table();
-    if initial == 0 {
+    let group = Group(selector);
+    if !group.installed(r) {
         return;
     }
-    const ALTERNATE: u32 = 26;
     if mode == 0 {
-        let id = r.u8(initial + ALTERNATE);
+        let id = group.alternate(r);
         if id != 0 {
             send(id);
         }
         return;
     }
-
-    let mut choose = |channel: u32| {
-        let policy = r.u8(table() + 24);
-        let alternate = policy & 1 == 0 && channel == 0 && mode == VARIANT && draw() & 1 != 0;
-        let offset = if alternate {
-            ALTERNATE
-        } else {
-            4 + 4 * channel
-        };
-        r.u8(table() + offset)
-    };
-    // A nonzero ID counts even if the request cannot allocate an effect.
-    let mut found = false;
-    for channel in 0..5 {
-        if mask & (1 << channel) != 0 {
-            let id = choose(channel);
-            if id != 0 {
-                send(id);
-                found = true;
+    groups::publish(
+        mask,
+        |channel| {
+            if group.allows_variant(r) && channel == 0 && mode == VARIANT && draw() & 1 != 0 {
+                group.alternate(r)
+            } else {
+                group.id(r, channel, Column::IMPACT)
             }
-        }
-    }
-    if !found {
-        // A fresh choice can draw again even if channel zero already ran.
-        let id = choose(0);
-        if id != 0 {
-            send(id);
-        }
-    }
+        },
+        send,
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effects::groups::AGGREGATES as TABLES;
     use crate::records::fixture;
 
     #[test]

@@ -2,7 +2,12 @@
 //! published texture after reading a comparison from the spare slot.
 use super::{Handle, Rect, SDL_GL_SwapWindow, SDL_SetError, Window};
 use crate::{
-    render::{atlas::Page, camera::Camera, decoder::Stats},
+    render::{
+        atlas::Page,
+        camera::Camera,
+        decoder::Stats,
+        output::{FrameResult, PresentResult},
+    },
     render_ffi::{
         decoder::Frame,
         gl::{Renderer, api::*},
@@ -71,14 +76,18 @@ pub(super) unsafe extern "C" fn prepare(
     }
 }
 
-pub(super) unsafe extern "C" fn frame(state: Handle, input: *const Frame, out: *mut Stats) -> i32 {
+pub(super) unsafe extern "C" fn frame(
+    state: Handle,
+    input: *const Frame,
+    out: *mut Stats,
+) -> FrameResult {
     let mut stats = Stats::default();
     // SAFETY: the owner lends the live frame until the decoder has
     // consumed it, and supplies a separate writable result.
     unsafe {
         let window = &mut *state.cast::<Window>();
         let mut result = window.renderer.frame(input, &mut stats);
-        if result == 1 {
+        if result == FrameResult::Complete {
             let g = &window.renderer.api;
             (g.bind_framebuffer)(READ_FRAMEBUFFER, window.reader);
             window.attach(window.renderer.image());
@@ -86,7 +95,7 @@ pub(super) unsafe extern "C" fn frame(state: Handle, input: *const Frame, out: *
             (g.bind_framebuffer)(READ_FRAMEBUFFER, 0);
             if (g.get_error)() != 0 || status != FRAMEBUFFER_COMPLETE {
                 stats.refuse(0, "incomplete scene attachment");
-                result = -1;
+                result = FrameResult::Failed;
             }
         }
         out.write(stats);
@@ -182,7 +191,7 @@ pub(super) unsafe extern "C" fn ribbon(
     }
 }
 
-pub(super) unsafe extern "C" fn present(state: Handle, dst: *const Rect) -> i32 {
+pub(super) unsafe extern "C" fn present(state: Handle, dst: *const Rect) -> PresentResult {
     const LINEAR: u32 = 0x2601;
     // SAFETY: blit the live image at its own size, including after a
     // larger comparison. The rectangle comes from the owner's window.
@@ -209,11 +218,11 @@ pub(super) unsafe extern "C" fn present(state: Handle, dst: *const Rect) -> i32 
             LINEAR,
         );
         (g.bind_framebuffer)(READ_FRAMEBUFFER, 0);
-        if (g.get_error)() != 0 {
+        let result = PresentResult::gl((g.get_error)(), || SDL_GL_SwapWindow(window.active.window));
+        if result == PresentResult::Failed {
             crate::log!("scene blit failed, reverting to software");
-            return -1;
         }
-        i32::from(SDL_GL_SwapWindow(window.active.window))
+        result
     }
 }
 

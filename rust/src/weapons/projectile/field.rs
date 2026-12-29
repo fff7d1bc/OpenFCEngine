@@ -1,9 +1,9 @@
 //! Shell and mine velocities are per second. Gravity divides each wrapped
 //! product by 300. Travel instead uses a 16.16 step rounded down once.
 use super::{
-    Actor, HEALTH, MOTION, Motion, POSITION, Records, SHELL_BYTES, SHELL_SOURCE, SHELL_SOURCE_ID,
-    SOURCE, SOURCE_ID, SPEED, TEAM, Vec3, facing, half, normalize, refresh_owner, step,
-    store_vector, vector,
+    Actor, HEALTH, MOTION, Motion, POSITION, Records, SHELL_BYTES, SPEED, TEAM, Vec3, facing, half,
+    layout::{SOURCE, VELOCITY, mine, shell},
+    normalize, step, store_vector, vector,
 };
 use crate::actors::active::{self, Extent};
 use crate::actors::fields;
@@ -12,21 +12,9 @@ use crate::geometry::{folded_length, world_axes};
 
 const HZ: i32 = 300;
 const STEP: i32 = 65536 / HZ;
-const VELOCITY: u32 = 160;
 const VERTICAL: u32 = VELOCITY + 4;
-const SHELL_GRAVITY: u32 = 172;
-const TYPE: u32 = 180;
-const EFFECT: u32 = 181;
-const SOURCE_CENTER: u32 = 200;
 const HIT_FLAGS: u32 = 114;
-const PARENT: u8 = 20;
 const CHILD: u8 = 4;
-const PREVIOUS: u32 = 172;
-const GRAVITY: u32 = 184;
-const REMAINING: u32 = 196;
-const STATE: u32 = 208;
-const ANGLE: u32 = 209;
-const RADIUS: u32 = 210;
 const SETTLED: u8 = 1;
 const TRIGGERED: u8 = 2;
 
@@ -67,14 +55,14 @@ fn split(r: Records<'_>, world: &impl Motion, parent: Actor) {
         }
         r.set_u32(c + 8, id);
         r.set_u32(c, link);
-        r.set_u8(c + TYPE, CHILD);
+        r.set_u8(c + shell::SUBTYPE, CHILD);
         r.set_u8(c + VOICE, u8::MAX);
         for axis in 0..3 {
             let delta = offset(lane, axis, world.draw());
             let key = c + VELOCITY + 4 * axis;
             r.set_u32(key, r.u32(key).wrapping_add_signed(delta));
         }
-        let code = r.u8(parent.key() + EFFECT);
+        let code = r.u8(parent.key() + shell::EFFECT);
         if code != 0 {
             world.effect(child, code);
         }
@@ -90,9 +78,9 @@ fn ground(a: Vec3, b: Vec3) -> i32 {
 
 pub(super) fn shell(r: Records<'_>, world: &impl Motion, actor: Actor, elapsed: i32) {
     let a = actor.key();
-    refresh_owner(r, actor, SHELL_SOURCE, SHELL_SOURCE_ID);
+    shell::SOURCE.refresh_owner(r, actor);
     let vertical = r.u32(a + VERTICAL) as i32;
-    let gravity = r.u32(a + SHELL_GRAVITY) as i32;
+    let gravity = r.u32(a + shell::GRAVITY) as i32;
     let next = vertical.wrapping_sub(gravity.wrapping_mul(elapsed) / HZ);
     r.set_u32(a + VERTICAL, next as u32);
     let origin = vector(r, a + POSITION);
@@ -107,7 +95,7 @@ pub(super) fn shell(r: Records<'_>, world: &impl Motion, actor: Actor, elapsed: 
         actor.shape().set_origin(r, proposed);
     }
     publish(r, actor);
-    if r.u8(a + TYPE) == PARENT && vertical >= 0 && next < 0 {
+    if r.u8(a + shell::SUBTYPE) == shell::PARENT && vertical >= 0 && next < 0 {
         split(r, world, actor);
     }
     // Children can change the parent's direction. The basis uses X and Y.
@@ -119,19 +107,22 @@ pub(super) fn shell(r: Records<'_>, world: &impl Motion, actor: Actor, elapsed: 
         [z, 0, x.wrapping_neg()]
     };
     facing(r, actor, direction, side);
-    if ground(vector(r, a + POSITION), vector(r, a + SOURCE_CENTER)) > 0x58000 {
+    if ground(vector(r, a + POSITION), vector(r, a + shell::SOURCE_CENTER)) > 0x58000 {
         world.retire(r, actor);
     }
 }
 
 fn trigger(r: Records<'_>, world: &impl Motion, mine: Actor) {
     let a = mine.key();
-    r.set_u32(a + REMAINING, HZ as u32);
-    r.set_u8(a + STATE, (r.u8(a + STATE) & !SETTLED) | TRIGGERED);
-    r.set_u16(a + RADIUS, 0);
+    r.set_u32(a + mine::REMAINING, HZ as u32);
+    r.set_u8(
+        a + mine::STATE,
+        (r.u8(a + mine::STATE) & !SETTLED) | TRIGGERED,
+    );
+    r.set_u16(a + mine::RADIUS, 0);
     store_vector(r, a + VELOCITY, [0, -32768, 0]);
-    r.set_u32(a + GRAVITY, 32768);
-    r.set_u8(a + ANGLE, 0);
+    r.set_u32(a + mine::GRAVITY, 32768);
+    r.set_u8(a + mine::ANGLE, 0);
     world.trigger(r, mine);
 }
 
@@ -150,8 +141,8 @@ fn overlaps(delta: Vec3, radius: i32, other: impl FnOnce() -> i32) -> bool {
 
 fn scan(r: Records<'_>, world: &impl Motion, mine: Actor) {
     let a = mine.key();
-    let owner = refresh_owner(r, mine, SOURCE, SOURCE_ID);
-    let radius = half(r, a + RADIUS);
+    let owner = SOURCE.refresh_owner(r, mine);
+    let radius = half(r, a + mine::RADIUS);
     if radius == 0 {
         return;
     }
@@ -187,7 +178,7 @@ fn settle(r: Records<'_>, actor: Actor, floor: i32) -> bool {
     r.set_u32(a + POSITION + 4, floor as u32);
     if stopped {
         store_vector(r, a + VELOCITY, [0; 3]);
-        r.set_u8(a + STATE, r.u8(a + STATE) | SETTLED);
+        r.set_u8(a + mine::STATE, r.u8(a + mine::STATE) | SETTLED);
         r.set_u16(a + HEALTH, u16::MAX);
     } else {
         r.set_u32(a + VERTICAL, (vertical.wrapping_mul(-5) / 8) as u32);
@@ -205,7 +196,7 @@ fn travel(r: Records<'_>, world: &impl Motion, actor: Actor, elapsed: i32) -> bo
         .wrapping_add(actor.shape().volume_radius(r));
     if (r.u32(a + POSITION + 4) as i32) > floor {
         let vertical = r.u32(a + VERTICAL) as i32;
-        let gravity = r.u32(a + GRAVITY) as i32;
+        let gravity = r.u32(a + mine::GRAVITY) as i32;
         r.set_u32(
             a + VERTICAL,
             fall(vertical, gravity.wrapping_mul(elapsed) / HZ) as u32,
@@ -214,7 +205,7 @@ fn travel(r: Records<'_>, world: &impl Motion, actor: Actor, elapsed: i32) -> bo
         return false;
     }
     let from = vector(r, a + POSITION);
-    store_vector(r, a + PREVIOUS, from);
+    store_vector(r, a + mine::PREVIOUS, from);
     let to = step(from, vector(r, a + VELOCITY), elapsed.wrapping_mul(STEP));
     actor.shape().set_origin(r, to);
     // Mines inspect the low byte. Shots and shells use the full surface code.
@@ -231,11 +222,11 @@ fn travel(r: Records<'_>, world: &impl Motion, actor: Actor, elapsed: i32) -> bo
 pub(super) fn mine(r: Records<'_>, world: &impl Motion, actor: Actor, elapsed: i32) {
     let a = actor.key();
     scan(r, world, actor);
-    let state = r.u8(a + STATE);
+    let state = r.u8(a + mine::STATE);
     if state & SETTLED == 0 {
         if state & TRIGGERED != 0 {
-            let angle = r.u8(a + ANGLE).wrapping_add(elapsed as u8);
-            r.set_u8(a + ANGLE, angle);
+            let angle = r.u8(a + mine::ANGLE).wrapping_add(elapsed as u8);
+            r.set_u8(a + mine::ANGLE, angle);
             actor
                 .shape()
                 .set_basis(r, world_axes(r, i32::from(angle) << 4, 0, 0));
@@ -247,8 +238,8 @@ pub(super) fn mine(r: Records<'_>, world: &impl Motion, actor: Actor, elapsed: i
         }
         publish(r, actor);
     }
-    let left = (r.u32(a + REMAINING) as i32).wrapping_sub(elapsed);
-    r.set_u32(a + REMAINING, left as u32);
+    let left = (r.u32(a + mine::REMAINING) as i32).wrapping_sub(elapsed);
+    r.set_u32(a + mine::REMAINING, left as u32);
     if left <= 0 {
         r.set_u16(a + HEALTH, u16::MAX);
     }

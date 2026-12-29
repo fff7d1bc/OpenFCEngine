@@ -4,12 +4,11 @@ use super::{
     AIRBORNE, BLOCKED, Driver, FORM, INDEX, LOST, MAX_HEALTH, POSITION, REQUESTED_FORM, Services,
     TRACTION, add,
 };
-use crate::actors::SESSION;
+use crate::actors::{SESSION, pilots::SHIELD};
 use crate::geometry::{product, root_q16};
 
-use crate::mission::codes::OVERRIDE;
+use crate::mission::{codes::OVERRIDE, loadout};
 const DAMAGE: u32 = 0x48c290;
-const PROTECTION: u32 = 806;
 
 pub(super) fn deflect(heading: u16, surface: u8) -> u16 {
     // At most eight angle units per step. On the first diagonal the
@@ -44,12 +43,11 @@ fn landing_fraction(speed: i32) -> i32 {
 }
 
 impl Driver<'_> {
-    fn policy(&self, slot: u8) -> u32 {
-        let settings = self.r.u32(SESSION);
-        self.r.u32(settings + if slot == 0 { 8 } else { 152 })
+    fn difficulty(&self, slot: u8) -> u32 {
+        loadout::difficulty(self.r, self.r.u32(SESSION), slot)
     }
 
-    fn protected(&self, slot: u8) -> bool {
+    fn damage_overridden(&self, slot: u8) -> bool {
         self.r
             .u8(OVERRIDE.wrapping_add_signed(i32::from(slot as i8)))
             != 0
@@ -61,12 +59,11 @@ impl Driver<'_> {
         }
         let health = i32::from(self.r.u16(self.body.key() + MAX_HEALTH) as i16);
         let units = product(health, landing_fraction(speed)).wrapping_mul(100);
-        let policy = self.policy(self.body.player_slot(self.r));
-        (match policy {
-            0 => units / 100,
-            1 => units / 125,
-            2 => units / 150,
-            3 => 0,
+        (match self.difficulty(self.body.player_slot(self.r)) {
+            loadout::HARD => units / 100,
+            loadout::NORMAL => units / 125,
+            loadout::EASY => units / 150,
+            loadout::PROTECTED => 0,
             _ => units,
         }) as u32
     }
@@ -78,9 +75,9 @@ impl Driver<'_> {
         if self.r.u8(pilot + FORM) != 0 {
             return;
         }
-        if self.policy(slot) == 0 && !self.protected(slot) {
+        if self.difficulty(slot) == loadout::HARD && !self.damage_overridden(slot) {
             self.r.set_u8(pilot + LOST, 1);
-            self.r.set_u16(self.live() + PROTECTION, 0);
+            self.r.set_u16(self.live() + SHIELD, 0);
         } else {
             self.r.set_u8(pilot + REQUESTED_FORM, 1);
         }
@@ -89,7 +86,7 @@ impl Driver<'_> {
     fn hazard(&self, tag: u32) -> u16 {
         let pilot = self.live();
         let slot = self.r.u8(pilot + INDEX);
-        if self.protected(slot) || (tag == 14 && slot != 0) || (tag == 15 && slot != 1) {
+        if self.damage_overridden(slot) || (tag == 14 && slot != 0) || (tag == 15 && slot != 1) {
             return 0;
         }
         if tag == 2 {
@@ -142,5 +139,44 @@ impl Driver<'_> {
         }
         // The impact handler can replace the pilot.
         self.r.set_u8(self.live() + TRACTION, traction);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        actors::{Actor, pilots::BLOCK},
+        records::fixture,
+    };
+
+    #[test]
+    fn seat_landing_damage_keeps_the_unscaled_fallback() {
+        fixture(0x500000, 0x20000, |r| {
+            let actor = Actor::at(0x500000).unwrap();
+            let pilot = 0x501000;
+            let session = 0x502000;
+            r.set_u32(actor.key() + BLOCK, pilot);
+            r.set_u16(actor.key() + MAX_HEALTH, 101);
+            r.set_u32(SESSION, session);
+            r.set_u32(session + 8, 1);
+            let driver = Driver::new(r, actor);
+            // At this speed the landing fraction is exactly one. Hard,
+            // Normal and Easy use different divisors. Unknown options leave
+            // the intermediate hundredths intact.
+            let speed = 0x93333 + 0x2cccd;
+            for (slot, option, expected) in [
+                (0, 3, 80),
+                (1, 0, 101),
+                (1, 2, 67),
+                (1, 3, 0),
+                (2, 0x101, 10100),
+                (255, 2, 67),
+            ] {
+                r.set_u8(pilot + INDEX, slot);
+                r.set_u32(session + 152, option);
+                assert_eq!(driver.landing_damage(speed), expected);
+            }
+        });
     }
 }

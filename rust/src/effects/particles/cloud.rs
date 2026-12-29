@@ -6,7 +6,9 @@ use super::{
     tint, transform, visit, world_axes,
 };
 use crate::{
-    effects::{ATTACHMENT, DEFINITION, DURATION, FINAL_TIMER, REMOVE, REPEATS, SELECTOR, duration},
+    effects::{
+        ATTACHMENT, DEFINITION, DURATION, FINAL_TIMER, REMOVE, REPEATS, SELECTOR, duration, links,
+    },
     records::Records,
 };
 
@@ -300,7 +302,7 @@ impl<H: Emitter> World<'_, H> {
         Some(match method {
             0 => {
                 if link != 0 {
-                    let source = match r.u32(link + 52) {
+                    let source = match links::model(r, link) {
                         0 => link,
                         model => model,
                     };

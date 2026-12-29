@@ -37,6 +37,11 @@ fn finished(class: u8, events: u32) -> bool {
     class == CLASS && matches!(events, 6 | 7)
 }
 
+pub(crate) fn draw_groups(r: Records<'_>, actor: Actor) -> Option<u8> {
+    (actor.class(r) == CLASS && r.u32(r.u32(actor.shape().key()) + 16) != 0)
+        .then(|| r.u8(actor.key() + COLOR))
+}
+
 impl<H: Events> Body<'_, H> {
     fn table(&self) -> u32 {
         self.r.u32(self.r.u32(self.actor.shape().key()) + 16)
@@ -71,8 +76,7 @@ impl<H: Events> Body<'_, H> {
     }
 
     pub fn groups(&self) -> Option<u8> {
-        (self.actor.class(self.r) == CLASS && self.table() != 0)
-            .then(|| self.r.u8(self.actor.key() + COLOR))
+        draw_groups(self.r, self.actor)
     }
 
     pub fn yaw(&self) -> i32 {
@@ -104,8 +108,8 @@ impl<H: Events> Body<'_, H> {
                 r.set_u32(a + ROUTE + FLAGS, route);
                 self.actor.set_flags(r, flags);
                 self.host.select(clip);
-                let mask = (r.u8(a + 25) >> 3) & 0x1e;
-                self.host.impact(r.u8(a + 32), mask);
+                let mask = self.actor.impact_channels(r);
+                self.host.impact(self.actor.effect_selector(r), mask);
             }
             _ => return false,
         }

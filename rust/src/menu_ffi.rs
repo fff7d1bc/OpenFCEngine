@@ -126,14 +126,16 @@ pub(crate) fn hardware(r: Records<'_>) -> bool {
     r.u8(GLIDE) != 0 || r.u8(THRASH) != 0
 }
 
-fn release_card(r: Records<'_>) {
-    bitmap::release(r, r.u32(CARD));
-    r.set_u32(CARD, 0);
+pub(crate) fn discard_loading_card(r: Records<'_>) -> bool {
+    let Some(image) = menu::take_loading_card(r) else {
+        return false;
+    };
+    bitmap::release(r, image);
+    true
 }
 
 pub(crate) fn close(r: Records<'_>) -> bool {
-    if r.u32(CARD) != 0 {
-        release_card(r);
+    if discard_loading_card(r) {
         screen::fill(r, 0);
     }
     // Reread the hardware choices after the first device transition.
@@ -154,9 +156,7 @@ pub(crate) fn release(r: Records<'_>) {
     if atlas != 0 {
         bitmap::free_list(r, atlas);
     }
-    if r.u32(CARD) != 0 {
-        release_card(r);
-    }
+    discard_loading_card(r);
 }
 
 pub(crate) fn draw_card(r: Records<'_>, card: u32) {
@@ -197,16 +197,27 @@ pub(crate) fn redraw(r: Records<'_>) {
     Menu::new(r, &Host).redraw();
 }
 pub(crate) fn motion(r: Records<'_>, x: i32, y: i32) {
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::reserved() {
+        return;
+    }
     Menu::new(r, &Host).motion(x, y);
 }
 pub(crate) fn button(r: Records<'_>, button: u32, down: bool) {
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::reserved() {
+        return;
+    }
     Menu::new(r, &Host).button(button, down);
 }
 
 pub(crate) fn run(r: Records<'_>) -> u32 {
     let menu = Menu::new(r, &Host);
-    // SAFETY: clear the previous loading failure before restoring progress.
-    crate::lifecycle::failure();
+    // Only actual entry to setup abandons a launch. A redraw can happen
+    // while the same archive is still loading.
+    crate::lifecycle::cancel_launch(r);
+    #[cfg(not(feature = "module-tests"))]
+    let issue = crate::lan_ffi::visit::restore(r);
     menu.restore_progress();
     audio::end();
     r.set_u8(RESTORE, r.u8(FULL));
@@ -216,12 +227,19 @@ pub(crate) fn run(r: Records<'_>) -> u32 {
     }
     menu.resize();
     menu.redraw();
+    #[cfg(not(feature = "module-tests"))]
+    crate::lan_ffi::visit::report(issue);
     // SAFETY: the host owns monotonic samples and the frontend wait policy.
     let action = menu::clock::wait(
         r,
         || unsafe { (fc_monotonic_us() / 1000) as u32 },
         || input_ffi::window::process(r),
-        |elapsed| menu.action(elapsed),
+        |elapsed| {
+            #[cfg(feature = "module-tests")]
+            return menu.action(elapsed);
+            #[cfg(not(feature = "module-tests"))]
+            crate::lan_ffi::visit::action(r, || menu.action(elapsed))
+        },
         crate::clock_ffi::wait_frontend,
     );
     r.set_u8(MENU_ACTIVE, 0);

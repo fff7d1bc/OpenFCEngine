@@ -98,14 +98,11 @@ extern "C" fn fc_main_window_init(width: u32, height: u32) {
     // SAFETY: the window fixture has allocated display records.
     unsafe { enter(|r| initialize(r, width, height)) }
 }
-pub(crate) fn poll(r: Records<'_>) -> bool {
-    window::poll(r, &Host(r))
-}
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]
 extern "C" fn fc_poll_quit() -> i32 {
     // SAFETY: called on the window thread while display records are live.
-    unsafe { enter(|r| poll(r).into()) }
+    unsafe { enter(|r| window::poll(r, &Host(r)).into()) }
 }
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]

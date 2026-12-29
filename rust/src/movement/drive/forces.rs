@@ -12,7 +12,7 @@ const GRAVITY: i32 = 0x9800;
 const FALL_LIMIT: i32 = -0xc0000;
 pub(crate) const SEPARATION: u32 = 0x50e368;
 
-fn thrust([x, _, z]: Vec3, speed: i32, lateral: bool, diagonal: Turn) -> Vec3 {
+pub(super) fn thrust([x, _, z]: Vec3, speed: i32, lateral: bool, diagonal: Turn) -> Vec3 {
     let (x, z, speed) = if lateral {
         (z, x.wrapping_neg(), speed)
     } else if diagonal != Turn::Neither {
@@ -28,6 +28,14 @@ fn thrust([x, _, z]: Vec3, speed: i32, lateral: bool, diagonal: Turn) -> Vec3 {
         (x, z, speed)
     };
     [product(x, speed), 0, product(z, speed)]
+}
+
+pub(super) fn accelerated(mut velocity: Vec3, force: Vec3) -> Vec3 {
+    for i in 0..3 {
+        velocity[i] = velocity[i].wrapping_add(force[i]);
+    }
+    velocity[1] = velocity[1].max(FALL_LIMIT);
+    velocity
 }
 
 fn slope(normal: Vec3, surface: i32, hover: bool) -> (Vec3, i32) {
@@ -182,11 +190,7 @@ impl Driver<'_> {
             force[2] as u32,
         );
 
-        let mut velocity = self.velocity();
-        for i in 0..3 {
-            velocity[i] = velocity[i].wrapping_add(force[i]);
-        }
-        velocity[1] = velocity[1].max(FALL_LIMIT);
+        let mut velocity = accelerated(self.velocity(), force);
         if hover {
             const LIMIT: i32 = 0x92147;
             let (speed, direction) = planar([velocity[0], velocity[2]]);

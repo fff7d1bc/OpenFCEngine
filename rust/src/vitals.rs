@@ -7,8 +7,7 @@ use crate::{actors::Actor, records::Records};
 const TEMPLATE: u32 = 0x48c550;
 const METERS: u32 = 84;
 const STRIDE: u32 = 20;
-use crate::effects::AGGREGATES as EFFECTS;
-const INJURY_PENDING: u32 = 0x4000;
+pub(crate) const INJURY_PENDING: u32 = 0x4000;
 const EMPTY: u8 = 0;
 const LOW: u8 = 1;
 const HIGH: u8 = 2;
@@ -117,10 +116,8 @@ pub fn injury(r: Records<'_>, actor: Actor, previous: i32) {
         return;
     }
     let limit = actor.max_health(r) as i32;
-    let group = actor.bands(r);
-    if r.u32(EFFECTS + 4 * u32::from(group)) != 0
-        && injury_band(previous, limit) != injury_band(i32::from(now), limit)
-    {
+    let group = crate::effects::groups::Group(actor.effect_selector(r));
+    if group.installed(r) && injury_band(previous, limit) != injury_band(i32::from(now), limit) {
         actor.set_flags(r, actor.flags(r) | INJURY_PENDING);
     }
 }
@@ -128,6 +125,7 @@ pub fn injury(r: Records<'_>, actor: Actor, previous: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effects::groups::AGGREGATES as EFFECTS;
     #[test]
     fn warning_drops_one_level_per_update_and_promotes_at_equality() {
         let bar = Gauge::new(33, 100);

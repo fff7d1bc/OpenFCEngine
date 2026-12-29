@@ -674,8 +674,38 @@ static void preferences(const fc_profile_store *store){
     path(file,&s,"display.fcp");raw_write(file,"short",5);
     fault_phase="after-write";
     assert(fc_profile_write_preferences(&s,e)==FC_PROFILE_CORRUPT);
+    /* A main-menu audio edit includes the unchanged display choices. */
+    fc_profile_preferences volume={
+        .save_audio=1,.effects=70,.music=prior[2][37],
+        .save_display=1,.mode=prior[display][36],.scale=prior[display][37],.bars=prior[display][38]
+    };
+    assert(volume.effects!=prior[2][36]);
+    assert(fc_profile_write_preferences(&s,volume)==FC_PROFILE_CORRUPT);
+    assert(fault_phase && !s.unrecovered); /* Neither attempt reached the first write. */
     fault_phase=NULL;
-    path(file,&s,"audio.fcp");raw_read(file,current);assert(!memcmp(prior[2],current,104));
+    char aside[8192];path(aside,store,"previous-display.fcp");
+#ifdef _WIN32
+    wchar_t from[8192],to[8192];
+    assert(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,file,-1,from,8192));
+    assert(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,aside,-1,to,8192));
+    assert(MoveFileW(from,to));
+#else
+    assert(!rename(file,aside));
+#endif
+    for(unsigned i=0;i<display;i++){
+        path(file,&s,names[i]);raw_read(file,current);
+        assert(!memcmp(prior[i],current,sizeof current));
+    }
+    assert(fc_profile_write_preferences(&s,volume)==FC_PROFILE_OK);
+    for(unsigned i=0;i<count;i++){
+        path(file,&s,names[i]);raw_read(file,current);
+        if(i==2)assert(current[36]==volume.effects && current[37]==volume.music);
+        else if(i==display)assert(!memcmp(prior[i]+36,current+36,3));
+        else assert(!memcmp(prior[i],current,sizeof current));
+    }
+    FILE *old=open_utf8(aside,"rb");
+    assert(old && fread(current,1,sizeof current,old)==5 && !memcmp(current,"short",5) && !fclose(old));
+    puts("PASS audio-only change with a short display file, unchanged records and retry after moving it aside");
     printf("PASS %u preference write failures, exact rollback, incomplete recovery warning, retry and preflight\n",8u*count);
 }
 static void crash_child(fc_profile_store *s,const char *phase) {

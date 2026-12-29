@@ -3,7 +3,7 @@
 use super::{
     AT_LAST_REPEAT, ATTACHMENT, AUXILIARY, BANK, DEFER, DEFINITION, DELAY, DELAY_DONE, FINAL_TIMER,
     FLAGS, LIMIT, MODE, POLICY, POLICY_HIGH, REMOVE, RENEW, REPEAT_TIMER, REPEATS, STOP,
-    STOP_WITH_OWNER, SUCCESSOR, Services, World, period,
+    STOP_WITH_OWNER, SUCCESSOR, Services, World, links, period,
 };
 use crate::records::Records;
 
@@ -90,7 +90,10 @@ impl<H: Services> World<'_, H> {
     fn stopped_with_owner(&self, owner: u32) -> bool {
         let r = self.r;
         let link = r.u32(owner + ATTACHMENT);
-        if link == 0 || r.u32(link + 52) != 0 || r.u8(link + 57) & 1 == 0 {
+        if link == 0
+            || links::model(r, link) != 0
+            || r.u8(link + links::FLAGS) & links::DETACHED == 0
+        {
             return false;
         }
         let Some(forced) = stop_policy(r.u8(owner + POLICY_HIGH), r.u8(owner + MODE)) else {

@@ -6,6 +6,7 @@ use crate::lifetime::{Error, Pilot, Roster};
 pub mod codes;
 pub mod flow;
 pub mod level;
+pub(crate) mod loadout;
 pub mod phase;
 
 /// An archive may open before the roster is built and outlive its sweep.
@@ -98,6 +99,14 @@ impl<'a> crate::records::Records<'a> {
         self.players().key(side)
     }
 
+    /// Crime War partners share health and can see each other's bearings.
+    /// Use the live signed count here. Setup and travel have their own
+    /// rules that require exactly two players.
+    pub(crate) fn cooperative(self) -> bool {
+        use crate::actors::{PLAYER_COUNT, SESSION, SESSION_MODE};
+        self.u32(PLAYER_COUNT) as i32 > 1 && self.u32(self.u32(SESSION) + SESSION_MODE) == 0
+    }
+
     /// Fetch only a copy. A listener, HUD or input callback can run while
     /// the front end is inspecting the visit or a pilot is being published.
     fn local(self) -> Local {
@@ -148,6 +157,18 @@ extern "C" fn fc_test_local_pilots(focus: i32, owner: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_single_player_needs_no_session_to_rule_out_cooperation() {
+        use crate::actors::PLAYER_COUNT;
+        // The published player count is the last mapped word.
+        crate::records::fixture(0x510000, (PLAYER_COUNT - 0x510000 + 4) as usize, |r| {
+            for count in [0, 1, u32::MAX] {
+                r.set_u32(PLAYER_COUNT, count);
+                assert!(!r.cooperative());
+            }
+        });
+    }
+
     #[test]
     fn changing_the_local_pilot_never_changes_the_roster_or_another_mission() {
         crate::records::fixture(0x490000, 32, |r| {

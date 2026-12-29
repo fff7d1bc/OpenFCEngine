@@ -3,7 +3,7 @@
 use super::{Projection, basis, camera, dome, in_range, project_local, vector};
 use crate::{
     effects::{
-        ATTACHMENT, DEFER, FLAGS, POLICY, POSE, WIDTH, pose,
+        ATTACHMENT, DEFER, FLAGS, POLICY, POSE, WIDTH, links, pose,
         ring::{
             BAND_WIDTH, COLOR, CONE, DIVISIONS, DOME, DOUBLE, HALF_ARC, OPTIONS, SPHERICAL,
             TEXTURED, TILE_HEIGHT, TILE_WIDTH, U, V,
@@ -166,7 +166,7 @@ fn visible(r: Records<'_>, display: &impl Projection, ring: u32, eye: Vec3) {
     let flags = r.u16(ring + OPTIONS);
     let policy = r.u16(ring + POLICY);
     let link = r.u32(ring + ATTACHMENT);
-    let source = if link == 0 { 0 } else { r.u32(link + 52) };
+    let source = links::model(r, link);
     let sphere = flags & SPHERICAL != 0;
     let pose = pose::anchor(
         r,

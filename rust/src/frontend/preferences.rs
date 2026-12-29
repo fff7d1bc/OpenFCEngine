@@ -2,14 +2,38 @@
 //! from files retried on disk so a retry never restarts a live session.
 use crate::{
     dialogs::picture::{FOUR_X, Picture},
+    panel::Text,
     profile::{
-        Preferences,
+        Error, PreferenceError, Preferences,
         settings::{self as flags, Camera, Pad},
     },
 };
 
+pub const BACK_TO_PREFS: &[u8] = b"BACK TO PREFERENCES";
 pub const BASIC: i32 = 1 | flags::HUD | flags::SHADOW | flags::SMOOTH | flags::AA;
 const EXTRAS: i32 = flags::SURFACES | flags::FLASH | flags::BRIGHTNESS;
+
+pub fn save_notice(error: PreferenceError, pending: u32) -> Text<192> {
+    let result = if error.reason == Error::Partial || pending != 0 {
+        "SOME FILES MAY HAVE CHANGED. ACTIVE SETTINGS UNCHANGED."
+    } else {
+        "NO CHANGES APPLIED."
+    };
+    let file = error.file.map(|kind| kind.path().to_str().unwrap());
+    match (error.reason, file) {
+        // Preflight reads the exact record size so it can undo a replacement.
+        (Error::Corrupt, Some(name)) => Text::new(format_args!(
+            "{name} HAS THE WRONG SIZE.\nMOVE IT OUT OF THE PROFILE FOLDER AND RETRY.\n{result}"
+        )),
+        (Error::Invalid, None) => Text::new(format_args!(
+            "INVALID SETTING. CHECK YOUR CHOICES AND RETRY.\n{result}"
+        )),
+        _ => Text::new(format_args!(
+            "COULD NOT SAVE {}.\nCHECK THE PROFILE FOLDER AND RETRY.\n{result}",
+            file.unwrap_or("PREFERENCES")
+        )),
+    }
+}
 
 pub fn implicit_texture(look: i32) -> i32 {
     if look & BASIC == 1 | flags::HUD | flags::SHADOW {
@@ -188,6 +212,24 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blocked_retry_still_warns_about_an_earlier_partial_save() {
+        use crate::profile::record::Kind;
+        for (reason, pending) in [(Error::Partial, 0), (Error::Corrupt, Kind::Audio.bit())] {
+            let error = PreferenceError {
+                file: Some(Kind::Presentation),
+                reason,
+            };
+            let body = save_notice(error, pending);
+            let message = body.as_c_str().to_str().unwrap();
+            assert!(message.contains("presentation.fcp"));
+            assert!(message.contains("SOME FILES MAY HAVE CHANGED"));
+            assert!(message.contains("ACTIVE SETTINGS UNCHANGED"));
+            assert!(message.lines().all(|line| line.len() <= 55));
+        }
+    }
+
     #[test]
     fn exact_original_volume_and_device_only_when_enabled() {
         assert_eq!((percent(63), percent(64)), (50, 50));

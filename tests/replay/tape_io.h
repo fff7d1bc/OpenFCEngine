@@ -81,7 +81,7 @@ static inline int tape_scan(tape_reader *r,FILE *file,fc_replay_details *details
 #ifndef FC_TAPE_VALIDATE_ONLY
 static const char *tape_fields(const tape_reader *r){return r->cursor.fields;}
 
-_Static_assert(sizeof(tape_reader)==3800,"replay reader");
+_Static_assert(sizeof(tape_reader)==3808,"replay reader");
 int fc_play_command(tape_reader *source,uint8_t command);
 static tape_reader reader;
 uint32_t fc_observe_recording(uint32_t tick,uint32_t flags,uint32_t last_id,FcReplayEvidence *viewer);

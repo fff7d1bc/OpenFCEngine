@@ -216,7 +216,7 @@ impl<H: Events> World<'_, H> {
 
     pub(super) fn faces(&self, owner: u32, impulse: Option<Impulse>) -> bool {
         let r = self.r;
-        let shape_key = source(r, r.u32(owner + ATTACHMENT));
+        let shape_key = links::model(r, r.u32(owner + ATTACHMENT));
         r.set_u32(owner + HEAD, 0);
         if shape_key == 0 {
             return false;

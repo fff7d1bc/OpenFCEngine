@@ -1,6 +1,8 @@
 //! Window coordinates, drawable pixels and the SDL renderer output may
 //! all differ. Only drawable pixels determine the HD viewport.
 use super::*;
+use crate::render::output::PresentResult;
+pub(crate) use crate::render::presentation::Swap;
 use crate::sdl_ffi::gpu::{SDL_GetGPUDeviceDriver, SDL_GetGPURendererDevice};
 
 unsafe extern "C" {
@@ -216,15 +218,6 @@ pub(super) fn labels(output: Backend, target: Pixels, maps: u8, split: bool) {
     }
 }
 
-pub(crate) enum Swap {
-    /// Let the screen present the software surface.
-    Software,
-    /// Keep the front buffer through pause, an incomplete pair or a skipped swap.
-    Held,
-    /// The backend showed this submission. The serial can wrap to zero.
-    Shown(u32),
-}
-
 pub(crate) fn present(w: i32, h: i32) -> Swap {
     let s = state();
     let window = window();
@@ -265,47 +258,35 @@ pub(crate) fn present(w: i32, h: i32) -> Swap {
     };
     // SAFETY: the context is current and the renderer reads rect only during present.
     let result = unsafe { s.output.present.expect("present")(s.output.state, &rect) };
-    let swap = match result {
-        0 => {
-            if update(|s| s.timeline.skip()) < 5 {
-                crate::log!("scene swap failed: {}", error())
-            }
-            Swap::Software
+    let texture = if result == PresentResult::Shown {
+        let first = s.timeline.counts.shown == 0;
+        if first && s.first_draw != 0 {
+            let elapsed = unsafe { SDL_GetTicksNS() }.wrapping_sub(s.first_draw) as f64 / 1e6;
+            crate::log!(
+                "scene first presentation renderer={} ms={elapsed:.2}",
+                unsafe { text(s.output.name) }
+            );
         }
-        2 => {
-            update(|s| s.timeline.skip());
-            Swap::Held
+        if changed || first {
+            crate::log!(
+                "scene display={w}x{h} viewport={},{} {}x{} fullscreen={}",
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                fullscreen(window) as i32
+            );
         }
-        1 => {
-            let first = s.timeline.counts.shown == 0;
-            if first && s.first_draw != 0 {
-                let elapsed = unsafe { SDL_GetTicksNS() }.wrapping_sub(s.first_draw) as f64 / 1e6;
-                crate::log!(
-                    "scene first presentation renderer={} ms={elapsed:.2}",
-                    unsafe { text(s.output.name) }
-                );
-            }
-            if changed || first {
-                crate::log!(
-                    "scene display={w}x{h} viewport={},{} {}x{} fullscreen={}",
-                    rect.x,
-                    rect.y,
-                    rect.w,
-                    rect.h,
-                    fullscreen(window) as i32
-                );
-            }
-            let texture = s.output.current_image();
-            let serial = update(|s| {
-                s.timeline.shown(texture);
-                s.timeline.displayed
-            });
-            Swap::Shown(serial)
-        }
-        _ => Swap::Software,
+        s.output.current_image()
+    } else {
+        0
     };
+    let swap = update(|s| s.timeline.present(result, texture));
+    if result == PresentResult::Retry && s.timeline.counts.skipped < 5 {
+        crate::log!("scene swap failed: {}", error())
+    }
     drop(current);
-    if result == -1 {
+    if result == PresentResult::Failed {
         release()
     }
     swap

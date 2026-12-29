@@ -1,9 +1,9 @@
-//! C entry points. Only the game thread enters the record view. Success is
-//! positive, zero means a stale continuation stopped, -1 is a bad transition.
+//! Publish pilots on the game thread. Each turn keeps the caller's record
+//! view and a copy of the pilot identity, never a borrow of the roster.
 use crate::lifetime::{Error, Pilot, Roster, Spawn, Turn};
 use crate::mission::{Result, Store};
 use crate::player::Player;
-use crate::records::enter;
+use crate::records::Records;
 
 // Only this module can mutate the live roster. Code handling transitions
 // can change the state of its own pilot, but cannot publish numeric keys,
@@ -40,20 +40,21 @@ impl Pilot {
     }
 }
 
-// A stale publication must fail before reading even one byte. A shutdown
-// or a callback can have removed every page since the handle was captured.
-fn with_player<T>(pilot: Result<Pilot>, action: impl FnOnce(Player<'_>) -> Result<T>) -> Result<T> {
-    let pilot = pilot?;
-    // SAFETY: all callers are the synchronous simulation entry points below.
-    // The host keeps the page directory valid even when it replaces a region.
-    unsafe { enter(|r| action(Player::new(pilot, r)?)) }
-}
-
+/// A stale fixture handle can outlive every page of the old mission.
 #[cfg(feature = "module-tests")]
-fn owner(actor: u32, block: u32, generation: u64) -> Result<Pilot> {
-    LIVE.access(|r| r.owner(actor, block, generation))
+fn with_owner<T>(
+    actor: u32,
+    block: u32,
+    generation: u64,
+    action: impl FnOnce(Player<'_>) -> Result<T>,
+) -> Result<T> {
+    let pilot = LIVE.access(|r| r.owner(actor, block, generation))?;
+    // SAFETY: the C fixture owns the directory through this synchronous call.
+    unsafe { crate::records::enter(|r| action(Player::new(pilot, r)?)) }
 }
 
+// C callers distinguish a completed action, a stale turn and a bad transition.
+#[cfg(feature = "module-tests")]
 fn status(result: Result<()>) -> i32 {
     match result {
         Ok(()) => 1,
@@ -100,7 +101,7 @@ extern "C" fn fc_rs_player_handle(actor: u32) -> u64 {
 /// Publish after the actor factory has allocated both records and before
 /// the first setup service can refer to this player's slot.
 pub fn publish(
-    r: crate::records::Records<'_>,
+    r: Records<'_>,
     body: crate::actors::Actor,
     block: u32,
     preferred: i8,
@@ -121,7 +122,7 @@ extern "C" fn fc_rs_player_release(actor: u32, block: u32, generation: u64) -> i
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]
 extern "C" fn fc_rs_player_loss(actor: u32, block: u32, generation: u64, effects: u8) -> i32 {
-    status(with_player(owner(actor, block, generation), |p| {
+    status(with_owner(actor, block, generation, |p| {
         p.lose(effects != 0)
     }))
 }
@@ -129,7 +130,7 @@ extern "C" fn fc_rs_player_loss(actor: u32, block: u32, generation: u64, effects
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]
 extern "C" fn fc_rs_player_turn(actor: u32, block: u32, generation: u64, elapsed: u32) -> i32 {
-    match with_player(owner(actor, block, generation), |p| {
+    match with_owner(actor, block, generation, |p| {
         p.can_control(elapsed, &crate::player::turn::Live)
     }) {
         Ok(true) => 1,
@@ -146,37 +147,23 @@ extern "C" fn fc_rs_player_finish_turn(
     generation: u64,
     elapsed: u32,
 ) -> i32 {
-    status(with_player(owner(actor, block, generation), |p| {
+    status(with_owner(actor, block, generation, |p| {
         p.finish_turn(elapsed);
         Ok(())
     }))
 }
 
-/// Resolve the occupant once. A callback that recycles either key ends
-/// this turn. No roster lock or borrow is held during the callback.
-pub fn live(actor: u32, action: impl FnOnce(Player<'_>) -> Result<()>) {
-    let result = LIVE
-        .access(|roster| Ok(roster.lookup(actor)))
-        .and_then(|pilot| {
-            if let Some(pilot) = pilot {
-                with_player(Ok(pilot), action)
-            } else {
-                Ok(())
-            }
-        });
-    if status(result) < 0 {
-        crate::world::fatal(actor);
+/// A callback can free both records and republish the same keys. Release
+/// the roster guard before constructing the player or running its turn.
+pub fn with_pilot<'a>(r: Records<'a>, actor: u32, action: impl FnOnce(Player<'a>) -> Result<()>) {
+    let identity = LIVE.access(|roster| roster.lookup(actor).ok_or(Error::Stale));
+    match identity
+        .and_then(|pilot| Player::new(pilot, r))
+        .and_then(action)
+    {
+        Ok(()) | Err(Error::Stale) => (),
+        Err(_) => crate::world::fatal(actor),
     }
-}
-
-pub fn tick(actor: u32, elapsed: u32) {
-    live(actor, |player| {
-        player.tick(elapsed, &crate::player::turn::Live)
-    });
-}
-
-pub fn down(actor: u32) {
-    live(actor, |player| player.down());
 }
 
 pub fn release(actor: u32, block: u32) {
@@ -195,5 +182,6 @@ pub fn release(actor: u32, block: u32) {
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]
 extern "C" fn fc_player_death(actor: u32) {
-    down(actor);
+    // SAFETY: this test entry owns the record directory for the callback.
+    unsafe { crate::records::enter(|r| with_pilot(r, actor, Player::down)) }
 }

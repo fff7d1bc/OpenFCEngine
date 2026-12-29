@@ -6,6 +6,7 @@ use crate::{
     file_crc::crc32,
     profile::{progress, settings::Camera},
 };
+use alloc::vec::Vec;
 
 pub struct Lines<F> {
     read: F,
@@ -190,6 +191,9 @@ fn header(row: Row<'_>) -> Option<Recording> {
             "pads=1" => flag(&mut r.pads)?,
             "spawns=1" => flag(&mut r.spawns)?,
             "debris=1" => flag(&mut r.debris)?,
+            "ballot=1" if r.progress[progress::MODE] == 0 && r.progress[progress::PLAYERS] == 2 => {
+                flag(&mut r.ballot)?;
+            }
             s if s.starts_with("cameras=") => {
                 flag(&mut r.has_cameras)?;
                 r.cameras = cameras(&s[8..])?;
@@ -290,6 +294,17 @@ pub fn map_clock(fields: &str, tick: u32) -> Option<u32> {
     canonical(after_tick(fields, tick, " kind=map-clock clock=")?)
 }
 
+pub fn is_menu_clock(fields: &str) -> bool {
+    fields.starts_with("kind=menu-clock") || fields.contains(" kind=menu-clock")
+}
+
+pub fn menu_clock(fields: &str, tick: u32) -> Option<u32> {
+    if tick == 0 {
+        return None;
+    }
+    canonical(after_tick(fields, tick, " kind=menu-clock clock=")?)
+}
+
 /// A window close in Pause has no dialog command. Older files can have a
 /// real Resume followed by a normal exit on that same tick.
 pub fn ending(fields: &str) -> Option<(u32, &str, bool)> {
@@ -309,8 +324,12 @@ pub fn ending(fields: &str) -> Option<(u32, &str, bool)> {
 struct Sequence {
     seeded: bool,
     marked: bool,
-    last_clock: u32,
+    last_map_clock: u32,
     dialog: u32,
+    after_dialog: bool,
+    last_menu_clock: u32,
+    listeners: u8,
+    paused: bool,
     leaving: bool,
     ended: bool,
 }
@@ -323,6 +342,47 @@ pub fn assist(fields: &str, tick: u32) -> Option<u32> {
     let (n, digits) = fields.strip_prefix("tick=")?.split_once(" action=")?;
     let id = canonical(digits)?;
     (decimal(n)? == tick && (1..=10).contains(&id)).then_some(id)
+}
+
+/// K always runs just after this pilot's listener update. The original
+/// accumulator is retained across successful confirmations, including F5 repeats.
+pub fn shortcut(fields: &str, tick: u32) -> Option<(u8, u32)> {
+    let (player, code) = after_tick(fields, tick, " player=")?.split_once(" code=")?;
+    let player = match player {
+        "0" => 0,
+        "1" => 1,
+        _ => return None,
+    };
+    if tick == 0 || code.len() != 8 {
+        return None;
+    }
+    let digits = hex(code.as_bytes())?;
+    crate::mission::codes::recognized(digits).then_some((player, digits))
+}
+
+/// Two bits per input through the last K. A T takes over 40 bytes, so
+/// even a MAX_FILE stream needs less than 2 MiB of entries. Ordinary
+/// recordings allocate nothing. The command itself stays in the stream.
+#[derive(Default)]
+pub(crate) struct Shortcuts(Vec<u8>);
+
+impl Shortcuts {
+    fn add(&mut self, tick: u32, player: u8) -> Option<()> {
+        let i = tick as usize / 4;
+        if i >= self.0.len() {
+            self.0.try_reserve(i + 1 - self.0.len()).ok()?;
+            self.0.resize(i + 1, 0);
+        }
+        self.0[i] |= 1 << (2 * (tick % 4) + u32::from(player));
+        Some(())
+    }
+
+    #[cfg(any(test, not(feature = "module-tests")))]
+    pub(crate) fn due(&self, tick: u32, player: u32) -> bool {
+        self.0
+            .get(tick as usize / 4)
+            .is_some_and(|bits| bits & (1 << (2 * (tick % 4) + player)) != 0)
+    }
 }
 
 fn observed(fields: &str) -> Option<u32> {
@@ -341,10 +401,13 @@ impl Sequence {
         self.marked |= fields.contains(" kind=mark") || fields.contains(" kind=bookmark");
         if fields.contains(" kind=map-clock") {
             map_clock(fields, r.ticks)?;
-            if self.last_clock == r.ticks {
+            if self.last_map_clock == r.ticks
+                || self.last_menu_clock == r.ticks
+                || self.listeners != 0
+            {
                 return None;
             }
-            self.last_clock = r.ticks;
+            self.last_map_clock = r.ticks;
             r.map_clocks += 1;
         }
         let text = if fields.contains(" kind=bookmark") {
@@ -373,12 +436,15 @@ impl Sequence {
         r: &mut Recording,
         details: Option<&mut Details>,
         timeline: Option<&mut Timeline>,
+        shortcuts: Option<&mut Shortcuts>,
     ) -> Option<()> {
         let fields = row.fields;
         let tick = r.ticks;
         if self.ended || (self.leaving && matches!(row.kind, b'T' | b'D' | b'A')) {
             return None;
         }
+        let after_dialog = self.after_dialog;
+        self.after_dialog = row.kind == b'D';
         match row.kind {
             b'B' if tick == 0 => {
                 let [b'1'..=b'4'] = fields.strip_prefix("blocks=")?.as_bytes() else {
@@ -397,6 +463,8 @@ impl Sequence {
                     return None;
                 }
                 r.ticks = sample.tick;
+                self.listeners = 0;
+                self.paused = false;
                 if let Some(d) = details {
                     d.elapsed += u64::from(sample.delta);
                 }
@@ -404,13 +472,34 @@ impl Sequence {
                     t.advance(sample.tick, sample.delta);
                 }
             }
-            b'P' if tick != 0 && observed(fields)? == tick => r.states += 1,
+            b'P' if tick != 0 && self.listeners == 0 && observed(fields)? == tick => r.states += 1,
+            b'K' if !self.paused => {
+                let (player, _) = shortcut(fields, tick)?;
+                if player < self.listeners || player >= r.progress[progress::PLAYERS] {
+                    return None;
+                }
+                self.listeners = player + 1;
+                if let Some(index) = shortcuts {
+                    index.add(tick, player)?;
+                }
+            }
+            // Both Resume and Leave sample the play clock. The optional
+            // reading must immediately follow its own dialog command.
+            b'E' if is_menu_clock(fields) => {
+                if !after_dialog || self.last_menu_clock == tick {
+                    return None;
+                }
+                menu_clock(fields, tick)?;
+                self.last_menu_clock = tick;
+            }
             b'E' => self.observe(fields, r, details)?,
             b'D' => {
+                self.paused = true;
                 self.leaving = matches!(dialog(fields, tick)?, Dialog::Leave);
                 self.dialog = tick;
             }
             b'A' => {
+                self.paused = true;
                 assist(fields, tick)?;
             }
             b'F' => (),
@@ -451,21 +540,31 @@ impl Sequence {
     }
 }
 
-pub fn scan(
+pub(crate) fn scan(
     mut lines: Lines<impl FnMut(&mut [u8]) -> bool>,
     header_only: bool,
     mut details: Option<&mut Details>,
     mut timeline: Option<&mut Timeline>,
+    mut shortcuts: Option<&mut Shortcuts>,
 ) -> Option<Recording> {
     let mut buf = [0; LINE];
     let mut r = header(lines.read(&mut buf)?)?;
+    if let Some(keys) = shortcuts.as_deref_mut() {
+        keys.0.clear();
+    }
     if header_only {
         return Some(r);
     }
     let mut seq = Sequence::default();
     while lines.more() {
         let row = lines.read(&mut buf)?;
-        seq.advance(row, &mut r, details.as_deref_mut(), timeline.as_deref_mut())?;
+        seq.advance(
+            row,
+            &mut r,
+            details.as_deref_mut(),
+            timeline.as_deref_mut(),
+            shortcuts.as_deref_mut(),
+        )?;
     }
     if !seq.ended {
         return None;

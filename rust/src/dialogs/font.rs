@@ -1,5 +1,5 @@
 //! Five-by-seven display face shared by the SDL glyph sheet and ribbons.
-pub const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -.:?/!,<>'%+_|";
+pub const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -.:?/!,<>'%+_|[]";
 pub const GLYPHS: [[u8; 7]; ALPHABET.len()] = [
     [14, 17, 17, 31, 17, 17, 17],
     [30, 17, 17, 30, 17, 17, 30],
@@ -52,6 +52,8 @@ pub const GLYPHS: [[u8; 7]; ALPHABET.len()] = [
     [0, 4, 4, 31, 4, 4, 0],
     [0, 0, 0, 0, 0, 0, 31],
     [4, 4, 4, 4, 4, 4, 4],
+    [14, 8, 8, 8, 8, 8, 14],
+    [14, 2, 2, 2, 2, 2, 14],
 ];
 pub fn glyph(letter: u8) -> Option<usize> {
     let upper = letter.to_ascii_uppercase();

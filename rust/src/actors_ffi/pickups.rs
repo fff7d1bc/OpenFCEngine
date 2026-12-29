@@ -6,9 +6,10 @@ use crate::{
         pickups::{self, pad},
         wreckage,
     },
+    effects::request::Placement,
     geometry::Vec3,
     terrain_ffi,
-    weapons_ffi::fc_request_effect,
+    weapons_ffi::emit_effect,
 };
 
 pub(super) struct Host<'a>(pub(super) Records<'a>);
@@ -37,13 +38,12 @@ impl pickups::Events for Host<'_> {
         crate::scripts_ffi::run(self.0, program, 0, number.into(), pad.key());
     }
     fn effect(&self, recipient: Actor, proxy: Actor) {
-        let mut placement = [0u32; 19];
-        placement[17] = proxy.shape().key();
-        placement[18] = 64 << 8;
-        // SAFETY: effect setup copies the local placement during the call.
-        unsafe {
-            fc_request_effect(recipient.key(), 200, placement.as_ptr().cast(), 1, 0);
-        }
+        emit_effect(
+            recipient.key(),
+            200,
+            Some(&Placement::model(proxy.shape())),
+            1,
+        );
     }
 }
 

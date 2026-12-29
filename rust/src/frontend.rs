@@ -3,13 +3,15 @@
 use crate::{
     actors::SESSION,
     mainmenu::layout,
-    menu::{self, VISIT_LEVEL, VISIT_OPTIONS, VISIT_REWARDS},
-    observation::start::{CARRY, FUSION, PLASMA, PROGRESS},
+    menu::{self, VISIT_LEVEL, VISIT_REWARDS},
+    mission::loadout::{FUSION, PLASMA, VISIT_OPTIONS},
+    observation::start::{CARRY, PROGRESS},
     profile::progress::{self, Progress},
     records::Records,
 };
 
 pub mod controls;
+pub mod display;
 pub mod preferences;
 #[cfg(test)]
 mod tests;

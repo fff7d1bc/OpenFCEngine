@@ -15,6 +15,9 @@ use crate::{
 };
 use Command::*;
 
+#[cfg(not(feature = "module-tests"))]
+mod lan;
+
 use recording::fc_record_status as recording;
 fn assist(command: Command) -> bool {
     crate::lifecycle::assist(command as u32)
@@ -244,6 +247,12 @@ fn caption() -> Text<304> {
 #[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
 pub(crate) extern "C" fn fc_leave_mission() -> i32 {
     pause_ffi::fc_panel_pause_begin();
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::active() {
+        let leave = lan::pause();
+        pause_ffi::fc_panel_pause_end();
+        return leave.into();
+    }
     loop {
         let title = caption();
         let action = choose(Panel::new(

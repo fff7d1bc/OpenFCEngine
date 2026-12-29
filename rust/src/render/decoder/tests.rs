@@ -59,7 +59,7 @@ fn pending_camera_survives_only_its_matching_right() {
         scene
             .decode(Some((&source, input(LEFT))), &mut stats)
             .unwrap(),
-        BUFFERED
+        FrameResult::Buffered
     );
     let first = scene.camera(LEFT).unwrap().vertices;
     assert!(scene.camera(RIGHT).is_none());
@@ -67,7 +67,7 @@ fn pending_camera_survives_only_its_matching_right() {
         scene
             .decode(Some((&source, input(RIGHT))), &mut stats)
             .unwrap(),
-        1
+        FrameResult::Complete
     );
     assert_eq!(scene.camera(LEFT).unwrap().vertices, first);
     assert_ne!(scene.camera(RIGHT).unwrap().vertices, first);
@@ -77,13 +77,26 @@ fn pending_camera_survives_only_its_matching_right() {
             .is_err()
     );
     assert!(scene.camera(LEFT).is_none());
-    scene
-        .decode(Some((&source, input(LEFT))), &mut stats)
-        .unwrap();
-    let mut other = input(RIGHT);
-    other.serial += 1;
-    assert!(scene.decode(Some((&source, other)), &mut stats).is_err());
-    assert!(scene.camera(LEFT).is_none());
+    let mut stale = input(RIGHT);
+    stale.serial += 1;
+    let mut resized = input(RIGHT);
+    resized.display.width -= 2;
+    for other in [stale, resized] {
+        scene
+            .decode(Some((&source, input(LEFT))), &mut stats)
+            .unwrap();
+        let mut stats = Stats::default();
+        assert!(scene.decode(Some((&source, other)), &mut stats).is_err());
+        assert!(stats.reason.0.starts_with(b"mismatched camera pair\0"));
+        assert!(scene.camera(LEFT).is_none());
+        let mut stats = Stats::default();
+        assert!(
+            scene
+                .decode(Some((&source, input(RIGHT))), &mut stats)
+                .is_err()
+        );
+        assert!(stats.reason.0.starts_with(b"missing first camera\0"));
+    }
     scene.reset();
     assert!(scene.camera(0).is_none());
 }

@@ -11,10 +11,12 @@ pub(crate) mod catalogue;
 pub(crate) mod library;
 #[cfg(not(feature = "module-tests"))]
 pub(crate) mod reader;
+#[cfg(not(feature = "module-tests"))]
+pub(crate) use reader::visit::menu_clock;
 mod review;
 
 const _: () = {
-    assert!(size_of::<Recording>() == 2344);
+    assert!(size_of::<Recording>() == 2348);
     assert!(size_of::<Timeline>() == 16048);
 };
 
@@ -23,6 +25,16 @@ pub(crate) fn inspect(
     header: bool,
     details: Option<&mut Details>,
     timeline: Option<&mut Timeline>,
+) -> Option<Recording> {
+    scan(file, header, details, timeline, None)
+}
+
+pub(crate) fn scan(
+    file: &mut Stream<'_>,
+    header: bool,
+    details: Option<&mut Details>,
+    timeline: Option<&mut Timeline>,
+    shortcuts: Option<&mut v1::Shortcuts>,
 ) -> Option<Recording> {
     let len = usize::try_from(file.length()?).ok()?;
     if len == 0 || len > MAX_FILE || !file.seek(0) {
@@ -41,7 +53,7 @@ pub(crate) fn inspect(
     }
     let size = if header { len.min(LINE) } else { len };
     let lines = v1::Lines::new(|block| file.read(block), size)?;
-    v1::scan(lines, header, details, timeline)
+    v1::scan(lines, header, details, timeline, shortcuts)
 }
 
 #[cfg(feature = "module-tests")]

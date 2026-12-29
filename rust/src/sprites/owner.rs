@@ -3,13 +3,13 @@
 //! translation after that, even if its model turns.
 use crate::effects::{
     ATTACHMENT, AUXILIARY as HANDLE, DURATION, FINAL_TIMER as TIMER, FLAGS, METHOD, POLICY, POSE,
-    WIDTH as RADIUS, pose,
+    WIDTH as RADIUS, links, pose,
 };
 #[cfg(test)]
 mod tests;
 use super::{RED, Records, Template, place, remove, vector};
 use crate::{
-    contacts::{basis, packed},
+    contacts::{ORIGIN, basis, packed},
     geometry::{model_vector, world_axes},
 };
 
@@ -155,7 +155,7 @@ impl<'a> Owner<'a> {
     pub fn start(self, host: &impl Services) -> bool {
         let Self { r, key } = self;
         let link = r.u32(key + ATTACHMENT);
-        let source = if link == 0 { 0 } else { r.u32(link + 52) };
+        let source = links::model(r, link);
         let anchor = pose::anchor(
             r,
             source,
@@ -292,9 +292,9 @@ impl<'a> Owner<'a> {
         let mut origin = vector(r, key + POSITION);
         let link = r.u32(key + ATTACHMENT);
         if link != 0 && r.u8(key + POLICY + 1) & 1 != 0 {
-            let source = r.u32(link + 52);
+            let source = links::model(r, link);
             let parent = if source == 0 { link } else { source };
-            for (coord, delta) in origin.iter_mut().zip(vector(r, parent + 40)) {
+            for (coord, delta) in origin.iter_mut().zip(vector(r, parent + ORIGIN)) {
                 *coord = coord.wrapping_add(delta);
             }
         }

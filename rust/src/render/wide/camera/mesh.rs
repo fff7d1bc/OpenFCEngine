@@ -259,9 +259,11 @@ impl Validation {
                 return None;
             }
         }
+        // A rigged reflection uses the frame-zero vertices and the posed
+        // normals. hierarchy() checked full coverage of both arrays, and
+        // the parts pass restores the normal scratch after projection.
         if info.reflected
-            && (articulated
-                || r.u8(shape.key() + DRAW_FLAGS) & 0x40 == 0
+            && (r.u8(shape.key() + DRAW_FLAGS) & 0x40 == 0
                 || !self.valid(r, r.u32(VIEW), 12)
                 || !self.valid(r, r.u32(SHEETS + 9 * 4), 52))
         {

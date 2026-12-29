@@ -197,8 +197,8 @@ impl Layout {
         ] {
             t[index] = Target::button(r, MAIN + BUTTON * slot, x, y, w, h);
         }
-        // Replays takes the former Host slot and never invokes its
-        // network callback. Join retains its local-only notice.
+        // Replays owns the former Host slot. The PC Join button opens
+        // Network for both hosting and joining a LAN game.
         t[REPLAYS] = Target::button(r, MAIN + 3 * BUTTON, 157, 162, 170, 26);
         t[REPLAYS].enabled = t[REPLAYS].visible && !labels_unavailable;
         t[NETWORK] = Target::button(r, MAIN + 4 * BUTTON, 157, 192, 170, 26);
@@ -276,6 +276,15 @@ impl Layout {
 // Weapon arrows update the live icon and card together. A saved loadout
 // may still describe the previous launch.
 pub fn caption(r: Records<'_>, player: u32, row: usize) -> Option<&'static core::ffi::CStr> {
+    if player >= 2 || !matches!(row, 0..=2 | 6) {
+        return None;
+    }
+    let choice = r.u16(loadout(player) + row as u32 * 20 + 14);
+    choice_caption(row, usize::from(choice))
+}
+
+/// A pending loadout can use the same captions before it owns the menu.
+pub(crate) fn choice_caption(row: usize, choice: usize) -> Option<&'static core::ffi::CStr> {
     use core::ffi::CStr;
     const WEAPONS: [[&CStr; 5]; 3] = [
         [
@@ -301,16 +310,11 @@ pub fn caption(r: Records<'_>, player: u32, row: usize) -> Option<&'static core:
         ],
     ];
     const DIFFICULTY: [&CStr; 3] = [c"HARD", c"NORMAL", c"EASY"];
-    if player >= 2 {
-        return None;
-    }
-    let icons = loadout(player);
-    let (index, labels): (u32, &[&CStr]) = if row == 6 {
-        (6, &DIFFICULTY)
+    if row == 6 {
+        DIFFICULTY.get(choice).copied()
     } else {
-        (row as u32, WEAPONS.get(row)?)
-    };
-    labels.get(r.u16(icons + index * 20 + 14) as usize).copied()
+        WEAPONS.get(row)?.get(choice).copied()
+    }
 }
 
 pub use crate::render::output::menu_edge;

@@ -43,12 +43,18 @@ impl Filter {
 }
 
 impl Entry {
-    pub fn continuation(&self) -> bool {
-        self.archive_name().eq_ignore_ascii_case(b"Lax2")
+    pub fn first_part(&self) -> bool {
+        self.ready_part(b"Lax1")
     }
 
-    pub fn archive_name(&self) -> &[u8] {
-        self.archive.split(|&v| v == 0).next().unwrap_or_default()
+    pub fn continuation(&self) -> bool {
+        self.ready_part(b"Lax2")
+    }
+
+    // The header can name either part even when the mission never started.
+    fn ready_part(&self, part: &[u8]) -> bool {
+        let name = self.archive.split(|&v| v == 0).next().unwrap_or_default();
+        self.status == READY && name.eq_ignore_ascii_case(part)
     }
 
     pub fn same_file(&self, other: &Entry) -> bool {
@@ -153,7 +159,7 @@ impl<const PAGE: usize> Shelf<PAGE> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replay::catalogue::INCOMPLETE;
+    use crate::replay::catalogue::{DAMAGED, INCOMPLETE, LOAD_FAILED};
     fn blank(id: u64) -> Entry {
         Entry {
             players: 1,
@@ -211,6 +217,20 @@ mod tests {
         assert_eq!(s.first, 6);
         assert_eq!(s.refresh(&[], &list[6], 0, false), 0);
         assert_eq!(s.rows(), 0);
+    }
+
+    #[test]
+    fn unavailable_airport_files_neither_need_nor_supply_another_part() {
+        let mut entry = blank(1);
+        for (archive, links) in [(b"lAX1", (true, false)), (b"laX2", (false, true))] {
+            entry.archive[..4].copy_from_slice(archive);
+            entry.status = READY;
+            assert_eq!((entry.first_part(), entry.continuation()), links);
+            for status in [INCOMPLETE, DAMAGED, LOAD_FAILED] {
+                entry.status = status;
+                assert!(!entry.first_part() && !entry.continuation());
+            }
+        }
     }
 
     #[test]

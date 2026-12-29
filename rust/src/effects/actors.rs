@@ -2,13 +2,13 @@
 //! request holds only the actor key, even when its bank changes during setup.
 use super::{
     AGGREGATE_QUEUE, ATTACHMENT, DEFINITION, FLAGS, REMOVE, STOP, Services, World, buckets,
-    control, definition,
+    control, definition, links,
 };
 use crate::{
     actors::Actor,
+    effects::groups::{self, Column, Group},
     records::Records,
-    vitals::injury_band,
-    weapons::impact::{aggregate, automatic, player_bank},
+    weapons::impact::player_bank,
 };
 
 pub(super) const AGGREGATE_POOL: u32 = 0x4a13c8;
@@ -66,9 +66,13 @@ fn classify(r: Records<'_>, bank: u32) {
     }
 }
 
+fn setup_id(r: Records<'_>, actor: Actor) -> Option<u8> {
+    actor.effect_group(r)?.setup(r)
+}
+
 impl<H: Services> World<'_, H> {
     pub fn start(&self, actor: Actor) {
-        if let Some(id) = automatic(self.r, actor, 0) {
+        if let Some(id) = setup_id(self.r, actor) {
             self.host.request(actor, id, player_bank(self.r, actor));
         }
     }
@@ -78,7 +82,7 @@ impl<H: Services> World<'_, H> {
         let pool = r.u32(AGGREGATE_POOL);
         if pool == 0 || matches!(r.u32(PHASE), PLAY | BOARD) {
             self.start(actor);
-        } else if automatic(r, actor, 0).is_some() {
+        } else if setup_id(r, actor).is_some() {
             let node = self.host.take(pool);
             if node != 0 {
                 r.set_u32(node + 4, actor.key());
@@ -110,7 +114,7 @@ impl<H: Services> World<'_, H> {
             while effect != 0 {
                 if id.is_none_or(|id| r.u8(r.u32(effect + DEFINITION) + 20) == id) {
                     let link = r.u32(effect + ATTACHMENT);
-                    if link != 0 && r.u8(link + 56) == 0 && r.u32(link + 4) == actor.key() {
+                    if links::actor(r, link) == Some(actor) {
                         if r.u8(effect + super::MODE) & STOP != 0 {
                             self.stop(effect);
                         } else if id.is_some() {
@@ -133,39 +137,26 @@ impl<H: Services> World<'_, H> {
         }
     }
 
-    fn channel(&self, actor: Actor, channel: u32, column: u8) -> bool {
-        let r = self.r;
-        let table = aggregate(r, actor.bands(r));
-        if table == 0 {
-            return false;
-        }
-        let id = r.u8(table + 4 + 4 * channel + u32::from(column));
-        if id == 0 {
-            return false;
-        }
-        // Finding an ID consumes the channel even when allocation fails.
-        self.host.request(actor, id, player_bank(r, actor));
-        true
-    }
-
     pub fn injury(&self, actor: Actor, channels: u16) {
         self.cancel(actor, None);
         let r = self.r;
-        let maximum = actor.max_health(r);
-        let column = 3 - injury_band(actor.health(r).into(), maximum.into());
-        if column == 0 {
+        let Some(column) = Column::injury(r, actor) else {
             return;
-        }
+        };
         r.set_u8(PUBLISHING, 1);
-        let mut requested = false;
-        for index in 0..5 {
-            if channels & (1 << index) != 0 {
-                requested |= self.channel(actor, index, column);
-            }
-        }
-        if !requested {
-            self.channel(actor, 0, column);
-        }
+        groups::publish(
+            channels,
+            |channel| {
+                // A request can change the actor's selector as well as the row.
+                let group = Group(actor.effect_selector(r));
+                if group.installed(r) {
+                    group.id(r, channel, column)
+                } else {
+                    0
+                }
+            },
+            |id| self.host.request(actor, id, player_bank(r, actor)),
+        );
         r.set_u8(PUBLISHING, 0);
     }
 }

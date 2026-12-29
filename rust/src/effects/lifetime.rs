@@ -4,7 +4,7 @@ use super::{
     ACTIVE, AGGREGATE_QUEUE, DEFINITIONS, METHOD, MODES, NEWEST, PROXIMITY, Storage, World,
     actors::{AGGREGATE_POOL, PUBLISHING},
     bolt, buckets,
-    catalogue::AGGREGATES,
+    groups::AGGREGATES,
 };
 use crate::{pool::Route, sprites::owner::ACTIVE as SPRITE_OWNERS};
 

@@ -205,3 +205,27 @@ fn turret_priority() {
         }
     });
 }
+
+// Preserve the current classification. Asking which damage effect to draw
+// is a different question from classifying an aircraft for pursuit.
+#[test]
+fn survey_aircraft_observes_the_whole_byte() {
+    captain(|plane| {
+        let r = plane.r;
+        let other = Actor::at(T).unwrap();
+        r.set_u8(T + crate::actors::fields::CLASS, 9);
+        for (byte, expected) in [
+            (2, LightAircraft),
+            (10, HeavyAircraft),
+            (0x12, HeavyAircraft),
+        ] {
+            r.set_u8(T + crate::actors::fields::DAMAGE_KIND, byte);
+            let mut scan = Survey::default();
+            scan.inspect(plane, other, &|| panic!("unexpected random draw"));
+            assert!(
+                scan[expected].is_some(),
+                "byte={byte:#x} expected {expected:?}"
+            );
+        }
+    });
+}

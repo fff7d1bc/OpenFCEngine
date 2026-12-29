@@ -6,7 +6,7 @@ use super::{
     SESSION,
 };
 use crate::actors::fields;
-use crate::actors::fields::{DAMAGE_KIND, KILLER, POSITION, RETIRE_SCRIPT as RETURN_SCRIPT};
+use crate::actors::fields::{KILLER, POSITION, RETIRE_SCRIPT as RETURN_SCRIPT};
 use crate::actors::messages;
 use crate::actors::pilots::{
     ACTIONS, BLEND, CHANGING, FORM, GRANT, HEADING, JUMP_FLAGS, MOVE_REMAINDER, SHAKE, SUPPORT,
@@ -16,6 +16,7 @@ use crate::actors_ffi::player as host;
 use crate::camera;
 use crate::contacts::{store_vector, vector};
 use crate::lifetime::Spawn;
+use crate::mission::loadout;
 use crate::{bindings, camera_ffi, movement_ffi, recovery, terrain_ffi};
 
 pub const BLOCK_BYTES: u32 = 808;
@@ -31,7 +32,7 @@ const MODEL_BYTES: u32 = 76;
 const REQUESTED: u32 = 765;
 const TRACKING: u32 = 768;
 const MAP_OPEN: u32 = 784;
-const OVERRIDE: u32 = 785;
+const CAMERA_OVERRIDE: u32 = 785;
 
 #[derive(Clone, Copy)]
 pub struct Definition(pub u32);
@@ -84,7 +85,6 @@ fn bind(r: Records<'_>, key: u32, mask: u32) {
 }
 
 pub fn spawn(r: Records<'_>, body: Actor, definition: Definition) {
-    use crate::mission::phase::LOADOUT;
     const CAMERA: u32 = 0x40000;
     const MAP: u32 = 0x80000;
     const TARGET_CHANGE: u32 = 0x800000;
@@ -100,9 +100,10 @@ pub fn spawn(r: Records<'_>, body: Actor, definition: Definition) {
 
     let index = r.u8(player + INDEX);
     if index < 2 {
-        let kit = r.u32(SESSION) + LOADOUT + 12 * u32::from(index);
+        let session = r.u32(SESSION);
         for slot in 0..3 {
-            r.set_u8(player + EQUIPPED + slot, r.u8(kit + 4 * slot));
+            let weapon = session + loadout::weapon(index.into(), slot);
+            r.set_u8(player + EQUIPPED + slot, r.u8(weapon));
         }
     }
     r.set_u16(player + GRANT, 0);
@@ -214,21 +215,21 @@ impl Player<'_> {
         r.set_u32(player + TRACKING, 0);
         r.set_u16(player + 766, 0);
         r.set_u8(player + 787, 0);
-        r.set_u8(player + OVERRIDE, 0);
+        r.set_u8(player + CAMERA_OVERRIDE, 0);
         Ok(spawn)
     }
 
     fn initial_health(self) -> Result<()> {
-        use crate::mission::codes::OVERRIDE as PROTECTION;
+        use crate::mission::codes::OVERRIDE;
         let r = self.records;
         let side = self.body.player_slot(r);
         let session = r.u32(SESSION);
         let coop = r.u32(session + 12) == 2 && r.u32(session + MODE) == 0;
-        let option = r.u32(session + if side == 0 { 8 } else { 152 });
-        let base = r.u16(self.body.key() + LIMIT) as i16;
+        let option = loadout::difficulty(r, session, side);
+        let base = self.body.max_health(r);
         let (limit, protected) = recovery::initial_health(base, coop, option);
         if protected {
-            r.set_u8(PROTECTION.wrapping_add_signed(i32::from(side as i8)), 1);
+            r.set_u8(OVERRIDE.wrapping_add_signed(i32::from(side as i8)), 1);
         }
         r.set_u16(self.body.key() + HEALTH, limit as u16);
         r.set_u16(self.body.key() + LIMIT, limit as u16);
@@ -253,7 +254,7 @@ impl Player<'_> {
         let actor = self.body.key();
         let proxy = self.proxy()?;
         let player = self.pilot.block();
-        r.set_u8(actor + DAMAGE_KIND, r.u8(actor + DAMAGE_KIND) & 15);
+        self.body.clear_impact_channels(r);
         store_vector(r, actor + POSITION, spawn.position);
         self.body.shape().refresh_center(r);
         let mounting_point = self.body.shape().socket(r, 0);

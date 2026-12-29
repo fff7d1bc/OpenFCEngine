@@ -128,6 +128,8 @@ pub struct Recording {
     pub debris: u8,
     pub has_cameras: u8,
     pub has_carry: u8,
+    /// Two-player results use an agreed command instead of pilot button latches.
+    pub ballot: u8,
     pub close_reason: [u8; 13],
     pub progress: Progress,
     pub archive: [u8; 16],
@@ -155,6 +157,7 @@ impl Recording {
             debris: 0,
             has_cameras: 0,
             has_carry: 0,
+            ballot: 0,
             close_reason: [0; 13],
             progress: [0; 68],
             archive: [0; 16],

@@ -42,6 +42,22 @@ pub struct WriteError {
     pub published: bool,
 }
 
+/// A batch can fail before it reaches a file. Once a destination is
+/// known, retain it even if rolling back an earlier write also fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreferenceError {
+    pub file: Option<Kind>,
+    pub reason: Error,
+}
+
+impl From<Error> for PreferenceError {
+    fn from(reason: Error) -> Self {
+        Self { file: None, reason }
+    }
+}
+
+pub type PreferenceResult<T = ()> = core::result::Result<T, PreferenceError>;
+
 pub trait Files {
     fn now(&self) -> u64;
     fn read(&self, name: &CStr) -> Result<Record>;
@@ -148,7 +164,7 @@ impl Preferences {
 
     /// Keep publication order stable. The display is applied last, after
     /// the records needed when opening or restoring the window.
-    pub fn apply(&self, files: &impl Files, failed: &mut u32) -> Result {
+    pub fn apply(&self, files: &impl Files, failed: &mut u32) -> PreferenceResult {
         use Value::*;
         let changes = [
             (self.save_scene, Scene(self.height, self.aspect)),
@@ -182,13 +198,16 @@ fn existing(files: &impl Files, kind: Kind) -> Result<Option<Record>> {
 }
 
 impl Change {
-    fn stage(files: &impl Files, value: Value) -> Result<Self> {
+    fn stage(files: &impl Files, value: Value) -> PreferenceResult<Self> {
         let payload = value.encode()?;
         let kind = payload.kind;
         let after = payload.record(files.now());
         Ok(Self {
             kind,
-            before: existing(files, kind)?,
+            before: existing(files, kind).map_err(|reason| PreferenceError {
+                file: Some(kind),
+                reason,
+            })?,
             after,
         })
     }
@@ -212,7 +231,7 @@ fn publish<const N: usize>(
     files: &impl Files,
     failed: &mut u32,
     changes: [(i32, Value); N],
-) -> Result {
+) -> PreferenceResult {
     let mut pending = [None; N];
     let mut count = 0;
     for (enabled, value) in changes {
@@ -233,7 +252,10 @@ fn publish<const N: usize>(
                     reason = Error::Partial;
                 }
             }
-            return Err(reason);
+            return Err(PreferenceError {
+                file: Some(file.kind),
+                reason,
+            });
         }
         completed |= file.kind.bit();
     }

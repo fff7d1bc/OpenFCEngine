@@ -13,6 +13,20 @@ use crate::{
 const STRINGS: u32 = 0x4871c4;
 const CAMERA: u32 = 72;
 const MAP: u32 = 800;
+const CACHE_WORDS: u32 = 50;
+
+/// Values shown for both sides, in the order the board drew them.
+/// The unused suffix can contain data from a previous allocation.
+#[cfg(any(test, not(feature = "module-tests")))]
+pub(crate) fn statistics(r: Records<'_>) -> impl Iterator<Item = u32> {
+    let cache = r.u32(RESULTS);
+    let end = if cache != 0 && r.u32(cache) == 1 {
+        r.u32(cache + 4).min(CACHE_WORDS)
+    } else {
+        0
+    };
+    (3..end).map(move |i| r.u32(cache + 4 * i))
+}
 
 fn value(r: Records<'_>, pilot: u32, key: u32) -> u32 {
     let captain = || r.u32(r.u32(CAPTAIN) + 308);
@@ -96,7 +110,7 @@ fn column(r: Records<'_>, pilot: u32, mut script: u32, x: i32, ink: u16) {
 
 fn begin(r: Records<'_>, allocate: impl FnOnce(u32) -> u32) {
     if r.u32(RESULTS) == 0 {
-        let cache = allocate(200);
+        let cache = allocate(4 * CACHE_WORDS);
         r.set_u32(RESULTS, cache);
         r.set_u32(cache, 0);
         let session = r.u32(SESSION);
@@ -174,7 +188,27 @@ fn exit(r: Records<'_>, first: u32, second: u32) -> u32 {
     }
 }
 
-pub fn board(r: Records<'_>, allocate: impl FnOnce(u32) -> u32) {
+/// Keep the board's one-turn delay independent of the two pilots.
+/// A respawn skips camera input and panning a map overwrites pilot actions.
+#[derive(Default)]
+pub(crate) struct AgreedInput([u32; 2]);
+
+impl AgreedInput {
+    fn advance(&mut self, commands: [u32; 2]) -> u32 {
+        use crate::input::Actions;
+        match core::mem::replace(&mut self.0, commands) {
+            [Actions::MAP, Actions::MAP] => RELOAD,
+            [Actions::CAMERA, Actions::CAMERA] => LEAVE,
+            _ => BOARD,
+        }
+    }
+}
+
+pub(crate) fn board(
+    r: Records<'_>,
+    ballot: Option<&mut AgreedInput>,
+    allocate: impl FnOnce(u32) -> u32,
+) {
     begin(r, allocate);
     let first = player(r, r.player_key(0));
     let second = if r.u32(CAPTAIN) != 0 {
@@ -182,10 +216,13 @@ pub fn board(r: Records<'_>, allocate: impl FnOnce(u32) -> u32) {
     } else {
         player(r, r.player_key(1))
     };
-    super::actions(r, first, 0);
-    if second != 0 {
-        super::actions(r, second, 1);
-    }
+    let a = super::actions(r, first, 0);
+    let b = if second != 0 {
+        super::actions(r, second, 1)
+    } else {
+        0
+    };
+    let agreed = ballot.map(|input| input.advance([a, b]));
     titles(r);
     let players = [0, first, second];
     for (script, x, owner, ink) in [
@@ -204,7 +241,7 @@ pub fn board(r: Records<'_>, allocate: impl FnOnce(u32) -> u32) {
         column(r, players[owner], script, x, ink);
     }
     prompt(r);
-    let phase = exit(r, first, second);
+    let phase = agreed.unwrap_or_else(|| exit(r, first, second));
     if phase == RELOAD {
         r.set_u32(PHASE, phase);
     }
@@ -219,6 +256,26 @@ pub fn board(r: Records<'_>, allocate: impl FnOnce(u32) -> u32) {
 mod tests {
     use super::*;
     use crate::{records::fixture, render::packet::CURSOR};
+
+    #[test]
+    fn only_a_shared_board_command_can_end_a_vote() {
+        use crate::input::Actions;
+        let buttons = [0, Actions::MAP, Actions::CAMERA, Actions::USE];
+        for a in buttons {
+            for b in buttons {
+                let mut ballot = AgreedInput::default();
+                assert_eq!(ballot.advance([a, b]), BOARD);
+                let result = ballot.advance([0; 2]);
+                if a != b || a == 0 || a == Actions::USE {
+                    assert_eq!(result, BOARD);
+                } else {
+                    assert_eq!(result, if a == Actions::MAP { RELOAD } else { LEAVE });
+                }
+                assert_eq!(ballot.advance([0; 2]), BOARD);
+            }
+        }
+    }
+
     #[test]
     fn a_board_reuses_the_first_frame_values_but_refreshes_input() {
         fixture(0x480000, 0xa0000, |r| {
@@ -239,7 +296,7 @@ mod tests {
             }
             r.write_bytes(0x487200, &[64, 27]);
             r.set_u16(pilot, 42);
-            board(r, |count| {
+            board(r, None, |count| {
                 assert_eq!(count, 200);
                 cache
             });
@@ -248,7 +305,7 @@ mod tests {
             assert_eq!(r.u16(0x505100 + 6), u16::from_le_bytes(*b"03"));
             r.set_u16(pilot, 73);
             r.set_u32(0x511f38, 1 << 22);
-            board(r, |_| panic!("second allocation"));
+            board(r, None, |_| panic!("second allocation"));
             assert_eq!(r.u32(cache + 12), 42);
             assert_eq!(r.u32(session + 76), 3);
             assert_ne!(r.u32(pilot + 48) & crate::input::Actions::USE, 0);

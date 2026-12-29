@@ -249,6 +249,19 @@ pub(crate) fn bookmark() {
     }
 }
 
+/// Notes stay on this player's tape, including during a shared pause.
+pub(crate) fn note(text: [u8; crate::replay::NOTE + 1]) {
+    if let Some(tick) = with(|j| j.capture) {
+        let mark = crate::replay::Mark {
+            tick,
+            elapsed: 0,
+            text,
+        };
+        crate::log!("recording note tick={tick}");
+        crate::capture_ffi::push(b'E', format_args!("{}", crate::replay::output::Note(&mark)));
+    }
+}
+
 pub(crate) fn assist(id: u32) -> bool {
     if crate::developer_ffi::fc_dev_apply(id) == 0 {
         return false;
@@ -257,4 +270,14 @@ pub(crate) fn assist(id: u32) -> bool {
         crate::capture_ffi::push(b'A', format_args!("tick={tick} action={id}"));
     }
     true
+}
+
+#[cfg(not(feature = "module-tests"))]
+pub(crate) fn shortcut(player: u32, digits: u32) {
+    if let Some(tick) = with(|j| j.capture) {
+        crate::capture_ffi::push(
+            b'K',
+            format_args!("tick={tick} player={player} code={digits:08x}"),
+        );
+    }
 }

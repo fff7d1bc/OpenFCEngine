@@ -30,6 +30,100 @@ fn menu_polls_follow_the_four_millisecond_gate_through_wrap() {
 }
 
 #[test]
+fn pending_play_commands_keep_the_published_pair_and_consume_escape_once() {
+    use crate::input::{
+        desktop::Desktop,
+        edges::Key,
+        keyboard, published,
+        scan::{Modifiers, Scan},
+    };
+
+    struct Pad(Cell<Option<Sample>>);
+    impl Session for Pad {
+        fn actions(&self, sample: Sample) -> u32 {
+            assert_eq!(self.0.replace(Some(sample)), None);
+            published::HEAVY
+        }
+        fn record(&self) -> bool {
+            panic!("a pending command cannot enter the recording")
+        }
+        fn arm_camera(&self, _: bool) {
+            panic!("only the committed pair may arm the camera")
+        }
+    }
+
+    fixture(0x480000, 0xa0000, |r| {
+        r.set_u32(ROLE, u32::MAX);
+        r.set_u32(PHASE, PLAY);
+        r.set_u32(BUTTONS, 123);
+        r.set_u32(BUTTONS + 4, 456);
+        r.set_u32(keyboard::TABLE + 4, 38);
+        r.set_u32(keyboard::TABLE + 4 * keyboard::ROW_BYTES + 4, 1);
+        r.set_u32(
+            keyboard::TABLE + (keyboard::ROWS + 8) * keyboard::ROW_BYTES + 4,
+            77,
+        );
+        r.set_u32(0x48afa4, 27);
+        let host = Pad(Cell::new(None));
+        let read = |d: &mut Desktop, visit: Visit, request| {
+            let word = local_word(r, visit, &host, || {
+                d.before_sample(visit.live);
+                let keys = keyboard::word(r, 0, |key| d.held(key));
+                d.after_sample();
+                keys
+            });
+            assert_eq!(host.0.take(), request);
+            assert_eq!([r.u32(BUTTONS), r.u32(BUTTONS + 4)], [123, 456]);
+            word
+        };
+        for owner in [0, 1] {
+            r.set_local(Some(owner ^ 1), Some(owner));
+            let mut visit = local();
+            let mut d = Desktop::new();
+            d.key(38, true);
+            d.key(77, true);
+            let held = Actions::FORWARD | published::HEAVY;
+            assert_eq!(
+                read(&mut d, visit, Some(Sample::First { poll: true })),
+                held
+            );
+            visit.published = true;
+            visit.live = true;
+            d.pointer(0x201, 0, 0);
+            for down in [true, false] {
+                d.bind(
+                    Key {
+                        scan: Scan::ESCAPE,
+                        modifiers: Modifiers::default(),
+                        from_pad: true,
+                        repeat: false,
+                        down,
+                    },
+                    true,
+                );
+                d.key(27, down);
+            }
+            assert_eq!(
+                read(&mut d, visit, Some(Sample::Play)),
+                held | published::GUN | ESCAPE
+            );
+            assert!(!d.held(27));
+            d.pointer(0x202, 0, 0);
+            assert_eq!(read(&mut d, visit, Some(Sample::Play)), held);
+            visit.direct = false;
+            assert_eq!(read(&mut d, visit, None), Actions::FORWARD);
+            d.lose_focus();
+            assert_eq!(read(&mut d, visit, None), 0);
+        }
+        r.set_u32(PHASE, BOARD);
+        assert_eq!(
+            local_word(r, local(), &host, || panic!("board owns input")),
+            0
+        );
+    });
+}
+
+#[test]
 fn a_new_map_owns_the_direction_before_its_first_world_update() {
     fixture(0x490000, 0x90000, |r| {
         let skipped = || panic!("setup must not run");

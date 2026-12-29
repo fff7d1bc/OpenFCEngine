@@ -8,6 +8,7 @@ use crate::render::{
     atlas::{Page, SHEETS},
     camera::{Camera, TEXTURES, Vertex},
     decoder::{Scene, Stats},
+    output::FrameResult,
 };
 use alloc::{boxed::Box, vec::Vec};
 use core::ptr::NonNull;
@@ -226,23 +227,23 @@ impl Renderer {
             .draw(&self.api, main, left, s, style.is_some())
     }
 
-    unsafe fn frame(&mut self, frame: *const Frame, s: &mut Stats) -> i32 {
+    unsafe fn frame(&mut self, frame: *const Frame, s: &mut Stats) -> FrameResult {
         // A pending left or failed right submission invalidates previews.
         // Leave the published texture intact until the whole draw succeeds.
         self.retained = None;
         // SAFETY: the owner lends the frame and an exclusive decoder.
         let result = unsafe { decoder::hd_scene_decode(self.scene.as_ptr(), frame, s) };
-        if result != 1 {
+        if result != FrameResult::Complete {
             return result;
         }
         // SAFETY: a successful decode required a non-null frame.
         let view = unsafe { (*frame).view };
         if !self.draw(view, None, s) {
-            return -1;
+            return FrameResult::Failed;
         }
         self.retained = Some(view);
         self.commands.published = 1 - self.commands.published;
-        1
+        FrameResult::Complete
     }
 
     fn preview(&mut self, look: i32, mode: i32, s: &mut Stats) -> u32 {

@@ -36,14 +36,29 @@ pub(crate) use draw::ribbon;
 
 type Label = *const c_char;
 type Handle = *mut c_void;
-/// Settings backed by a changing device list or a live input meter.
+/// A panel with changing content or a text field.
 /// The loop samples at most once per 50 ms. Returning a negative value
 /// closes the page and a positive value asks for a repaint.
 pub(crate) trait Updating {
+    /// Polling may be more frequent than painting. Only changed views redraw.
+    fn refresh_ms(&self) -> u32 {
+        50
+    }
     fn refresh(&mut self) -> i32 {
         0
     }
     fn resize(&mut self) {}
+    /// A replacement offer must not inherit a press on the old Confirm row.
+    fn reset_press_on_refresh(&self) -> bool {
+        false
+    }
+    fn typing(&self) -> bool {
+        false
+    }
+    /// Consume a text or key event and return focus to the first action.
+    fn edit(&mut self, _event: &Event) -> bool {
+        false
+    }
     fn view(&self) -> Dialog<'_>;
 }
 enum Source<'a> {
@@ -54,6 +69,14 @@ enum Source<'a> {
     Editor,
 }
 impl Source<'_> {
+    fn typing(&self) -> bool {
+        match self {
+            Self::Editor => true,
+            Self::Updating(source, _) => source.borrow().typing(),
+            _ => false,
+        }
+    }
+
     fn initial(&self) -> Option<(Cursor, input::Controller)> {
         let initialize = |d: &Dialog<'_>, focus, changes| {
             Some((Cursor::begin(d, focus, changes)?, input::Controller::new(d)))
@@ -82,12 +105,14 @@ struct Live<'a> {
 }
 struct Outcome {
     answer: i32,
+    interrupted: bool,
     cursor: Option<Cursor>,
     editor: Option<Draft>,
 }
 impl Outcome {
     const BACK: Self = Self {
         answer: BACK,
+        interrupted: true,
         cursor: None,
         editor: None,
     };
@@ -161,8 +186,7 @@ impl Live<'_> {
             });
             c.dirty = false;
             self.cursor.set(c);
-            self.capture
-                .set(host::capture() && !matches!(self.source, Source::Editor));
+            self.capture.set(host::capture() && !self.source.typing());
             if !pause_ffi::draw_pause(window, Some(draw::overlay)) {
                 self.painted.set(false);
                 host::present()
@@ -180,12 +204,17 @@ impl Live<'_> {
         window: Handle,
     ) -> Action {
         let mode = pad.mode(capture.is_some());
+        let refresh_ms = match &self.source {
+            Source::Updating(source, _) => source.borrow().refresh_ms(),
+            _ => 50,
+        };
+        let wait_ms = refresh_ms.min(12) as i32;
         let mut refreshed = sdl_ffi::ticks() as u32;
         let mut connected = host::connected();
         let mut seen = false;
         loop {
             if (check.is_some() || matches!(self.source, Source::Updating(..)))
-                && (sdl_ffi::ticks() as u32).wrapping_sub(refreshed) >= 50
+                && (sdl_ffi::ticks() as u32).wrapping_sub(refreshed) >= refresh_ms
             {
                 refreshed = sdl_ffi::ticks() as u32;
                 let state = match &self.source {
@@ -197,6 +226,13 @@ impl Live<'_> {
                 }
                 self.view(|d| pad.refresh(d));
                 if state != 0 {
+                    if let Source::Updating(source, _) = &self.source
+                        && source.borrow().reset_press_on_refresh()
+                    {
+                        let mut cursor = self.cursor.get();
+                        self.view(|d| cursor.blur(d));
+                        self.publish(cursor);
+                    }
                     self.painted.set(false)
                 }
             }
@@ -219,7 +255,9 @@ impl Live<'_> {
             if !host::drive() {
                 return Action::Stop;
             }
-            let Some(e) = Event::wait(12) else { continue };
+            let Some(e) = Event::wait(wait_ms) else {
+                continue;
+            };
             host::update_hints(&e);
             let action = self.event(window, &e, context, capture.as_deref_mut(), &mut pad);
             match action {
@@ -258,6 +296,14 @@ fn visit(
     if host::closing() || window.is_null() || active() || pause_ffi::inspecting() {
         return Outcome::BACK;
     }
+    let _typing = if source.typing() {
+        let Some(typing) = host::Typing::enter(window) else {
+            return Outcome::BACK;
+        };
+        Some(typing)
+    } else {
+        None
+    };
     host::clear_keys();
     let live = Live {
         source,
@@ -284,6 +330,7 @@ fn visit(
     live.view(|d| crate::log!("panel close {} action={}", label(d.title), answer));
     Outcome {
         answer,
+        interrupted: matches!(result, Action::Stop),
         cursor: Some(live.cursor.get()),
         editor: matches!(live.source, Source::Editor).then(|| live.editor.get()),
     }
@@ -332,16 +379,10 @@ pub fn note(text: &mut [u8], check: Check) -> bool {
         return false;
     }
     text[0] = 0;
-    let window = window::current();
-    if text.len() < 2 || active() || pause_ffi::inspecting() || host::closing() || window.is_null()
-    {
+    if text.len() < 2 {
         return false;
     }
-    let Some(typing) = host::Typing::enter(window) else {
-        return false;
-    };
     let out = visit(Source::Editor, check, ptr::null_mut(), None, text.len());
-    drop(typing);
     let Some(editor) = out.editor else {
         return false;
     };
@@ -359,6 +400,12 @@ pub fn note(text: &mut [u8], check: Check) -> bool {
 }
 
 pub(crate) fn modal_live(source: &mut dyn Updating, focus: &mut i32) -> i32 {
+    try_modal_live(source, focus).unwrap_or(BACK)
+}
+
+/// Keep an explicit Back distinct from a missing window, interrupted
+/// refresh or failed draw when a menu action would send a peer vote.
+pub(crate) fn try_modal_live(source: &mut dyn Updating, focus: &mut i32) -> Option<i32> {
     let out = show_dialog(
         Source::Updating(RefCell::new(source), *focus),
         None,
@@ -368,7 +415,7 @@ pub(crate) fn modal_live(source: &mut dyn Updating, focus: &mut i32) -> i32 {
     if let Some(cursor) = out.cursor {
         *focus = cursor.focus
     }
-    out.answer
+    (!out.interrupted).then_some(out.answer)
 }
 pub(crate) fn bind(dialog: &Dialog<'_>, focus: i32, device: u32) -> i32 {
     let Some(mut capture) = host::begin_capture(device) else {

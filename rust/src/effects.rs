@@ -6,10 +6,10 @@ use crate::{actors::Actor, geometry::Vec3, records::Records};
 mod actors;
 pub mod bolt;
 mod catalogue;
-pub(crate) use catalogue::AGGREGATES;
 mod create;
 pub(crate) use create::Bucket;
 pub(crate) mod dome;
+pub(crate) mod groups;
 pub mod lifetime;
 pub(crate) mod links;
 pub mod particles;
@@ -35,6 +35,7 @@ pub(crate) const SELECTOR: u32 = 14;
 pub(crate) const CUE: u32 = 17;
 pub(crate) const WIDTH: u32 = 18;
 pub(crate) const POSE: u32 = 52;
+pub(crate) const POSE_ORIGIN: u32 = POSE + 36;
 pub(crate) const METHOD: u32 = 36;
 
 fn bank_offset(bank: u32, id: u8) -> u32 {
@@ -124,19 +125,6 @@ fn start(r: Records<'_>, owner: u32) -> u32 {
     delay
 }
 
-fn release_link(r: Records<'_>, owner: u32) {
-    let link = r.u32(owner + ATTACHMENT);
-    if link == 0 {
-        return;
-    }
-    r.set_u16(link + 58, r.u16(link + 58).wrapping_sub(1));
-    // The first store can change either the mode or the link itself.
-    if r.u8(owner + MODE) & STOP == 0 {
-        let link = r.u32(owner + ATTACHMENT);
-        r.set_u16(link + 62, r.u16(link + 62).wrapping_sub(1));
-    }
-}
-
 pub fn prepare(r: Records<'_>, owner: u32, method: u32) -> u32 {
     match method {
         0 => return start(r, owner),
@@ -144,7 +132,7 @@ pub fn prepare(r: Records<'_>, owner: u32, method: u32) -> u32 {
             owner + FLAGS,
             r.u8(owner + FLAGS) & (REMOVE | DELAY_DONE | DEFER),
         ),
-        10 => release_link(r, owner),
+        10 => links::remove_owner(r, owner),
         _ => {}
     }
     0
@@ -162,10 +150,7 @@ pub fn common(r: Records<'_>, owner: u32, method: u32, relay: impl FnOnce(Actor,
         }
         9 => {
             let link = r.u32(owner + ATTACHMENT);
-            if link != 0
-                && r.u8(link + 56) == 0
-                && let Some(actor) = Actor::at(r.u32(link + 4))
-            {
+            if let Some(actor) = links::actor(r, link) {
                 let amount = r.u16(r.u32(owner + DEFINITION) + 46);
                 if amount != 0 {
                     relay(actor, amount);
@@ -251,6 +236,11 @@ mod tests {
 mod sequence {
     use super::*;
     use crate::records::fixture;
+    use crate::{
+        actors::{active, fields, messages::Method},
+        damage, vitals,
+        weapons::impact,
+    };
     use std::cell::RefCell;
 
     const ACTOR: u32 = 0x490000;
@@ -343,6 +333,113 @@ mod sequence {
             w.proximity();
             assert_eq!(r.u8(ITEM + 28), 1);
             assert_eq!(*w.host.observed.borrow(), [272, 0, 6, 283, 201, 908, LINK]);
+        });
+    }
+
+    // Forward the same two injury notifications as the live host. The
+    // observer records requests instead of creating visual generators.
+    impl damage::Effects for Observer<'_> {
+        fn protected(&mut self, _: Records<'_>, _: Actor, _: damage::Recipient) -> bool {
+            false
+        }
+        fn injury(&mut self, r: Records<'_>, actor: Actor, previous: i16) {
+            vitals::injury(r, actor, previous.into())
+        }
+        fn script(&mut self, _: Records<'_>, _: Actor, _: u32, _: bool, _: u32) {
+            panic!("no script")
+        }
+        fn shake(&mut self, _: Records<'_>, _: Actor, _: u32) {
+            panic!("no player")
+        }
+        fn impact(&mut self, _: Actor) {
+            panic!("no player")
+        }
+    }
+
+    impl active::Dispatch for World<'_, Observer<'_>> {
+        fn injury(&mut self, _: Records<'_>, actor: Actor, channels: u16) {
+            assert_eq!(channels, 2);
+            World::injury(self, actor, channels);
+        }
+        fn send(
+            &mut self,
+            actor: Actor,
+            _: u32,
+            event: active::Event,
+            _: Option<&mut active::Limits>,
+        ) {
+            assert_eq!(Method::from(event.method), Method::Death);
+            let r = self.r;
+            assert!(actor.begin_death(r).is_some());
+            let mask = u16::from(actor.impact_channels(r));
+            impact::emit(
+                r,
+                actor,
+                actor.effect_selector(r),
+                mask,
+                2,
+                || panic!("channel one needs no random choice"),
+                |effect| self.host.request(actor, effect.id, effect.player),
+            );
+        }
+    }
+
+    #[test]
+    fn hit_heal_and_death() {
+        fixture(ACTOR, 0x20000, |r| {
+            let actor = Actor::at(ACTOR).unwrap();
+            let mut world = World {
+                r,
+                host: Observer {
+                    r,
+                    observed: RefCell::default(),
+                },
+            };
+            r.active().set(0, Some(actor));
+            r.active().set_count(1);
+            r.set_u32(ACTOR + fields::ID, 1);
+            r.set_u8(ACTOR + fields::DAMAGE_KIND, 2);
+            r.set_u16(ACTOR + fields::HEALTH, 100);
+            r.set_u16(ACTOR + fields::MAX_HEALTH, 100);
+            r.set_u8(ACTOR + fields::BANDS, 1);
+            r.set_u32(0x4a0f74, ROW);
+            // Group 1, channel 1. Its first column is for destruction,
+            // its last for an actor at or below one quarter health.
+            r.set_u8(ROW + 8, 11);
+            r.set_u8(ROW + 11, 21);
+
+            let hit = |amount| damage::Contact::Impact {
+                source: None,
+                number: 0,
+                amount,
+                kind: 2,
+            };
+            damage::contact(r, &mut world.host, actor, hit(75));
+            assert_eq!((actor.health(r), actor.damage_byte(r)), (25, 0x12));
+            assert!(world.host.observed.borrow().is_empty());
+            active::health(r, &mut world);
+            assert_eq!(world.host.observed.take(), [21]);
+
+            // Attach the requested effect. Healing to three quarters
+            // stops it without requesting another one.
+            r.set_u32(ACTIVE, OWNER);
+            r.set_u32(OWNER + ATTACHMENT, LINK);
+            r.set_u32(LINK + 4, ACTOR);
+            r.set_u8(OWNER + MODE, STOP);
+            r.set_u16(ACTOR + fields::HEALTH, 75);
+            vitals::injury(r, actor, 25);
+            active::health(r, &mut world);
+            assert_eq!(world.host.observed.take(), [7]); // Stop
+            r.set_u32(ACTIVE, 0);
+
+            damage::contact(r, &mut world.host, actor, hit(75));
+            assert_eq!(actor.health(r), 0);
+            active::health(r, &mut world);
+            assert_eq!(world.host.observed.take(), [21]);
+            damage::contact(r, &mut world.host, actor, hit(1));
+            assert_eq!(actor.health(r), -1);
+            active::health(r, &mut world);
+            assert_eq!(world.host.observed.take(), [11]);
         });
     }
 }

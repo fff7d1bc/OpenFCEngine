@@ -1,6 +1,7 @@
 //! Meter gradients span two packets with a shared bright edge. The
 //! displayed fill follows the published meter, and colour uses live HP.
 use super::{BLEND, CLOCK, Records, SLOT, start, triple};
+use crate::actors::{fields, pilots};
 
 pub fn panel(r: Records<'_>, colour: u32, at: [i32; 2], size: [i32; 2], translucent: bool) {
     let packet = start(r, if translucent { 0x3d } else { 0x35 });
@@ -102,12 +103,12 @@ pub(super) fn local(r: Records<'_>, actor: u32) {
     let player = super::player(r, actor);
     let warning = r.u8(player + 100) < 2;
     let height = extent(product(r, player)).max(0);
-    if super::half(r, player + 806) > 0 && r.u8(CLOCK) & 128 != 0 {
+    if pilots::shielded(r, player) && r.u8(CLOCK) & 128 != 0 {
         bar(r, 2, height, [0, 64, 127], warning);
     } else {
         let rgb = colour(
-            super::half(r, actor + 28).max(0),
-            super::half(r, actor + 30),
+            super::half(r, actor + fields::HEALTH).max(0),
+            super::half(r, actor + fields::MAX_HEALTH),
         );
         bar(r, 5, height, rgb, warning);
     }

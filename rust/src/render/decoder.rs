@@ -2,6 +2,7 @@
 //! snapshot, including the page generations and draw order that pause needs.
 //! Each local camera retains its own pages even when the game reuses a slot.
 use super::{
+    output::FrameResult,
     overlay::{self, Face, FirePass, LightPass, Occlusion},
     packet,
     wide::{self, Impacts},
@@ -32,7 +33,6 @@ const PACKED: u8 = 3;
 const WEDGES: usize = 20;
 const LEFT: i32 = 1;
 const RIGHT: i32 = 2;
-pub const BUFFERED: i32 = 2;
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -452,7 +452,7 @@ impl Scene {
         &mut self,
         input: Option<(&impl Source, Frame<'_>)>,
         stats: &mut Stats,
-    ) -> Result<i32> {
+    ) -> Result<FrameResult> {
         let pending = self.state == State::Pending;
         self.state = State::Empty;
         let Some((source, f)) = input.filter(|(_, f)| {
@@ -475,7 +475,7 @@ impl Scene {
                 }
                 self.left[0].decode(&mut self.walk, source, &f, stats)?;
                 self.state = State::Pending;
-                return Ok(BUFFERED);
+                return Ok(FrameResult::Buffered);
             }
             RIGHT => {
                 if !pending {
@@ -499,7 +499,7 @@ impl Scene {
         } else {
             State::Single
         };
-        Ok(1)
+        Ok(FrameResult::Complete)
     }
 }
 

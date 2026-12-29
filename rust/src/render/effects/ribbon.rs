@@ -4,7 +4,7 @@ use super::{Lighting, Vec3, in_range, trail};
 use crate::{
     contacts::vector,
     effects::{
-        ATTACHMENT, DEFER, FLAGS, MODE, POLICY, POSE, WIDTH, pose,
+        ATTACHMENT, DEFER, FLAGS, MODE, POLICY, POSE, WIDTH, links, pose,
         ribbon::{BEHAVIOR, NO_EMISSION, SPLIT, TEXTURE, Trail, leaf},
     },
     records::Records,
@@ -137,7 +137,7 @@ fn draw(r: Records<'_>, display: &impl Lighting, owner: u32, eye: Vec3) {
         return;
     }
     let link = r.u32(owner + ATTACHMENT);
-    let source = if link == 0 { 0 } else { r.u32(link + 52) };
+    let source = links::model(r, link);
     let policy = r.u16(owner + POLICY);
     let anchor = pose::anchor(r, source, policy.into(), true, link, owner + POSE);
     let pose = pose::source_pose(r, owner);

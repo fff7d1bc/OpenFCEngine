@@ -34,7 +34,7 @@ static int put_record(replay_output *out,char kind,const char *fields){
     return fwrite(row,1,n+10,out->file)==(size_t)n+10;
 }
 
-static void fixture(FILE *f,unsigned extra,int finish){
+static replay_output fixture_load(FILE *f){
     uint8_t p[FC_SAVE_BYTES]={0};
     p[FC_SAVE_PLAYERS]=1;
     p[FC_SAVE_PA]=FC_CUSTOM_SLOT;
@@ -50,6 +50,11 @@ static void fixture(FILE *f,unsigned extra,int finish){
     assert(put_record(&out,'H',header));
     assert(put_record(&out,'B',"blocks=4"));
     assert(put_record(&out,'S',"seed=1"));
+    return out;
+}
+
+static void fixture(FILE *f,unsigned extra,int finish){
+    replay_output out=fixture_load(f);
     assert(put_record(&out,'E',"tick=0 kind=mark"));
     assert(put_record(&out,'T',"tick=1 clock=8 delta=8 a=0 b=0 other=9"));
     assert(put_record(&out,'P',"tick=1 state=unchanged"));

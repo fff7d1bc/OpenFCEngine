@@ -20,13 +20,17 @@ pub(super) fn probe(mut point: Vec3) -> Vec3 {
     point
 }
 
+pub(super) fn displacement(speed: i32) -> i32 {
+    speed >> 8
+}
+
 impl Driver<'_> {
     pub(super) fn advance(&self) -> Vec3 {
         let previous = self.position();
         let base = self.body.key() + POSITION;
         for i in [0, 4, 8] {
             let speed = self.r.u32(self.pilot + VELOCITY + i) as i32;
-            add(self.r, base + i, speed >> 8);
+            add(self.r, base + i, displacement(speed));
         }
         // The lower limit wins even when a narrow map inverts the limits.
         for (coord, limits) in [(base + 8, MAP_Z), (base, MAP_X)] {

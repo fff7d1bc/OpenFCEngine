@@ -57,7 +57,6 @@ impl Layout {
     pub fn available(&self, id: usize) -> bool {
         self.buttons[id].enabled
             && match id {
-                NETWORK => false, // A mouse click can still explain local play.
                 LEVEL_DOWN => self.level > 1,
                 LEVEL_UP => self.level < self.maximum || self.wrap,
                 _ => true,

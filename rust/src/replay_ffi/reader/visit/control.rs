@@ -144,6 +144,48 @@ pub(crate) fn pause_record(leave: bool) {
     });
 }
 
+fn read_menu_clock(reader: &mut Reader) -> Option<Option<u32>> {
+    // SAFETY: the game thread owns the visit's file. The next row has
+    // already been validated and no callbacks run during this lookahead.
+    unsafe {
+        crate::stdio::Stream::borrow(reader.file, |file| {
+            let at = file.tell();
+            if at < 0 {
+                return None;
+            }
+            let clock = reader.cursor.menu_clock(|buf| file.line(buf))?;
+            (clock.is_some() || file.seek(at)).then_some(clock)
+        })?
+    }
+}
+
+/// Paired visits supply the agreed reading. A viewer can consume the
+/// same row without a writer. Preserve the local clock on older tapes.
+pub(crate) fn menu_clock(live: u32, paired: bool) -> u32 {
+    with(|v| {
+        let tick = v.inputs.tick;
+        if tick == 0 || v.dialog != tick || !v.running() {
+            return live;
+        }
+        let clock = if v.replay() {
+            let Some(saved) = read_menu_clock(&mut v.reader) else {
+                fatal(c"invalid replay menu clock");
+            };
+            let Some(clock) = saved else { return live };
+            clock
+        } else if paired {
+            live
+        } else {
+            return live;
+        };
+        push(
+            b'E',
+            format_args!("tick={tick} kind=menu-clock clock={clock}"),
+        );
+        clock
+    })
+}
+
 fn at(v: &Tape, session: Boundary) -> Boundary {
     Boundary {
         tick: v.inputs.tick,

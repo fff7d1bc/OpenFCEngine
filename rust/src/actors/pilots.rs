@@ -24,6 +24,7 @@ pub const TARGET_ID: u32 = 104;
 pub const TARGET: u32 = 108;
 pub const EXCLUDE: u32 = 112;
 pub const GRANT: u32 = 160;
+pub const FEEDBACK: u32 = 162;
 pub const CAMERA_ID: u32 = 172;
 pub const FORM: u32 = 173;
 pub const BLEND: u32 = 188;
@@ -33,7 +34,19 @@ pub const SHAKE: u32 = 208;
 pub const JUMP_FLAGS: u32 = 223;
 pub const MUZZLE: u32 = 764;
 pub const RESPAWN: u32 = 792;
+pub const IMPACT_TIME: u32 = 794;
 pub const BLINK: u32 = 804;
+pub const SHIELD: u32 = 806;
+
+/// These independent clocks can overshoot zero. A negative signed
+/// remainder means the effect has expired.
+pub fn blinking(r: Records<'_>, block: u32) -> bool {
+    r.u16(block + BLINK) as i16 > 0
+}
+
+pub fn shielded(r: Records<'_>, block: u32) -> bool {
+    r.u16(block + SHIELD) as i16 > 0
+}
 
 /// Only a fresh press leaves the use button's latch state at zero.
 pub fn use_pressed(r: Records<'_>, pilot: Actor) -> bool {

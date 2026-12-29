@@ -5,9 +5,10 @@ use crate::{
     actors::{PLAYER_COUNT, SESSION},
     input::window::{DISPLAY, MENU_ACTIVE},
     mainmenu::{CARD, layout::PATH},
-    menu::{RESTORE, RUNNING, VISIT_OPTIONS, VISIT_PLAYERS},
+    menu::{RESTORE, RUNNING, VISIT_PLAYERS},
     mission::{
         level::ROLE,
+        loadout::{self, VISIT_OPTIONS},
         phase::{self, PHASE},
     },
     records::Records,
@@ -105,9 +106,13 @@ pub fn defaults(r: Records<'_>) {
     for i in 0..4 {
         r.set_u32(visit + 24 + 4 * i, draw(&mut seed) % 1000);
     }
-    let settings = [0, 16, 32, 0, 16, 32, 0, 0, 0, 0, 0, DEFAULT_NAME, 0];
-    for (i, value) in settings.into_iter().enumerate() {
-        r.set_u32(visit + phase::LOADOUT + 4 * i as u32, value);
+    for seat in 0..2 {
+        for (group, id) in (0..).zip(loadout::defaults()) {
+            r.set_u32(visit + loadout::weapon(seat, group), u32::from(id));
+        }
+    }
+    for (i, value) in [0, 0, 0, 0, 0, DEFAULT_NAME, 0].into_iter().enumerate() {
+        r.set_u32(visit + phase::RESULT_A + 4 * i as u32, value);
     }
     for offset in [140, 144, 148, 92, 96, 20] {
         r.set_u32(visit + offset, 0);

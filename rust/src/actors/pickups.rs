@@ -1,7 +1,6 @@
 //! Loose pickups grant on contact. A supply pad remembers the recipient
 //! and grants on the next active update. Only health can reach a partner.
-use super::{Actor, CLOCK, DELTA, SESSION, interactions::can_use, pilots};
-use crate::actors::SESSION_MODE;
+use super::{Actor, CLOCK, DELTA, interactions::can_use, pilots};
 use crate::actors::fields;
 use crate::{
     contacts::vector,
@@ -16,10 +15,6 @@ pub mod pad;
 const PLAYER: u8 = 1;
 const PROXY: u8 = 18;
 const CAPTAIN: u8 = 37;
-use crate::actors::PLAYER_COUNT;
-const BLINK: u32 = 804;
-const PROTECTION: u32 = 806;
-const NO_INJURY: u32 = 0x40000;
 pub(crate) const HEALTH: u32 = 0x20000;
 const IMMEDIATE: u32 = 0x1000000;
 pub(crate) const ONCE: u32 = 0x2000000;
@@ -69,15 +64,15 @@ impl Amount {
 
     fn heal(self, r: Records<'_>, events: &impl Events, actor: Actor) {
         let a = actor.key();
-        let limit = i32::from(r.u16(a + 30) as i16);
+        let limit = i32::from(actor.max_health(r));
         let previous = i32::from(actor.health(r));
         let applied = self
             .health
             .map_or(limit, |n| previous.wrapping_add(n).min(limit));
-        r.set_u16(a + 28, applied as u16);
+        r.set_u16(a + fields::HEALTH, applied as u16);
         // The meter receives the full signed sum, before narrowing.
         events.meter(r.u32(a + pilots::BLOCK), applied);
-        if r.u8(a + 32) != 0 && actor.flags(r) & NO_INJURY == 0 {
+        if actor.effect_group(r).is_some() {
             events.injury(actor, previous);
         }
     }
@@ -85,10 +80,10 @@ impl Amount {
     fn supply(self, r: Records<'_>, actor: Actor, payload: u32) {
         let player = r.u32(actor.key() + pilots::BLOCK);
         if payload & 0x40000 != 0 {
-            r.set_u16(player + BLINK, 13500);
+            r.set_u16(player + pilots::BLINK, 13500);
         }
         if payload & 0x80000 != 0 {
-            r.set_u16(player + PROTECTION, 6000);
+            r.set_u16(player + pilots::SHIELD, 6000);
         }
         // Both nibbles include a fourth slot. Its aliases make the bank
         // order observable even though pilots equip only three weapons.
@@ -117,9 +112,7 @@ impl Amount {
             let Some(actor) = Actor::at(r.player_key(slot)) else {
                 continue;
             };
-            if Some(actor) != collector
-                && (r.u32(PLAYER_COUNT) as i32 <= 1 || r.u32(r.u32(SESSION) + SESSION_MODE) != 0)
-            {
+            if Some(actor) != collector && !r.cooperative() {
                 continue;
             }
             if payload & HEALTH != 0 {

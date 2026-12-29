@@ -113,10 +113,14 @@ impl hud::tactical::Surface for Display {
     }
 }
 
-pub(crate) fn board(r: Records<'_>) {
+pub(crate) fn board(r: Records<'_>, input: &mut hud::results::AgreedInput) {
     // SAFETY: notify the session before the first score or input read.
     crate::lifecycle::scoreboard();
-    hud::results::board(r, |bytes| {
+    #[cfg(feature = "module-tests")]
+    let ballot = false;
+    #[cfg(not(feature = "module-tests"))]
+    let ballot = crate::lan_ffi::reserved() || crate::replay_ffi::reader::visit::recorded_ballot();
+    hud::results::board(r, ballot.then_some(input), |bytes| {
         crate::pool_ffi::storage::allocate(bytes, crate::pool::Route::Actor)
     });
 }

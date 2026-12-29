@@ -22,6 +22,9 @@ pub trait Source {
     fn micros(&self) -> u64;
     fn timed_replay(&self) -> bool;
     fn map_clock(&self, live: u32) -> u32;
+    fn menu_clock(&self, live: u32) -> u32 {
+        live
+    }
     fn wait(&self);
 }
 
@@ -82,7 +85,9 @@ impl<S: Source> Timeline<S> {
         if r.u8(FROZEN) == 0 {
             self.clock.resume(self.source.micros());
         }
-        self.accounted = self.clock.play(self.source.micros());
+        self.accounted = self
+            .source
+            .menu_clock(self.clock.play(self.source.micros()));
         r.set_u32(CLOCK, self.accounted);
     }
 

@@ -114,6 +114,8 @@ fn cleanup(r: Records<'_>) {
     if !CLEANUP.take() {
         return;
     }
+    #[cfg(not(feature = "module-tests"))]
+    crate::lan_ffi::visit::shutdown();
     let closing = r.u32(CLOSING);
     r.set_u8(MENU_ACTIVE, 0);
     if closing != 0 {

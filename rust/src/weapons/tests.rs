@@ -500,3 +500,66 @@ impl beam::Player for Delivery {
         self.0.borrow_mut().push("bolt");
     }
 }
+
+#[test]
+fn seat_supply_is_sampled_once_at_load_and_again_at_refill() {
+    equipped(|r, actor| {
+        // A reserve callback switches player two to Easy during the first
+        // slot. All six starting counts use the earlier Normal setting.
+        r.set_u32(OTHER + 8, 0);
+        r.set_u32(OTHER + 152, 1);
+        r.set_u8(DATA + PLAYER_INDEX, 1);
+        r.set_u8(PRIMARY, 13);
+        r.set_u16(PRIMARY + 4, 9);
+        r.set_u16(BOOST + 2, (-7_i16) as u16);
+        let mut reservations = Vec::new();
+        assert!(
+            ammo::load(r, actor, |slot| {
+                reservations.push(slot);
+                r.set_u32(OTHER + 152, 2);
+            })
+            .is_ok()
+        );
+        assert_eq!(reservations, [0, 1, 2]);
+        for index in 0..3 {
+            let slot = Slot {
+                player: DATA,
+                index,
+            };
+            assert_eq!(slot.rounds(r, Bank::Primary), 11);
+            assert_eq!(slot.rounds(r, Bank::Boost), -9);
+        }
+        assert!(!ammo::refill(r, GUN, -1));
+        assert_eq!(GUN.rounds(r, Bank::Primary), 13);
+
+        // A nonzero slot chooses the second option even when its signed
+        // interpretation would hide the HUD's opponent badge.
+        for (seat, option, expected) in [(0, 3, 9), (1, 3, 9999), (255, 2, 13), (2, 0x101, 9)] {
+            r.set_u8(DATA + PLAYER_INDEX, seat);
+            r.set_u32(OTHER + 152, option);
+            assert!(ammo::load(r, actor, |_| {}).is_ok());
+            assert_eq!(GUN.rounds(r, Bank::Primary), expected);
+        }
+    });
+}
+
+#[test]
+fn limited_loadout_stops_at_the_first_missing_weapon() {
+    equipped(|r, actor| {
+        r.set_u8(DATA + PLAYER_INDEX, 1);
+        r.set_u8(DATA + 145, 21);
+        r.set_u16(PRIMARY + 2, 40);
+        r.set_u32(DATA + TARGET, OTHER);
+        let missing = ammo::load(r, actor, |_| panic!()).unwrap_err();
+        assert_eq!((missing.side, missing.id), (1, 21));
+        let rounds = [0, 1, 2].map(|index| {
+            Slot {
+                player: DATA,
+                index,
+            }
+            .rounds(r, Bank::Primary)
+        });
+        assert_eq!(rounds, [40, 9, 9]);
+        assert_eq!(r.u32(DATA + TARGET), OTHER);
+    });
+}

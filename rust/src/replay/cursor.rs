@@ -105,6 +105,24 @@ fn one<'a>(
 }
 
 impl Cursor {
+    /// Only a menu clock can be consumed here. On a legacy dialog the
+    /// caller rewinds one line, leaving the next command and ordinal intact.
+    #[cfg(any(test, not(feature = "module-tests")))]
+    pub(crate) fn menu_clock(
+        &mut self,
+        mut read: impl FnMut(&mut [u8]) -> Option<usize>,
+    ) -> Option<Option<u32>> {
+        let mut bytes = [0; LINE];
+        let mut next = self.rows;
+        let row = one(&mut next, &mut bytes, &mut read)?;
+        if row.kind != b'E' || !v1::is_menu_clock(row.fields) {
+            return Some(None);
+        }
+        let clock = v1::menu_clock(row.fields, self.sample.tick)?;
+        self.rows = next;
+        Some(Some(clock))
+    }
+
     /// A legacy map close has no timestamp. The next sample gives the
     /// previous clock plus its delta (an estimate for a capped delta).
     /// A terminal map close uses the last known clock. Never peek at P.
@@ -151,6 +169,7 @@ impl Cursor {
                     b'R'
                 }
                 b'E' if s.contains(" kind=map-clock") => return None,
+                b'E' if v1::is_menu_clock(s) => return None,
                 b'E' if s.contains(" kind=bookmark") => {
                     v1::note(s, tick)?;
                     b'E'
@@ -187,12 +206,20 @@ impl Cursor {
                     }
                     b'D'
                 }
+                // The listener checks the pilot against the current slot.
+                b'K' => b'K',
                 b'Z' => b'Z',
                 _ => return None,
             };
             self.fields.save(s);
             return Some(kind);
         }
+    }
+
+    #[cfg(any(test, not(feature = "module-tests")))]
+    pub(crate) fn shortcut(&self, player: u32) -> Option<u32> {
+        let (slot, digits) = v1::shortcut(self.fields.text(), self.sample.tick)?;
+        (u32::from(slot) == player).then_some(digits)
     }
 }
 
@@ -209,6 +236,78 @@ mod checks {
             buf[..line.len()].copy_from_slice(line.as_bytes());
             Some(line.len())
         }
+    }
+
+    #[test]
+    fn shortcut_is_required_before_dialog_and_consumes_prior_observations_in_order() {
+        let mut r = Recording::empty();
+        let mut c = Cursor::default();
+        let data = [
+            "T tick=1 clock=13 delta=8 a=0 b=0 other=16",
+            "P tick=1 owners=0 actors=05 rng1=0 rng2=1",
+            "E tick=1 kind=mark",
+            "K tick=1 player=1 code=0000004e",
+            "A tick=1 action=2",
+            "D tick=1 action=leave",
+            "Z tick=1 reason=leave",
+        ];
+        let mut src = rows(&data);
+        assert_eq!(c.advance(&mut r, b'T', &mut src), Some(b'T'));
+        c.live.tick = 1;
+        for observation in *b"PMK" {
+            assert_eq!(c.advance(&mut r, b'K', &mut src), Some(observation));
+        }
+        assert_eq!(c.shortcut(1), Some(0x4e));
+        assert_eq!(c.shortcut(0), None);
+        assert_eq!(c.advance(&mut r, b'D', &mut src), Some(b'A'));
+        assert_eq!(c.value, 2);
+        assert_eq!(c.advance(&mut r, b'D', &mut src), Some(b'D'));
+        assert_eq!(c.advance(&mut r, b'Z', &mut src), Some(b'Z'));
+        for wanted in *b"TDZ" {
+            let mut cursor = Cursor::default();
+            let missed = [data[0], data[3]];
+            let mut src = rows(&missed);
+            assert_eq!(cursor.advance(&mut r, b'T', &mut src), Some(b'T'));
+            assert_eq!(cursor.advance(&mut r, wanted, src), None);
+        }
+    }
+
+    #[test]
+    fn optional_menu_clock_preserves_the_next_command_and_camera_choices() {
+        let mut r = Recording::empty();
+        let mut c = Cursor::default();
+        let data = [
+            "T tick=1 clock=13 delta=8 a=0 b=0 other=16",
+            "E tick=1 kind=map-clock clock=8",
+            "D tick=1 action=resume cameras=007f010007110004",
+            "E tick=1 kind=menu-clock clock=0",
+            "T tick=2 clock=10 delta=10 a=0 b=1 other=30",
+            "D tick=2 action=leave",
+            "E tick=2 kind=menu-clock clock=4294967295",
+            "Z tick=2 reason=leave",
+        ];
+        let mut src = rows(&data);
+        for kind in *b"TRD" {
+            assert_eq!(c.advance(&mut r, kind, &mut src), Some(kind));
+        }
+        assert_eq!(c.menu_clock(&mut src), Some(Some(0)));
+        assert_eq!(c.sample.clock, 13);
+        assert_eq!(r.cameras[1].cycle, 17);
+        assert_eq!(c.advance(&mut r, b'T', &mut src), Some(b'T'));
+        assert_eq!(c.advance(&mut r, b'D', &mut src), Some(b'D'));
+        assert_eq!(c.value, 1);
+        assert_eq!(c.menu_clock(&mut src), Some(Some(u32::MAX)));
+        assert_eq!(c.advance(&mut r, b'Z', &mut src), Some(b'Z'));
+
+        let mut legacy = Cursor::default();
+        legacy.sample.tick = 1;
+        let next = [data[4]];
+        assert_eq!(legacy.menu_clock(rows(&next)), Some(None));
+        assert_eq!(legacy.rows, 0);
+        assert_eq!(legacy.menu_clock(rows(&[data[6]])), None);
+        assert_eq!(legacy.rows, 0);
+        assert_eq!(legacy.advance(&mut r, b'T', rows(&next)), Some(b'T'));
+        assert_eq!(legacy.sample.tick, 2);
     }
 
     #[test]

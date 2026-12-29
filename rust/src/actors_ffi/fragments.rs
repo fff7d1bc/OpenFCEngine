@@ -3,6 +3,7 @@
 use super::{Actor, Call, Construction, Records, construct, drawing, enter, retire};
 use crate::{
     actors::{handler, messages::Method},
+    effects::request::{Placement, overrides},
     effects_ffi::{self, Message},
     effects_ffi::{fc_attach_effect, fc_spawn_effect},
     fragments::{
@@ -13,7 +14,7 @@ use crate::{
     pool::Route,
     pool_ffi::storage,
     terrain_ffi,
-    weapons_ffi::fc_request_effect,
+    weapons_ffi::{emit_effect, placement_data},
 };
 use core::ptr;
 
@@ -82,30 +83,15 @@ impl Events for Effects<'_> {
         unsafe { fc_attach_effect(0, 0, 0, ptr::null(), 0, 0) }
     }
     fn spawn(&self, link: u32, code: u32, motion: Option<Impulse>, bank: u32) {
-        let mut data = [0u32; 19];
-        let placement = if let Some(impulse) = motion {
-            data[1..4].copy_from_slice(&impulse.direction.map(|axis| axis as u32));
-            data[16] = impulse.magnitude.into();
-            data[18] = 2 << 8;
-            data.as_ptr().cast()
-        } else {
-            ptr::null()
-        };
+        let placement = motion.map(|i| Placement::impulse(i.direction, i.magnitude));
         // SAFETY: the live attachment and optional placement remain
         // valid until this synchronous constructor returns.
         unsafe {
-            fc_spawn_effect(link, 0, code, placement, bank);
+            fc_spawn_effect(link, 0, code, placement_data(placement.as_ref()), bank);
         }
     }
     fn request(&self, code: u8, radius: i32, position: Vec3, bank: u32) {
-        let mut data = [0u32; 19];
-        data[0] = radius as u32;
-        data[4..7].copy_from_slice(&position.map(|axis| axis as u32));
-        data[18] = 5 << 8;
-        // SAFETY: the request copies its placement while the array is live.
-        unsafe {
-            fc_request_effect(0, code.into(), data.as_ptr().cast(), bank, 0);
-        }
+        emit_effect(0, code, Some(&Placement::point(position, radius)), bank);
     }
     fn split(&self, start: Start) {
         construct(self.0, &Assembly { r: self.0, start });
@@ -116,14 +102,21 @@ unsafe fn start(r: Records<'_>, owner: u32, data: *const u8) -> u32 {
     // SAFETY: the effect callback lends an optional 76-byte placement
     // until return. Read just the fields selected by its motion flag.
     unsafe {
-        let impulse = if !data.is_null() && data.add(73).read() & 2 != 0 {
-            Some(Impulse {
-                direction: data.add(4).cast::<Vec3>().read_unaligned(),
-                magnitude: data.add(64).cast::<u16>().read_unaligned(),
-            })
-        } else {
-            None
-        };
+        let impulse =
+            if !data.is_null() && data.add(overrides::FLAGS).read() & overrides::IMPULSE != 0 {
+                Some(Impulse {
+                    direction: data
+                        .add(overrides::DIRECTION_OFFSET)
+                        .cast::<Vec3>()
+                        .read_unaligned(),
+                    magnitude: data
+                        .add(overrides::MAGNITUDE_OFFSET)
+                        .cast::<u16>()
+                        .read_unaligned(),
+                })
+            } else {
+                None
+            };
         world(r).start(owner, impulse).into()
     }
 }

@@ -1,9 +1,9 @@
 //! Inspecting an entry always leaves the browser's file intact. Notes
 //! become a separate saved copy. Only a confirmed delete consumes the pin.
 use super::{
-    Caption, Details, Edits, Entry, INCOMPLETE, MARKS, Mark, NOTE, PAGE, Panel, REVERSE, Replay,
-    Text, Values, bytes, choice, choose, console, describe, files, name, notice, panel, stamp,
-    text,
+    Caption, Details, Edits, Entry, INCOMPLETE, LOAD_FAILED, MARKS, Mark, NOTE, PAGE, Panel,
+    REVERSE, Replay, Text, Values, bytes, choice, choose, console, describe, files, name, notice,
+    panel, stamp, text,
 };
 use crate::panel::Detail;
 use core::ffi::CStr;
@@ -239,7 +239,7 @@ fn folder(e: &Entry) -> &'static CStr {
 
 fn confirm(e: &Entry) -> bool {
     let file = e.file_label();
-    let description = if e.archive_name().eq_ignore_ascii_case(b"Lax1") {
+    let description = if e.first_part() {
         c"LAX PART 2 MAY NEED THIS RECORDING."
     } else {
         c"ONLY THIS FILE WILL BE DELETED."
@@ -265,18 +265,15 @@ fn confirm(e: &Entry) -> bool {
     choice(menu, view, None) == 0 && !files::closing()
 }
 
-fn damaged(e: &Entry) -> Change {
-    let unfinished = e.status == INCOMPLETE;
+fn unavailable(e: &Entry) -> Change {
     let file = e.file_label();
-    let title = if unfinished {
-        c"UNFINISHED REPLAY"
-    } else {
-        c"CANNOT READ REPLAY"
-    };
-    let description = if unfinished {
-        c"THIS RECORDING HAS NO END MARKER."
-    } else {
-        c"THE FILE FAILED ITS PLAYBACK CHECKS."
+    let (title, description) = match e.status {
+        LOAD_FAILED => (c"MISSION LOAD FAILED", c"PLAY NEVER STARTED."),
+        INCOMPLETE => (c"UNFINISHED REPLAY", c"THIS RECORDING HAS NO END MARKER."),
+        _ => (
+            c"CANNOT READ REPLAY",
+            c"THE FILE FAILED ITS PLAYBACK CHECKS.",
+        ),
     };
     loop {
         let menu = Panel::new(title, bytes(&e.date), &[c"BACK", c"DELETE REPLAY"]);
@@ -391,7 +388,7 @@ pub(super) fn detail(e: &Entry, saved: &mut Entry) -> Change {
     let change = if pin.inspect(&mut d) {
         recording(e, &mut d, saved)
     } else {
-        damaged(e)
+        unavailable(e)
     };
     if change != Change::Delete {
         return change;

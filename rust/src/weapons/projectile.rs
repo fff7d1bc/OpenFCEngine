@@ -2,7 +2,8 @@
 //! handler determines the layout. The subtype and guidance mode can change
 //! while an actor keeps that handler, including during a nested effect.
 use super::{Actor, MOTION, Records, SPEED, Vec3, vector};
-use crate::actors::fields::{HEALTH, POSITION, TEAM};
+use crate::actors::class::PLAYER_PROXY as PROXY;
+use crate::actors::fields::{CONTACT_DAMAGE as POWER, HEALTH, POSITION, TEAM};
 use crate::actors::handler;
 use crate::actors::pilots::OWNER as PROXY_OWNER;
 use crate::contacts::store_vector;
@@ -12,22 +13,9 @@ use core::array::from_fn;
 mod collision;
 mod field;
 mod guided;
+pub(super) mod layout;
 pub use collision::{Explosions, accepts, contact, detonate, packet_allowed};
 
-const POWER: u32 = 26;
-const SHELL_TARGET_ID: u32 = 184;
-const SHELL_TARGET: u32 = 188;
-const SHELL_SOURCE: u32 = 192;
-const SHELL_SOURCE_ID: u32 = 196;
-const SOURCE: u32 = 200;
-const SOURCE_ID: u32 = 204;
-const SUBTYPE: u32 = 220;
-const MODE: u32 = 224;
-const OPTIONS: u32 = 228;
-const RANGE: u32 = 166;
-const FIELD_SHOT: u8 = 21;
-const PROXY: u8 = 18;
-const REACQUIRE: u32 = 4;
 const SHELL_BYTES: u32 = 212;
 
 pub fn size(handler: u32) -> u32 {
@@ -43,20 +31,7 @@ fn half(r: Records<'_>, key: u32) -> i32 {
 }
 
 fn spawn(r: Records<'_>, actor: Actor) -> Vec3 {
-    from_fn(|i| half(r, actor.key() + 160 + 2 * i as u32) << 8)
-}
-
-fn linked(r: Records<'_>, actor: Actor, key: u32, saved: u32) -> Option<Actor> {
-    let candidate = Actor::at(r.u32(actor.key() + key))?;
-    (candidate.id(r) == r.u32(actor.key() + saved)).then_some(candidate)
-}
-
-fn refresh_owner(r: Records<'_>, actor: Actor, key: u32, saved: u32) -> Option<Actor> {
-    let owner = linked(r, actor, key, saved);
-    if owner.is_none() {
-        r.set_u32(actor.key() + key, 0);
-    }
-    owner
+    from_fn(|i| half(r, actor.key() + layout::shot::ORIGIN + 2 * i as u32) << 8)
 }
 
 pub(super) fn facing(r: Records<'_>, actor: Actor, forward: Vec3, lateral: Vec3) {

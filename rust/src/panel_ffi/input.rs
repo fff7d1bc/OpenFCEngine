@@ -125,6 +125,16 @@ impl Live<'_> {
         if matches!(self.source, Source::Editor) && self.edit(e) {
             return Action::Stay;
         }
+        if matches!(e.kind(), events::TEXT | events::KEY_DOWN)
+            && let Source::Updating(source, _) = &self.source
+            && source.borrow_mut().edit(e)
+        {
+            let mut cursor = self.cursor.get();
+            cursor.focus = 0;
+            cursor.dirty = true;
+            self.publish(cursor);
+            return Action::Stay;
+        }
         let capturing = capture.is_some();
         if let Some(capture) = capture {
             match capture.read(e.change(false)) {

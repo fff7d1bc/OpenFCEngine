@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     profile::settings::{AA, HUD, SHADOW, SMOOTH},
-    render::{decoder::BUFFERED, presentation::View},
+    render::{output::FrameResult, presentation::View},
     render_ffi::{
         decoder::{self, Frame},
         overlay::{self, Overlays},
@@ -113,7 +113,7 @@ pub(crate) fn draw(head: u32, tick: u32) {
     // one would retire the completed first image even if we then skipped
     // its submission. Consume only this hidden camera's overlay records.
     // SAFETY: this synchronous draw still owns the packet slot.
-    let pilot = unsafe { enter(|r| pilot_view(r)) };
+    let pilot = unsafe { enter(pilot_view) };
     if pilot == PilotView::Hidden {
         if capturing() {
             let mut layers = Layers::take();
@@ -201,18 +201,18 @@ unsafe fn submit(s: Session, first: Option<View>, frame: &Frame, tick: u32) {
         if pair {
             // SAFETY: only the renderer owns this decoder, and no display
             // call is in progress during an Original comparison.
-            let rc = unsafe {
+            let result = unsafe {
                 decoder::hd_scene_decode(s.output.decoded.cast(), frame, ptr::null_mut())
             };
-            update(|s| match rc {
-                BUFFERED => {
+            update(|s| match result {
+                FrameResult::Buffered => {
                     s.timeline.first = Some(View {
                         wide: true,
                         ..View::default()
                     })
                 }
-                1 => s.timeline.comparison.wait_for_pixels(tick, frame.serial),
-                _ => {}
+                FrameResult::Complete => s.timeline.comparison.wait_for_pixels(tick, frame.serial),
+                FrameResult::Refused | FrameResult::Failed => {}
             })
         }
         return;
@@ -232,27 +232,24 @@ unsafe fn submit(s: Session, first: Option<View>, frame: &Frame, tick: u32) {
         update(|s| s.first_draw = start);
     }
     let mut stats = Stats::default();
-    let rc = unsafe { s.output.frame.expect("frame")(s.output.state, frame, &mut stats) };
+    let result = unsafe { s.output.frame.expect("frame")(s.output.state, frame, &mut stats) };
     let view = View { stats, wide, map };
-    if rc == BUFFERED {
-        update(|s| s.timeline.first = Some(view));
-        return;
-    }
-    if rc <= 0 {
+    let Some((image, total)) = update(|s| s.timeline.frame(result, tick, first, view)) else {
         drop(current);
-        if rc < 0 {
+        if result == FrameResult::Failed {
             release()
         }
-        if update(|s| s.timeline.skip()) < 5 || rc < 0 {
+        if result == FrameResult::Failed
+            || (result == FrameResult::Refused && s.timeline.counts.skipped < 5)
+        {
             diagnostics::refusal(tick, &stats);
         }
         return;
-    }
+    };
 
     if pair {
         update(|s| s.timeline.comparison.wait_for_pixels(tick, frame.serial))
     }
-    let (image, total) = update(|s| s.timeline.submit(tick, first, view));
     diagnostics::materials(tick, frame, &stats, s.timeline.counts.submitted);
     window::labels(s.output, s.timeline.target, image.maps, first.is_some());
     if image.maps != 0 && diagnostics::logging() {

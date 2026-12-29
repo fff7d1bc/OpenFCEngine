@@ -5,7 +5,7 @@ use super::{
     Selection, Services, TRACTION, TURN, Track, VELOCITY, store_vector,
 };
 use crate::actors::fields;
-use crate::actors::pilots::BLEND;
+use crate::actors::pilots::{BLEND, BLINK, FEEDBACK, RESPAWN, SHAKE, SHIELD};
 use crate::movement::{COLLIDER, copy_words, refresh_shape};
 
 const CLIP: u32 = 186;
@@ -13,14 +13,12 @@ const DELAY: u32 = 194;
 const IDLE: u32 = 195;
 const MARKER: u32 = 240;
 const DISPLACEMENT: u32 = 224;
-const RESPAWN: u32 = 792;
 
 pub fn clear_transients(r: Records<'_>, pilot: u32) {
     for offset in [LOST, TRACTION, BLOCKED] {
         r.set_u8(pilot + offset, 0);
     }
-    // Blink, protection, shake and the impact countdown.
-    for offset in [804, 806, 208, 162] {
+    for offset in [BLINK, SHIELD, SHAKE, FEEDBACK] {
         r.set_u16(pilot + offset, 0);
     }
 }

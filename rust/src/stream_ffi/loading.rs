@@ -59,10 +59,18 @@ pub(super) fn limit(r: Records<'_>, ready: u32) -> u32 {
     if r.u32(PHASE) != LOADING {
         return CAPACITY as u32;
     }
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::active() {
+        return crate::lan_ffi::limit(ready);
+    }
     with(|load| load.limit(ready, || crate::sdl_ffi::ticks() as u32)).unwrap_or_else(|e| fatal(e))
 }
 
 pub(super) fn taken(r: Records<'_>, count: u32) {
+    #[cfg(not(feature = "module-tests"))]
+    if r.u32(PHASE) == LOADING {
+        crate::lan_ffi::taken(count);
+    }
     if r.u32(PHASE) == LOADING && with(|load| load.delivered(count)).unwrap_or_else(|e| fatal(e)) {
         crate::observation_ffi::emit(b'B', format_args!("blocks={count}"));
     }

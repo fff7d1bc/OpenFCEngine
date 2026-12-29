@@ -9,6 +9,7 @@ use std::{
 #[derive(Default)]
 struct Memory {
     files: RefCell<BTreeMap<CString, Record>>,
+    short: Cell<Option<Kind>>,
     writes: Cell<u32>,
     // At this publication, install an identical record on behalf of a
     // competitor, or report a late error after our own installation.
@@ -21,6 +22,9 @@ impl Files for Memory {
         1234
     }
     fn read(&self, name: &CStr) -> Result<Record> {
+        if self.short.get().is_some_and(|k| k.path() == name) {
+            return Err(Error::Corrupt);
+        }
         self.files.borrow().get(name).copied().ok_or(Error::Empty)
     }
     fn write(
@@ -58,6 +62,28 @@ impl Files for Memory {
 }
 
 #[test]
+fn preflight_names_the_blocked_file_even_for_an_unrelated_edit() {
+    let files = Memory::default();
+    let mut failed = 0;
+    let draft = Preferences {
+        save_audio: 1,
+        effects: 70,
+        music: 63,
+        save_display: 1,
+        ..Default::default()
+    };
+    for kind in [Kind::Display, Kind::Audio] {
+        files.short.set(Some(kind));
+        let error = draft.apply(&files, &mut failed).unwrap_err();
+        assert_eq!((error.file, error.reason), (Some(kind), Error::Corrupt));
+        assert_eq!((files.writes.get(), failed), (0, 0));
+    }
+    files.short.set(None);
+    assert_eq!(draft.apply(&files, &mut failed), Ok(()));
+    assert_eq!(files.writes.get(), 2);
+}
+
+#[test]
 fn an_error_after_publication_rolls_back_only_our_writes() {
     let files = Memory::default();
     let mut failed = 0;
@@ -71,13 +97,21 @@ fn an_error_after_publication_rolls_back_only_our_writes() {
         ..Default::default()
     };
     files.compete.set(2);
-    assert_eq!(draft.apply(&files, &mut failed), Err(Error::Exists));
+    let error = draft.apply(&files, &mut failed).unwrap_err();
+    assert_eq!(
+        (error.file, error.reason),
+        (Some(Kind::Audio), Error::Exists)
+    );
     assert_eq!(read(&files, Kind::Scene), Err(Error::Empty));
     assert_eq!(read(&files, Kind::Audio), Ok(Value::Audio(80, 36)));
     draft.music = 4;
     files.fail.set(4);
     files.keep.set(Some(Kind::Scene));
-    assert_eq!(draft.apply(&files, &mut failed), Err(Error::Partial));
+    let error = draft.apply(&files, &mut failed).unwrap_err();
+    assert_eq!(
+        (error.file, error.reason),
+        (Some(Kind::Audio), Error::Partial)
+    );
     assert_eq!(read(&files, Kind::Audio), Ok(Value::Audio(80, 36)));
     assert_eq!(failed, Kind::Scene.bit());
     draft.save_scene = 0;
@@ -97,7 +131,10 @@ fn neither_an_invalid_draft_nor_a_corrupt_slot_can_change_progress() {
             &mut untouched,
             [(1, Value::Audio(3, 7)), (1, Value::Mix(201, 0))]
         ),
-        Err(Error::Invalid)
+        Err(PreferenceError {
+            file: None,
+            reason: Error::Invalid
+        })
     );
     assert_eq!(files.writes.get(), 0);
     let mut p = [0u8; 68];

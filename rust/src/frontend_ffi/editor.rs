@@ -2,7 +2,7 @@
 use super::{preferences as prefs, *};
 use crate::{
     dialogs::{self, Dialog, Line, Page},
-    frontend::preferences::{Options, layout_name, percent, volume},
+    frontend::preferences::{BACK_TO_PREFS, Options, layout_name, percent, volume},
     input_ffi::{closing, pad},
     panel::{BACK, MAX_ROWS, REVERSE},
     panel_ffi::{self, modal},
@@ -14,8 +14,6 @@ mod display;
 #[cfg(feature = "module-tests")]
 #[path = "../module_tests/preferences.rs"]
 mod fixture;
-
-const BACK_TO_PREFS: &[u8] = b"BACK TO PREFERENCES";
 
 fn dialog<'a>(title: Line<'a>, body: Line<'a>, labels: &[Line<'a>], page: Page<'a>) -> Dialog<'a> {
     let mut d = Dialog {

@@ -111,7 +111,7 @@ if(WIN32)
     target_link_options(OpenFCEngine PRIVATE -static -static-libgcc -Wl,--no-insert-timestamp
         -Wl,--undefined=fc_pl_mpeg_notice -Wl,-Map=OpenFCEngine.map)
     target_link_libraries(OpenFCEngine PRIVATE winpthread m usp10 gdi32 rpcrt4 dinput8 dxguid dxerr8
-        user32 winmm imm32 ole32 oleaut32 shell32 setupapi version uuid bcrypt psapi)
+        user32 winmm imm32 ole32 oleaut32 shell32 setupapi version uuid bcrypt psapi ws2_32 iphlpapi)
     if(CMAKE_BUILD_TYPE STREQUAL "Release")
         target_link_options(OpenFCEngine PRIVATE -s)
     endif()

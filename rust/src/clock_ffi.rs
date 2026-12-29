@@ -76,10 +76,17 @@ unsafe extern "C" {
 pub(crate) struct Host;
 pub(crate) type Timeline = frame::Timeline<Host>;
 
+pub(crate) fn now() -> u64 {
+    // SAFETY: this reads the platform clock by value.
+    unsafe { fc_monotonic_us() }
+}
+
 impl frame::Source for Host {
     fn micros(&self) -> u64 {
-        // SAFETY: this reads the platform clock by value.
-        unsafe { fc_monotonic_us() }
+        let micros = now();
+        #[cfg(not(feature = "module-tests"))]
+        let micros = micros.saturating_sub(crate::lan_ffi::clock_offset(micros));
+        micros
     }
 
     fn timed_replay(&self) -> bool {
@@ -87,11 +94,28 @@ impl frame::Source for Host {
     }
 
     fn map_clock(&self, live: u32) -> u32 {
+        #[cfg(not(feature = "module-tests"))]
+        let live = crate::lan_ffi::map_clock(live);
+        #[cfg(not(feature = "module-tests"))]
+        if crate::lan_ffi::failed() {
+            return live;
+        }
         crate::lifecycle::map_clock(live)
     }
 
+    #[cfg(not(feature = "module-tests"))]
+    fn menu_clock(&self, live: u32) -> u32 {
+        let agreed = crate::lan_ffi::menu_clock(live);
+        if crate::lan_ffi::failed() {
+            return live;
+        }
+        crate::replay_ffi::menu_clock(agreed, crate::lan_ffi::active())
+    }
+
     fn wait(&self) {
-        wait_live_frame()
+        wait_live_frame();
+        #[cfg(not(feature = "module-tests"))]
+        crate::lan_ffi::between_turns();
     }
 }
 

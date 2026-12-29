@@ -366,15 +366,13 @@ impl Camera {
         Some(())
     }
 
-    pub fn model(
+    fn identify(
         &mut self,
         r: Records<'_>,
-        display: &impl Display,
         shape: Shape,
         attributes: Attributes,
         groups: u32,
-    ) -> bool {
-        let begin = r.u32(CURSOR);
+    ) -> (Draw, Option<Actor>) {
         self.model_id = self.model_id.wrapping_add(1);
         let owner = attributes
             .owner(shape)
@@ -386,6 +384,43 @@ impl Camera {
             id: self.model_id,
             unit: owner.is_some_and(|a| depth::unit(a, r)),
         };
+        (draw, owner)
+    }
+
+    /// The ordinary actor pass produced no packets for this model.
+    /// Insert only the private projection and leave its cursor untouched.
+    pub(super) fn additional_model(
+        &mut self,
+        r: Records<'_>,
+        display: &impl Display,
+        shape: Shape,
+        attributes: Attributes,
+        groups: u8,
+    ) {
+        if r.u32(shape.key()) == 0 || attributes.value(r) & 32 != 0 {
+            return;
+        }
+        let (draw, owner) = self.identify(r, shape, attributes, groups.into());
+        let deck = owner.and_then(|actor| self.deck(r, actor, draw));
+        let cursor = r.u32(CURSOR);
+        if self
+            .replace(r, display, draw, cursor..cursor, false, deck)
+            .is_none()
+        {
+            self.counts.model_skips = self.counts.model_skips.wrapping_add(1);
+        }
+    }
+
+    pub fn model(
+        &mut self,
+        r: Records<'_>,
+        display: &impl Display,
+        shape: Shape,
+        attributes: Attributes,
+        groups: u32,
+    ) -> bool {
+        let begin = r.u32(CURSOR);
+        let (draw, owner) = self.identify(r, shape, attributes, groups);
         self.columns.captured.set(0);
         let view = Projection {
             display,

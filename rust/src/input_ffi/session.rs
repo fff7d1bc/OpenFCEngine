@@ -168,9 +168,27 @@ impl Session for Host {
     }
 }
 
-pub(crate) fn publish(r: Records<'_>, visit: Visit) {
+pub(crate) fn collect(r: Records<'_>, visit: Visit) {
     if !wide::running() {
-        session::publish(r, visit, &Host);
+        session::collect(r, visit, &Host);
+    }
+}
+
+/// Read a new LAN play command after pumping the window. A quick Escape
+/// belongs to this command even if several are read before a world update.
+#[cfg(not(feature = "module-tests"))]
+pub(crate) fn local_word(r: Records<'_>) -> u32 {
+    session::local_word(r, current().read(r), &Host, || {
+        fc_begin_input();
+        let word = super::with(|d| crate::input::keyboard::word(r, 0, |key| d.held(key)));
+        fc_end_input();
+        word
+    })
+}
+
+pub(crate) fn publish(r: Records<'_>) {
+    if !wide::running() {
+        session::record(r, &Host);
     }
 }
 
@@ -178,5 +196,10 @@ pub(crate) fn publish(r: Records<'_>, visit: Visit) {
 #[unsafe(no_mangle)]
 extern "C" fn probe_publish_input(visit: InputVisit) {
     // SAFETY: the SDL fixture supplies the same record pages as the player.
-    unsafe { enter(|r| publish(r, visit.read(r))) }
+    unsafe {
+        enter(|r| {
+            collect(r, visit.read(r));
+            publish(r);
+        })
+    }
 }

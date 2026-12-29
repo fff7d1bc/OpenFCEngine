@@ -4,7 +4,7 @@ use super::{
     Emitter, METHOD, POLICY, Route, WIDTH, World, anchor, component, half, pose, tint, transform,
     visit, world_axes,
 };
-use crate::records::Records;
+use crate::{effects::POSE_ORIGIN, records::Records};
 
 const LOW: [u32; 6] = [108, 109, 110, 114, 115, 116];
 const LIVE: [u32; 6] = [121, 122, 123, 125, 126, 127];
@@ -34,7 +34,7 @@ fn advance(r: Records<'_>, owner: u32, ticks: u32) {
         r.set_u16(y, r.u16(y).wrapping_add((step(GRAVITY) >> 12) as u16));
     }
     for i in 0..3 {
-        let point = owner + 88 + 4 * i;
+        let point = owner + POSE_ORIGIN + 4 * i;
         r.set_u32(
             point,
             r.u32(point)

@@ -23,7 +23,7 @@ static const uint8_t *bound,*painted;
 static const char *order;
 static uint32_t command;
 static unsigned point=1,visible=1;
-static int hidden;
+static int hidden,close_on_pump;
 
 static void expect(char c) {
     assert(*order==c);
@@ -41,9 +41,19 @@ void fc_screen_publish_surface(const uint8_t *pixels,int flip) {
     bound=pixels;
 }
 void fc_session_pump(void){expect('s');}
-void fc_screen_pump(void){expect('i');}
+void fc_screen_pump(void){
+    expect('i');
+    if(close_on_pump)fc_post_close();
+}
 void fc_redraw_window(void){expect('r');}
-void fc_session_window_close(void){abort();}
+void fc_session_window_close(void){
+    expect('c');
+    assert(fc_get_u8(PC_DISPLAY_FOCUS));
+}
+void fc_request_exit(void){
+    expect('q');
+    assert(!fc_get_u8(PC_DISPLAY_FOCUS));
+}
 void fc_menu_button(unsigned button,int down){(void)button;(void)down;abort();}
 void fc_menu_motion(int32_t x,int32_t y){(void)x;(void)y;abort();}
 int fc_scene_wide(void){return 0;}
@@ -128,6 +138,15 @@ int main(void) {
     fc_display_close_buffers();
     assert(!*order && !bound);
     assert(fc_test_display_present(0,0)==15);
+    /* A close during the redraw of the loading card may be the only
+       one the window receives. Notify the session and request exit now. */
+    close_on_pump=1;
+    order="bsricq";
+    assert(fc_display_setup(8,4,1,0));
+    assert(!*order && bound);
+    order="x";
+    fc_display_close_buffers();
+    assert(!*order && !bound);
     fc_game_storage_end();
     return 0;
 }

@@ -64,6 +64,8 @@ impl Reader {
             finished: 0,
             close_posted: 0,
             observed: 0,
+            #[cfg(not(feature = "module-tests"))]
+            shortcuts: Default::default(),
         }
     }
 
@@ -83,19 +85,23 @@ impl Reader {
         file: *mut c_void,
         timeline: Option<&mut Timeline>,
     ) -> bool {
-        // SAFETY: reading, checking and repositioning the supplied stream are
-        // synchronous. No borrowed buffer survives the scan.
-        let plan = unsafe {
-            Stream::borrow(file, |stream| {
-                let plan = crate::replay_ffi::inspect(stream, false, None, timeline)?;
-                stream.seek(0).then_some(plan)
-            })
-        }
-        .flatten();
         let mut next = Self {
             file,
             ..Self::empty()
         };
+        #[cfg(not(feature = "module-tests"))]
+        let shortcuts = Some(&mut next.shortcuts);
+        #[cfg(feature = "module-tests")]
+        let shortcuts = None;
+        // SAFETY: reading, checking and repositioning the supplied stream are
+        // synchronous. No borrowed buffer survives the scan.
+        let plan = unsafe {
+            Stream::borrow(file, |stream| {
+                let plan = crate::replay_ffi::scan(stream, false, None, timeline, shortcuts)?;
+                stream.seek(0).then_some(plan)
+            })
+        }
+        .flatten();
         let Some(plan) = plan else {
             next.close_file();
             return false;

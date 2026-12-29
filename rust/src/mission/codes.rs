@@ -1,8 +1,9 @@
 //! Player-entered mission shortcuts. A recognized command is accepted
 //! even when the current player count suppresses its effect.
 #![forbid(unsafe_code)]
+mod action;
 use crate::actors::SESSION_MODE as MODE;
-use crate::actors::fields::{BANDS, HEALTH, MAX_HEALTH as LIMIT, U_SHIFT};
+use crate::actors::fields::{HEALTH, MAX_HEALTH as LIMIT, U_SHIFT};
 use crate::actors::pilots::JUMP_FLAGS;
 use crate::mission::phase::{ASSAULT, RESULT_A, RESULT_B};
 use crate::{
@@ -10,6 +11,8 @@ use crate::{
     records::Records,
     weapons::ammo::{self, Slot},
 };
+pub(crate) use action::recognized;
+use action::{Action, decode};
 
 use crate::actors::PLAYER_COUNT;
 pub(crate) const OVERRIDE: u32 = 0x511f60;
@@ -21,47 +24,6 @@ const METERS: u32 = 84;
 pub trait Health {
     fn initialize(&self, r: Records<'_>, meter: u32, limit: i32);
     fn injury(&self, r: Records<'_>, actor: Actor, previous: i32);
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Action {
-    Boost(u32),
-    Refill(u32),
-    Points,
-    ChangeTexture,
-    Finish,
-    Override,
-    Jump,
-    Restore,
-    RaiseLimit,
-}
-
-fn decode(mut digits: u32) -> Option<Action> {
-    use Action::*;
-    // Each shift sees the preceding bit update.
-    for _ in 0..10 {
-        digits <<= 1;
-        digits ^= (digits >> 3) & 0x800;
-        digits ^= (digits >> 5) & 0x40;
-        digits ^= (digits >> 2) & 0x8000;
-        digits ^= (digits >> 16) & 1;
-    }
-    Some(match digits {
-        0x32d496d => Boost(0),
-        0x4f464f => Boost(1),
-        0x63a563 => Boost(2),
-        0x1bd6efd => Refill(0),
-        0x3449b84 => Refill(1),
-        0x58e758 => Refill(2),
-        0xf8f778 => Points,
-        0x16499a4 => ChangeTexture,
-        0x1adcfed => Finish,
-        0x31f78df => Override,
-        0xfedae5da => Jump,
-        0x11081 => Restore,
-        0xa9cf51c => RaiseLimit,
-        _ => return None,
-    })
 }
 
 fn finish(r: Records<'_>, slot: u32) {
@@ -86,7 +48,7 @@ fn restore(r: Records<'_>, host: &impl Health, actor: Actor, raise: bool) {
     r.set_u16(a + HEALTH, limit);
     let meter = r.u32(a + pilots::BLOCK) + METERS;
     host.initialize(r, meter, limit as i16 as i32);
-    if r.u8(a + BANDS) != 0 && actor.flags(r) & 0x40000 == 0 {
+    if actor.effect_group(r).is_some() {
         host.injury(r, actor, previous.into());
     }
 }

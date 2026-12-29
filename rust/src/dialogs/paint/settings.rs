@@ -3,12 +3,7 @@ use super::*;
 impl<C: Canvas> Paint<'_, C> {
     fn symbol(&mut self, row: i32, x: i32, y: i32, ink: u32) {
         match row {
-            0 => {
-                self.rect(x - 25, y - 19, 50, 33, ink);
-                self.rect(x - 21, y - 15, 42, 25, INK);
-                self.rect(x - 4, y + 14, 8, 4, ink);
-                self.rect(x - 15, y + 18, 30, 4, ink)
-            }
+            0 => self.monitor(x, y, ink),
             1 => {
                 self.rounded(x, y - 3, 54, 30, 9, ink);
                 for dx in [-20, 20] {

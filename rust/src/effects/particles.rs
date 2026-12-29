@@ -1,7 +1,7 @@
 //! Particle velocities and positions are packed in signed halfwords.
 //! Glows consume the primary random stream. Clouds keep a separate
 //! secondary stream, including discarded scatter and jitter draws.
-use super::{ATTACHMENT, DEFER, FLAGS, METHOD, POLICY, POSE, Storage, WIDTH, World, pose};
+use super::{ATTACHMENT, DEFER, FLAGS, METHOD, POLICY, POSE, Storage, WIDTH, World, links, pose};
 use crate::{
     contacts::{basis, packed},
     geometry::{Vec3, model_vector, world_axes},
@@ -45,7 +45,7 @@ fn transform(r: Records<'_>, pose: u32, field: u32) {
 
 fn anchor(r: Records<'_>, owner: u32, rotate: bool) -> u32 {
     let link = r.u32(owner + ATTACHMENT);
-    let source = if link == 0 { 0 } else { r.u32(link + 52) };
+    let source = links::model(r, link);
     pose::anchor(
         r,
         source,

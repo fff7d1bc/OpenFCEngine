@@ -5,6 +5,7 @@ use core::ffi::{CStr, c_char};
 
 unsafe extern "C" {
     fn fc_visit_archive(name: *const c_char);
+    fn fc_session_load_failure();
     fn fc_session_seed(seed: u32) -> u32;
     fn fc_session_request_exit(requested: u32) -> u32;
     fn fc_replay_map_clock(live: u32) -> u32;
@@ -20,6 +21,10 @@ unsafe extern "C" {
 // snapshots contain values only. The archive is a static game identifier.
 pub(crate) fn archive(name: &'static CStr) {
     unsafe { fc_visit_archive(name.as_ptr()) }
+}
+pub(crate) fn cancel_launch(_: crate::records::Records<'_>) {
+    // SAFETY: the fixture owns the menu records and the failure callback.
+    unsafe { fc_session_load_failure() }
 }
 pub(crate) fn seed(seed: u32) -> u32 {
     unsafe { fc_session_seed(seed) }
@@ -71,7 +76,6 @@ notify! {
     track_phase => fc_session_phase(),
     scoreboard => fc_session_pa_result(),
     check_format => fc_session_check_pixel_format(),
-    failure => fc_session_load_failure(),
     menu => fc_session_return_to_menu(),
     help => fc_session_help(event),
     loading_bar => fc_session_loading_bar(value),

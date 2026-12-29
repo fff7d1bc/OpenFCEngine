@@ -102,8 +102,8 @@ impl<H: Events> Patrol<'_, H> {
                 r.set_u8(a + MODE, DYING);
                 self.request(58);
                 let flags = self.actor.flags(r) | 1;
-                let mask = self.mask();
-                let selector = r.u8(a + BANDS);
+                let mask = self.actor.impact_channels(r);
+                let selector = self.actor.effect_selector(r);
                 self.actor.set_flags(r, flags);
                 self.host.impact(selector, mask);
             }

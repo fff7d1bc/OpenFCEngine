@@ -1,32 +1,27 @@
 //! Guidance consumes a saved travel step. Losing a lock can change the next
 //! tick without undoing this tick's acceleration, steering or clearance.
 use super::{
-    Actor, FIELD_SHOT, HEALTH, MODE, MOTION, Motion, OPTIONS, POSITION, PROXY, PROXY_OWNER, RANGE,
-    REACQUIRE, Records, SOURCE, SOURCE_ID, SPEED, SUBTYPE, Vec3, from_fn, half, linked,
-    refresh_owner, spawn, step, store_vector, vector,
+    Actor, HEALTH, MOTION, Motion, POSITION, PROXY, PROXY_OWNER, Records, SPEED, Vec3, from_fn,
+    half,
+    layout::{
+        SOURCE,
+        shot::{
+            ACCELERATION, ANIMATION, BANK, BIASED, FIELD_SHOT, MODE, NOMINAL, OPERAND, OPTIONS,
+            ORIGIN, PREVIOUS, RANGE, REACQUIRE, RISE, SPIN, STRAIGHT, SUBTYPE, TARGET, TIMER,
+            TRACK,
+        },
+    },
+    spawn, step, store_vector, vector,
 };
+use crate::actors::{class::PLAYER, pilots};
 use crate::geometry::{coarse_cross, distance2, guidance, normalize, rotate, smooth, world_axes};
 use crate::weapons::separation;
 
 mod targets;
 pub use targets::Guidance;
 
-const STRAIGHT: u32 = 0;
-const TRACK: u32 = 1;
-const RISE: u32 = 2;
-const BIASED: u32 = 3;
-const PREVIOUS: u32 = 168;
-const BANK: u32 = 180;
-const TARGET_ID: u32 = 192;
-const TARGET: u32 = 196;
-const ACCELERATION: u32 = 210;
-const NOMINAL: u32 = 212;
-const SPIN: u32 = 214;
-const TIMER: u32 = 218;
-const ANIMATION: u32 = 232;
 const CLIP: u32 = ANIMATION + 4;
 const FRAME: u32 = ANIMATION + 12;
-const BLINK: u32 = 804;
 const SPLIT: u8 = 18;
 
 /// A reflecting trigger becomes the source. The old source becomes
@@ -34,14 +29,14 @@ const SPLIT: u8 = 18;
 /// The saved target identity remains untouched.
 pub fn redirect(r: Records<'_>, shot: Actor, trigger: Actor) {
     let a = shot.key();
-    let source = r.u32(a + SOURCE);
-    r.set_u32(a + TARGET, source);
-    let id = r.u16(source + 8);
-    r.set_u32(a + SOURCE, trigger.key());
-    r.set_u16(a + targets::OPERAND, id);
+    let source = r.u32(a + SOURCE.key);
+    r.set_u32(a + TARGET.key, source);
+    let id = r.u16(source + crate::actors::fields::ID);
+    r.set_u32(a + SOURCE.key, trigger.key());
+    r.set_u16(a + OPERAND, id);
     let identity = trigger.id(r);
     let y = r.u32(a + MOTION + 4) as i32;
-    r.set_u32(a + SOURCE_ID, identity);
+    r.set_u32(a + SOURCE.id, identity);
     let x = r.u32(a + MOTION) as i32;
     r.set_u32(a + MODE, TRACK);
     r.set_u32(a + MOTION, (x >> 1) as u32);
@@ -81,7 +76,7 @@ fn accelerate(r: Records<'_>, a: u32, elapsed: i32) -> i32 {
 }
 
 fn lift(r: Records<'_>, a: u32) {
-    let rise = (r.u32(a + POSITION + 4) as i32).wrapping_sub(half(r, a + 162) << 8);
+    let rise = (r.u32(a + POSITION + 4) as i32).wrapping_sub(half(r, a + ORIGIN + 2) << 8);
     if rise > 0x4000 {
         r.set_u32(a + MODE, TRACK);
     }
@@ -108,17 +103,17 @@ fn age(r: Records<'_>, a: u32, elapsed: i32) {
     }
 }
 
-fn protected(r: Records<'_>, target: Actor) -> bool {
+fn target_blinking(r: Records<'_>, target: Actor) -> bool {
     let player = match target.class(r) {
-        1 => target.key(),
-        PROXY => r.u32(target.key() + PROXY_OWNER),
+        PLAYER => target.key(),
+        PROXY => pilots::owner(r, target),
         _ => return false,
     };
     let Some(player) = Actor::at(player) else {
         return false;
     };
-    let data = r.u32(player.key() + crate::actors::pilots::BLOCK);
-    data != 0 && half(r, data + BLINK) > 0
+    let block = r.u32(player.key() + pilots::BLOCK);
+    block != 0 && pilots::blinking(r, block)
 }
 
 fn bank(r: Records<'_>, world: &impl Motion, a: u32, aim: Vec3) {
@@ -140,7 +135,7 @@ fn track(
 ) -> Option<Vec3> {
     let a = shot.key();
     age(r, a, elapsed);
-    let Some(target) = linked(r, shot, TARGET, TARGET_ID) else {
+    let Some(target) = TARGET.resolve(r, shot) else {
         r.set_u32(a + MODE, STRAIGHT);
         return None;
     };
@@ -156,7 +151,7 @@ fn track(
     let position = vector(r, a + POSITION);
     let (mut distance, mut aim) = guidance(from_fn(|i| predicted[i].wrapping_sub(position[i])));
     // A close blinking player drops the lock but this turn still steers.
-    if distance < 0x8000 && protected(r, target) {
+    if distance < 0x8000 && target_blinking(r, target) {
         r.set_u32(a + MODE, STRAIGHT);
     }
     if r.u32(a + MODE) == BIASED {
@@ -249,7 +244,7 @@ pub(super) fn advance(r: Records<'_>, world: &impl Guidance, shot: Actor, elapse
         targets::reacquire(r, world, shot);
     }
     animate(r, world, shot, elapsed);
-    refresh_owner(r, shot, SOURCE, SOURCE_ID);
+    SOURCE.refresh_owner(r, shot);
     let distance = separation(spawn(r, shot), vector(r, a + POSITION));
     if r.u8(a + SUBTYPE) == SPLIT && distance > 0x3000 {
         targets::split(r, world, shot);
@@ -320,6 +315,38 @@ mod tests {
                 assert_eq!(r.u32(a + SPEED), reduced as u32);
                 assert_eq!(r.u16(a + NOMINAL), reduced.div_euclid(16) as u16);
                 assert_eq!(r.u16(a + TIMER) as i16, -601);
+            }
+        });
+    }
+
+    // A shield affects damage and Sky Captain's scan. Close guided shots
+    // react to the pilot's blink timer, independently of the shield.
+    #[test]
+    fn survey_lock_checks_blink_on_body_and_proxy() {
+        use crate::actors::fields;
+        const BODY: u32 = 0x10000;
+        const CONTROL: u32 = 0x11000;
+        const MODEL: u32 = 0x12000;
+        crate::records::fixture(BODY, 0x10000, |r| {
+            r.set_u8(BODY + fields::CLASS, 1);
+            r.set_u32(BODY + pilots::BLOCK, CONTROL);
+            r.set_u8(MODEL + fields::CLASS, PROXY);
+            r.set_u32(MODEL + PROXY_OWNER, BODY);
+            for (blink, shield, expected) in [
+                (0, 0, false),
+                (0, 1, false),
+                (1, 0, true),
+                (u16::MAX, 1, false),
+            ] {
+                r.set_u16(CONTROL + 804, blink);
+                r.set_u16(CONTROL + 806, shield);
+                for target in [BODY, MODEL] {
+                    assert_eq!(
+                        target_blinking(r, Actor::at(target).unwrap()),
+                        expected,
+                        "blink={blink} shield={shield} target={target:#x}"
+                    );
+                }
             }
         });
     }

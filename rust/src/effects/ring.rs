@@ -2,7 +2,7 @@
 //! change the radius, start another effect, or redirect the active list.
 use super::{
     ATTACHMENT, AUXILIARY, DEFER, DEFINITION, FLAGS, METHOD, MODE, POLICY, POSE, REMOVE, Storage,
-    WIDTH, World, pose,
+    WIDTH, World, links, pose,
 };
 use crate::{
     actors::Actor,
@@ -247,7 +247,7 @@ impl<H: Events> World<'_, H> {
     fn strike(&self, key: u32) {
         let r = self.r;
         let link = r.u32(key + ATTACHMENT);
-        let source = if link == 0 { 0 } else { r.u32(link + 52) };
+        let source = links::model(r, link);
         let flags = r.u16(key + OPTIONS);
         let cone = flags & CONE != 0;
         let basis = pose::anchor(
@@ -261,13 +261,7 @@ impl<H: Events> World<'_, H> {
         let radius = i32::from(r.u16(key + WIDTH) as i16);
         let band = i32::from(r.u16(key + BAND_WIDTH) as i16);
         let outer = (radius + if flags & DOUBLE != 0 { 2 * band } else { band }) << 4;
-        let owner = || {
-            if link != 0 && r.u8(link + 56) == 0 {
-                r.u32(link + 4)
-            } else {
-                0
-            }
-        };
+        let owner = || links::actor(r, link).map_or(0, Actor::key);
         let (source, pattern) = if cone {
             let angle = if flags & HALF_ARC != 0 { 256 } else { 512 };
             (

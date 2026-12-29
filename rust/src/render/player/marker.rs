@@ -2,7 +2,7 @@
 //! The quad shaft and three arrowhead triangles share seven points.
 use super::{BLEND, Scene};
 use crate::{
-    actors::{Actor, PLAYER_COUNT, SESSION, SESSION_MODE, pilots::INDEX},
+    actors::{Actor, pilots::INDEX},
     contacts::{ORIGIN, packed, vector},
     geometry::{Pose, attachment_axes, heading, rotate},
     records::Records,
@@ -45,7 +45,7 @@ fn emit(r: Records<'_>, points: [[i16; 3]; 7], intensity: i32) {
 }
 
 pub fn draw(r: Records<'_>, scene: &impl Scene, pilot: Actor, player: u32) {
-    if r.u32(PLAYER_COUNT) as i32 <= 1 || r.u32(r.u32(SESSION) + SESSION_MODE) != 0 {
+    if !r.cooperative() {
         return;
     }
     let span = r.u32(SEPARATION) as i32;

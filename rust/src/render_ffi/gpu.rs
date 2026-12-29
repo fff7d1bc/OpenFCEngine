@@ -20,6 +20,7 @@ use crate::{
         camera::{Camera, Presentation, TEXTURES, Texture as Decoded, Vertex, View},
         decoder::{Scene, Stats},
         gpu::{BLENDS, Pass},
+        output::{FrameResult, PresentResult},
     },
     sdl_ffi::{gpu::*, video::*},
 };
@@ -180,14 +181,14 @@ unsafe extern "C" fn setup(state: Handle, active: bool) -> bool {
     active && r.modes.manage && r.modes.current == MAILBOX
 }
 
-unsafe extern "C" fn frame(state: Handle, frame: *const Frame, out: *mut Stats) -> i32 {
+unsafe extern "C" fn frame(state: Handle, frame: *const Frame, out: *mut Stats) -> FrameResult {
     // SAFETY: the decoder borrows all source spans through this call.
     // The returned cameras remain valid until the next decode or reset.
     let (r, frame, stats) = unsafe { (&mut *state.cast::<Renderer>(), &*frame, &mut *out) };
     r.live = [ptr::null(); 2];
-    let rc = unsafe { decoder::hd_scene_decode(r.scene, frame, stats) };
-    if rc != 1 {
-        return rc;
+    let result = unsafe { decoder::hd_scene_decode(r.scene, frame, stats) };
+    if result != FrameResult::Complete {
+        return result;
     }
     r.modes.playing = true;
     r.present_mode(r.modes.play);
@@ -195,7 +196,7 @@ unsafe extern "C" fn frame(state: Handle, frame: *const Frame, out: *mut Stats) 
     let left = unsafe { decoder::hd_scene_camera(r.scene, 1) };
     r.live = [main, left];
     let Some(main) = (unsafe { main.as_ref() }) else {
-        return -1;
+        return FrameResult::Failed;
     };
     if unsafe { r.draw(main, left.as_ref(), Source::Frame, stats) }.is_none() {
         let text = error();
@@ -205,12 +206,12 @@ unsafe extern "C" fn frame(state: Handle, frame: *const Frame, out: *mut Stats) 
         stats.reason.0[..prefix.len()].copy_from_slice(prefix);
         stats.reason.0[prefix.len()..prefix.len() + count].copy_from_slice(&reason[..count]);
         stats.reason.0[prefix.len() + count] = 0;
-        return -1;
+        return FrameResult::Failed;
     }
     r.published = 1 - r.published;
     r.counts.frames = r.counts.frames.wrapping_add(1);
     r.counts.msaa = r.counts.msaa.wrapping_add(stats.msaa);
-    1
+    FrameResult::Complete
 }
 unsafe extern "C" fn image(state: Handle) -> u32 {
     // SAFETY: querying an image never borrows the texture itself.
@@ -289,7 +290,7 @@ unsafe extern "C" fn read(state: Handle, image: u32) -> *mut Surface {
     }
 }
 
-unsafe extern "C" fn present(state: Handle, area: *const Rect) -> i32 {
+unsafe extern "C" fn present(state: Handle, area: *const Rect) -> PresentResult {
     // SAFETY: the screen lends one output rectangle while the window,
     // the renderer and both image slots are valid.
     unsafe {
@@ -301,15 +302,11 @@ unsafe extern "C" fn present(state: Handle, area: *const Rect) -> i32 {
             w: w as f32,
             h: h as f32,
         };
-        if !r.blit(&dst) || !SDL_RenderPresent(r.renderer) {
-            return 0;
-        }
-        let flags = SDL_GetWindowFlags(SDL_GetRenderWindow(r.renderer));
-        if flags & (HIDDEN | MINIMIZED) != 0 {
-            2
-        } else {
-            1
-        }
+        PresentResult::sdl(
+            r.blit(&dst),
+            || SDL_RenderPresent(r.renderer),
+            || SDL_GetWindowFlags(SDL_GetRenderWindow(r.renderer)) & (HIDDEN | MINIMIZED) != 0,
+        )
     }
 }
 #[cfg(feature = "module-tests")]

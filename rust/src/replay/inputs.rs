@@ -60,12 +60,18 @@ impl Inputs {
         self.used = 0;
     }
 
+    /// A retry takes its progress snapshot before checking the map. A
+    /// failed open must leave the next visit free to take its own snapshot.
+    pub fn discard_pending(&mut self) {
+        self.pending = 0;
+        self.used = 0;
+    }
+
     pub fn open(&mut self) -> &[u32] {
         let size = self.used as usize;
         self.tick = 0;
-        self.pending = 0;
         self.publishing = 0;
-        self.used = 0;
+        self.discard_pending();
         &self.seeds[..size]
     }
 
@@ -124,6 +130,20 @@ mod tests {
         state.begin();
         assert!(state.open().is_empty());
     }
+    #[test]
+    fn aborted_retry_cannot_supply_a_later_header_or_seeds() {
+        let mut state = Inputs::default();
+        state.begin();
+        assert_eq!(state.seed(1, None, false), Seed::Buffered(1));
+        state.discard_pending();
+        assert_eq!(state.pending, 0);
+        assert_eq!(state.seed(2, None, false), Seed::Live(2));
+        assert!(state.open().is_empty());
+        state.begin();
+        assert_eq!(state.seed(3, None, false), Seed::Buffered(3));
+        assert_eq!(state.open(), &[3]);
+    }
+
     #[test]
     fn publication_is_once_after_loading_and_before_close() {
         let mut state = Inputs::default();

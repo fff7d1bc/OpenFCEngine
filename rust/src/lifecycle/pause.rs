@@ -33,6 +33,10 @@ fn dialog() -> bool {
     let Some(leave) = choose() else {
         return false;
     };
+    let leave = crate::lan_ffi::decision(leave);
+    if crate::lan_ffi::failed() {
+        return true;
+    }
     tape::pause_record(leave);
     archives::audio(if leave { c"leave" } else { c"resume" });
     timing::fc_timing_break();

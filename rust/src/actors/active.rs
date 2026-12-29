@@ -3,6 +3,7 @@
 //! injury processing see additions. All four read each slot on arrival.
 use super::{Actor, CLOCK, Records};
 use crate::actors::fields;
+use crate::vitals::INJURY_PENDING;
 
 use super::handler::{ANIMATED, FLIGHT, FORCE as FIELD, RIG as PATROL};
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
@@ -78,7 +79,6 @@ impl<'call> Records<'call> {
 const TICK: u32 = 6;
 const DEATH: u32 = 4;
 const NEAREST: u32 = 13;
-const INJURY_PENDING: u32 = 0x4000;
 
 /// A player leaving hover in a force field inherits the limiting axes
 /// from the last vehicle and flight updates in the *same* broadcast.
@@ -219,8 +219,7 @@ pub fn health(r: Records<'_>, host: &mut impl Dispatch) {
         } else if actor.flags(r) & INJURY_PENDING != 0 {
             // Clear first. A synchronous effect may add another notice.
             actor.set_flags(r, actor.flags(r) & !INJURY_PENDING);
-            let damage_kind = actor.damage_kind(r);
-            host.injury(r, actor, ((damage_kind >> 3) & 0x1e).into());
+            host.injury(r, actor, actor.impact_channels(r).into());
         }
     }
 }

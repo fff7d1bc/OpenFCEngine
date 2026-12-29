@@ -1,7 +1,12 @@
 //! A fatal hit publishes at most one death effect, even when the effect
 //! itself delivers a second fatal hit before returning.
 use super::Actor;
-use crate::{actors::class, records::Records};
+use crate::{
+    actors::{class, fields},
+    contacts::vector,
+    effects::request::Placement,
+    records::Records,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Death {
@@ -20,20 +25,15 @@ impl Actor {
         Some(Death { source })
     }
 
-    pub fn death_placement(self, r: Records<'_>) -> Option<[u32; 19]> {
+    pub fn death_placement(self, r: Records<'_>) -> Option<Placement> {
         if self.class(r) != class::SHOT {
             return None;
         }
-        let mut placement = [0; 19];
         let key = self.key();
-        // Existing impact packets carry a three-word direction, contact
-        // damage and a placement selector in byte 73.
-        for (i, word) in placement[1..4].iter_mut().enumerate() {
-            *word = r.u32(key + 120 + 4 * i as u32);
-        }
-        placement[16] = r.u16(key + 26).into();
-        placement[18] = 2 << 8;
-        Some(placement)
+        Some(Placement::impulse(
+            vector(r, key + fields::DIRECTION),
+            r.u16(key + fields::CONTACT_DAMAGE),
+        ))
     }
 }
 #[cfg(test)]

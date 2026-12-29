@@ -10,6 +10,10 @@ fn across(key: Scan) -> bool {
 impl Cursor {
     pub(super) fn step(&mut self, d: &Dialog<'_>, delta: i32) {
         self.dirty = true;
+        if matches!(d.page, Page::Keypad(_)) {
+            self.focus = (self.focus + d.rows + 4 * delta) % d.rows;
+            return;
+        }
         if d.controls().is_some_and(|c| c.page == Control::Remap) {
             self.remap(d, if delta > 0 { Scan::DOWN } else { Scan::UP });
             return;
@@ -134,6 +138,11 @@ impl Cursor {
     }
     fn horizontal(&mut self, d: &Dialog<'_>, right: bool) -> bool {
         match &d.page {
+            Page::Network | Page::Join(_) | Page::Results => {
+                self.step(d, if right { 1 } else { -1 })
+            }
+            Page::Keypad(_) => self.focus = self.neighbour(d, right),
+            Page::Lobby(_) if self.focus >= d.rows - 2 => self.focus = self.neighbour(d, right),
             Page::Replay(v) if !v.paged(d.rows) && d.value(self.focus).is_none() => {
                 self.focus = self.neighbour(d, right)
             }

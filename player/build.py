@@ -81,11 +81,23 @@ def plan():
     print('set(rust_sources', *sources.RUST, ')')
 
 
+def lan_rules():
+    """Compare gameplay sources across platforms, including builds outside Git."""
+    digest = sha256()
+    for name in sources.RUST:
+        digest.update(name.encode('ascii') + b'\0')
+        data = (ROOT/name).read_bytes().replace(b'\r\n', b'\n')
+        digest.update(sha256(data).digest())
+    return digest.hexdigest()[:16]
+
+
 def title(folder):
     revision, epoch = source_version()
     day = datetime.fromtimestamp(epoch, timezone.utc).date().isoformat()
     title = f'OpenFCEngine | {day} | {revision[:12]}'
-    save(folder/'build_title.h', f'#define FC_PC_APP_BUILD_TITLE "{title}"\n'.encode('ascii'))
+    header = (f'#define FC_PC_APP_BUILD_TITLE "{title}"\n'
+              f'#define FC_LAN_RULES 0x{lan_rules()}ULL\n')
+    save(folder/'build_title.h', header.encode('ascii'))
 
 
 def windows_notices():

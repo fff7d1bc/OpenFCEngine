@@ -432,6 +432,164 @@ fn disabled_hd_options_have_no_pointer_or_keyboard_target() {
 }
 
 #[test]
+fn network_entry_and_address_use_the_visible_button_bounds() {
+    for (page, centers) in [
+        (Page::Network, [162., 239., 381.]),
+        (Page::Join(b"192.168.10.44"), [251., 301., 351.]),
+    ] {
+        let d = Dialog {
+            page,
+            rows: 3,
+            ..Dialog::default()
+        };
+        let mut cursor = begin(&d, 0);
+        for (row, y) in centers.into_iter().enumerate() {
+            cursor.press(&d, 320., y);
+            assert_eq!(cursor.release(&d, 320., y), Action::Leave(row as i32));
+        }
+        cursor.press(&d, 320., centers[0]);
+        assert_eq!(cursor.release(&d, 320., centers[1]), Action::Stay);
+    }
+}
+
+#[test]
+fn lan_result_buttons_fit_below_the_scoreboard() {
+    let d = Dialog {
+        page: Page::Results,
+        rows: 3,
+        ..Default::default()
+    };
+    let mut cursor = begin(&d, 0);
+    for row in 0..3 {
+        let b = d.rect(row);
+        assert!(b.y >= 414 && b.y + b.h < 455 && b.x + b.w < 640);
+        assert_eq!(cursor.focus, row);
+        assert_eq!(cursor.layout.hit(&d, (b.x + 10) as f64, 430.), row);
+        assert_eq!(
+            cursor.key(&d, Scan::RIGHT, Modifiers(0), false),
+            Action::Stay
+        );
+    }
+    assert_eq!(cursor.focus, 0);
+}
+
+#[test]
+fn address_pad_uses_a_four_column_grid_in_both_input_modes() {
+    let d = Dialog {
+        page: Page::Keypad(b"10.0.0.1"),
+        rows: 16,
+        ..Default::default()
+    };
+    let mut cursor = begin(&d, 0);
+    for (key, row) in [
+        (Scan::UP, 12),
+        (Scan::RIGHT, 13),
+        (Scan::DOWN, 1),
+        (Scan::LEFT, 0),
+    ] {
+        assert_eq!(cursor.key(&d, key, Modifiers(0), false), Action::Stay);
+        assert_eq!(cursor.focus, row);
+    }
+    for row in 0..16 {
+        let b = d.rect(row);
+        assert!(b.y >= 206 && b.y + b.h < 418);
+        assert_eq!(
+            cursor.layout.hit(&d, (b.x + 10) as f64, (b.y + 10) as f64),
+            row
+        );
+    }
+}
+
+#[test]
+fn lobby_controls_follow_the_pilot_across_a_team_swap() {
+    for (host, multiple_ips) in [(true, false), (true, true), (false, false)] {
+        for pilot in [0, 1] {
+            let room = Lobby {
+                pilot,
+                host,
+                multiple_ips,
+                joined: true,
+                compatible: true,
+                ..Lobby::default()
+            };
+            let d = room.dialog();
+            let mut cursor = begin(&d, 0);
+            assert_eq!(cursor.focus, if host { 0 } else { 2 });
+            let ready = d.rows - 2;
+            assert_eq!(ready, if multiple_ips { 6 } else { 5 });
+            assert_eq!(cursor.layout.hit(&d, 320., 395.), ready);
+            for row in 0..d.rows {
+                let b = d.rect(row);
+                assert!(b.x >= 0 && b.y >= 0 && b.x + b.w <= 640 && b.y + b.h <= 480);
+                let x = f64::from(b.x + b.w / 2);
+                let y = f64::from(b.y + b.h / 2);
+                cursor.press(&d, x, y);
+                let action = cursor.release(&d, x, y);
+                if row < 2 && !host {
+                    assert_eq!(action, Action::Stay);
+                } else {
+                    assert_eq!(action, Action::Leave(row));
+                }
+                if (2..=4).contains(&row) {
+                    assert_eq!(cursor.layout.hit(&d, 640. - x, y), -1);
+                    let cycle = cursor.key(&d, Scan::RIGHT, Modifiers(0), false);
+                    assert_eq!(cycle, Action::Leave(2 * panel::REVERSE + row));
+                }
+            }
+            cursor.key(&d, Scan::LEFT, Modifiers(0), false);
+            assert_eq!(cursor.focus, ready);
+            cursor.key(&d, Scan::RIGHT, Modifiers(0), false);
+            assert_eq!(cursor.focus, ready + 1);
+        }
+    }
+}
+
+#[test]
+fn a_ping_update_does_not_move_or_cancel_a_ready_click() {
+    let room = Lobby {
+        joined: true,
+        compatible: true,
+        multiple_ips: true,
+        ..Lobby::default()
+    };
+    let before = room.dialog();
+    let ready = before.rows - 2;
+    for grade in [b"UNSTABLE".as_slice(), b"HIGH LATENCY"] {
+        let mut c = begin(&before, ready);
+        c.press(&before, 320., 395.);
+        let mut updated = room;
+        updated.ping = Some(LobbyPing {
+            time: b"PING  128 MS",
+            grade,
+            warning: true,
+        });
+        let after = updated.dialog();
+        assert_eq!(after.body, b"PING  128 MS");
+        assert_eq!(c.release(&after, 320., 395.), Action::Leave(ready));
+    }
+}
+
+#[test]
+fn ready_requires_two_matching_maps_and_repeat_cannot_leave() {
+    let mut room = Lobby::default();
+    assert!(!room.dialog().enabled(5));
+    room.joined = true;
+    assert!(!room.dialog().enabled(5));
+    room.compatible = true;
+    assert!(room.dialog().enabled(5));
+    room.ready[0] = true;
+    let d = room.dialog();
+    assert_eq!(d.label(5), b"UNREADY");
+    let mut cursor = begin(&d, 0);
+    assert_eq!(cursor.focus, 5);
+    assert_eq!(
+        cursor.key(&d, Scan::RETURN, Modifiers(0), false),
+        Action::Leave(5)
+    );
+    assert_eq!(cursor.layout.hit(&d, 162., 212.), -1);
+}
+
+#[test]
 fn control_pages_follow_their_own_direction_rules() {
     let mut v = Controls {
         page: Control::Home,

@@ -10,7 +10,7 @@ use super::{
 use crate::geometry::{dot, normalize, planar, root_q16, smooth};
 use Transition::{Continue, EndClip, StartJump};
 mod profile;
-use profile::Profile;
+pub(super) use profile::Profile;
 
 const CLIP: u32 = 186;
 const DESCRIPTOR: u32 = 204;

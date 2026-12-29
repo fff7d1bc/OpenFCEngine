@@ -94,7 +94,7 @@ impl<H: Events> World<'_, H> {
 
     fn whole(&self, owner: u32, impulse: Option<Impulse>) -> bool {
         let r = self.r;
-        let model = source(r, r.u32(owner + ATTACHMENT));
+        let model = links::model(r, r.u32(owner + ATTACHMENT));
         if model == 0 {
             finish(r, owner);
             return false;
@@ -140,16 +140,20 @@ impl<H: Events> World<'_, H> {
     fn separate(&self, owner: u32, impulse: Option<Impulse>) -> bool {
         let r = self.r;
         let link = r.u32(owner + ATTACHMENT);
-        let shape = source(r, link);
-        if shape == 0 || r.u32(r.u32(shape) + 12) & 0x0200_0000 == 0 || r.u8(link + 56) != 0 {
+        let shape = links::model(r, link);
+        if shape == 0
+            || r.u32(r.u32(shape) + 12) & 0x0200_0000 == 0
+            || r.u8(link + links::KIND) != links::BOUND
+        {
             return false;
         }
         r.set_u32(owner + HEAD, 0);
-        let actor = r.u32(link + 4);
+        let actor = r.u32(link + links::ACTOR_KEY);
+        // The basis write may change the attachment or its actor key.
         store_basis(r, actor + 44, basis(r, IDENTITY));
         let link = r.u32(owner + ATTACHMENT);
         self.host.split(components::Start {
-            source: Actor::at(r.u32(link + 4)).expect("breakup owner"),
+            source: Actor::at(r.u32(link + links::ACTOR_KEY)).expect("breakup owner"),
             owner,
             impulse,
             selector: 255,

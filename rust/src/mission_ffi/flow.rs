@@ -21,6 +21,11 @@ fn load(r: Records<'_>) -> bool {
     frame::loading(r);
     crate::input_ffi::window::process(r);
     while r.u32(PHASE) != PLAY {
+        #[cfg(not(feature = "module-tests"))]
+        if crate::lan_ffi::failed() {
+            reject(r);
+            return false;
+        }
         crate::menu_ffi::progress(r, flow::pixels(crate::stream_ffi::progress()));
         if !drain(r) {
             return false;
@@ -74,22 +79,70 @@ fn finish_outro(r: Records<'_>, time: &mut Timeline) -> bool {
     true
 }
 
+fn local_sample(r: Records<'_>, time: &mut Timeline) {
+    time.measure(r);
+    let visit = crate::input_ffi::sample_players(r);
+    crate::input_ffi::session::collect(r, visit);
+}
+
 fn start_tick(r: Records<'_>, time: &mut Timeline) {
     frame::next(r);
     actors::wreckage::CURRENT.clear();
     crate::input_ffi::window::process(r);
     // SAFETY: the mission holds no scheduler borrow during the session callback.
     crate::lifecycle::tick();
-    time.measure(r);
-    let visit = crate::input_ffi::sample_players(r);
+    #[cfg(feature = "module-tests")]
+    local_sample(r, time);
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::active() {
+        crate::lan_ffi::step(r, time);
+        if crate::lan_ffi::failed() {
+            return;
+        }
+    } else {
+        local_sample(r, time);
+    }
     time.publish(
         r,
-        || crate::input_ffi::session::publish(r, visit),
+        || crate::input_ffi::session::publish(r),
         |elapsed| SCHEDULER.with(|s| s.retries.advance(r, elapsed)),
         |elapsed| channels::tick_materials(r, elapsed),
         |elapsed| channels::tick_surfaces(r, elapsed),
     );
     actors::active::palette(r);
+}
+
+fn shortcut(r: Records<'_>, player: u32) {
+    use crate::input_ffi::shortcut as poll;
+    #[cfg(not(feature = "module-tests"))]
+    use crate::replay_ffi::reader::visit as tape;
+
+    let role = r.u32(ROLE) as i32;
+    #[cfg(feature = "module-tests")]
+    let command = flow::Shortcut::sample(role, false, false, poll, || None);
+    #[cfg(not(feature = "module-tests"))]
+    let command = flow::Shortcut::sample(
+        role,
+        crate::lan_ffi::active() || crate::lan_ffi::reserved(),
+        tape::replaying(),
+        poll,
+        || tape::shortcut(player),
+    );
+    let Some(command) = command else { return };
+    flow::shortcut(
+        r,
+        player,
+        command,
+        |digits| {
+            if !scripts_ffi::apply(r, digits, player) {
+                return false;
+            }
+            #[cfg(not(feature = "module-tests"))]
+            crate::observation_ffi::events::shortcut(player, digits);
+            true
+        },
+        |event, actor| crate::sound::event(event, actor),
+    );
 }
 
 fn update_audio(r: Records<'_>) {
@@ -114,16 +167,7 @@ fn update_audio(r: Records<'_>) {
         };
         let position = contacts::vector(r, listener + POSITION);
         crate::sound::listener(player, position, heading);
-        if (r.u32(ROLE) as i32) < 0 {
-            let command = crate::input_ffi::shortcut();
-            flow::shortcut(
-                r,
-                player,
-                command,
-                |digits| scripts_ffi::apply(r, digits, player),
-                |event, actor| crate::sound::event(event, actor),
-            );
-        }
+        shortcut(r, player);
         listeners += 1;
     }
     crate::sound::tick(listeners)
@@ -142,14 +186,26 @@ fn pause_menu(r: Records<'_>, time: &mut Timeline) {
     r.set_u32(PHASE, PAUSE);
     r.set_u32(PAUSED, 1);
     crate::sound::enable(0);
+    #[cfg(not(feature = "module-tests"))]
+    crate::lan_ffi::prepare_pause(r);
     if r.u8(FROZEN) == 0 {
         time.pause();
     }
     let quit = crate::lifecycle::pause();
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::failed() {
+        r.set_u32(PHASE, LEAVE);
+        return;
+    }
     if !quit {
         crate::hud::font::select_mode(r);
     }
     time.resume_menu(r);
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::failed() {
+        r.set_u32(PHASE, LEAVE);
+        return;
+    }
     if flow::resume(r, previous, quit) {
         crate::sound::enable(1);
         r.set_u32(PAUSED, 0);
@@ -159,13 +215,24 @@ fn pause_menu(r: Records<'_>, time: &mut Timeline) {
 fn play(r: Records<'_>, time: &mut Timeline) {
     use crate::render::software::submit::{self, CAMERA_INDEX};
     time.start(r);
+    #[cfg(not(feature = "module-tests"))]
+    if !crate::lan_ffi::ready(r) {
+        r.set_u32(PHASE, LEAVE);
+        return;
+    }
+    let mut result_input = crate::hud::results::AgreedInput::default();
     while matches!(r.u32(PHASE), PLAY | BOARD | PAUSE) {
         start_tick(r, time);
+        #[cfg(not(feature = "module-tests"))]
+        if crate::lan_ffi::failed() {
+            r.set_u32(PHASE, LEAVE);
+            break;
+        }
         actors_ffi::tick::advance(r, &Host, time);
         update_audio(r);
         if r.u32(PHASE) == BOARD {
             r.set_u32(CAMERA_INDEX, r.u32(ROLE) & 15);
-            crate::render_ffi::hud::board(r);
+            crate::render_ffi::hud::board(r, &mut result_input);
             submit::packets(r, &crate::render_ffi::software::Surface, true);
         }
         pause_menu(r, time);
@@ -180,6 +247,14 @@ fn play(r: Records<'_>, time: &mut Timeline) {
             drain(r);
             crate::render_ffi::display::present(r, false, 0);
         }
+        #[cfg(not(feature = "module-tests"))]
+        {
+            crate::lan_ffi::pass(r);
+            if crate::lan_ffi::failed() {
+                r.set_u32(PHASE, LEAVE);
+                break;
+            }
+        }
     }
 }
 
@@ -188,8 +263,22 @@ pub(crate) fn visit(r: Records<'_>, archive: u32) {
     crate::lifecycle::start();
     flow::reset(r);
     if !crate::game_files_ffi::exists(r, archive) {
+        #[cfg(not(feature = "module-tests"))]
+        if crate::lan_ffi::reserved() {
+            crate::lan_ffi::visit::missing_archive();
+            r.set_u32(PHASE, LEAVE);
+            Status::Leave.publish(r);
+        }
         return;
     }
+    #[cfg(not(feature = "module-tests"))]
+    if !crate::lan_ffi::begin(r) {
+        r.set_u32(PHASE, LEAVE);
+        Status::Leave.publish(r);
+        return;
+    }
+    #[cfg(not(feature = "module-tests"))]
+    crate::lifecycle::confirm_launch();
     let mut time = begin(r, archive);
     if load(r) {
         effects_ffi::world(r).drain();
@@ -203,5 +292,7 @@ pub(crate) fn visit(r: Records<'_>, archive: u32) {
     // SAFETY: record the exit phase before the outro can replace it.
     crate::lifecycle::track_phase();
     flow::result(r, || finish_outro(r, &mut time)).publish(r);
+    #[cfg(not(feature = "module-tests"))]
+    crate::lan_ffi::finish(r);
     release(r);
 }
