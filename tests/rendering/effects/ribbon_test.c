@@ -2,20 +2,22 @@
    stop, delayed floor retirement and release. */
 #include "record_setup.h"
 #include <assert.h>
-#include "rendering/effects/ribbon.h"
+
+enum { PC_TRAIL_X=0x50e280 };
+void fc_update_ribbons(uint32_t owner,uint32_t ticks);
+void fc_draw_ribbons(uint32_t first,const void *eye);
 #include "rendering/effects/native_ribbon.h"
 #include "rendering/effects/rewrite_ribbon_layout.h"
-#include "rendering/effects/record_pool.h"
-#include "rendering/effects/sprites.h"
+#include "record_pool_queries.h"
+#include "sprite_queries.h"
 #include "rendering/effects/effect_callbacks.h"
-#include "rendering/effects/effect_pose.h"
+#include "effect_pose_queries.h"
 #include "rendering/effects/native_effectsvc.h"
-#include "rendering/effects/trail_layout.h"
-#include "rendering/models/model_draw.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/opengl/local_lights.h"
 #include "rendering/opengl/wide.h"
 #include "rendering/rewrite_draw_layout.h"
+#include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/physics/floor.h"
 #include "platform/records.h"
 #include "resources/game_pool.h"
@@ -40,12 +42,12 @@ uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t norm
     assert(point[2]==65536 && !normal && !material && !support);
     return ground;
 }
-void fc_model_socket(uint32_t model,uint32_t slot,void *out) {
-    assert(model==SOURCE && slot==2);
-    memcpy(out,fc_game_pointer(model+40),12);
+uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
+    (void)target;
+    (void)message;
+    assert(0);
+    return 0;
 }
-uint32_t fc_prepare_effect(FcEffectMessage message) {assert(message.owner==OWNER);return 1;}
-uint32_t fc_common_effect_method(FcEffectMessage message) {return message.method;}
 uint32_t fc_effect_dispatch(enum FcEffectHandler handler,FcEffectMessage message) {
     assert(handler==FC_FX_POINT && message.owner==OWNER);
     if (message.method==4) {
@@ -58,17 +60,13 @@ void fc_spawn_ribbon_sprite(uint32_t leaf) {assert(leaf>=LEAVES);births++;}
 void fc_update_ribbon_sprite(uint32_t leaf) {assert(leaf>=LEAVES);updates++;}
 void fc_release_ribbon_sprite(uint32_t leaf) {assert(leaf>=LEAVES);retired++;}
 int fc_wide_margin(void) {return 0;}
-uint32_t fc_wide_horizontal(uint32_t value) {return value;}
-uint8_t *fc_wide_model_columns(const uint8_t *clips,unsigned count,unsigned *margin) {
-    (void)clips; (void)count; (void)margin;
-    return NULL;
-}
 void fc_light_trail(uint32_t owner,struct fc_light_position position,uint32_t color,uint32_t first) {
     assert(owner==OWNER && position.z==65536 && color==0x62422000 && first==PACKETS);
     tags++;
 }
 
 static void start(void) {
+    fc_set_u32(OWNER+PC_FX_DEFINITION,IMAGE);
     assert(fc_create_record_pool(OWNER+PC_RIBBON_POOL,PC_LEAF_BYTES,PC_RIBBON_LEAVES));
     assert(fc_effect_source_pose(OWNER)==OWNER+PC_FX_POSE);
     fc_set_u32(OWNER+PC_FX_ATTACHMENT,LINK);

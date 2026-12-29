@@ -1,5 +1,6 @@
 /* One real pool exercises immediate, chained, deferred and rejected
    effect requests. Presentation and actor callbacks record their order. */
+#include "player_slots.h"
 #include "record_setup.h"
 #include "rendering/effects/effect_request.h"
 #include "rendering/effects/effect_callbacks.h"
@@ -11,8 +12,7 @@
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/weapons/rewrite_area_layout.h"
-#include "gameplay/physics/floor.h"
-#include "resources/game_pool.h"
+#include "mission_pool.h"
 #include "resources/effect_catalogue.h"
 #include "platform/records.h"
 #include <assert.h>
@@ -72,16 +72,6 @@ void fc_area_damage(const volatile uint32_t origin[3],uint32_t power,uint32_t ra
     events[count++]=104;
 }
 
-uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t normal[3],
-                         volatile uint32_t *material,volatile uint32_t *support) {
-    (void)point; (void)normal; (void)material; (void)support;
-    assert(0);
-    return 0;
-}
-uint32_t fc_create_ring(uint32_t definition) { (void)definition; assert(0); return 0; }
-uint32_t fc_create_cloud(uint32_t definition) { (void)definition; assert(0); return 0; }
-uint32_t fc_create_glow(uint32_t definition) { (void)definition; assert(0); return 0; }
-uint32_t fc_create_sprite_effect(uint32_t definition) { (void)definition; assert(0); return 0; }
 
 static void install(uint32_t definition,unsigned bank,uint8_t id,uint8_t kind,uint8_t mode) {
     memset(fc_game_pointer(definition),0,100);
@@ -191,8 +181,8 @@ int main(void) {
     assert(fc_arena_begin());
     fc_arena_reset();
     fc_set_u32(PC_PLAYER_COUNT,2);
-    fc_set_u32(PC_PLAYER_ACTORS,ACTOR);
-    fc_set_u32(PC_PLAYER_ACTORS+4,OTHER);
+    fc_test_set_player(0,ACTOR);
+    fc_test_set_player(1,OTHER);
     chain();
     /* The chain owns the pending source until impact creation returns.
        Damage must see the latest value after both camera callbacks. */

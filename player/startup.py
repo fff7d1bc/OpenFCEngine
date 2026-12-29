@@ -33,8 +33,8 @@ def plan():
 
 
 def header():
-    """Authenticate the small C table used by the installed sound reader."""
-    data = (Path(__file__).resolve().parents[1]/'src/audio/menu_sound_layout.h').read_bytes()
-    require(sha256(data).hexdigest() == "912d9b183160fd2250d1764d081086f4cdf8118d6d889bad3c85fff73a88c66f",
+    """Authenticate the Rust range table used by the installed sound reader."""
+    data = (Path(__file__).resolve().parents[1]/'rust/src/sound_bank/layout.rs').read_bytes()
+    require(sha256(data).hexdigest() == "cbca9018047663cdad7f2e28273ed73c0d4b7ac7e86977b4a9840ee7ea0290a2",
             'Changed menu audio layout')
     return data

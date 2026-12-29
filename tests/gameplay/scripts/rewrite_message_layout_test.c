@@ -8,8 +8,6 @@
 
 int main(void) {
     uint32_t actor=0x1000;
-    assert(PC_ACTOR_SERIAL==0x4a2914 && PC_ACTOR_TAIL==0x50e404);
-    assert(pc_actor_link_after(0)==0x50e400 && pc_actor_link_after(actor)==actor);
     for (unsigned i=0;i<4;i++) {
         uint32_t slot=pc_inbox_slot(actor,i);
         assert(slot+PC_MESSAGE_COMMAND==actor+12+2*i);
@@ -21,12 +19,6 @@ int main(void) {
     assert(PC_ACTOR_PROXY==220 && PC_ACTOR_HEALTH==28 && PC_ACTOR_FLAGS==36);
     assert(PC_SQUAD_PART_COUNT==115 && PC_ACTOR_REMAINS==116 && PC_ACTOR_KILLER==140);
     assert(PC_ACTOR_HIT_SCRIPT==148 && PC_ACTOR_RETIRE_SCRIPT==152 && PC_ACTOR_EVENT_SCRIPT==156);
-    for (unsigned i=0;i<16;i++) {
-        uint32_t slot=pc_retry_slot(i);
-        assert(slot==0x4a2918+12*i);
-        assert(slot+PC_RETRY_TIMER==slot+2 && PC_RETRY_ACTOR==4 && PC_RETRY_ID==8);
-    }
-    assert(PC_RETRY_MASK==0x4a2a98);
     assert(PC_MISSION_ACCOUNTED==0x511e4c && PC_MISSION_CLOCK==0x511ee4);
     assert(PC_MISSION_DELTA==0x511f58 && PC_MISSION_COUNTDOWN==0x511fc0);
     assert(PC_SESSION==0x511f80 && PC_SESSION_REFERENCES==0xe4 && PC_PENDING_SOUND==0x511f8c);
@@ -50,7 +42,6 @@ int main(void) {
     assert(PC_ORDER_CONDITION==24 && PC_ORDER_ACTION==28);
     assert(PC_ORDER_REMAINING==18 && PC_ORDER_LIVE==22);
     assert(PC_ORDER_REQUEST==32 && PC_ORDER_TEMPLATE==40);
-    assert(pc_order_player(0)==0x511fd0 && pc_order_player(1)==0x511fd4);
     for (unsigned i=0;i<4;i++) {
         assert(pc_order_counter(0x1000,i,PC_ORDER_RELEASED)==0x1000+4*i);
         assert(pc_order_counter(0x1000,i,PC_ORDER_CREATED)==0x1002+4*i);

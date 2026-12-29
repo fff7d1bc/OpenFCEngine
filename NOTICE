@@ -23,6 +23,10 @@ notices in port/notices for the graphics API headers, FreeType and HarfBuzz.
 
 Portions of this software are copyright © 2023 The FreeType Project (www.freetype.org). All rights reserved.
 
+Rust
+The MIT notice for the Rust libraries is in port/notices/Rust-MIT.txt
+and in the Windows executable.
+
 MinGW-w64 and GCC
 The MinGW-w64 runtime and threading notices, GCC terms and GCC Runtime
 Library Exception are in port/notices and in the Windows executable.

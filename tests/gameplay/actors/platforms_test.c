@@ -1,11 +1,9 @@
 /* Support registration, lift reversals, moving surfaces and video tiles.
    Keep the byte positions independent of the production field aliases. */
+#include "player_slots.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/platforms.h"
-#include "gameplay/physics/floor.h"
-#include "rendering/models/model_draw.h"
-#include "rendering/models/native_packed.h"
-#include "rendering/view/project_points.h"
+#include "terrain_queries.h"
 #include "platform/records.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -14,11 +12,11 @@ enum {
     ACTOR=0x10000, OTHER=0x11000, THIRD=0x12000, MODEL=0x13000,
     BOXES=0x14000, REQUEST=0x15000, DEF=0x16000, PACKETS=0x17000,
     SUPPORT_COUNT=0x4a3020, SUPPORT_LIST=0x4a39c8, CURSOR=0x511dc0,
-    FRAME=0x50e8ec, PLAYERS=0x511fd0
+    FRAME=0x50e8ec, CAMERA=0x18000
 };
 static uint32_t memory[0x520000/4];
 FcRecordPage fc_record_pages[FC_RECORD_PAGES];
-static unsigned centers,stops,arrivals,uv,draws;
+static unsigned stops,arrivals,uv,draws;
 
 uint32_t fc_common_actor_method(FcActorMessage message) {
     assert(message.actor==ACTOR);
@@ -29,22 +27,15 @@ uint32_t fc_common_actor_method(FcActorMessage message) {
     return 17;
 }
 
-uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t normal[3],
+static uint32_t ground(const volatile uint32_t point[3],volatile uint32_t normal[3],
                          volatile uint32_t *material,volatile uint32_t *support) {
-    assert(point==fc_game_pointer(ACTOR+80) && !normal && !material && !support);
+    assert(point[0]==fc_get_u32(ACTOR+80) && point[2]==fc_get_u32(ACTOR+88) && !normal && !material && !support);
     return 3000;
 }
 
-uint32_t fc_ranked_floor(const volatile uint32_t point[3],int32_t rank) {
-    assert(point==fc_game_pointer(ACTOR+80) && rank==-1);
+static uint32_t ranked(const volatile uint32_t point[3],int32_t rank) {
+    assert(point[0]==fc_get_u32(ACTOR+80) && point[2]==fc_get_u32(ACTOR+88) && rank==-1);
     return 100;
-}
-
-void fc_model_point(const void *pose,const void *point,void *out) {
-    assert(pose==fc_game_pointer(ACTOR+44) && point==fc_game_pointer(BOXES+8));
-    assert(out==fc_game_pointer(ACTOR+92));
-    memcpy(out,fc_game_pointer(ACTOR+80),12);
-    ++centers;
 }
 
 void fc_stop_actor_sound(int index) {
@@ -92,11 +83,13 @@ static void platform(void) {
     assert(fc_get_u32(ACTOR+84)==100 && fc_get_u32(ACTOR+188)==1100);
     assert(fc_get_u32(SUPPORT_COUNT)==1 && !fc_get_u8(ACTOR+33));
     fc_set_u16(ACTOR+12,80+256);
+    assert(fc_get_u32(ACTOR+96)==100);
+    fc_set_u32(ACTOR+96,123); /* Detect an unwanted center refresh. */
     /* Starting with zero elapsed time still enables the sound loop. */
     assert(!fc_moving_platform_method(fc_actor_message(6,ACTOR,0,0)));
-    assert(fc_get_u8(ACTOR+33)==7 && centers==1 && !fc_get_u8(ACTOR+12));
+    assert(fc_get_u8(ACTOR+33)==7 && fc_get_u32(ACTOR+96)==123 && !fc_get_u8(ACTOR+12));
     assert(!fc_moving_platform_method(fc_actor_message(6,ACTOR,11,0)));
-    assert(fc_get_u32(ACTOR+84)==1100 && centers==2 && !stops);
+    assert(fc_get_u32(ACTOR+84)==1100 && fc_get_u32(ACTOR+96)==1100 && !stops);
     fc_set_u32(ACTOR+36,0x400000);
     fc_set_u8(ACTOR+34,-9);
     assert(!fc_moving_platform_method(fc_actor_message(6,ACTOR,8,0)));
@@ -119,22 +112,24 @@ static void lift(void) {
     fc_set_u8(ACTOR+33,9);
     assert(!fc_moving_support_method(fc_actor_message(2,ACTOR,REQUEST,0)));
     assert(fc_get_u32(ACTOR+84)==2872 && fc_get_u32(ACTOR+164)==3128);
-    assert(fc_get_u8(SUPPORT_LIST+4)==19 && centers==3);
+    assert(fc_get_u8(SUPPORT_LIST+4)==19 && fc_get_u32(ACTOR+96)==2872);
+    fc_set_u32(ACTOR+96,123);
     fc_set_u16(ACTOR+12,83);
     fc_set_u16(ACTOR+14,82);
     assert(!fc_moving_support_method(fc_actor_message(6,ACTOR,8,0)));
-    assert(centers==3 && !fc_get_u8(ACTOR+12) && fc_get_u32(ACTOR+192)==UINT32_MAX);
+    assert(fc_get_u32(ACTOR+96)==123 && !fc_get_u8(ACTOR+12) && fc_get_u32(ACTOR+192)==UINT32_MAX);
     fc_set_u16(ACTOR+12,83+256);
     fc_set_u32(ACTOR+36,0x400000);
     fc_set_u8(ACTOR+34,-9);
     assert(!fc_moving_support_method(fc_actor_message(6,ACTOR,8,0)));
-    assert(centers==4 && fc_get_u32(ACTOR+84)==3128 && !fc_get_u8(ACTOR+202));
+    assert(fc_get_u32(ACTOR+96)==3128 && fc_get_u32(ACTOR+84)==3128 && !fc_get_u8(ACTOR+202));
     assert(fc_get_u8(ACTOR+201)==1 && fc_get_u8(ACTOR+203)==2);
     assert(stops==2 && arrivals==2 && fc_get_u32(ACTOR+36)==0x2000);
     assert(!fc_moving_support_method(fc_actor_message(5,ACTOR,0,0)));
     assert(!fc_get_u32(SUPPORT_COUNT));
 }
 
+uint8_t fc_check_draw_actor(uint32_t actor,uint8_t groups);
 void fc_set_model_uv(uint32_t u,uint32_t v) {
     if (!uv) assert(u==8 && v==7);
     else assert(!u && !v);
@@ -147,50 +142,37 @@ int fc_wide_model(uint32_t instance,const void *attributes,uint32_t groups) {
     fc_set_u8(ACTOR+147,0);
     return 0x103;
 }
-void fc_initialize_marker(FcActorMessage message) { (void)message; abort(); }
-void fc_tick_video_surface(uint32_t actor) { (void)actor; abort(); }
-void fc_model_view(uint32_t pose,volatile uint32_t out[12]) {
-    assert(pose==ACTOR+44);
-    for (unsigned i=0;i<12;i++) out[i]=0;
-    out[11]=0x10000;
-}
-enum FcPointClip fc_clip_point(const void *point,uint32_t radius,enum FcFrustum kind) {
-    assert(((const int16_t *)point)[2]==4096 && radius==64 && kind==FC_PACKED_VOLUME);
-    return FC_POINT_INSIDE;
-}
-void fc_model_batch(FcPackedMode mode,const void *pose,const void *points,void *out,uint32_t count) {
-    assert(mode==FC_MODEL_LOCAL && ((const uint32_t *)pose)[11]==0x10000);
-    assert(points==fc_game_pointer(ACTOR+168) && count==15);
-    memset(out,0,120);
-}
-void fc_project_points(void *points,uint8_t *masks,uint32_t count) {
-    assert(count==15);
-    for (unsigned i=0;i<count;i++) {
-        uint32_t p[2]={i,500+i};
-        memcpy((uint8_t *)points+8*i,p,8);
-        masks[i]=192;
-    }
-    masks[0]=1;
-}
 uint32_t fc_stream_palette(void) { return 61; }
 
 static void screens(void) {
     fc_set_u8(ACTOR+146,8);
     fc_set_u8(ACTOR+147,7);
-    assert(fc_draw_actor(ACTOR,19)==3 && uv==1);
-    assert(fc_draw_actor(ACTOR,19)==3 && uv==2);
+    assert(fc_check_draw_actor(ACTOR,19)==3 && uv==1);
+    assert(fc_check_draw_actor(ACTOR,19)==3 && uv==2);
     fc_set_u8(ACTOR+160,1);
+    fc_set_u8(ACTOR+161,1);
     fc_set_u16(ACTOR+162,4);
+    fc_set_u32(0x511f48,CAMERA);
+    memset(fc_game_pointer(ACTOR+44),0,48);
+    for (unsigned i=0;i<3;i++) {
+        fc_set_u32(CAMERA+40+16*i,65536);
+        fc_set_u32(ACTOR+44+16*i,65536);
+    }
+    fc_set_u32(ACTOR+88,65536);
+    memset(fc_game_pointer(ACTOR+168),0,120);
+    for (unsigned i=0;i<15;i++) fc_set_u16(ACTOR+168+8*i,i);
+    fc_set_u16(ACTOR+172,(uint16_t)-4096); /* Clip only the first tile. */
     fc_set_u32(FRAME,31);
     fc_set_u32(CURSOR,PACKETS);
     assert(fc_video_surface_method(fc_actor_message(3,ACTOR,0,0))==1);
     assert(fc_get_u32(CURSOR)==PACKETS+7*56);
     assert(fc_get_u32(PACKETS+16)==61 && fc_get_u32(PACKETS+20)==31);
-    assert(fc_get_u32(PACKETS+40)==1 && fc_get_u32(PACKETS+44)==2);
-    assert(fc_get_u32(PACKETS+48)==5 && fc_get_u32(PACKETS+52)==4);
+    uint32_t center=(960u<<16)+1280;
+    assert(fc_get_u32(PACKETS+40)==center+1 && fc_get_u32(PACKETS+44)==center+2);
+    assert(fc_get_u32(PACKETS+48)==center+5 && fc_get_u32(PACKETS+52)==center+4);
     assert(fc_get_u8(PACKETS+6*56+10)==255);
-    fc_set_u32(PLAYERS,OTHER);
-    fc_set_u32(PLAYERS+4,THIRD);
+    fc_test_set_player(0,OTHER);
+    fc_test_set_player(1,THIRD);
     fc_set_u32(OTHER+172,OTHER);
     fc_set_u32(THIRD+172,THIRD);
     fc_set_u8(ACTOR+160,2);
@@ -210,6 +192,7 @@ static void screens(void) {
 int main(void) {
     for (unsigned i=0;i<sizeof memory/65536;i++)
         fc_record_pages[i]=(FcRecordPage){(uint8_t *)memory+65536*i,sizeof memory-65536*i};
+    fc_test_terrain(ground,ranked,NULL,NULL);
     supports();
     platform();
     lift();

@@ -4,89 +4,31 @@
 #include <stdio.h>
 #include <SDL3/SDL.h>
 #include "audio_device.h"
-#include "final_mix.h"
 #include "video/movie.h"
 #include "replay/replay_session.h"
 
-enum { FRAME_BYTES = 2 * sizeof(int16_t), MIX_FRAMES = 8192 };
 static SDL_AudioStream *device;
-static FcAudioMixer mix_samples;
+static FcAudioRequest request;
 static int instrument,output_rate;
 static SDL_AudioStream *movie;
 static unsigned movie_frames;
 static int movie_ready;
-static SDL_AtomicInt muted,frames,longest_ms,late_calls;
-static Uint64 previous_callback;
 
-/* Only the callback touches the envelope while the device is open. */
-static SDL_AtomicInt peak_control;
-static FcPeakLimiter limiter;
-static int limiting;
-
-void fc_audio_peak_control(int enabled){
-    SDL_SetAtomicInt(&peak_control,!!enabled);
-}
-
-void fc_audio_pack(const float *mix,float gain,int16_t *pcm,int count){
-    int active=SDL_GetAtomicInt(&peak_control);
-    if(active && !limiting)fc_peak_reset(&limiter);
-    limiting=active;
-    fc_stereo_output(active?&limiter:NULL,mix,gain,pcm,count);
-}
-
-void fc_watch_silence(int silent){
-    SDL_SetAtomicInt(&muted,!!silent);
-}
-
-static void record_callback_gap(void){
-    Uint64 now=SDL_GetTicks();
-    if(previous_callback){
-        Uint64 gap=now-previous_callback;
-        if(gap>(Uint64)SDL_GetAtomicInt(&longest_ms))
-            SDL_SetAtomicInt(&longest_ms,gap>INT_MAX?INT_MAX:(int)gap);
-        if(gap>50)SDL_AddAtomicInt(&late_calls,1);
-    }
-    previous_callback=now;
-}
-
-/* SDL asks for more input bytes with the stream lock held. Supply only
-   the missing frames. Any conversion to the hardware format happens
-   downstream of the game's stereo mix. */
+/* SDL holds the output stream lock for this entire callback, pinning
+   both the device and any movie converter until request returns. */
 static void SDLCALL fill(void *user,SDL_AudioStream *output,int needed,int total){
     (void)user;
+    (void)output;
     (void)total;
-    if(instrument)record_callback_gap();
-    /* The stream lock protects this scratch space. Keep the device clock
-       continuous when a long request needs more than one scratch block. */
-    static int16_t pcm[MIX_FRAMES*2];
-    int first_frame=0;
-    while(needed>0){
-        int bytes=needed<(int)sizeof pcm?needed:(int)sizeof pcm;
-        bytes=(bytes+FRAME_BYTES-1)/FRAME_BYTES*FRAME_BYTES;
-        /* Always advance game buffer cursors, including during movies
-           and silent replay seeks. Movies supply the final audible mix. */
-        mix_samples(first_frame,(Uint8 *)pcm,bytes);
-        first_frame+=bytes/FRAME_BYTES;
-        if(instrument)SDL_AddAtomicInt(&frames,bytes/FRAME_BYTES);
-        int playing_movie=movie && movie_ready;
-        if(playing_movie){
-            int n=SDL_GetAudioStreamData(movie,pcm,bytes);
-            if(n<0)n=0;
-            movie_frames+=n/FRAME_BYTES;
-            SDL_memset((Uint8 *)pcm+n,0,bytes-n);
-        }
-        int silent=SDL_GetAtomicInt(&muted);
-        if(silent)SDL_memset(pcm,0,bytes);
-        /* Samples hidden by a cutscene or seek must never resurface. */
-        if(silent || playing_movie)limiting=0;
-        if(!SDL_PutAudioStreamData(output,pcm,bytes))return;
-        needed-=bytes;
-    }
+    movie_frames+=request(needed,movie && movie_ready);
 }
 
-FcAudioStats fc_audio_device_stats(void){
-    return (FcAudioStats){SDL_GetAtomicInt(&frames),SDL_GetAtomicInt(&longest_ms),
-                          SDL_GetAtomicInt(&late_calls)};
+int fc_audio_submit(const int16_t *pcm,int bytes){
+    return SDL_PutAudioStreamData(device,pcm,bytes);
+}
+
+int fc_movie_audio_read(int16_t *pcm,int bytes){
+    return SDL_GetAudioStreamData(movie,pcm,bytes);
 }
 
 static SDL_AudioStream *try_open(int rate){
@@ -97,7 +39,7 @@ static SDL_AudioStream *try_open(int rate){
     return out;
 }
 
-int fc_audio_device_open(int rate,FcAudioMixer mixer,int measure){
+int fc_audio_device_open(int rate,FcAudioRequest mixer,int measure){
     if(!mixer || rate<=0 || device)return 0;
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS,"1");
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,"1024");
@@ -112,14 +54,9 @@ int fc_audio_device_open(int rate,FcAudioMixer mixer,int measure){
             return 0;
         }
     }
-    mix_samples=mixer;
-    limiting=0;
+    request=mixer;
     output_rate=rate;
     instrument=measure;
-    previous_callback=0;
-    SDL_SetAtomicInt(&frames,0);
-    SDL_SetAtomicInt(&longest_ms,0);
-    SDL_SetAtomicInt(&late_calls,0);
     if(!SDL_ResumeAudioStreamDevice(device)){
         fprintf(stderr,"[dsound] resume failed: %s\n",SDL_GetError());
         fc_audio_device_close();
@@ -137,7 +74,18 @@ int fc_watch_hold_audio(int hold){
     return SDL_ResumeAudioStreamDevice(device);
 }
 
-int fc_audio_begin_movie(int rate){
+static double movie_period(void){
+    SDL_AudioSpec format;
+    int period;
+    if(!movie || !SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(device),&format,&period)
+       || period<=0 || format.freq<=0)return 0;
+    /* The hardware may use a different clock from the software mixer. */
+    return (double)period/format.freq;
+}
+
+int fc_audio_begin_movie(int rate,double *period_seconds){
+    if(!period_seconds)return 0;
+    *period_seconds=0;
     if(!device || movie || rate<=0)return 0;
     SDL_AudioSpec from={.freq=rate,.format=SDL_AUDIO_F32,.channels=2};
     SDL_AudioSpec to={.freq=output_rate,.format=SDL_AUDIO_S16,.channels=2};
@@ -151,16 +99,8 @@ int fc_audio_begin_movie(int rate){
     movie_ready=0;
     movie=s;
     SDL_UnlockAudioStream(device);
+    *period_seconds=movie_period();
     return 1;
-}
-
-double fc_movie_audio_period_seconds(void){
-    SDL_AudioSpec format;
-    int period;
-    if(!movie || !SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(device),&format,&period)
-       || period<=0 || format.freq<=0)return 0;
-    /* The hardware may use a different clock from the software mixer. */
-    return (double)period/format.freq;
 }
 
 int fc_movie_audio_put(const float *stereo,int count){
@@ -198,8 +138,7 @@ void fc_audio_device_close(void){
     /* The callback has stopped. Cover early exits during playback. */
     if(movie)SDL_DestroyAudioStream(movie);
     movie=NULL;
-    mix_samples=NULL;
-    SDL_SetAtomicInt(&muted,0);
+    request=NULL;
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     if(instrument)fprintf(stderr,"audio output closed\n");
 }

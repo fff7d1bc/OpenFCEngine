@@ -1,13 +1,14 @@
 /* Exercise the full emitter lifetime on real arena records. */
 #include "record_setup.h"
+#include "terrain_queries.h"
 #include "rendering/effects/particles.h"
 #include "rendering/effects/effect_callbacks.h"
 #include "rendering/effects/rewrite_cloud_layout.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/physics/floor.h"
-#include "resources/game_pool.h"
+#include "mission_pool.h"
 #include "platform/records.h"
-#include "math/native_rng.h"
+#include "random_check.h"
 #include <assert.h>
 
 enum { DEF=TEST_RECORD(0x5000), LINK=TEST_RECORD(0x5400), ACTOR=TEST_RECORD(0x5800) };
@@ -88,9 +89,9 @@ static void clouds(void) {
     assert(fc_get_u16(owner+PC_CLOUD_RED_RATE)==170);
     assert(fc_cloud_effect((FcEffectMessage){.owner=owner,.method=0}));
     assert(fc_get_u32(PC_CLOUD_TOTAL)==2 && fc_get_u16(owner+PC_CLOUD_COUNT)==2);
-    FcRandomState before=*fc_random_state();
+    FcRandomState before=fc_random_snapshot();
     assert(fc_cloud_effect((FcEffectMessage){.owner=owner,.method=1}));
-    assert(!memcmp(&before,fc_random_state(),sizeof before));
+    assert(random_matches(&before));
     assert(fc_get_u32(PC_CLOUD_TOTAL)==4 && fc_get_u16(owner+PC_CLOUD_COUNT)==4);
     uint32_t first=fc_get_u32(owner+PC_CLOUD_ACTIVE),second=fc_get_u32(first);
     uint32_t third=fc_get_u32(second),last=fc_get_u32(third);
@@ -128,6 +129,7 @@ int main(void) {
     assert(fc_test_world_begin());
     assert(fc_arena_begin());
     fc_arena_reset();
+    fc_test_terrain(fc_floor_height,NULL,NULL,NULL);
     for (unsigned i=0;i<1025;i++) fc_set_u16(0x48b8c8+2*i,i*32);
     for (unsigned i=0;i<3;i++) fc_set_u32(0x48c158+16*i,65536);
     fc_random_seed(1337);

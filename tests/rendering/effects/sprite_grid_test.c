@@ -1,32 +1,25 @@
 /* Synthetic CPYR frames, normal and protected entries, and lifetime
    handling in the same five-by-five grid used for rendering. */
-#include "rendering/effects/sprites.h"
-#include "rendering/effects/native_sprites.h"
+#include <stdint.h>
+void fc_draw_sprites(uint32_t column,uint32_t row,uint32_t visibility);
+#include "sprite_queries.h"
 #include "rendering/effects/rewrite_sprite_layout.h"
 #include "rendering/rewrite_draw_layout.h"
+#include "rendering/view/native_projection.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/opengl/local_lights.h"
 #include "rendering/opengl/wide.h"
 #include "platform/records.h"
 #include "platform/rewrite_display_layout.h"
-#include "resources/game_pool.h"
-#include "core/startup/native_initial_geometry.h"
+#include "mission_pool.h"
+#include "initial_world.h"
 #include <assert.h>
 
 enum { GRID=0x500000, VIS=0x500100, CAMERA=0x500400, PACKETS=0x500500, CELL=7 };
 static unsigned lights;
-static int display_margin,full;
-int fc_wide_margin(void) { return display_margin; }
+static int full;
+int fc_wide_margin(void) { return 0; }
 int fc_wide_packet_room(void) { return !full; }
-uint32_t fc_wide_horizontal(uint32_t value) {
-    if (!display_margin) return value;
-    unsigned center=fc_projection_center(fc_get_u8(PC_SPLIT));
-    return (uint32_t)((uint64_t)value*center/(center+display_margin));
-}
-uint8_t *fc_wide_model_columns(const uint8_t *clips,unsigned count,unsigned *margin) {
-    (void)clips; (void)count; (void)margin;
-    return NULL;
-}
 void fc_light_sprite(uint32_t node,uint32_t row,uint32_t column) {
     assert(node==fc_get_u32(GRID+4*CELL) && row==1 && column==2);
     assert(fc_get_u32(FC_DRAW_CURSOR)==PACKETS+FC_DRAW_PACKET_BYTES);
@@ -37,7 +30,6 @@ uint32_t fc_ranked_floor(const volatile uint32_t point[3],int32_t rank) {
     assert(0);
     return 0;
 }
-void fc_release_pyramid(void) { assert(0); }
 
 static void upload(void) {
     uint32_t resource=fc_pool_alloc(0x20400,2),data=resource+48;
@@ -84,10 +76,8 @@ static void check_decal(int x,int extra,uint32_t mask,unsigned expected) {
     uint32_t packet=extra?PACKETS+4*FC_DRAW_PACKET_BYTES:PACKETS;
     fc_set_u32(CAMERA,0x38000-16*x);
     fc_set_u32(FC_DRAW_CURSOR,packet);
-    display_margin=extra;
-    if (extra) fc_draw_margin_decals(2,1,mask);
+    if (extra) fc_check_draw_margin_decals(2,1,mask,extra);
     else fc_draw_sprites(0,0,VIS);
-    display_margin=0;
     assert(fc_get_u32(FC_DRAW_CURSOR)==packet+expected*FC_DRAW_PACKET_BYTES);
     if (!expected) return;
     assert(fc_get_u32(packet)==7952 && fc_get_u8(packet+FC_DRAW_SLOT)==2);

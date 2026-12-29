@@ -6,14 +6,55 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import math
 import hashlib
+import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 
+import rust_tools
 import sources
 from sources import ROOT
+
+
+def host_cargo(work, action):
+    """Use only the installed native SDK, even for checks of a cross-build."""
+    sources.rust_inputs()
+    for header in sources.test_headers():
+        path = sources.ROOT/header
+        if not path.is_file() or path.is_symlink():
+            raise ValueError(f'Missing or linked fixture header {header}')
+    cargo = os.environ.get('OPENFC_CHECK_CARGO') or shutil.which('cargo')
+    rustc = os.environ.get('OPENFC_CHECK_RUSTC') or shutil.which('rustc')
+    cargo, rustc = rust_tools.installed(cargo, rustc)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('CARGO_', 'RUSTC_', 'RUSTFLAGS'))}
+    env.update(CARGO_HOME=str(work/'home'), CARGO_NET_OFFLINE='true', RUSTC=rustc,
+               CARGO_ENCODED_RUSTFLAGS=f'--remap-path-prefix={ROOT}=/source')
+    version = subprocess.check_output([rustc, '-vV'], cwd=work, text=True, timeout=15, env=env)
+    host = re.search(r'^host: (\S+)$', version, re.M)
+    if not host:
+        raise ValueError('Missing Rust host target')
+    command = [cargo, action, '--manifest-path', ROOT/'rust/Cargo.toml', '--target', host[1],
+               '--target-dir', work/'target', '--locked', '--offline']
+    if action == 'test':
+        command.append('--lib')
+    else:
+        command.extend(['--release', '--features', 'module-tests', '--', f'--emit=obj={work}/player.o'])
+    subprocess.run(command, cwd=work, env=env, check=True, timeout=120)
+
+
+def host_provider(work):
+    """Share one native player across standalone tests. Never link Cargo's full staticlib."""
+    archive = os.environ.get('OPENFC_CHECK_ARCHIVE')
+    if archive:
+        path = Path(archive)
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError('Missing native Rust archive '+archive)
+        return path
+    host_cargo(work, 'rustc')
+    return work/'player.o'
 
 
 def cases():
@@ -21,12 +62,15 @@ def cases():
         name = Path(test).name.removesuffix('_test.c')
         if name == 'profile':
             yield name, test, support, ['-DFC_PROFILE_TESTING']
+        elif name == 'mission_tick':
+            yield name, test, support, []
+            yield 'mission_tick_script', test, support, ['-DFC_TEST_MISSION_SCRIPT']
         elif name == 'wide_draw':
             # Run identical cameras with the desktop producer and the
             # general snapshot. Verify the entire world after each pass.
-            guard = ['-DFC_DESKTOP_PLAYER', '-DFC_CHECK_MODEL_RESTORE']
-            yield name, test, support, [*guard, '-DFC_NATIVE_MODEL_PASS']
-            yield 'wide_draw_full', test, support, guard
+            flags = ['-DFC_DESKTOP_PLAYER', '-DFC_TEST_RECORDS']
+            yield name, test, support, flags
+            yield 'wide_draw_full', test, support, [*flags, '-DFC_FULL_RESTORE']
         else:
             yield name, test, support, []
 
@@ -99,12 +143,20 @@ def mission_index(records, actors, locations):
 
 def actor_index(output, mission=False):
     """Resolve initial callback IDs using this checkout's build inputs."""
-    routes = (sources.ROOT/'src/gameplay/actors/rewrite_schedsvc.h').read_text(encoding='ascii')
-    setup_routes = {int(number): name for number, name in
-                    re.findall(r'^\s*X\((\d+),(fc_load_\w+)\)', routes, re.M)}
-    table = (sources.ROOT/'src/gameplay/actors/actor_catalog.h').read_text(encoding='ascii')
-    handlers = re.findall(r'^\s*X\(FC_ACTOR_\w+,(fc_\w+)\)', table, re.M)
-    if not handlers or len(set(handlers)) != len(handlers):
+    routes = (sources.ROOT/'rust/src/catalogue/setup.rs').read_text(encoding='ascii')
+    setup_routes = {}
+    for classes, name in re.findall(r'^\s*(\d+(?:\s*\|\s*\d+)*)\s*=>\s*(fc_load_\w+)\(', routes, re.M):
+        for number in map(int, classes.split('|')):
+            if number in setup_routes:
+                raise ValueError(f'Duplicate setup class {number}')
+            setup_routes[number] = name
+    table = (sources.ROOT/'tests/gameplay/actors/actor_catalog.h').read_text(encoding='ascii')
+    catalog = re.findall(r'^\s*([XP])\((FC_ACTOR_\w+),(fc_\w+)\)', table, re.M)
+    handlers = [fn for _, _, fn in catalog]
+    individual = [fn for call, _, fn in catalog if call == 'X']
+    shared = [(kind, fn) for call, kind, fn in catalog if call == 'P']
+    if (len(set(individual)) != len(individual) or 'fc_projectile_method' in individual or
+            shared != [('FC_ACTOR_'+kind, 'fc_projectile_method') for kind in ('SHOT', 'SPLIT', 'MINE')]):
         raise ValueError('Missing or duplicate actor handlers')
     actors = []
     loaders = {}
@@ -134,23 +186,24 @@ def actor_index(output, mission=False):
             or len({n for n, *_ in actors}) != len(actors)):
         raise ValueError('Incomplete or duplicate actor class')
 
-    # All handlers have plain C definitions. Preserve line numbers when
-    # skipping comments and literals. A prototype ends in ';' before '{'.
+    # The fixture checks the catalog and supplies names. Link each name
+    # to its production Rust definition, skipping receiver doubles.
     locations = {name: [] for *_, name in actors}
     if mission:
         records = mission_records(inventory, loaders)
-    trivia = re.compile(r"""/\*.*?\*/|//(?:\\\n|[^\n])*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
-    definition = re.compile(
-        r'^[ \t]*(?:(?:static\s+)?int\s+(fc_load_\w+)\s*\(\s*const\s+FcActorResource\s*\*\s*\w+\s*\)'
-        r'|uint32_t\s+(fc_\w+)\s*\(\s*FcActorMessage\s+\w+\s*\))\s*\{', re.M)
-    for file in sources.engine():
+    receiver = re.compile(
+        r'^[ \t]*(?:pub(?:\(\w+\))?\s+)?(?:unsafe\s+)?(?:extern\s+"C"\s+)?'
+        r'fn\s+(fc_\w+)\s*\([^;{}]*\)\s*->\s*(?:u32|bool)\s*\{', re.M)
+    for file in sources.RUST[2:]:
+        if '/module_tests/' in file or file.endswith(('/module_tests.rs', '/tests.rs')):
+            continue
         source = (ROOT/file).read_text(encoding='utf-8')
-        text = trivia.sub(lambda m: ' ' + '\n' * m[0].count('\n'), source)
-        for match in definition.finditer(text):
-            name = match[1] or match[2]
-            if name in locations:
-                line = text.count('\n', 0, match.start(1 if match[1] else 2)) + 1
-                locations[name].append(f'{file}:{line}')
+        text = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"',
+                      lambda m: '"C"' if m[0] == '"C"' else ' ' + '\n' * m[0].count('\n'), source, flags=re.S)
+        for match in receiver.finditer(text):
+            if match[1] in locations:
+                line = text.count('\n', 0, match.start(1)) + 1
+                locations[match[1]].append(f'{file}:{line}')
     for name, found in locations.items():
         if len(found) != 1:
             raise ValueError(f'Expected one definition of {name}, found {found}')
@@ -160,7 +213,7 @@ def actor_index(output, mission=False):
     lines = [f"Class    Slot  Callback  {'Handler':<{width}}  Definition"]
     for number, slot, address, name in sorted(actors):
         lines.append(f'{number:>5}  {slot:>6}  {address}  {name:<{width}}  {locations[name][0]}')
-    lines.append('direct = factory request. For linked models see build_base in src/gameplay/actors/component.c.')
+    lines.append('direct = factory request. For linked models see build_base in rust/src/actors/component.rs.')
     lines.append('setup = Cact data loader. These entries do not identify live actors.')
     return '\n'.join(lines)
 
@@ -168,17 +221,16 @@ def actor_index(output, mission=False):
 # These tests print decisions from the real rules on invented inputs.
 # Keep the walk in reading order even when the compilers run in parallel.
 EXAMPLES = {
-    'native_strategy_rules': 'Sky Captain on patrol',
+    'actor_fire': 'Can the turret fire in this direction?',
     'rewrite_flight_strategy': 'How ordinary aircraft and Sky Captain choose a destination',
     'rewrite_flight_motion': 'From a flight command to the next position',
-    'native_route_policy_rules': 'Tank at a four-way junction',
+    'native_route_policy_rules': 'When does a tank plan its turn?',
     'rewrite_route_policy': 'From a tank’s exit choice to its next turn',
     'rewrite_cadence_rules': 'Turret between bursts',
     'rewrite_turret': 'Which target does a turret face after a callback?',
     'rewrite_prison_turret': 'From a region crossing to the last turret and a mission countdown',
-    'native_dispatchsvc_rules': 'Can the turret fire in this direction?',
     'native_lock_rules': 'Player target selection',
-    'native_health_rules': 'Player starting at 10 health',
+    'damage': 'Player starting at 10 health',
     'native_spawns_rules': 'Enabling a spawn point and servicing requests',
     'rewrite_paid_order': 'From a Dreadnought payment to an actor on the roster',
     'rewrite_selector': 'Who receives a mission command?',
@@ -194,7 +246,7 @@ EXAMPLES = {
 }
 
 
-def run(case, work, cc, mission=None):
+def run(case, work, cc, mission=None, provider=None):
     name, test, support, flags = case
     folder = work/name
     folder.mkdir()
@@ -203,21 +255,92 @@ def run(case, work, cc, mission=None):
         synthetic_input(folder)
     # Some actor fixtures exercise a subset of a production file. Leave
     # unrelated systems out of the link, as in the actual player.
-    if name in ('rewrite_route_policy','rewrite_paid_order','rewrite_prison_turret','capture_scores'):
-        discard = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
-        flags = [*flags, '-ffunction-sections', '-fdata-sections', discard]
+    rust = any(path.endswith('.rs') for path in support)
+    if rust or name in ('rewrite_paid_order','rewrite_prison_turret','capture_scores'):
+        discard = (['-Wl,-dead_strip'] if sys.platform == 'darwin' else
+                   ['-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections'])
+        flags = [*flags, *discard]
+    inputs = [ROOT/path for path in support if path.endswith('.c')]
+    if rust:
+        inputs.append(provider)
+    # Keep C caller traps separate from the real providers in the
+    # shared Rust archive. Never weaken or replace a shipping symbol.
+    traps = {
+        'effect_tick': ('update_sprites', 'update_ribbons'),
+        'effect_update': ('remove_sprite',),
+        'vehicle_contact': ('shake_view',),
+        'rewrite_turret': ('find_target', 'target_distance', 'fire_actor_weapon', 'random_primary'),
+        'aircraft_methods': ('init_cadence',),
+        'breakup': ('random_primary',),
+        'fragment_faces': ('random_primary',),
+        'deploy': ('update_cadence', 'fire_actor_weapon'),
+        'patrol': ('update_cadence', 'fire_actor_weapon'),
+        'rewrite_cadence_rules': ('random_primary', 'target_distance', 'find_target', 'fire_actor_weapon'),
+        'actor_fire': ('random_primary', 'cast_ray', 'shot_point', 'cast_player_beam'),
+        'player_draw': ('floor_height', 'random_primary'),
+        'hud_display': ('terrain_section_effects',),
+        'mission_catalogue': ('ranked_floor',),
+        'actor_data': ('create_mission_prop', 'floor_height', 'ranked_floor', 'insert_permanent_sprite'),
+        'sprite_grid': ('ranked_floor',),
+        'particles': ('floor_height',),
+        'effect_request': ('area_damage', 'shake_view'),
+        'impact': ('create_remains', 'find_actor_by_id', 'retire_actor'),
+        'ring': ('ring_damage', 'cone_damage'),
+        'ribbon': ('floor_height', 'spawn_ribbon_sprite', 'update_ribbon_sprite', 'release_ribbon_sprite'),
+        'strand': ('ranked_floor',),
+        'player_update': ('acquire_target', 'tick_target', 'floor_height', 'player_contact', 'player_hit', 'fire_player_weapons', 'move_player'),
+        'player_fire': ('find_descriptor', 'create_mission_prop', 'random_primary', 'ranked_floor', 'insert_permanent_sprite'),
+        'rewrite_selector': ('edit_prop', 'random_primary'),
+        'player_camera': ('cast_ray', 'floor_height', 'random_primary',),
+        'mission_tick': ('edit_prop', 'sample_latch', 'select_camera', 'prepare_contacts', 'notify_actor_list', 'notify_nearest', 'process_active',
+                         'queue_actor_message', 'begin_actor_update', 'finish_actor_update',
+                         'clock_pause', 'clock_resume', 'play_ticks'),
+        'rewrite_flight_motion': ('find_target', 'floor_height', 'random_primary', 'retire_actor', 'flight_height', 'emit_impact', 'init_cadence', 'update_cadence'),
+        'rewrite_flight_strategy': ('find_target', 'floor_height', 'random_primary', 'retire_actor', 'flight_height', 'emit_impact', 'init_cadence', 'update_cadence'),
+        'capture_scores': ('find_target', 'target_distance', 'fire_actor_weapon', 'random_primary'),
+        'rewrite_paid_order': ('edit_prop', 'random_primary', 'notify_actor_list', 'queue_actor_message'),
+        'rewrite_prison_turret': ('edit_prop', 'find_target', 'target_distance', 'random_primary', 'notify_actor_list', 'queue_actor_message', 'fire_actor_weapon'),
+    }
+    if name in ('loadout', 'ribbon', 'mission_rules', 'effect_request', 'strand'):
+        flags.extend('-Dfc_'+fn+'=fc_check_'+fn for fn in (
+            'create_record_pool', 'release_record_pool', 'take_record', 'return_record'))
+    if name == 'effect_request':
+        flags.append('-Dfc_request_effect=fc_check_request_effect')
+    if name == 'ring':
+        flags.extend(('-Dfc_create_ring=fc_check_create_ring',
+                      '-Dfc_update_rings=fc_check_update_rings'))
+    if name == 'strand':
+        flags.extend('-Dfc_'+fn+'=fc_check_'+fn for fn in (
+            'update_effect_links', 'fixed_endpoint', 'actor_endpoint', 'build_strand', 'emit_bolt'))
+    if name == 'effect_update':
+        flags.extend('-Dfc_'+fn+'=fc_check_'+fn for fn in (
+            'age_effect', 'update_proximity', 'queue_actor_effect',
+            'set_actor_effect', 'publish_injury_effects'))
+    if name in ('rewrite_cadence_rules', 'rewrite_turret', 'rewrite_prison_turret'):
+        flags.append('-Dfc_update_cadence=fc_test_update_cadence')
+    if name in ('mission_tick', 'mission_tick_script', 'rewrite_selector',
+                'rewrite_paid_order', 'rewrite_prison_turret'):
+        flags.append('-Dfc_set_graph_node_flag=trap_set_graph_node_flag')
+    if name in ('actor_fire', 'player_fire'):
+        flags.extend(('-Dfc_launch_shot=probe_launch_shot', '-Dfc_lead_point=probe_lead_point'))
+        flags.append('-Dfc_model_socket=probe_model_socket')
+    if name == 'actor_fire':
+        flags.append('-Dfc_fire_actor_weapon=fc_test_fire_actor_weapon')
+    if name in ('actor_setup', 'native_schedsvc_rules'):
+        flags.append('-Dfc_prepare_contacts=fc_test_grid_contacts')
+    if name == 'player_fire':
+        flags.extend(('-Dfc_fire_player_weapons=fc_test_fire_player_weapons',
+                      '-Dfc_acquire_target=probe_acquire_target', '-Dfc_normalize=probe_normalize'))
+    flags.extend('-Dfc_'+fn+'=trap_'+fn for fn in traps.get(
+        'mission_tick' if name == 'mission_tick_script' else name, ()))
     switches = {
-        'rewrite_selector': ('ACTOR_MESSAGE',),
-        'rewrite_route_policy': ('ROUTE','COMPACT'),
-        'rewrite_flight_motion': ('FLIGHT','STEERING'),
-        'rewrite_flight_strategy': ('FLIGHT',),
         'rewrite_turret': ('COMPACT',),
-        'rewrite_paid_order': ('MISSION_SCRIPT',),
-        'rewrite_prison_turret': ('MISSION_SCRIPT','ORDERED'),
+        'rewrite_paid_order': ('edit_prop', 'MISSION_SCRIPT',),
+        'rewrite_prison_turret': ('edit_prop', 'MISSION_SCRIPT',),
     }
     flags = [*flags, *('-DFC_TEST_'+key for key in switches.get(name,()))]
     command = [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-UNDEBUG',
-               *flags, '-I', ROOT/'src', '-I', ROOT/'tests', ROOT/test, *(ROOT/c for c in support), '-lm', '-o', program]
+               *flags, '-I', ROOT/'src', '-I', ROOT/'tests', ROOT/test, *inputs, '-lm', '-o', program]
     catalog = name == 'rewrite_actor_callbacks'
     exercise = [program, '--list'] if catalog else [program]
     if mission:
@@ -236,6 +359,13 @@ def run(case, work, cc, mission=None):
             message = result.stderr if separate else result.stdout
             return f'{name}: exit {result.returncode}\n{message.decode(errors="replace")}', ''
     output = result.stdout.decode(errors='replace').strip()
+    if name == 'actor_setup':
+        # The two rejected descriptors must identify their owner and
+        # report the precise cause before the first valid installation.
+        rejections = [line for line in output.splitlines() if line.startswith('Cannot load mission ')]
+        if rejections != ['Cannot load mission actor 7 (invalid actor chunks)',
+                          'Cannot load mission actor 7 (missing reference table)']:
+            return f'{name}: unexpected rejection diagnostics\n{output}', ''
     if name in ('wide_draw', 'wide_draw_full'):
         # A passing world comparison alone cannot show whether every
         # extra draw silently fell back to the general copy.
@@ -294,8 +424,14 @@ def main():
         return 0
     passed = 0
     with tempfile.TemporaryDirectory(prefix='openfc-tests-') as tmp:
+        needs_rust = any(path.endswith('.rs') for _, _, support, _ in selected for path in support)
+        try:
+            provider = host_provider(Path(tmp).resolve()) if needs_rust else None
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            results = pool.map(lambda row: run(row, Path(tmp), args.cc, mission), selected)
+            results = pool.map(lambda row: run(row, Path(tmp), args.cc, mission, provider), selected)
             for case, (error, output) in zip(selected, results):
                 if error:
                     print(error, file=sys.stderr)

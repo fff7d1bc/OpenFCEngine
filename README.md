@@ -61,10 +61,13 @@ in the fight, even with identical inputs.
 ## Build from source
 
 - A 64-bit C and C++ toolchain (GCC or Clang, MinGW-w64 on Windows)
+- Rust and Cargo (tested with Rust 1.100.1)
 - CMake 3.21+ (3.24+ on macOS)
 - Ninja
 - Python 3.10+ (build-time code generation, standard library only)
 - `glslc` for Vulkan on Linux and Windows (optional)
+
+For a Windows build, install the `x86_64-pc-windows-gnu` Rust target.
 
 On Linux, you'll also need `pkg-config` and development files for OpenSSL,
 OpenGL, X11/GLX or Wayland/EGL, and your audio backend (ALSA, PulseAudio

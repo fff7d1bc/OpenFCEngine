@@ -1,7 +1,8 @@
 /* The engine initializes the fixed records without loading a program image. */
-#include "core/startup/native_initial_values.h"
+#include "initial_world.h"
 #include "platform/records.h"
 #include <assert.h>
+#include <string.h>
 
 int main(void) {
     for (unsigned pass=0; pass<2; ++pass) {
@@ -12,8 +13,8 @@ int main(void) {
         assert(fc_get_u32(0x48c988)==0);
         fc_initial_values(world);
         assert(fc_get_u32(0x48c988)==640 && fc_get_u32(0x48c98c)==480);
-        assert(!strcmp(fc_game_pointer(0x488c40),FC_MENU_CONNECTION));
-        assert(!strcmp(fc_game_pointer(0x48c8c4),FC_GEOMETRY_TITLE));
+        assert(!strcmp(fc_game_pointer(0x488c40),"Linked player"));
+        assert(!strcmp(fc_game_pointer(0x48c8c4),"Future Cop LAPD"));
         uint32_t captions=fc_get_u32(0x48b7fc);
         assert(!strcmp(fc_game_pointer(fc_get_u32(captions)),"Standard Camera"));
         assert(!strcmp(fc_game_pointer(fc_get_u32(captions+4*4)),"Sky Camera"));

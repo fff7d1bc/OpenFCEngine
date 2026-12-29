@@ -1,13 +1,11 @@
 /* A stale target triggers a script just before a turret fires. Run the
    class method, pose, inbox and weapon updates. The script, projectile
-   dispatcher and model calls below stand in for the rest of the game. */
-#include "gameplay/weapons/actor_fire.h"
+   dispatcher below stand in for the rest of the game. */
+#include "active_slots.h"
+#include "actor_fire.h"
 #include "gameplay/combat/actor_search.h"
-#include "rendering/models/animation.h"
-#include "gameplay/actors/rewrite_linkstate.h"
-#include "gameplay/ai/rewrite_travel.h"
+#include "gameplay/ai/rewrite_capture_layout.h"
 #include "platform/game_memory.h"
-#include "rendering/models/native_packed.h"
 #include "gameplay/scripts/actor_inbox.h"
 #include "gameplay/scripts/rewrite_expression.h"
 #include "gameplay/actors/actor_lifecycle.h"
@@ -17,17 +15,18 @@
 #include <stdio.h>
 #include <string.h>
 #include "platform/records.h"
-#include "gameplay/actors/native_linkstate.h"
+#include "wreckage_queries.h"
 #include <stdlib.h>
-#include "gameplay/actors/actor_factory.h"
 #include "gameplay/combat/cadence.h"
-#include "math/native_geometry.h"
-#include "math/rewrite_angles.h"
 #include "gameplay/actors/actor_class.h"
 #include "gameplay/actors/rewrite_component_layout.h"
 #include "gameplay/combat/native_cadence.h"
-#include "gameplay/combat/native_combat.h"
 
+#include "math/transform_layout.h"
+#include "component_queries.h"
+
+enum { FC_POSE_INHIBITED=4, FC_POSE_TRACKING=1, FC_POSE_USE_CADENCE=16,
+       FC_POSE_ENABLE_COMMAND=45 };
 /* The component and model fixtures share one page. */
 static _Alignas(uint32_t) uint8_t ram[65536];
 enum {
@@ -35,7 +34,7 @@ enum {
     OLD=0x21000, NEW=0x22000, MODEL=0x23000, CONFIG=0x24000,
     SCRIPT=0x25000, TABLE=0x26000
 };
-static unsigned commands,scripts,shots,angles,transforms,captures;
+static unsigned commands,scripts,shots,captures;
 static int stale;
 
 void fc_test_compact(uint32_t actor,unsigned index) {
@@ -54,6 +53,12 @@ void fc_test_compact(uint32_t actor,unsigned index) {
    Install a new target and turn on tracking before the tick resumes. */
 uint32_t fc_run_expression(uint32_t program,uint32_t event,uint32_t initial,uint32_t owner) {
     assert(program==SCRIPT && !event && !initial && owner==TURRET);
+    if (fc_get_u8(TURRET+PC_ACTOR_CLASS)==FC_CLASS_CAPTURE) {
+        assert(fc_get_u8(TURRET+PC_CAPTURE_SIDE)==1);
+        ++captures;
+        fc_set_u32(TURRET+PC_COMPONENT_LINK,NEW);
+        return 0;
+    }
     assert(commands==2 && !scripts && !shots && !fc_get_u32(TURRET+PC_COMPONENT_TARGET));
     assert(fc_get_u8(FIRE+PC_CADENCE_PENDING) && !fc_get_u16(FIRE+PC_CADENCE_SHOTS));
     ++scripts;
@@ -69,88 +74,34 @@ uint8_t fc_fire_actor_weapon(uint32_t weapon,uint32_t actor,uint32_t parent,uint
     ++shots;
     return 1;
 }
-uint32_t fc_heading(uint32_t z,uint32_t x,const volatile uint32_t *knots) {
-    assert(knots && knots==pc_bearing_knots());
-    assert(shots==1 && !stale && z==300 && x==50);
-    ++angles;
-    return 40u<<12;
-}
-void fc_rotate_axes(volatile uint32_t basis[9],FcRotationSpace space,
-                    uint32_t yaw,uint32_t pitch,uint32_t roll,
-                    const volatile uint16_t *quarter) {
-    assert(space==FC_WORLD_ROTATION && quarter && quarter==pc_quarter_wave());
-    assert(angles==1 && yaw==fc_get_u16(TURRET+PC_COMPONENT_YAW));
-    assert(!pitch && !roll && basis==fc_game_pointer(TURRET+PC_ACTOR_BASIS));
-    fc_set_u32(TURRET+PC_COMPONENT_FORWARD,123);
-}
-void fc_model_point(const void *pose,const void *point,void *out) {
-    ++transforms;
-    assert(pose==fc_game_pointer(TURRET+PC_ACTOR_BASIS));
-    assert(point==fc_game_pointer(pc_contact_boxes(TABLE,2)));
-    assert(out==fc_game_pointer(TURRET+PC_ACTOR_BOUND_CENTER));
-}
-void fc_touch_capture_point(uint32_t actor,uint32_t entrant) {
-    assert(actor==TURRET && entrant==NEW);
-    ++captures;
-    fc_set_u32(TURRET+PC_COMPONENT_LINK,NEW);
-}
-
 uint32_t fc_common_actor_method(FcActorMessage message) { (void)message; abort(); }
-uint32_t fc_find_actor_by_id(uint32_t identity) { (void)identity; abort(); }
-void fc_unregister_support(uint32_t actor) { (void)actor; abort(); }
 uint32_t fc_find_target(uint32_t source,FcTargetQuery query) {
     (void)source; (void)query; abort();
-}
-uint32_t fc_vector_length(const volatile uint32_t point[3]) {
-    (void)point;
-    abort();
-}
-uint32_t fc_clip_step(uint32_t actor,uint32_t state,uint32_t elapsed,uint32_t selector) {
-    (void)actor; (void)state; (void)elapsed; (void)selector; abort();
-}
-void fc_frame_bounds(uint32_t instance,uint32_t frame) {
-    (void)instance; (void)frame; abort();
 }
 uint32_t fc_random_primary(void) { assert(0); return 0; }
 uint32_t fc_target_distance(uint32_t source,uint32_t target,uint32_t radius,uint32_t cutoff) {
     (void)source; (void)target; (void)radius; (void)cutoff;
     abort();
 }
-void fc_bind_model(uint32_t view,uint32_t model,uint32_t flags) {
-    (void)view; (void)model; (void)flags; abort();
-}
-
-/* This test starts with an existing gun. Construction is covered separately. */
-uint32_t fc_create_local_actor(const FcActorRequest *request) { (void)request; abort(); }
-uint32_t fc_create_setup_actor(const FcActorSetup *setup) { (void)setup; abort(); }
-uint32_t fc_create_actor(uint32_t request) { (void)request; abort(); }
-uint32_t fc_ranked_floor(const volatile uint32_t point[3],int32_t rank) {
-    (void)point; (void)rank; abort();
-}
-void fc_model_socket(uint32_t instance,uint32_t slot,void *out) {
-    (void)instance; (void)slot; (void)out; abort();
-}
-void fc_register_support(uint32_t actor,uint8_t material) { (void)actor; (void)material; abort(); }
-void fc_clip_initialize(uint32_t header,uint32_t state,int forward,uint32_t index) {
-    (void)header; (void)state; (void)forward; (void)index; abort();
-}
-void fc_sincos(uint32_t phase,const volatile uint16_t *quarter,volatile uint32_t *s,volatile uint32_t *c) {
-    (void)phase; (void)quarter; (void)s; (void)c; abort();
-}
-
 static uint32_t send_method(unsigned method,unsigned value) {
     uint32_t result=fc_aiming_component_method(fc_actor_message(method,TURRET,value,0));
     return result;
 }
 static void burst(unsigned elapsed,int reused) {
     memset(ram,0,sizeof ram);
-    commands=scripts=shots=angles=transforms=captures=0;
+    fc_test_reset_active();
+    commands=scripts=shots=captures=0;
     stale=reused;
     fc_set_u8(TURRET+PC_ACTOR_CLASS,FC_CLASS_TURRET);
     fc_set_u8(TURRET+PC_COMPONENT_FLAGS,FC_POSE_INHIBITED);
     fc_set_u16(TURRET+PC_COMPONENT_RATE,3);
     fc_set_u16(TURRET+PC_COMPONENT_FRAME,2);
     fc_set_u32(MODEL+PC_MODEL_CONTACT_BOXES,TABLE);
+    fc_set_u16(pc_contact_boxes(TABLE,2)+2,3);
+    /* Synthetic octant and quarter-wave samples for this turn. */
+    for (unsigned i=0;i<18;i++) fc_set_u32(PC_BEARING_KNOTS+i*4,40u<<20);
+    fc_set_u16(PC_QUARTER_WAVE+2*24,500);
+    fc_set_u16(PC_QUARTER_WAVE+2*(1024-24),32000);
     fc_set_u32(TURRET+PC_ACTOR_BOUND_CENTER,20);
     fc_set_u32(TURRET+PC_ACTOR_BOUND_CENTER+8,100);
     fc_set_u32(NEW+PC_ACTOR_BOUND_CENTER,70);
@@ -161,8 +112,8 @@ static void burst(unsigned elapsed,int reused) {
     fc_set_u32(TURRET+PC_COMPONENT_TARGET_ID,10);
     fc_set_u32(TURRET+PC_CADENCE_SCRIPT,SCRIPT);
     fc_set_u8(SCRIPT,1);
-    fc_set_u32(0x50e424,200);
-    fc_set_u32(PC_ACTIVE_COUNT,190);
+    fc_test_set_active_limit(200);
+    fc_test_set_active_count(190);
     fc_set_u16(FIRE+PC_CADENCE_CHARGES,1);
     fc_set_u8(FIRE+PC_CADENCE_FIELD,1);
     fc_set_u16(FIRE+PC_CADENCE_FLAGS,FC_CADENCE_DISABLED|FC_CADENCE_NOTIFY_LOSS);
@@ -187,30 +138,33 @@ static void burst(unsigned elapsed,int reused) {
     /* With nine slots available the cadence must leave even an enable
        command in the inbox. The next update sees a newly freed slot. */
     fc_set_u32(FIRE+PC_CADENCE_CONFIG,CONFIG);
-    fc_set_u32(PC_ACTIVE_COUNT,191);
+    fc_test_set_active_count(191);
     assert(!fc_update_cadence(FIRE,8,TURRET,0,1));
     assert(!commands && fc_get_u8(pc_inbox_slot(TURRET,1))==FC_CADENCE_FIRST_COMMAND);
     assert(fc_get_u16(FIRE+PC_CADENCE_TICKS)==592);
     fc_set_u32(FIRE+PC_CADENCE_CONFIG,0);
-    fc_set_u32(PC_ACTIVE_COUNT,190);
+    fc_test_set_active_count(190);
     send_method(FC_ACTOR_TICK_METHOD,8);
     assert(commands==2 && !fc_get_u8(TURRET+PC_ACTOR_INBOX));
     assert(fc_get_u16(FIRE+PC_CADENCE_TICKS)==600 && !fc_get_u16(FIRE+PC_CADENCE_SHOTS));
     assert(!fc_get_u8(FIRE+PC_CADENCE_PENDING));
     send_method(FC_ACTOR_TICK_METHOD,1);
     assert(!fc_get_u16(FIRE+PC_CADENCE_TICKS) && fc_get_u16(FIRE+PC_CADENCE_SHOTS)==1);
-    assert(!fc_get_u8(FIRE+PC_CADENCE_PENDING) && !scripts && !shots && !angles);
+    assert(!fc_get_u8(FIRE+PC_CADENCE_PENDING) && !scripts && !shots);
     if (!elapsed) puts("At 600 the turret waits. At 601 the burst refills without firing.");
     fc_wreckage_motion(73);
     send_method(FC_ACTOR_TICK_METHOD,elapsed);
     /* Only the live, moving gun rotates. */
     assert(fc_wreckage_tag(FC_ACTOR_LINKED_MODEL,0,0,0)==
            (reused||!elapsed?73:(uint8_t)(TURRET+PC_ACTOR_BASIS)));
-    assert(scripts==1 && shots==1 && angles==!reused && transforms==!reused);
+    assert(scripts==1 && shots==1);
+    /* A live target refreshes the center even on a zero-duration tick. */
+    assert(fc_get_u32(TURRET+PC_ACTOR_CENTER_Y)==(reused?0:48));
     assert(fc_get_u16(TURRET+PC_COMPONENT_YAW)==(reused?0:3*elapsed));
-    assert(fc_get_u32(TURRET+PC_COMPONENT_DIRECTION)==(reused?0:123));
-    printf("Next call, elapsed %u, callback target %s, aim requests %u, yaw %u\n",
-           elapsed,reused?"stale":"live",angles,(unsigned)fc_get_u16(TURRET+PC_COMPONENT_YAW));
+    assert(fc_get_u32(TURRET+PC_COMPONENT_DIRECTION)==(reused||!elapsed?0:1000));
+    assert(fc_get_u32(TURRET+PC_COMPONENT_DIRECTION+8)==(reused?0:elapsed?64000:65536));
+    printf("Next call, elapsed %u, callback target %s, center Y %u, yaw %u\n",
+           elapsed,reused?"stale":"live",fc_get_u32(TURRET+PC_ACTOR_CENTER_Y),(unsigned)fc_get_u16(TURRET+PC_COMPONENT_YAW));
 }
 int main(void) {
     assert(fc_game_storage_begin());
@@ -219,7 +173,14 @@ int main(void) {
     burst(8,0);
     burst(8,1);
     assert(send_method(FC_ACTOR_QUERY_METHOD,NEW)==1 && !captures);
+    /* A capture script can replace the link before the same query
+       checks whether the actor is now a component. */
     fc_set_u8(TURRET+PC_ACTOR_CLASS,FC_CLASS_CAPTURE);
+    fc_set_u8(NEW+PC_ACTOR_CLASS,FC_CLASS_ANIMATED);
+    fc_set_u8(NEW+PC_ACTOR_TEAM,7);
+    fc_set_u8(TURRET+PC_CAPTURE_TEAMS,7);
+    fc_set_u32(TURRET+PC_CAPTURE_PAIR,OLD);
+    fc_set_u32(TURRET+PC_ACTOR_FLAGS,0x100000);
     assert(!send_method(FC_ACTOR_QUERY_METHOD,NEW) && captures==1);
     fc_game_storage_end();
     return 0;

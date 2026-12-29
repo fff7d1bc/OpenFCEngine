@@ -17,6 +17,26 @@ def names(filename, pattern):
 
 
 MODULE = r'src/(?:[a-z0-9_]+/)*[a-z0-9_]+'
+# The same explicit list drives CMake, offline checks and source exports.
+RUST = tuple((TOOLS/'rust.txt').read_text(encoding='ascii').splitlines())
+
+
+def rust_inputs():
+    """Keep the crate closed over the declared sources, including nested modules."""
+    require(RUST[:3] == ('rust/Cargo.toml', 'rust/Cargo.lock', 'rust/src/lib.rs')
+            and len(RUST) == len(set(RUST)) and RUST[3:] == tuple(sorted(RUST[3:]))
+            and all(re.fullmatch(r'rust/src/(?:[a-z0-9_]+/)*[a-z0-9_]+\.rs', name)
+                    for name in RUST[2:]), 'Invalid Rust input list')
+    # Cargo puts local test artifacts in rust/target. Never walk that
+    # directory or accept a symlink to it as part of the crate.
+    crate = ROOT/'rust'
+    require(not crate.is_symlink() and not (crate/'src').is_symlink(), 'Linked Rust inputs')
+    files = {path.relative_to(ROOT).as_posix() for path in crate.iterdir()
+             if path.is_symlink() or path.name not in ('src', 'target') or not path.is_dir()}
+    files.update(path.relative_to(ROOT).as_posix() for path in (crate/'src').rglob('*')
+                 if path.is_symlink() or not path.is_dir())
+    require(files == set(RUST), 'Unexpected or missing Rust inputs '+str(sorted(files ^ set(RUST))))
+    return RUST
 
 
 def engine():
@@ -33,9 +53,19 @@ def includes():
     return files
 
 
+def test_headers():
+    """Only native test executables may include the old C call shapes."""
+    headers = names('test_headers.txt', r'tests/(?:[a-z0-9_]+/)*[a-z0-9_]+\.h')
+    require(not any(h.startswith(('tests/fixtures/', 'tests/lab/')) for h in headers),
+            'Private fixture in desktop inputs')
+    require({Path(n).name.casefold() for n in headers}.isdisjoint(
+            Path(n).name.casefold() for n in includes()), 'Ambiguous engine and test header')
+    return headers
+
+
 def checks():
     """Keep test IDs unique and support files in their declared link order."""
-    modules = set(engine())
+    modules = set(engine()) | set(RUST[2:]) | {'tests/game_memory.c'}
     seen = set()
     lines = (TOOLS/'checks.txt').read_text(encoding='ascii').splitlines()
     require(lines, 'Empty checks.txt')
@@ -44,6 +74,7 @@ def checks():
         leaf = Path(test).name.casefold()
         require(re.fullmatch(r'tests/(?:[a-z0-9_]+/)*[a-z0-9_]+_test\.c', test)
                 and leaf not in seen and len(support) == len(set(support))
+                and ('tests/game_memory.c' not in support or 'rust/src/records/storage.rs' in support)
                 and set(support) <= modules, 'Invalid test specification '+line)
         seen.add(leaf)
         yield test, support

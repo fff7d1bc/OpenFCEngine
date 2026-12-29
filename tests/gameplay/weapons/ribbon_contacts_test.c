@@ -1,30 +1,32 @@
 /* Exercise the requests through real point and chain callbacks.
    Test doubles change live ownership, target flags and the roster. */
+#include "active_slots.h"
 #include "record_setup.h"
 #include <assert.h>
 #include "gameplay/actors/actor_callbacks.h"
-#include "gameplay/physics/terrain_ray.h"
+#include "terrain_queries.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/weapons/rewrite_area_layout.h"
 #include "gameplay/weapons/rewrite_dispatch_layout.h"
-#include "gameplay/weapons/weapon_effects.h"
 #include "math/native_math.h"
 #include "math/normal_table.h"
 #include "platform/records.h"
 #include "rendering/effects/effect_callbacks.h"
 #include "rendering/effects/effect_request.h"
-#include "rendering/effects/record_pool.h"
-#include "rendering/models/model_draw.h"
+#include "record_pool_queries.h"
+void fc_shot_point(uint32_t source,uint32_t parent,uint32_t target,uint32_t model,uint8_t socket,uint32_t amount);
+void fc_trace_mounts(void (*replace)(uint32_t,uint32_t),void (*socket)(uint32_t,uint32_t));
+
 
 enum {
     NODE=TEST_RECORD(0),SOURCE=TEST_RECORD(0x1000),OTHER=TEST_RECORD(0x2000),TARGET=TEST_RECORD(0x3000),MODEL=TEST_RECORD(0x4000),
     AMOUNT=TEST_RECORD(0x5000),LINK=TEST_RECORD(0x6000),OWNER=TEST_RECORD(0x7000),DEFINITION=TEST_RECORD(0x8000),LEAF=TEST_RECORD(0x9000),
     PLAYER=TEST_RECORD(0xa000),EFFECT=TEST_RECORD(0xb000),OLDER=TEST_RECORD(0xc000),ROOTS=TEST_RECORD(0x10000)
 };
-enum { CENTER=1,TAKE,SOCKET,BANK,EFFECT_REQ,IMPACT,FINAL,RAY };
+enum { CENTER=1,TAKE,SOCKET,EFFECT_REQ,IMPACT,FINAL,RAY };
 static struct {
     uint32_t fail,hit,change,detach,clip[3],far;
-    uint32_t views,allocations,sockets,bank,issued,impacts,finals,rays,events[320],count;
+    uint32_t views,allocations,sockets,issued,impacts,finals,rays,events[320],count;
     uint32_t view[3],from[12][3],to[12][3],actors[96][5],effect[96][13];
 } seen;
 static void record(unsigned event) {
@@ -37,10 +39,9 @@ uint32_t fc_take_record(uint32_t pool) {
     seen.allocations++;
     return (seen.fail&1)?0:NODE;
 }
-void fc_model_socket(uint32_t model,uint32_t slot,void *out) {
+static void observe_socket(uint32_t model,uint32_t slot) {
     record(SOCKET);
     assert(model==MODEL && slot<128);
-    memcpy(out,(uint32_t[]){16,48,64},12);
     seen.sockets++;
 }
 void fc_effect_center(uint32_t player,volatile uint32_t point[3]) {
@@ -49,11 +50,6 @@ void fc_effect_center(uint32_t player,volatile uint32_t point[3]) {
     seen.view[seen.views++]=player;
     point[0]=player || seen.far?0x60000:0;
     point[1]=point[2]=0;
-}
-uint32_t fc_matches_player_impact(uint32_t source) {
-    record(BANK);
-    seen.bank=source;
-    return source==SOURCE;
 }
 uint32_t fc_request_effect(uint32_t source,uint32_t code,const void *overrides,
                            uint32_t bank,uint32_t handler) {
@@ -88,7 +84,7 @@ uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
     impact[4]=message.impact->kind;
     if (seen.change) {
         fc_set_u8(NODE+PC_POINT_FLAGS,FC_POINT_STOP_AFTER_HIT);
-        fc_set_u32(PC_ACTIVE_COUNT,2);
+        fc_test_set_active_count(2);
         fc_set_u16(NODE+PC_AREA_AMOUNT,81);
     }
     return 17;
@@ -100,7 +96,7 @@ uint32_t fc_effect_dispatch(enum FcEffectHandler handler,FcEffectMessage message
     if (seen.detach) fc_set_u32(NODE+PC_AREA_SOURCE,0);
     return 0;
 }
-uint32_t fc_cast_ray(const void *start,const void *end,void *hit,void *height,uint32_t mode) {
+static uint32_t trace(const void *start,const void *end,void *hit,void *height,uint32_t mode) {
     record(RAY);
     assert(mode==1 && !height && hit && seen.rays<12);
     memcpy(seen.from[seen.rays],start,12);
@@ -120,7 +116,7 @@ static void setup(unsigned count) {
     memset(&seen,0,sizeof seen);
     memset(fc_game_pointer(NODE),0,0x10000);
     fc_set_u32(PC_PLAYER_COUNT,2);
-    fc_set_u32(PC_ACTIVE_COUNT,0);
+    fc_test_set_active_count(0);
     fc_set_u32(PC_AREA_POINTS+PC_AREA_LIST_FIRST,0);
     fc_set_u32(PC_AREA_PENDING_SOURCE,0);
     fc_set_u32(OWNER+PC_FX_DEFINITION,DEFINITION);
@@ -143,6 +139,7 @@ static void setup(unsigned count) {
     fc_set_u16(SOURCE+PC_ACTOR_NUMBER,14);
     fc_set_u8(SOURCE+PC_ACTOR_TEAM,1);
     fc_set_u32(MODEL+28+8,65536);
+    memcpy(fc_game_pointer(MODEL+40),(uint32_t[]){16,48,64},12);
     fc_set_u16(AMOUNT,70);
     fc_set_u8(AMOUNT+14,11);
     fc_set_u8(AMOUNT+15,12);
@@ -154,7 +151,7 @@ static void setup(unsigned count) {
         fc_set_u16(leaf(i)+PC_LEAF_RADIUS,1024+i);
     }
     for (unsigned i=0;i<12;i++) {
-        fc_set_u32(PC_ACTIVE_SLOTS+4*i,actor(i));
+        fc_test_set_active_slot(i,actor(i));
         fc_set_u32(actor(i)+PC_ACTOR_METHOD,FC_ACTOR_FLIGHT);
         fc_set_u32(actor(i)+PC_ACTOR_ID,50+i);
         fc_set_u16(actor(i)+PC_ACTOR_NUMBER,61+i);
@@ -178,6 +175,8 @@ static void requests(void) {
     seen.change=1;
     fc_shot_point(SOURCE,OTHER,TARGET,MODEL,3,AMOUNT);
     assert(seen.views==2 && seen.allocations==1 && seen.issued==1 && seen.sockets==1);
+    assert(seen.effect[0][2]==1);
+    assert(fc_get_u32(NODE+PC_AREA_ORIGIN)==16 && fc_get_u32(NODE+PC_AREA_ORIGIN+8)==64);
     assert(seen.effect[0][5]==96 && seen.effect[0][10]==3 && seen.effect[0][11]==MODEL);
     assert(fc_get_u32(NODE+PC_AREA_PARENT)==OTHER && fc_get_u16(NODE+PC_AREA_AMOUNT)==72);
     assert(fc_get_u32(NODE+PC_AREA_SOURCE_ID)==28 && fc_get_u32(NODE+PC_AREA_RECIPIENT_ID)==50);
@@ -208,6 +207,7 @@ static void points(void) {
     assert(!seen.finals && seen.impacts==3 && seen.rays==2 && seen.issued==1);
     assert(seen.actors[0][3]==21 && seen.actors[1][3]==81 && seen.actors[2][0]==actor(1));
     assert(fc_get_u8(LEAF+PC_LEAF_LIFE)==10 && !fc_get_u8(leaf(1)+PC_LEAF_LIFE));
+    assert(seen.effect[0][2]==1);
     assert(seen.effect[0][9]==3072 && seen.effect[0][6]==1025*16);
     point(1,1);
     assert(seen.finals==1 && (fc_get_u8(NODE+PC_POINT_FLAGS)&FC_AREA_ENDING));
@@ -247,7 +247,7 @@ static void chains(void) {
     assert(fc_get_u32(leaf(1)+PC_LEAF_X)==0x5000 && fc_get_u8(leaf(2)+PC_LEAF_FLAGS)==1);
     assert(seen.effect[0][6]==1024*16);
     setup(2);
-    fc_set_u32(PC_ACTIVE_COUNT,12);
+    fc_test_set_active_count(12);
     for (unsigned i=1;i<12;i++) fc_set_u32(actor(i)+PC_ACTOR_BOUND_CENTER,i&1?0x6000:0x8000);
     chain(1,3);
     assert(seen.impacts==10 && seen.actors[0][0]==actor(1));
@@ -257,6 +257,8 @@ static void chains(void) {
 }
 int main(void) {
     assert(fc_test_world_begin());
+    fc_trace_mounts(NULL,observe_socket);
+    fc_test_terrain(NULL,NULL,trace,NULL);
     roots();
     requests();
     points();

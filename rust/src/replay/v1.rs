@@ -1,0 +1,480 @@
+//! A v1 line is bound to its position by the checksum of its body,
+//! which includes the decimal sequence number. Only commands change
+//! playback. Observations must never advance the input clock.
+use super::{Details, LINE, MAX_FILE, NOTE, Recording, Timeline};
+use crate::{
+    file_crc::crc32,
+    profile::{progress, settings::Camera},
+};
+
+pub struct Lines<F> {
+    read: F,
+    block: [u8; 8192],
+    at: usize,
+    end: usize,
+    unread: usize,
+    next: u32,
+}
+
+pub struct Row<'a> {
+    pub kind: u8,
+    pub fields: &'a str,
+}
+
+impl<F: FnMut(&mut [u8]) -> bool> Lines<F> {
+    pub fn new(read: F, length: usize) -> Option<Self> {
+        (1..=MAX_FILE).contains(&length).then_some(Self {
+            read,
+            block: [0; 8192],
+            at: 0,
+            end: 0,
+            unread: length,
+            next: 0,
+        })
+    }
+
+    pub fn more(&self) -> bool {
+        self.at != self.end || self.unread != 0
+    }
+
+    pub fn read<'a>(&mut self, line: &'a mut [u8; LINE]) -> Option<Row<'a>> {
+        let mut used = 0;
+        loop {
+            if self.at == self.end {
+                self.end = self.unread.min(self.block.len());
+                if self.end == 0 || !(self.read)(&mut self.block[..self.end]) {
+                    return None;
+                }
+                self.at = 0;
+                self.unread -= self.end;
+            }
+            let available = &self.block[self.at..self.end];
+            let newline = available.iter().position(|&b| b == b'\n');
+            let n = newline.unwrap_or(available.len());
+            // The original line buffer also reserves a newline and terminator.
+            if used + n + 2 > LINE {
+                return None;
+            }
+            line[used..used + n].copy_from_slice(&available[..n]);
+            self.at += n;
+            used += n;
+            if newline.is_some() {
+                self.at += 1;
+                let (index, row) = decode(&line[..used])?;
+                if index != self.next {
+                    return None;
+                }
+                self.next += 1;
+                return Some(row);
+            }
+        }
+    }
+}
+
+fn nibble(x: u8) -> Option<u8> {
+    match x {
+        b'0'..=b'9' => Some(x - b'0'),
+        b'a'..=b'f' => Some(x - b'a' + 10),
+        _ => None,
+    }
+}
+
+fn hex(word: &[u8]) -> Option<u32> {
+    word.iter()
+        .try_fold(0, |v, &b| Some((v << 4) | u32::from(nibble(b)?)))
+}
+
+fn bytes(text: &str, out: &mut [u8]) -> Option<()> {
+    if text.len() != 2 * out.len() {
+        return None;
+    }
+    for (pair, b) in text.as_bytes().as_chunks::<2>().0.iter().zip(out) {
+        *b = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    }
+    Some(())
+}
+
+fn decimal(s: &str) -> Option<u32> {
+    if !s.as_bytes().first()?.is_ascii_digit() {
+        return None;
+    }
+    s.parse().ok()
+}
+
+fn canonical(s: &str) -> Option<u32> {
+    if s.len() > 1 && s.starts_with('0') {
+        return None;
+    }
+    decimal(s)
+}
+
+pub fn decode(line: &[u8]) -> Option<(u32, Row<'_>)> {
+    if line.len() < 15
+        || line[8] != b' '
+        || !line.is_ascii()
+        || line.contains(&0)
+        || hex(&line[..8])? != crc32(&line[9..])
+    {
+        return None;
+    }
+    let body = core::str::from_utf8(&line[10..]).ok()?;
+    let (ordinal, fields) = body.strip_prefix(" n=")?.split_once(' ')?;
+    Some((
+        canonical(ordinal)?,
+        Row {
+            kind: line[9],
+            fields,
+        },
+    ))
+}
+
+fn digest(text: &str, target: &mut [u8; 65]) -> Option<()> {
+    if text.len() != 64 || !text.bytes().all(|b| nibble(b).is_some()) {
+        return None;
+    }
+    target[..64].copy_from_slice(text.as_bytes());
+    Some(())
+}
+
+pub fn cameras(text: &str) -> Option<[Camera; 2]> {
+    let mut raw = [0; 8];
+    bytes(text, &mut raw)?;
+    let choices = raw.as_chunks::<4>().0;
+    let pair = core::array::from_fn(|i| {
+        let [start, cycle, mission, last] = choices[i];
+        Camera {
+            start,
+            cycle,
+            mission,
+            last,
+        }
+    });
+    pair.iter().all(|c| c.valid()).then_some(pair)
+}
+
+fn flag(value: &mut u8) -> Option<()> {
+    if *value != 0 {
+        return None;
+    }
+    *value = 1;
+    Some(())
+}
+
+fn header(row: Row<'_>) -> Option<Recording> {
+    if row.kind != b'H' {
+        return None;
+    }
+    let mut r = Recording::empty();
+    let mut fields = row.fields.split(' ');
+    if fields.next()? != "version=1" {
+        return None;
+    }
+    digest(fields.next()?.strip_prefix("exe=")?, &mut r.exe)?;
+    let name = fields.next()?.strip_prefix("archive=")?;
+    if name.is_empty()
+        || name.len() >= r.archive.len()
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    r.archive[..name.len()].copy_from_slice(name.as_bytes());
+    digest(fields.next()?.strip_prefix("sha=")?, &mut r.sha)?;
+    bytes(fields.next()?.strip_prefix("progress=")?, &mut r.progress)?;
+    if !progress::supported(&r.progress) {
+        return None;
+    }
+    for ext in fields {
+        match ext {
+            "assisted=1" => flag(&mut r.assisted)?,
+            "custom=1" => flag(&mut r.custom)?,
+            "pads=1" => flag(&mut r.pads)?,
+            "spawns=1" => flag(&mut r.spawns)?,
+            "debris=1" => flag(&mut r.debris)?,
+            s if s.starts_with("cameras=") => {
+                flag(&mut r.has_cameras)?;
+                r.cameras = cameras(&s[8..])?;
+            }
+            s if s.starts_with("carry=") => {
+                flag(&mut r.has_carry)?;
+                let words = s.strip_prefix("carry=")?.as_bytes();
+                if words.len() != 8 * r.carry.len() {
+                    return None;
+                }
+                for (v, w) in r.carry.iter_mut().zip(words.as_chunks::<8>().0) {
+                    *v = hex(w)?;
+                }
+            }
+            _ => return None,
+        }
+    }
+    if r.custom != 0 && !progress::custom_source(&r.progress, name) {
+        return None;
+    }
+    Some(r)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+#[derive(Default)]
+pub struct Input {
+    pub tick: u32,
+    pub clock: u32,
+    pub delta: u32,
+    pub actions: [u32; 2],
+    pub other: u32,
+}
+
+impl Input {
+    pub fn parse(fields: &str) -> Option<Self> {
+        let mut words = fields.split(' ');
+        let mut num = |key: &str| decimal(words.next()?.strip_prefix(key)?);
+        let sample = Self {
+            tick: num("tick=")?,
+            clock: num("clock=")?,
+            delta: num("delta=")?,
+            actions: [num("a=")?, num("b=")?],
+            other: num("other=")?,
+        };
+        (sample.delta <= 60).then_some(sample)
+    }
+}
+
+pub enum Dialog {
+    Leave,
+    Resume(Option<[Camera; 2]>),
+}
+
+pub fn dialog(fields: &str, tick: u32) -> Option<Dialog> {
+    let (n, action) = fields.strip_prefix("tick=")?.split_once(" action=")?;
+    // Earlier recordings sometimes padded the tick with leading zeros.
+    if decimal(n)? != tick {
+        return None;
+    }
+    Some(match action {
+        "leave" => Dialog::Leave,
+        "resume" => Dialog::Resume(None),
+        a => Dialog::Resume(Some(cameras(a.strip_prefix("resume cameras=")?)?)),
+    })
+}
+
+pub fn note_char(c: u8) -> bool {
+    c.is_ascii_uppercase() || c.is_ascii_digit() || b" -.:?/!,<>'%+_|".contains(&c)
+}
+
+fn after_tick<'a>(s: &'a str, tick: u32, separator: &str) -> Option<&'a str> {
+    let (n, tail) = s.strip_prefix("tick=")?.split_once(separator)?;
+    (canonical(n)? == tick).then_some(tail)
+}
+
+pub fn note(fields: &str, tick: u32) -> Option<[u8; NOTE + 1]> {
+    let mut text = [0; NOTE + 1];
+    let suffix = after_tick(fields, tick, " kind=bookmark")?;
+    if !suffix.is_empty() {
+        let encoded = suffix.strip_prefix(" text=")?;
+        if encoded.is_empty() || encoded.len() > 2 * NOTE {
+            return None;
+        }
+        let chars = &mut text[..encoded.len() / 2];
+        bytes(encoded, chars)?;
+        if !chars.iter().copied().all(note_char) {
+            return None;
+        }
+    }
+    Some(text)
+}
+
+pub fn map_clock(fields: &str, tick: u32) -> Option<u32> {
+    if tick == 0 {
+        return None;
+    }
+    canonical(after_tick(fields, tick, " kind=map-clock clock=")?)
+}
+
+/// A window close in Pause has no dialog command. Older files can have a
+/// real Resume followed by a normal exit on that same tick.
+pub fn ending(fields: &str) -> Option<(u32, &str, bool)> {
+    let (n, tail) = fields.strip_prefix("tick=")?.split_once(" reason=")?;
+    let tick = canonical(n)?;
+    let (reason, paused) = match tail {
+        "window-close pause=1" => ("window-close", true),
+        other => (other, false),
+    };
+    (tick > 0
+        && (1..=31).contains(&reason.len())
+        && reason.bytes().all(|c| c.is_ascii_lowercase() || c == b'-'))
+    .then_some((tick, reason, paused))
+}
+
+#[derive(Default)]
+struct Sequence {
+    seeded: bool,
+    marked: bool,
+    last_clock: u32,
+    dialog: u32,
+    leaving: bool,
+    ended: bool,
+}
+
+pub fn seed(fields: &str) -> Option<u32> {
+    decimal(fields.strip_prefix("seed=")?.split(' ').next()?)
+}
+
+pub fn assist(fields: &str, tick: u32) -> Option<u32> {
+    let (n, digits) = fields.strip_prefix("tick=")?.split_once(" action=")?;
+    let id = canonical(digits)?;
+    (decimal(n)? == tick && (1..=10).contains(&id)).then_some(id)
+}
+
+fn observed(fields: &str) -> Option<u32> {
+    decimal(fields.strip_prefix("tick=")?.split(' ').next()?)
+}
+
+impl Sequence {
+    fn observe(
+        &mut self,
+        fields: &str,
+        r: &mut Recording,
+        details: Option<&mut Details>,
+    ) -> Option<()> {
+        // Preserve even a mark-like extension from a future recorder when
+        // evaluating automatic retention. This can only protect a file.
+        self.marked |= fields.contains(" kind=mark") || fields.contains(" kind=bookmark");
+        if fields.contains(" kind=map-clock") {
+            map_clock(fields, r.ticks)?;
+            if self.last_clock == r.ticks {
+                return None;
+            }
+            self.last_clock = r.ticks;
+            r.map_clocks += 1;
+        }
+        let text = if fields.contains(" kind=bookmark") {
+            note(fields, r.ticks)?
+        } else if fields
+            .split_once(" kind=")
+            .is_some_and(|(_, v)| v == "mark")
+        {
+            if observed(fields)? != r.ticks {
+                return None;
+            }
+            [0; NOTE + 1]
+        } else {
+            return Some(());
+        };
+        // Check even the notes beyond the display limit.
+        if let Some(d) = details {
+            d.remember(r.ticks, text);
+        }
+        Some(())
+    }
+
+    fn advance(
+        &mut self,
+        row: Row<'_>,
+        r: &mut Recording,
+        details: Option<&mut Details>,
+        timeline: Option<&mut Timeline>,
+    ) -> Option<()> {
+        let fields = row.fields;
+        let tick = r.ticks;
+        if self.ended || (self.leaving && matches!(row.kind, b'T' | b'D' | b'A')) {
+            return None;
+        }
+        match row.kind {
+            b'B' if tick == 0 => {
+                let [b'1'..=b'4'] = fields.strip_prefix("blocks=")?.as_bytes() else {
+                    return None;
+                };
+                *r.batches.get_mut(r.batch_count as usize)? = fields.as_bytes()[7] - b'0';
+                r.batch_count += 1;
+            }
+            b'S' => {
+                seed(fields)?;
+                self.seeded = true;
+            }
+            b'T' if self.seeded => {
+                let sample = Input::parse(fields)?;
+                if sample.tick != tick + 1 {
+                    return None;
+                }
+                r.ticks = sample.tick;
+                if let Some(d) = details {
+                    d.elapsed += u64::from(sample.delta);
+                }
+                if let Some(t) = timeline {
+                    t.advance(sample.tick, sample.delta);
+                }
+            }
+            b'P' if tick != 0 && observed(fields)? == tick => r.states += 1,
+            b'E' => self.observe(fields, r, details)?,
+            b'D' => {
+                self.leaving = matches!(dialog(fields, tick)?, Dialog::Leave);
+                self.dialog = tick;
+            }
+            b'A' => {
+                assist(fields, tick)?;
+            }
+            b'F' => (),
+            b'Z' => {
+                let (n, reason, paused) = ending(fields)?;
+                if n != tick
+                    || (self.leaving && reason != "leave")
+                    || (paused && self.dialog == tick)
+                {
+                    return None;
+                }
+                if matches!(reason, "window-close" | "exit") {
+                    if r.states == 0 {
+                        return None;
+                    }
+                    r.close_tick = tick;
+                    r.close_in_pause = paused.into();
+                    r.close_reason[..reason.len()].copy_from_slice(reason.as_bytes());
+                }
+                r.complete = (r.states != 0
+                    && !self.marked
+                    && matches!(
+                        reason,
+                        "leave"
+                            | "success"
+                            | "defeat"
+                            | "pa-win"
+                            | "pa-loss"
+                            | "frontend"
+                            | "window-close"
+                    ))
+                .into();
+                self.ended = true;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+}
+
+pub fn scan(
+    mut lines: Lines<impl FnMut(&mut [u8]) -> bool>,
+    header_only: bool,
+    mut details: Option<&mut Details>,
+    mut timeline: Option<&mut Timeline>,
+) -> Option<Recording> {
+    let mut buf = [0; LINE];
+    let mut r = header(lines.read(&mut buf)?)?;
+    if header_only {
+        return Some(r);
+    }
+    let mut seq = Sequence::default();
+    while lines.more() {
+        let row = lines.read(&mut buf)?;
+        seq.advance(row, &mut r, details.as_deref_mut(), timeline.as_deref_mut())?;
+    }
+    if !seq.ended {
+        return None;
+    }
+    if let Some(d) = details {
+        d.ticks = r.ticks;
+    }
+    if let Some(t) = timeline {
+        t.finish()?;
+    }
+    Some(r)
+}

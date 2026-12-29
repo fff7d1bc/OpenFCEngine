@@ -21,19 +21,21 @@
 #define MAX_PATH PATH_MAX
 #include "posix_digest.h"
 #include <stdlib.h>
-#include <stdint.h>
 #include <string.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
 #endif
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "core/app_title.h"
 #include "desktop_paths.h"
-#include "stock.h"
-#include "game_files.h"
-#include "gameplay/missions/mission_slots.h"
+
+/* Standard error may have been redirected, even in a GUI-only launch. */
+void fc_write_log(const uint8_t *line,size_t length){
+    (void)fwrite(line,1,length,stderr);
+}
 
 #ifndef _WIN32
 int fc_executable_path(char *dest,size_t capacity) {
@@ -102,36 +104,8 @@ static int data_digest(FILE *f,unsigned char *block,unsigned size,char hex[65]){
 int fc_stream_digest(FILE *f,char hex[65]) {
     return data_digest(f,NULL,0,hex);
 }
-#include "audio/menu_audio.h"
-
-FcAudioStatus fc_check_menu_samples(unsigned char *bytes,unsigned size,const char *expected) {
-    char actual[65];
-    if (!data_digest(NULL,bytes,size,actual)) return FC_AUDIO_CHECK_FAILED;
-    return !strcmp(actual,expected) ? FC_AUDIO_READY : FC_AUDIO_MISMATCH;
-}
-/* Return the remedy to show on a failed data-only launch. A disk error
-   should never send a player looking for a different edition. */
-static const char *read_installed_data(const char *file) {
-    char path[MAX_PATH];
-    const char *unreadable="Check read access to FCopLAPD.exe and try again.";
-    int found=fc_game_file_path(file,path,sizeof path);
-    if(found<0)return "Several names match FCopLAPD.exe. Keep one original file in this folder.";
-#ifdef _WIN32
-    if(!found)return "Place the original FCopLAPD.exe from the English PC installation or CD beside the engine.";
-#else
-    if(!found)return "Place the original FCopLAPD.exe from the English PC installation or CD beside the engine or set FC_GAME_DIR to the game directory.";
-#endif
-    FILE *stream=fopen(path,"rb");
-    if(!stream)return unreadable;
-    const char *samples=NULL;
-    FcAudioStatus result=fc_read_installed_data(stream,&samples);
-    if (fclose(stream) || result==FC_AUDIO_UNREADABLE) return unreadable;
-    if (result==FC_AUDIO_MISMATCH)
-        return "This file does not match the supported English PC or CD version. "
-               "Restore the unmodified FCopLAPD.exe.";
-    if (result!=FC_AUDIO_READY) return "Could not verify the menu sounds. Restart the engine and try again.";
-    fprintf(stderr,"installed startup data sha256=%s\n",samples);
-    return NULL;
+int fc_sample_digest(unsigned char *bytes,unsigned size,char actual[65]) {
+    return data_digest(NULL,bytes,size,actual);
 }
 static int hash_and_close(FILE *f,char hex[65]){
     if(!f)return 0;
@@ -148,38 +122,19 @@ int fc_report_digest(const char *file,char hex[65]){
     return hash_and_close(fopen(file,"rb"),hex);
 }
 #endif
-int fc_file_identity(const char *file, char hex[65]) {
-    char path[MAX_PATH];
-    if(fc_game_file_path(file,path,sizeof path)!=1)return 0;
-    return hash_and_close(fopen(path,"rb"),hex);
-}
-/* Start checks only the selected archive, including replacements installed
-   since launch. PC missions begin with the 24-byte CTRL record. Some
-   editors exclude that record from the first length, so allow trailing
-   bytes. This detects obvious truncation, not corrupt nested resources. */
-const char *fc_mission_problem(const char *name){
-    char file[64],path[MAX_PATH];
-    if(!name)return "INVALID MISSION SELECTION.";
-    snprintf(file,sizeof file,"missions/%s",name);
-    int found=fc_game_file_path(file,path,sizeof path);
-    if(found<0)return "DUPLICATE FILENAMES. KEEP ONLY ONE COPY.";
-    FILE *f=found?fopen(path,"rb"):NULL;
-    if(!f)return "FILE MISSING OR UNREADABLE.";
-    uint32_t header[6];
-    int read=fread(header,1,sizeof header,f)==sizeof header;
+/* Read and measure the same file, even if its name changes mid-probe. */
+int fc_mission_header(const char *path,uint8_t header[24],int64_t *size){
+    FILE *f=fopen(path,"rb");
+    if(!f)return 0;
+    if(fread(header,1,24,f)!=24)header[0]=0;
 #ifdef _WIN32
-    __int64 size=_filelengthi64(_fileno(f));
+    *size=_filelengthi64(_fileno(f));
 #else
     struct stat status;
-    off_t size=fstat(fileno(f),&status)?-1:status.st_size;
+    *size=fstat(fileno(f),&status)?-1:status.st_size;
 #endif
     fclose(f);
-    if(!read || memcmp(header,"LRTC",4) || header[1]!=sizeof header)
-        return "INVALID PC MISSION HEADER.";
-    uint64_t declared=(uint64_t)header[3]+header[4]+header[5];
-    if(size<0 || declared<sizeof header || declared>(uint64_t)size)
-        return "INCOMPLETE PC MISSION FILE.";
-    return NULL;
+    return 1;
 }
 #ifdef _WIN32
 void fc_process_snapshot(void) {
@@ -206,12 +161,11 @@ void fc_process_snapshot(void) {
             (unsigned long)handles,threads,(unsigned long long)info.WorkingSetSize/1024,
             (unsigned long long)info.PrivateUsage/1024);
 }
-static int startup_error(int probe,const char *detail,const char *advice){
+void fc_startup_notice(int probe,const char *detail,const char *advice){
     char msg[512];
     snprintf(msg,sizeof msg,"%s\n\n%s",detail,advice);
     fprintf(stderr,"startup failed %s %s\n",detail,advice);
     if(!probe) MessageBoxA(NULL,msg,FC_PC_APP_BUILD_TITLE,MB_OK|MB_ICONERROR);
-    return 0;
 }
 static int game_directory(const WCHAR *module) {
     WCHAR path[4096],alias[4096];
@@ -271,11 +225,11 @@ void fc_process_snapshot(void) {
     fprintf(stderr,"max_rss_kib=%ld\n",stats.ru_maxrss);
 }
 static int logging_to_file;
-static int startup_error(int probe,const char *detail,const char *advice){
+void fc_startup_notice(int probe,const char *detail,const char *advice){
     (void)probe;
+    if(!advice)advice=strerror(errno);
     fprintf(stderr,"startup failed %s %s\n",detail,advice);
     if(logging_to_file)fprintf(stdout,"%s %s\n",detail,advice);
-    return 0;
 }
 /* Keep stderr intact until a fresh log is open. Use the same UTC names
    as Windows so reports and recordings can be matched on any host. */
@@ -307,19 +261,20 @@ static int open_session_log(void){
 }
 #endif
 
-int desktop_init(int probe,char identity[65]) {
+/* Enter the native installation and bind stderr. A directory failure
+   returns -1, an unreadable executable 0. POSIX preserves errno for
+   the immediate startup notice. A blocked log is always nonfatal. */
+int fc_open_desktop(int probe,char identity[65]) {
 #ifdef _WIN32
     WCHAR module[4096];
     DWORD length=GetModuleFileNameW(NULL,module,_countof(module));
     if(!length || length>=_countof(module) || !game_directory(module))
-        return startup_error(probe,"Cannot open the game folder.",
-            "Move the entire folder to a short writable path such as C:\\Games\\OpenFC.");
+        return -1;
     if(!probe)open_session_log();
     /* A player can name the engine freely. Logs and recordings must both
        identify the running module, even with another build beside it. */
     if(!hash_and_close(_wfopen(module,L"rb"),identity))
-        return startup_error(probe,"Cannot read the running engine executable.",
-            "Check read access to the engine file and try again.");
+        return 0;
 #else
 #ifdef __APPLE__
     setlocale(LC_CTYPE,"UTF-8");
@@ -328,14 +283,14 @@ int desktop_init(int probe,char identity[65]) {
 #endif
     char module[PATH_MAX],dir[PATH_MAX];
     if(!fc_executable_path(module,sizeof module) || !hash_and_close(fopen(module,"rb"),identity))
-        return startup_error(probe,"Cannot read engine binary.",strerror(errno));
+        return 0;
     strcpy(dir,module);
     char *end=strrchr(dir,'/');
-    if(!end)return 0;
+    if(!end){errno=ENOENT;return -1;}
     end[1]=0;
     const char *override=getenv("FC_GAME_DIR");
     if(chdir(override && *override?override:dir))
-        return startup_error(probe,"Cannot open game directory.",strerror(errno));
+        return -1;
     const char *cwd=getcwd(dir,sizeof dir);
     if(cwd && override && *override)setenv("FC_GAME_DIR",cwd,1);
     if(!probe){
@@ -353,53 +308,5 @@ int desktop_init(int probe,char identity[65]) {
 #ifndef _WIN32
     if(probe && cwd)fprintf(stderr,"game directory=%s\n",cwd);
 #endif
-    /* Checksum differences inside missions/ identify mods for comparison.
-       Shared resources are required at boot. Individual maps and loading
-       pictures can be absent. Read only the nine menu sounds from the EXE. */
-#ifdef _WIN32
-    DWORD began=GetTickCount();
-#else
-    Uint32 began=SDL_GetTicks();
-#endif
-    const char *advice=read_installed_data("FCopLAPD.exe");
-    if(advice)return startup_error(probe,"Cannot read original FCopLAPD.exe data.",advice);
-    unsigned files=0,custom=0,missing=0;
-    for(unsigned i=0;i<sizeof stock_files/sizeof *stock_files;i++) {
-        const char *file=stock_files[i].path;
-        int mission=!strncmp(file,"missions/",9);
-        int optional=mission &&
-                     (fc_archive_name(file+9) || !strncmp(file+9,"Ld",2) || !strcmp(file+9,"Load.BMP"));
-        char path[MAX_PATH],actual[65]="unknown";
-        int found=fc_game_file_path(file,path,sizeof path);
-        int hashed=found==1 && hash_and_close(fopen(path,"rb"),actual);
-        if(optional && found>=0 && !hashed){
-            fprintf(stderr,"mission file=%s status=unavailable\n",file);
-            missing++;
-            continue;
-        }
-        int original=hashed && !strcmp(stock_files[i].sha,actual);
-        int ok=original || (mission && hashed);
-        fprintf(stderr,"identity file=%s sha256=%s ok=%d\n",file,actual,ok);
-        if(!ok){
-            char detail[160];
-            snprintf(detail,sizeof detail,"%s: %s",
-                     mission?"Missing, unreadable or ambiguous file":"Missing, unreadable or mismatched file",file);
-            return startup_error(probe,detail,"Check the PC files and remove duplicate names that differ only in case.");
-        }
-        if(!original){
-            fprintf(stderr,"mission file=%s status=custom\n",file);
-            custom++;
-        }
-        files++;
-    }
-#ifdef _WIN32
-    unsigned long elapsed=GetTickCount()-began;
-#else
-    unsigned long elapsed=(Uint32)SDL_GetTicks()-began;
-#endif
-    if(custom || missing)
-        fprintf(stderr,"data catalogued files=%u custom=%u unavailable=%u elapsed_ms=%lu\n",
-                files,custom,missing,elapsed);
-    else fprintf(stderr,"data verified files=%u elapsed_ms=%lu\n",files,elapsed);
     return 1;
 }

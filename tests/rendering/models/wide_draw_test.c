@@ -2,26 +2,53 @@
    a rigid triangle. The display copy must leave the simulation's camera,
    model points and material records exactly as the stock draw made them. */
 #include "platform/records.h"
+/* The desktop renderer is linked to the test allocator here. */
+uint32_t fc_game_allocate(uint32_t bytes);
+void fc_game_release(uint32_t key);
 #include "platform/rewrite_display_layout.h"
 #include "gameplay/missions/native_progression.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
 #include "gameplay/actors/actor_catalog.h"
 #include "gameplay/actors/rewrite_moving_platform_layout.h"
-#include "rendering/view/terrain.h"
-#include "rendering/effects/sprites.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/view/rewrite_terrain_packet.h"
 #include "rendering/opengl/wide.h"
 #include "rendering/opengl/occlusion.h"
 #include "rendering/opengl/shadow.h"
-#include "rendering/models/model_draw.h"
 #include "rendering/models/rewrite_model_layout.h"
-#include "rendering/models/rewrite_modelsvc_pose.h"
 #include "math/normal_table.h"
-#include "core/startup/native_initial_geometry.h"
+#include "initial_world.h"
 #include "rendering/effects/rewrite_cloud_layout.h"
 #include <assert.h>
+
+/* These adapters coexist with the other module tests' camera doubles. */
+void fc_check_restore(int full);
+void fc_wide_capture(int full_width);
+int real_wide_running(void);
+int real_wide_margin(void);
+int real_wide_packet_room(void);
+int real_wide_fan_room(uint32_t cap);
+int fc_wide_running(void) { return real_wide_running(); }
+int fc_wide_margin(void) { return real_wide_margin(); }
+int fc_wide_packet_room(void) { return real_wide_packet_room(); }
+static int fc_wide_fan_room(uint32_t cap) { return real_wide_fan_room(cap); }
+void fc_copy_occluders(int expanded,struct fc_occlusion_list *out);
+static const struct fc_occlusion_list *fc_wide_occluders(int expanded){
+    static struct fc_occlusion_list lists[2];
+    fc_copy_occluders(expanded,&lists[expanded]);
+    return &lists[expanded];
+}
+uint32_t real_wide_address(uint32_t original);
+uint32_t fc_wide_address(uint32_t original) { return real_wide_address(original); }
+void fc_prepare_terrain(uint32_t z,uint32_t x,uint32_t table,uint32_t basis[9]);
+void real_wide_terrain(uint32_t z,uint32_t x,uint32_t table,const uint32_t basis[9]);
+int real_wide_model(uint32_t instance,const void *attributes,uint32_t groups);
+void real_wide_hud_next(int side);
+typedef struct { int16_t x,y,z; uint16_t flags; } FcProjectedPoint;
+_Static_assert(sizeof(FcProjectedPoint)==8,"packed point stride");
+uint32_t real_wide_glow(uint32_t instance,const FcProjectedPoint *view);
+void real_wide_cloud(uint32_t owner,uint32_t cell,const FcProjectedPoint *view,uint8_t flag);
 
 enum { CAMERA=0x500000, GRID=0x500100, DIRECTORY=0x500300, SECTION=0x500400,
        TABLE=0x501000, BASIS=0x501200, POINTS=0x502000, SHEET=0x504000,
@@ -40,7 +67,8 @@ void fc_shadow_begin(uint32_t z,uint32_t x,uint32_t table) {
     decal_cells=0;
 }
 
-void fc_draw_margin_decals(uint32_t column,uint32_t row,uint32_t mask) {
+void fc_draw_margin_decals(uint32_t column,uint32_t row,uint32_t mask,uint32_t width) {
+    assert(width==(uint32_t)margin);
     /* All shifted windows overlap on this small map. Visit each cell once. */
     assert(fc_wide_running() && fc_wide_margin()==margin && mask);
     assert(row<FC_VIEW_TILES && column<FC_VIEW_TILES);
@@ -145,7 +173,7 @@ static uint32_t triangle(void) {
 static uint32_t terrain(void) {
     margin=427;
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
-    fc_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
+    real_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
     assert(!fc_wide_running() && sections==1 && faces==16);
     return fc_get_u32(FC_DRAW_CURSOR);
 }
@@ -164,7 +192,11 @@ static void terrain_changes(void) {
     fc_set_u32(PC_LIGHT_GRIDS,0x10001100);
     fc_set_u32(PC_LIGHT_GRIDS+4,0x10004400);
     for (reject=0;reject<2;reject++) {
+        /* A refusal in the first window must suppress all decals. */
+        emit_decal=reject;
         uint32_t end=terrain();
+        if (reject) assert(!decal_cells);
+        emit_decal=0;
         assert(fc_get_u8(PC_LIGHT_GRID_CURRENT)==0 && !fc_get_u16(FC_TERRAIN_SCROLL));
         for (unsigned i=0;i<256;i++) assert(fc_get_u8(FC_TERRAIN_LIGHTS+i)==0x11);
         for (unsigned i=0;i<8;i++) assert(!fc_get_u8(FC_TERRAIN_UV_SCRATCH+i));
@@ -234,7 +266,7 @@ static void outside_model(enum mesh type) {
     memset(fc_game_pointer(MODEL_TRANSFORMS+PC_MATRIX_BYTES),0x39,7*PC_MATRIX_BYTES);
     memset(fc_game_pointer(PC_MODEL_NORMAL_DATA),0x67,256*PC_POINT_BYTES);
     fc_set_u32(SHEET+64,0);
-    assert(!fc_wide_model(instance,type==SHARED_FLAGS?fc_game_pointer(SHEET+64):&attributes,1));
+    assert(!real_wide_model(instance,type==SHARED_FLAGS?fc_game_pointer(SHEET+64):&attributes,1));
     assert(!fc_wide_running() && fc_get_u32(FC_DRAW_CURSOR)==end);
     assert(fc_get_u8(MODEL_REFLECTION)==0x71);
     for (unsigned i=PC_MATRIX_BYTES;i<8*PC_MATRIX_BYTES;i++)
@@ -275,9 +307,9 @@ static void deck(void) {
     fc_set_u32(PC_PLATFORM_SUPPORT_COUNT,1);
     fc_set_u32(PC_PLATFORM_SUPPORT_LIST,actor);
     uint32_t first=terrain();
-    assert(fc_wide_model(instance,fc_game_pointer(actor+PC_ACTOR_FLAGS),1));
+    assert(real_wide_model(instance,fc_game_pointer(actor+PC_ACTOR_FLAGS),1));
     fc_set_u32(instance+PC_SHAPE_ORIGIN,fc_get_u32(CAMERA+PC_VIEW_EYE)+60000);
-    assert(fc_wide_model(instance,fc_game_pointer(actor+PC_ACTOR_FLAGS),1));
+    assert(real_wide_model(instance,fc_game_pointer(actor+PC_ACTOR_FLAGS),1));
     assert(fc_get_u32(FC_DRAW_CURSOR)==first+FC_DRAW_PACKET_BYTES);
     fc_wide_capture(0);
     const struct fc_occlusion_list *stock=fc_wide_occluders(0),*extra=fc_wide_occluders(1);
@@ -295,25 +327,25 @@ static void deck(void) {
 static void draw(uint32_t instance,int extra,int full) {
     margin=extra;
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
-    fc_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
+    real_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
     assert(sections==1 && faces==16);
     assert(!!decal_cells==!!extra);
     uint32_t packet=fc_get_u32(FC_DRAW_CURSOR);
     uint32_t attributes=0;
     for (unsigned i=0;i<4;i++) {
         fc_set_u32(instance+PC_SHAPE_ORIGIN,fc_get_u32(CAMERA+PC_VIEW_EYE)+i*30000);
-        int visible=fc_wide_model(instance,&attributes,1);
+        int visible=real_wide_model(instance,&attributes,1);
         assert(visible==(i<3));
         assert(fc_get_u32(FC_DRAW_CURSOR)==packet+(i<2?FC_DRAW_PACKET_BYTES:0));
         assert(fc_get_u8(instance+384)==(i<2?0xc0:0x80));
         if (i<2) assert(fc_get_u8(packet+FC_DRAW_COMMAND)==0x23);
         packet=fc_get_u32(FC_DRAW_CURSOR);
     }
-    fc_wide_hud_next(-1);
+    real_wide_hud_next(-1);
     fc_set_u32(packet,0x80);
     fc_set_u8(packet+FC_DRAW_COMMAND,0x80);
     fc_set_u32(FC_DRAW_CURSOR,packet+FC_DRAW_PACKET_BYTES);
-    fc_wide_hud_next(0);
+    real_wide_hud_next(0);
     fc_wide_capture(full);
     uint32_t mapped=fc_wide_address(packet);
     if (extra && !full) {
@@ -342,7 +374,7 @@ static void decal_capacity(void) {
     unsigned terrain_packets=0;
     for (unsigned pass=0;pass<3;pass++) {
         fc_set_u32(FC_DRAW_CURSOR,base);
-        fc_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
+        real_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
         uint32_t tail=fc_get_u32(FC_DRAW_CURSOR);
         unsigned kept=pass?LIMIT-terrain_packets-(pass==1):0;
         uint32_t end=tail+kept*STRIDE;
@@ -369,7 +401,7 @@ static void margin_effects(int split,int width) {
     fc_set_u8(PC_SPLIT,split);
     fc_set_u32(PC_PLAYER_COUNT,1+split);
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
-    fc_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
+    real_wide_terrain(0,0,TABLE,fc_game_pointer(BASIS));
     uint32_t low=fc_get_u32(FC_DRAW_CURSOR),high=low+STRIDE,tail=high+STRIDE;
     fc_set_u32(low,256);
     fc_set_u32(high,16000);
@@ -381,28 +413,28 @@ static void margin_effects(int split,int width) {
     fc_set_u8(CELL+PC_CELL_GREEN,17);
     fc_set_u8(CELL+PC_CELL_BLUE,81);
     FcProjectedPoint point={-5,901,2048,0};
-    fc_wide_cloud(CLOUD,CELL,NULL,8);
-    fc_wide_cloud(CLOUD,CELL,&point,8);
+    real_wide_cloud(CLOUD,CELL,NULL,8);
+    real_wide_cloud(CLOUD,CELL,&point,8);
     fc_set_u8(CELL+PC_CELL_RED,0);
     point.x=7;
-    fc_wide_cloud(CLOUD,CELL,&point,8);
+    real_wide_cloud(CLOUD,CELL,&point,8);
     point.x=-5;
     point.y=-1;
-    fc_wide_cloud(CLOUD,CELL,&point,8);
+    real_wide_cloud(CLOUD,CELL,&point,8);
     point.y=901;
     point.z=256;
-    fc_wide_cloud(CLOUD,CELL,&point,8);
+    real_wide_cloud(CLOUD,CELL,&point,8);
 
     fc_set_u16(GLOW+PC_FX_WIDTH,24);
     fc_set_u32(GLOW+120,0x12345678);
     fc_set_u32(GLOW+124,0x567890ab);
     fc_set_u8(GLOW+142,8);
     point=(FcProjectedPoint){split?373:714,0,2048,0};
-    assert(!fc_wide_glow(GLOW,NULL));
+    assert(!real_wide_glow(GLOW,NULL));
     fc_set_u8(GLOW+140,4);
-    assert(!fc_wide_glow(GLOW,&point));
+    assert(!real_wide_glow(GLOW,&point));
     fc_set_u8(GLOW+140,2);
-    uint32_t emitted=fc_wide_glow(GLOW,&point);
+    uint32_t emitted=real_wide_glow(GLOW,&point);
     assert(emitted>=FC_DRAW_SCRATCH);
     assert(fc_get_u32(emitted)==1536);
     assert(fc_get_u16(fc_draw_x(emitted,0))==(split?1386:2708));
@@ -426,6 +458,11 @@ static void margin_effects(int split,int width) {
 }
 
 int main(void) {
+#ifdef FC_FULL_RESTORE
+    fc_check_restore(1);
+#else
+    fc_check_restore(0);
+#endif
     assert(fc_game_storage_begin());
     fc_geo_math(fc_game_pointer(FC_WORLD_START));
     map();

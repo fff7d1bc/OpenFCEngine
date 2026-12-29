@@ -6,14 +6,23 @@
 #include <string.h>
 #define FC_TAPE_VALIDATE_ONLY 1
 #include "replay/tape_io.h"
-#include "replay/replay_library.c"
+#include "library_check.h"
 #include "replay_test_data.h"
 #include "replay/replay_bookmarks.h"
+void fc_watch_index_tick(fc_watch_timeline *t,unsigned tick,unsigned delta);
+int fc_watch_index_end(fc_watch_timeline *t);
+
+int fc_replay_dialog(const char *fields,unsigned tick,fc_camera_options out[2]);
+
+static int fc_replay_validate(FILE *f){
+    FcRecording plan;
+    return fc_read_recording(f,&plan,0,NULL,NULL);
+}
 
 static fc_replay_entry preview(FILE *f){
     assert(!fseek(f,0,SEEK_END));
     fc_replay_entry e={.size=ftell(f)};
-    describe(f,&e);
+    fc_describe_replay(f,&e,0);
     return e;
 }
 static int inspect(FILE *file,fc_replay_details *details){
@@ -158,7 +167,7 @@ static void check_copy(void){
     assert(e.status==FC_REPLAY_READY && e.ticks==2);
     assert(!strcmp(e.archive,"Mp") && e.mode==0 && e.level==8 && e.players==1);
     assert(e.slot==4 && e.custom && e.assisted && e.has_carry);
-    assert(annotated_copy(source,copy,notes,5));
+    assert(fc_copy_replay_notes(source,copy,notes,5));
     fc_replay_details d={0};
     assert(inspect(copy,&d));
     check_details(&d);
@@ -201,7 +210,7 @@ static void check_copy(void){
     assert(!fc_replay_validate(source));
     assert(!inspect(source,&d));
     check_empty(&d);
-    assert(!annotated_copy(source,copy,notes,5));
+    assert(!fc_copy_replay_notes(source,copy,notes,5));
     fclose(source);
     fclose(copy);
 }
@@ -215,7 +224,7 @@ static void check_note_lengths(void){
     memset(edits[0].text,'A',100);
     memset(edits[1].text,'B',256);
     edits[1].text[255]='!';
-    assert(annotated_copy(source,copy,edits,2));
+    assert(fc_copy_replay_notes(source,copy,edits,2));
     assert(fc_replay_validate(copy));
     fc_replay_details d={0};
     assert(inspect(copy,&d) && d.count==4 && d.total==4);
@@ -246,7 +255,7 @@ static void check_limits(void){
         if(i==3)memset(bad.text,'Z',FC_REPLAY_NOTE_MAX);
         FILE *copy=tmpfile();
         assert(copy);
-        assert(annotated_copy(source,copy,&bad,1)==(i==3));
+        assert(fc_copy_replay_notes(source,copy,&bad,1)==(i==3));
         if(i==3){
             assert(inspect(copy,&d) && d.total==FC_REPLAY_MARK_LIMIT+3);
         }
@@ -294,12 +303,14 @@ static void check_camera_inputs(void){
     const char *bad[]={"0011010008000100","01000100007f0100","0711000400800100",
                        "00110100007f0200","07110004007f0107","07110004007F0100"};
     for(unsigned i=0;i<sizeof bad/sizeof *bad;i++){
-        assert(!tape_decode_cameras(bad[i],players));
+        char row[128];
+        snprintf(row,sizeof row,"tick=4 action=resume cameras=%s",bad[i]);
+        assert(!fc_replay_dialog(row,4,players));
         assert(players[0].start==FC_CAMERA_REMEMBER && players[0].last==4);
     }
-    assert(!tape_decode_dialog("tick=4 action=resume cameras=007f010007110004",5,players));
-    assert(!tape_decode_dialog("tick=4 action=leave cameras=007f010007110004",4,players));
-    assert(tape_decode_dialog("tick=4 action=resume cameras=007f010007110004",4,players));
+    assert(!fc_replay_dialog("tick=4 action=resume cameras=007f010007110004",5,players));
+    assert(!fc_replay_dialog("tick=4 action=leave cameras=007f010007110004",4,players));
+    assert(fc_replay_dialog("tick=4 action=resume cameras=007f010007110004",4,players));
     assert(players[0].allow_mission && players[0].cycle==FC_CAMERA_ALL);
     assert(players[1].start==FC_CAMERA_REMEMBER && fc_camera_start(players[1])==4);
 }

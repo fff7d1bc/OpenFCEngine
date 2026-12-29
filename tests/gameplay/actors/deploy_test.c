@@ -5,35 +5,31 @@
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/rewrite_hinge_frame.h"
 #include "gameplay/combat/cadence.h"
-#include "gameplay/physics/floor.h"
-#include "gameplay/weapons/actor_fire.h"
-#include "gameplay/weapons/impact.h"
+#include "terrain_queries.h"
+#include "actor_fire.h"
+#include "rendering/effects/effect_request.h"
 #include "math/native_rng.h"
 #include "platform/records.h"
 #include "rendering/models/animation.h"
-#include "rendering/models/native_packed.h"
+
 
 enum { ACTOR=0x10000,MODEL=0x10200,CLIP=0x10300,BOXES=0x10400,
        REQUEST=0x10500,DEF=0x10600,WEAPON=ACTOR+PC_DEPLOY_WEAPON };
-static uint8_t arena[65536],angles[65536];
+static uint8_t arena[65536],angles[65536],effects[65536];
 FcRecordPage fc_record_pages[FC_RECORD_PAGES]={
-    [1]={arena,sizeof arena},[0x48]={angles,sizeof angles}
+    [1]={arena,sizeof arena},[0x48]={angles,sizeof angles},
+    [0x4a]={effects,sizeof effects}
 };
-static unsigned draws,events,probes,commits,fired,elapsed,selected,sounds,impacts;
-uint32_t fc_random_primary(void) { ++draws; return 13; }
+static unsigned events,probes,commits,fired,elapsed,selected,sounds,impacts;
 uint32_t fc_common_actor_method(FcActorMessage m) {
     assert(m.actor==ACTOR);
     if (m.method==FC_ACTOR_INIT_METHOD) fc_set_u32(m.argument+8,DEF);
     return 17;
 }
 uint8_t fc_draw_actor(uint32_t actor,uint8_t groups) { assert(actor==ACTOR); return groups; }
-uint32_t fc_ranked_floor(const volatile uint32_t point[3],int32_t rank) {
+static uint32_t ranked(const volatile uint32_t point[3],int32_t rank) {
     assert(point[0]==100 && point[2]==300 && rank==-2);
     return 40;
-}
-void fc_model_point(const void *pose,const void *point,void *out) {
-    assert(pose==fc_game_pointer(ACTOR+44) && point==fc_game_pointer(BOXES+8));
-    assert(out==fc_game_pointer(ACTOR+92));
 }
 void fc_stop_actor_sound(int index) {
     assert(index==-2);
@@ -42,10 +38,6 @@ void fc_stop_actor_sound(int index) {
 }
 void fc_clip_initialize(uint32_t header,uint32_t state,int forward,uint32_t index) {
     assert(header==CLIP && state==ACTOR+200 && forward && !index);
-}
-void fc_init_cadence(uint32_t config,uint32_t weapon) {
-    assert(config==DEF+36 && weapon==WEAPON);
-    fc_set_u8(ACTOR+33,31);
 }
 uint32_t fc_clip_select(uint32_t state,uint32_t index,uint32_t request,uint8_t flags) {
     assert(state==ACTOR+200 && request==1);
@@ -78,10 +70,11 @@ uint8_t fc_fire_actor_weapon(uint32_t weapon,uint32_t actor,uint32_t parent,uint
     ++fired;
     return 1;
 }
-void fc_emit_impact(uint8_t selector,uint32_t actor,const void *overrides,uint16_t mask,uint32_t mode) {
-    assert(actor==ACTOR && !overrides && !mode && selector==42 && mask==30);
+uint32_t fc_request_effect(uint32_t actor,uint32_t code,const void *overrides,uint32_t bank,uint32_t handler) {
+    assert(actor==ACTOR && code==82 && !overrides && !bank && !handler);
     assert(fc_get_u16(actor+28)==1 && fc_get_u8(actor+220)==4);
     ++impacts;
+    return 0;
 }
 static void reset(void) {
     memset(arena,0,sizeof arena);
@@ -107,6 +100,9 @@ static uint32_t send(unsigned method) {
 static void tick(void) { assert(!send(FC_ACTOR_TICK_METHOD)); }
 int main(void) {
     reset();
+    fc_test_terrain(NULL,ranked,NULL,NULL);
+    fc_set_u8(ACTOR+33,31);
+    fc_set_u16(DEF+36,65535);
     fc_set_u8(DEF+52,8|64);
     fc_set_u8(DEF+53,1);
     fc_set_u16(DEF+54,2);
@@ -118,6 +114,7 @@ int main(void) {
     assert(send(FC_ACTOR_SIZE_METHOD)==276 && !send(FC_ACTOR_INIT_METHOD));
     assert(fc_get_u32(ACTOR+80)==68 && fc_get_u32(ACTOR+84)==88 && fc_get_u32(ACTOR+88)==348);
     assert(fc_get_u32(ACTOR+256)==32 && fc_get_u32(ACTOR+232)==1);
+    assert(!fc_get_u32(WEAPON));
     assert(!fc_get_u8(ACTOR+33) && fc_get_u8(ACTOR+275)==31);
     assert(send(16)==5 && send(FC_ACTOR_DRAW_METHOD)==5);
 
@@ -126,6 +123,7 @@ int main(void) {
     reset();
     fc_set_u8(ACTOR+221,128);
     tick();
+    assert(fc_get_u32(ACTOR+92)==110);
     assert(probes==1 && fc_get_u32(ACTOR+80)==110 && fc_get_u16(WEAPON+4)==0x22);
     reset();
     fc_set_u8(ACTOR+221,128);
@@ -138,8 +136,14 @@ int main(void) {
     tick();
     assert(fc_get_u32(ACTOR+236)==10 && !fc_get_u16(ACTOR+226) && !elapsed);
     fc_set_u16(ACTOR+224,1);
+    fc_random_seed(17);
+    fc_random_primary();
+    FcRandomState expected=fc_random_snapshot();
+    fc_random_seed(17);
     tick();
-    assert(fc_get_u8(ACTOR+220)==2 && fc_get_u16(ACTOR+226)==1 && draws==1);
+    FcRandomState actual=fc_random_snapshot();
+    assert(!memcmp(&actual,&expected,sizeof actual));
+    assert(fc_get_u8(ACTOR+220)==2 && fc_get_u16(ACTOR+226)==1);
 
     /* Commands compact in place. Manual mode freezes a positive timer. */
     reset();
@@ -168,6 +172,8 @@ int main(void) {
 
     reset();
     fc_set_u8(ACTOR+274,8);
+    fc_set_u32(0x4a0f70+4*42,DEF);
+    fc_set_u8(DEF+26,82);
     fc_set_u8(ACTOR+32,42);
     fc_set_u8(ACTOR+25,0xf0);
     assert(!send(FC_ACTOR_DEATH_METHOD) && !send(FC_ACTOR_DEATH_METHOD));

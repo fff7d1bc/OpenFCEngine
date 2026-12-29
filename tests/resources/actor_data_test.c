@@ -1,8 +1,8 @@
 /* Exercise every data-only Cact setup class and the shared Csfx format. */
 #include "record_setup.h"
-#include "resources/actor_data.h"
+#include "actor_setup.h"
 #include "resources/effect_catalogue.h"
-#include "resources/game_pool.h"
+#include "mission_pool.h"
 #include "resources/descriptor_list.h"
 #include "resources/game_stream.h"
 #include "platform/records.h"
@@ -11,13 +11,16 @@
 #include "gameplay/missions/native_missionlife.h"
 #include "gameplay/missions/rewrite_region_layout.h"
 #include "gameplay/physics/floor.h"
+#include "terrain_queries.h"
 #include "gameplay/weapons/rewrite_dispatch_layout.h"
-#include "rendering/effects/sprites.h"
-#include "math/native_rng.h"
+#include "sprite_queries.h"
+#include "random_check.h"
 #include <assert.h>
 
 static unsigned props,sprites;
-uint32_t fc_poll_resource(int parse) { (void)parse;return 0; }
+uint32_t trap_find_descriptor(uint32_t tag,uint32_t id) {
+    return fc_find_descriptor(tag,id);
+}
 uint32_t fc_ranked_floor(const volatile uint32_t point[3],int32_t rank) {
     assert(point[0]==256 && point[2]==-768u && rank==1);
     return 1024;
@@ -27,8 +30,8 @@ uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t norm
     assert(point[0]==4 && point[2]==8 && !normal && !material && !support);
     return 600;
 }
-int fc_create_prop(const void *definition,uint32_t model,uint32_t duration,uint32_t pose) {
-    assert(((const uint8_t *)definition)[4]==96 && model==TEST_RECORD(0x7000) && duration==UINT32_MAX && !pose);
+int fc_create_mission_prop(uint32_t definition,uint32_t model) {
+    assert(fc_get_u8(definition+4)==96 && model==TEST_RECORD(0x7000));
     props++;
     return 1;
 }
@@ -82,12 +85,12 @@ static void region(void) {
     fc_set_u16(data+20,17);
     fc_set_u16(data+22,-9);
     fc_set_u16(data+24,6);
-    FcRandomState expected=*fc_random_state();
+    FcRandomState expected=fc_random_snapshot();
     unsigned delay=fc_draw(&expected.stream[0]).value&255;
     assert(load(zone));
     uint32_t live=fc_get_u32(PC_REGION_HEAD);
     assert(fc_get_u32(live+PC_REGION_SCRIPT)==123 && fc_get_u16(live+PC_REGION_DELAY)==delay);
-    assert(!memcmp(&expected,fc_random_state(),sizeof expected));
+    assert(random_matches(&expected));
     assert(fc_get_u16(live+PC_REGION_X)==1 && fc_get_u16(live+PC_REGION_Y)==4);
     assert((int16_t)fc_get_u16(live+PC_REGION_Z)==-3);
     assert((int16_t)fc_get_u16(live+PC_REGION_HALF_X)==-4);
@@ -180,6 +183,7 @@ int main(void) {
     assert(fc_arena_begin());
     fc_arena_reset();
     fc_random_seed(1234);
+    fc_test_terrain(fc_floor_height,fc_ranked_floor,NULL,NULL);
     assert(!load(actor(96,36,1)) && !props);
     uint32_t model=record(MS_COBJ,0);
     fc_set_u32(model,TEST_RECORD(0x7000));

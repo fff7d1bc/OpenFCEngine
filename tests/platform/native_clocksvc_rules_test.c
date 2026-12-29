@@ -1,24 +1,36 @@
-/* CPU-only arithmetic checks. No real timer is sampled. */
-#include "platform/native_clocksvc.h"
+/* Compare the public clock to independent binary64 steps using synthetic
+   timestamps only. Exercise signed inputs and both sides of a seek. */
+#include "platform/mission_clock.h"
 #include <assert.h>
 #include <fenv.h>
 #include <math.h>
 #include <stdio.h>
-#include <string.h>
 
 static int64_t signed64(uint64_t u) {
     if (u<=INT64_MAX) return (int64_t)u;
     return -(int64_t)(UINT64_MAX-u)-1;
 }
-static void check_raw(uint64_t bits) {
-    int64_t exact=signed64(bits);
-    volatile double value=(double)exact;
-    double raw=clocksvc_counter((uint32_t)(bits>>32),(uint32_t)bits,0x1p32);
-    assert(value==raw);
-    assert(clocksvc_chop(raw,exact)==exact);
-    if (raw>=-0x1p63 && raw<0x1p63) assert(clocksvc_chop(raw,0)==(int64_t)raw);
-    else assert(clocksvc_chop(raw,0)==INT64_MIN);
+static uint32_t expected(double elapsed) {
+    volatile double first=elapsed*3.;
+    volatile double ticks=first*0.0001;
+    return (uint32_t)(int64_t)ticks;
 }
+
+static void check_raw(uint64_t bits) {
+    FcMissionClock clock;
+    volatile double now=(double)signed64(bits);
+    uint32_t seed=fc_clock_start(&clock,bits);
+    assert(clock.real_origin==now && clock.play_origin==now && !clock.paused_at);
+    assert(seed==(uint32_t)(now-floor(now*0x1p-31)*0x1p31));
+    int32_t seek=(int32_t)(bits>>32);
+    volatile double first=(double)seek*10000.;
+    volatile double offset=first*(1./3.);
+    fc_clock_seek(&clock,bits,seek);
+    assert(clock.play_origin==now-offset);
+    assert(fc_play_ticks(&clock,bits)==expected(now-clock.play_origin));
+    assert(fc_real_ticks(&clock,0)==expected(-now));
+}
+
 int main(void) {
     int mode=fegetround();
     static const uint64_t edges[]={
@@ -32,28 +44,21 @@ int main(void) {
     for (unsigned i=0;i<262144;i++) {
         bits=bits*UINT64_C(6364136223846793005)+UINT64_C(1442695040888963407);
         check_raw(bits);
-        /* Signed test intervals keep their fractional parts. Also guard
-           against using a precomputed tick rate for the two scales. */
+        /* Load a fractional origin directly to distinguish truncation
+           and separate rounding from a precomputed tick rate. */
         int64_t value=signed64(bits)/INT64_C(65536);
         double x=(double)value+0.625;
-        assert(clocksvc_chop(x,value+1)==value+(value<0));
-        assert(clocksvc_chop(-x,0)==-(value+(value<0)));
+        FcMissionClock clock={-x,x,0.};
+        assert(fc_play_ticks(&clock,0)==expected(-x));
+        assert(fc_real_ticks(&clock,0)==expected(x));
         volatile double first=x*3.;
         volatile double result=first*0.0001;
-        double timed=clocksvc_product(x,3.,0.0001);
-        assert(timed==result);
-        if (timed!=x*0.0003) ++split;
+        if (result!=x*0.0003) ++split;
     }
     assert(split>10000);
-    assert(clocksvc_chop(clocksvc_product(26666.,3.,1e-4),0)==7);
-    assert(clocksvc_chop(clocksvc_product(26667.,3.,1e-4),0)==8);
-    assert(clocksvc_chop(0x1p63,0)==INT64_MIN);
-    assert(clocksvc_chop(-0x1.0000000000001p63,0)==INT64_MIN);
-    assert(clocksvc_chop(0x1p63,INT64_MAX)==INT64_MAX);
-    assert(clocksvc_chop(-0x1p63,INT64_MIN)==INT64_MIN);
-    assert(clocksvc_chop(-1.875,1)==-1 && clocksvc_chop(1.875,-1)==1);
-    assert(clocksvc_chop(nextafter(1.,0.),0)==0 && clocksvc_chop(-0.,0)==0);
+    FcMissionClock invalid={NAN,INFINITY,0.};
+    assert(!fc_real_ticks(&invalid,0) && !fc_play_ticks(&invalid,0));
     assert(fegetround()==mode);
-    printf("262144 signed raw counters, 524288 fractional casts, 262144 ordered scales\n");
+    puts("262144 signed raw counters and seeks, 524288 fractional samples");
     return 0;
 }

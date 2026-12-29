@@ -1,21 +1,22 @@
 /* Strand generation, deferred release and model lifetime use one real
    arena. Terrain and actor responses are independently observable. */
 #include "record_setup.h"
-#include "rendering/effects/strand.h"
+#include "terrain_queries.h"
+#include "strand_queries.h"
+#include "record_pool_queries.h"
 #include "rendering/effects/effect_links.h"
 #include "rendering/effects/effect_callbacks.h"
-#include "rendering/effects/native_strand.h"
-#include "rendering/effects/rewrite_strand_layout.h"
 #include "rendering/effects/rewrite_effect_layout.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/physics/floor.h"
 #include "platform/records.h"
-#include "resources/game_pool.h"
+#include "mission_pool.h"
 #include "math/native_rng.h"
 #include <assert.h>
 
 enum { FIRST=TEST_RECORD(0x5000),SECOND=TEST_RECORD(0x5400),DEF=TEST_RECORD(0x5800),HEAD=0x4a2ab0 };
+void fc_clear_effect_links(void);
 static uint32_t hits[4],actors[4],contacts,floors;
 
 uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
@@ -132,16 +133,33 @@ static void replace(void) {
     assert(!fc_get_u32(HEAD));
 }
 
+static void travelling_bolt(void) {
+    const uint32_t first[]={0,0,0},last[]={0,0,4096};
+    assert(fc_create_record_pool(PC_BOLT_POOL,72,1));
+    fc_emit_bolt(16,3,2048,0x765432,first,last);
+    uint32_t bolt=fc_get_u32(PC_BOLT_POOL+4);
+    assert(bolt && fc_get_u16(bolt+60)==562);
+    fc_update_bolts(600);
+    assert(fc_get_u32(PC_BOLT_POOL+4)==bolt && fc_get_u16(bolt+58)==0);
+    fc_update_bolts(561);
+    assert(fc_get_u16(bolt+58)==561);
+    fc_update_bolts(1);
+    assert(!fc_get_u32(PC_BOLT_POOL+4));
+    fc_release_record_pool(PC_BOLT_POOL);
+}
+
 int main(void) {
     assert(fc_test_world_begin());
     assert(fc_arena_begin());
     fc_random_seed(8106);
+    fc_test_terrain(NULL,fc_ranked_floor,NULL,NULL);
     fc_arena_reset();
     fc_reset_strands();
     link_lifetime();
     contacts_and_timing();
     follow_floor();
     replace();
+    travelling_bolt();
     fc_arena_release_pools();
     fc_arena_end();
     fc_game_storage_end();

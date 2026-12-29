@@ -1,9 +1,18 @@
 /* Independent projected intersection checks. No guest or renderer. */
-#include "rendering/view/native_viewclip.h"
+#include <stdint.h>
+int fc_clip_packed_line(void *first,void *second,uint8_t split);
 #include <assert.h>
 #include <fenv.h>
 #include <stdio.h>
 #include <string.h>
+
+typedef struct { int16_t x,y; } FcClipPoint;
+_Static_assert(sizeof(FcClipPoint)==4,"packed projected point");
+typedef struct {
+    double left;
+    float slope,right,top,bottom;
+} ViewClipCrossings;
+ViewClipCrossings fc_check_crossings(int32_t x,int32_t y,int32_t dx,int32_t dy,int single);
 
 static int coordinate(uint32_t *state) {
     *state=*state*1664525u+1013904223u;
@@ -21,7 +30,7 @@ static void same_double(double actual,double expected) {
 static ViewClipCrossings clip(int x,int y,int x2,int y2,int single) {
     int dx=x2-x,dy=y2-y;
     assert(dx && dy);
-    ViewClipCrossings v=viewclip_crossings(x,y,-dx,-dy,-2559.,1919.,single);
+    ViewClipCrossings v=fc_check_crossings(x,y,-dx,-dy,single);
     volatile float m=(float)((double)dy/dx);
     same_float(v.slope,m);
     if (single) {
@@ -61,22 +70,20 @@ static void packed_endpoints(void) {
         assert(left[0]==0x99 && left[5]==0x99 && right[0]==0x55 && right[5]==0x55);
         a=(FcClipPoint){20,-60};
         b=(FcClipPoint){20,2300};
-        assert(fc_clip_line(&a,&b,split) && a.y==0 && b.y==1919);
+        assert(fc_clip_packed_line(&a,&b,split) && a.y==0 && b.y==1919);
         a=(FcClipPoint){-200,400};
         b=(FcClipPoint){400,-200};
-        assert(fc_clip_line(&a,&b,split));
+        assert(fc_clip_packed_line(&a,&b,split));
         assert(a.x==0 && a.y==200 && b.x==200 && b.y==0);
         a=(FcClipPoint){-1,-1};
         b=(FcClipPoint){-2,600};
-        assert(!fc_clip_line(&a,&b,split));
+        assert(!fc_clip_packed_line(&a,&b,split));
     }
 }
 
 int main(void) {
     packed_endpoints();
     int mode=fegetround();
-    for (unsigned i=0;i<256;i++)
-        assert(viewclip_limit((uint8_t)i)==(i?1279:2559));
     for (int single=0;single<=1;single++) {
         ViewClipCrossings split=clip(500,1400,1864,36,single);
         assert(split.top==1900.f && split.right==-659.f);
@@ -103,6 +110,6 @@ int main(void) {
     }
     assert(different>120000);
     assert(fegetround()==mode);
-    puts("256 viewport limits, 131072 binary64 and 131072 binary32 line projections");
+    puts("131072 binary64 and 131072 binary32 line projections");
     return 0;
 }

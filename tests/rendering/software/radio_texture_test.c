@@ -2,21 +2,42 @@
    just past the last one. Use the same packets in software and HD. */
 #include "rendering/hud/rewrite_radio_layout.h"
 #include "rendering/scene_data.h"
-#include "rendering/software/packet.h"
-#include "rendering/software/packet_store.h"
+#include "rendering/rewrite_draw_layout.h"
+#include "platform/records.h"
+#include <stddef.h>
 #include "platform/rewrite_display_layout.h"
 #include "platform/player_exit.h"
-#include "resources/game_stream.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+
+uint32_t fc_game_allocate_buffer(uint32_t bytes);
+void fc_test_draw_packets(uint32_t head,uint32_t owner,uint32_t width,uint32_t height);
+enum { DP_FRAME=0x511dc4, DP_UV_SCALE=0x4845f0 };
+
+/* Both consumers start with these identical 56 packet bytes. */
+typedef struct {
+    uint32_t link;
+    uint8_t style,format,blend,slot;
+    struct { uint8_t u,v; } uv[4];
+    uint32_t palette,pixels;
+    struct { uint8_t level,red,green,blue; } color[4];
+    struct { int16_t x,y; } xy[4];
+} FcDrawPacket;
+
+_Static_assert(sizeof(FcDrawPacket)==FC_DRAW_PACKET_BYTES &&
+               offsetof(FcDrawPacket,style)==FC_DRAW_COMMAND &&
+               offsetof(FcDrawPacket,uv)==FC_DRAW_UV &&
+               offsetof(FcDrawPacket,palette)==FC_DRAW_PALETTE &&
+               offsetof(FcDrawPacket,pixels)==FC_DRAW_PIXELS &&
+               offsetof(FcDrawPacket,color)==FC_DRAW_COLOUR &&
+               offsetof(FcDrawPacket,xy)==FC_DRAW_XY,"packet layout");
 
 enum { WIDTH=640, HEIGHT=480, PITCH=2*WIDTH, PAGE=65536 };
 static uint32_t image,screen,packet,first,sheet;
 static unsigned reads;
 static hd_scene *scene;
 
-uint32_t fc_stream_image(void) { return image; }
 _Noreturn void fc_player_fatal(const char *format,...) { (void)format; abort(); }
 
 static const uint8_t *read_span(void *context,uint32_t key,size_t bytes) {
@@ -51,7 +72,7 @@ static uint16_t at(unsigned x,unsigned y) {
 static void draw(FcDrawPacket p) {
     memset(fc_game_pointer(screen),0,PITCH*HEIGHT);
     memcpy(fc_game_pointer(packet),&p,sizeof p);
-    fc_draw_packets(packet);
+    fc_test_draw_packets(packet,image,WIDTH,HEIGHT);
 }
 
 static FcDrawPacket panel(uint32_t pixels,int tilt) {
@@ -181,7 +202,6 @@ int main(void) {
     fc_set_u32(PC_DISPLAY_BACK_PITCH,PITCH);
     fc_set_u8(PC_DISPLAY_RGB565,1);
     fc_set_u32(DP_FRAME,screen);
-    dp_viewport(WIDTH,HEIGHT);
     const float unit=65536.0f;
     memcpy(fc_game_pointer(DP_UV_SCALE),&unit,sizeof unit);
 

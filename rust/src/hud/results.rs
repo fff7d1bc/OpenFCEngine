@@ -1,0 +1,277 @@
+//! Assault snapshots the statistics on first display. Later frames
+//! walk that cache in script order and resolve the labels afresh.
+use super::{
+    CAPTAIN, CLOCK, PHASE, PLAYER_COUNT, Records, SESSION, SLOT_INDEX, font::Label, panel, player,
+};
+use crate::{
+    mission::phase::LEAVE,
+    mission::{
+        level::{RESULTS, ROLE},
+        phase::{BOARD, RELOAD},
+    },
+};
+const STRINGS: u32 = 0x4871c4;
+const CAMERA: u32 = 72;
+const MAP: u32 = 800;
+
+fn value(r: Records<'_>, pilot: u32, key: u32) -> u32 {
+    let captain = || r.u32(r.u32(CAPTAIN) + 308);
+    match key {
+        0..=11 => {
+            let base = if pilot != 0 { pilot } else { captain() + 40 };
+            u32::from(r.u16(base + 2 * key))
+        }
+        12..=14 => {
+            let side = if pilot != 0 {
+                i32::from(r.u8(pilot + SLOT_INDEX) as i8)
+            } else {
+                1
+            };
+            let offset = match key {
+                12 => 132,
+                13 => 100,
+                _ => 124,
+            };
+            r.u32((r.u32(SESSION) + offset).wrapping_add_signed(4 * side))
+        }
+        15..=18 if pilot != 0 => r.u32(pilot + 4 * key - 28),
+        15 | 16 => r.u32(captain() + 4 * key + 12),
+        17 | 18 => 0,
+        _ => {
+            let owner = if pilot != 0 {
+                pilot
+            } else {
+                player(r, r.player_key(0))
+            };
+            r.u32(owner + 40).wrapping_add(r.u32(owner + 44))
+        }
+    }
+}
+
+fn statistic(r: Records<'_>, pilot: u32, key: u32) -> Label {
+    let cache = r.u32(RESULTS);
+    let cursor = r.u32(cache + 4);
+    let at = cache + 4 * cursor;
+    let number = if r.u32(cache) != 0 {
+        r.u32(at)
+    } else {
+        let v = value(r, pilot, key);
+        r.set_u32(at, v);
+        v
+    };
+    r.set_u32(cache + 4, cursor + 1);
+    if key < 15 {
+        Label::format(format_args!("{}", number as i32))
+    } else {
+        let seconds = (number.wrapping_add(150) as i32) / 300;
+        Label::format(format_args!("{:02}:{:02}", seconds / 60, seconds % 60))
+    }
+}
+fn label(r: Records<'_>, index: u32) -> u32 {
+    r.u32(r.u32(STRINGS) + 4 * index)
+}
+
+fn column(r: Records<'_>, pilot: u32, mut script: u32, x: i32, ink: u16) {
+    let mut y = 33;
+    loop {
+        let code = u32::from(r.u8(script));
+        script += 1;
+        let text = match code {
+            25 => {
+                y += 9;
+                continue;
+            }
+            26 => {
+                y += 5;
+                continue;
+            }
+            27 => return,
+            64.. => statistic(r, pilot, code - 64),
+            _ => Label::Record(label(r, code)),
+        };
+        text.draw(r, [x - text.width(r) / 4, y], ink);
+        y += 9;
+    }
+}
+
+fn begin(r: Records<'_>, allocate: impl FnOnce(u32) -> u32) {
+    if r.u32(RESULTS) == 0 {
+        let cache = allocate(200);
+        r.set_u32(RESULTS, cache);
+        r.set_u32(cache, 0);
+        let session = r.u32(SESSION);
+        r.set_u32(
+            cache + 8,
+            u32::from(r.u32(session + 64) == r.u32(session + 68)),
+        );
+        if r.u32(PLAYER_COUNT) == 1 {
+            let at = session + 76;
+            let number = r.u32(at).wrapping_add(1) as i32;
+            // "LEVEL " owns the first six bytes. The suffix must also
+            // leave room for its terminator in the 12-byte title.
+            if let Label::Number(bytes) = Label::format(format_args!("{number:02}"))
+                && let Some(n) = bytes[..6].iter().position(|&b| b == 0)
+            {
+                let key = label(r, 2) + 6;
+                for (i, &byte) in bytes[..=n].iter().enumerate() {
+                    r.set_u8(key + i as u32, byte);
+                }
+            }
+            if r.u32(cache + 8) == 0 {
+                r.set_u32(at, r.u32(at).wrapping_add(1));
+            }
+        }
+    }
+    r.set_u32(r.u32(RESULTS) + 4, 3);
+}
+
+fn title(r: Records<'_>, key: u32, left: i32, width: i32, y: i32, ink: u16) {
+    let text = Label::Record(label(r, key));
+    text.draw(r, [left + width.wrapping_sub(text.width(r)) / 4, y], ink);
+}
+
+fn titles(r: Records<'_>) {
+    panel(r, 1, [20, 62], [600, 356], true);
+    panel(r, 0x6000, [20, 38], [300, 24], true);
+    panel(r, 0x18, [320, 38], [300, 24], true);
+    let loss = r.u8(r.u32(RESULTS) + 8) != 0;
+    title(r, loss.into(), 10, 300, 20, 8);
+    title(r, (!loss).into(), 160, 300, 20, 8);
+    if r.u32(PLAYER_COUNT) == 1 {
+        title(r, 2, 10, 600, 20, if r.u8(CLOCK) & 32 != 0 { 8 } else { 2 });
+    }
+}
+fn prompt(r: Records<'_>) {
+    panel(r, 0x300, [20, 418], [600, 24], true);
+    let key = if r.u32(ROLE) as i32 >= 0 {
+        24
+    } else if r.u32(r.u32(RESULTS) + 8) == 0 && r.u32(PLAYER_COUNT) == 1 {
+        23
+    } else {
+        22
+    };
+    title(r, key, 10, 600, 210, 8);
+}
+
+fn exit(r: Records<'_>, first: u32, second: u32) -> u32 {
+    let pressed = |pilot, latch| r.u32(pilot + latch) == 0;
+    let either = |latch| pressed(first, latch) || second != 0 && pressed(second, latch);
+    if !either(CAMERA) && !either(MAP) {
+        return BOARD;
+    }
+    let side = r.u32(ROLE);
+    if side as i32 >= 0 {
+        let owner = if side & 15 != 0 { second } else { first };
+        if owner != 0 && pressed(owner, CAMERA) {
+            LEAVE
+        } else {
+            BOARD
+        }
+    } else if either(MAP) {
+        RELOAD
+    } else {
+        LEAVE
+    }
+}
+
+pub fn board(r: Records<'_>, allocate: impl FnOnce(u32) -> u32) {
+    begin(r, allocate);
+    let first = player(r, r.player_key(0));
+    let second = if r.u32(CAPTAIN) != 0 {
+        0
+    } else {
+        player(r, r.player_key(1))
+    };
+    super::actions(r, first, 0);
+    if second != 0 {
+        super::actions(r, second, 1);
+    }
+    titles(r);
+    let players = [0, first, second];
+    for (script, x, owner, ink) in [
+        (0x4871c8, 160, 0, 9),
+        (0x4871e0, 40, 0, 2),
+        (0x4871e0, 280, 0, 2),
+        (0x4871f0, 100, 0, 2),
+        (0x4871f0, 220, 0, 2),
+        (0x487200, 40, 1, 8),
+        (0x487210, 70, 1, 8),
+        (0x487228, 100, 1, 8),
+        (0x487200, 280, 2, 8),
+        (0x487210, 250, 2, 8),
+        (0x487228, 220, 2, 8),
+    ] {
+        column(r, players[owner], script, x, ink);
+    }
+    prompt(r);
+    let phase = exit(r, first, second);
+    if phase == RELOAD {
+        r.set_u32(PHASE, phase);
+    }
+    let cache = r.u32(RESULTS);
+    if phase == LEAVE {
+        r.set_u32(PHASE, phase);
+    }
+    r.set_u32(cache, 1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{records::fixture, render::packet::CURSOR};
+    #[test]
+    fn a_board_reuses_the_first_frame_values_but_refreshes_input() {
+        fixture(0x480000, 0xa0000, |r| {
+            let (actor, pilot, session, cache) = (0x500000, 0x501000, 0x502000, 0x503000);
+            r.set_player(0, actor);
+            r.set_u32(actor + super::super::BLOCK, pilot);
+            r.set_u32(CAPTAIN, actor);
+            r.set_u32(actor + 308, 0x500500);
+            r.set_u32(SESSION, session);
+            r.set_u32(STRINGS, 0x505000);
+            r.set_u32(CURSOR, 0x506000);
+            r.set_u32(PLAYER_COUNT, 1);
+            r.set_u32(0x505000 + 8, 0x505100);
+            r.set_u32(session + 76, 2);
+            r.set_u32(session + 68, 1);
+            for script in [0x4871c8, 0x4871e0, 0x4871f0, 0x487200, 0x487210, 0x487228] {
+                r.set_u8(script, 27);
+            }
+            r.write_bytes(0x487200, &[64, 27]);
+            r.set_u16(pilot, 42);
+            board(r, |count| {
+                assert_eq!(count, 200);
+                cache
+            });
+            assert_eq!((r.u32(cache), r.u32(cache + 12)), (1, 42));
+            assert_eq!(r.u32(session + 76), 3);
+            assert_eq!(r.u16(0x505100 + 6), u16::from_le_bytes(*b"03"));
+            r.set_u16(pilot, 73);
+            r.set_u32(0x511f38, 1 << 22);
+            board(r, |_| panic!("second allocation"));
+            assert_eq!(r.u32(cache + 12), 42);
+            assert_eq!(r.u32(session + 76), 3);
+            assert_ne!(r.u32(pilot + 48) & crate::input::Actions::USE, 0);
+        });
+    }
+    #[test]
+    fn elapsed_time_is_rounded_before_splitting_into_minutes() {
+        fixture(0x480000, 0xa0000, |r| {
+            r.set_u32(RESULTS, 0x500000);
+            for (ticks, want) in [
+                (149, "00:00"),
+                (150, "00:01"),
+                (17849, "00:59"),
+                (17850, "01:00"),
+                (-18450, "-1:-1"),
+            ] {
+                r.set_u32(0x500004, 3);
+                r.set_u32(0x501000 + 32, ticks as u32);
+                let Label::Number(bytes) = statistic(r, 0x501000, 15) else {
+                    unreachable!()
+                };
+                assert_eq!(&bytes[..want.len()], want.as_bytes());
+            }
+        });
+    }
+}

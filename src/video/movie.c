@@ -1,19 +1,21 @@
 /* Host playback for the PC MPEG program streams. The game owns
    clip selection, mission progress and repaint. No codecs or child windows
    are required from the Windows installation. */
-#include "input/desktop_events.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdint.h>
-#include "platform/game_window.h"
 #include <SDL3/SDL.h>
-#include "platform/fc_screen.h"
 #include "movie.h"
-#include "input/pad.h"
 
 /* pl_mpeg.h is byte-identical to phoboslab/pl_mpeg at
    ec2011c8cfd97fb0db7c7fa3a34929d80712da32.
    SHA256 018f4f173940f6415441013434f609cdcc26a3821941e5d086cae7a53cfa5dfb.
    Keep the MIT notice with the decoder in the executable. */
+/* Short streams can leave part of the final reference frame unwritten.
+   Start with known pixels, independent of the previous allocation. */
+#define PLM_MALLOC(size) calloc(1,(size))
+#define PLM_REALLOC(ptr,size) realloc((ptr),(size))
+#define PLM_FREE(ptr) free(ptr)
 #define PL_MPEG_IMPLEMENTATION
 #include "pl_mpeg.h"
 const char fc_pl_mpeg_notice[] =
@@ -36,179 +38,100 @@ const char fc_pl_mpeg_notice[] =
     "SOFTWARE.\n";
 
 
-typedef struct {
+_Static_assert(PLM_AUDIO_SAMPLES_PER_FRAME==1152,"MPEG frame duration changed");
+
+struct FcMovie {
+    plm_t *decoder;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
-    SDL_Rect logical;
-    const char *name,*captures;
-    FcScreenPaint background;
-    int shown,error;
-    unsigned frames;
+    FcMovieSamples samples;
     float gain;
-} movie;
-static movie *in_menu;
+    unsigned frames;
+    int error;
+};
 
-static void paint(movie *m,SDL_Rect box){
-    SDL_FRect dst;
-    SDL_RectToFRect(&box,&dst);
-    if(!SDL_RenderTexture(m->renderer,m->texture,NULL,&dst)){
-        m->error=1;
-        return;
+int fc_movie_paint(FcMovie *m,const SDL_Rect *box,int standalone,const char *capture){
+    if(standalone){
+        SDL_SetRenderDrawColor(m->renderer,0,0,0,255);
+        SDL_RenderClear(m->renderer);
     }
-    if(!m->shown && m->captures){
-        char path[2048];
-        snprintf(path,sizeof path,"%s/movie-%s.bmp",m->captures,m->name);
-        SDL_Surface *s=SDL_RenderReadPixels(m->renderer,&box);
-        if(s)SDL_SaveBMP(s,path);
+    SDL_FRect dst;
+    SDL_RectToFRect(box,&dst);
+    int ok=SDL_RenderTexture(m->renderer,m->texture,NULL,&dst);
+    if(ok && capture){
+        SDL_Surface *s=SDL_RenderReadPixels(m->renderer,box);
+        if(s)SDL_SaveBMP(s,capture);
         if(s)SDL_DestroySurface(s);
     }
-    m->shown++;
-}
-
-/* Briefing and Help are inset in the real menu. Keep the menu's exact
-   fitted viewport, including DPI and the user's scaling preference. */
-static int inset(SDL_Renderer *r,SDL_Texture *tex,const SDL_Rect *fit,int w,int h){
-    movie *m=in_menu;
-    if(m->background)m->background(r,tex,fit,w,h);
-    SDL_Rect q=m->logical;
-    paint(m,(SDL_Rect){fit->x+fit->w*q.x/640,fit->y+fit->h*q.y/480,
-                       fit->w*q.w/640,fit->h*q.h/480});
-    return 1;
+    if(standalone)SDL_RenderPresent(m->renderer);
+    return ok;
 }
 
 static void video(plm_t *decoder,plm_frame_t *frame,void *user){
     (void)decoder;
-    movie *m=user;
+    FcMovie *m=user;
     if(!SDL_UpdateYUVTexture(m->texture,NULL,frame->y.data,frame->y.width,
                             frame->cb.data,frame->cb.width,frame->cr.data,frame->cr.width))
         m->error=1;
     m->frames++;
 }
 static void audio(plm_t *decoder,plm_samples_t *samples,void *user){
-    (void)decoder;
-    movie *m=user;
-    for(unsigned i=0;i<samples->count*2;i++) samples->interleaved[i]*=m->gain;
-    if(!fc_movie_audio_put(samples->interleaved,samples->count))
+    FcMovie *m=user;
+    if(!m->samples(samples->interleaved,samples->count,m->gain))
         plm_set_audio_enabled(decoder,0);
 }
 
-static int render(movie *m){
-    int before=m->shown;
-    if(m->logical.w==512){
-        in_menu=m;
-        m->background=fc_screen_player.paint;
-        fc_screen_player.paint=inset;
-        fc_screen_present();
-        fc_screen_player.paint=m->background;
-        in_menu=NULL;
-    }else{
-        /* Start/end clips occupy the original 640 by 398 box. Center at
-           that display aspect on the actual drawable, allowing black bars. */
-        int width,height;
-        if(!SDL_GetCurrentRenderOutputSize(m->renderer,&width,&height))return 0;
-        int w=SDL_min(width,height*m->logical.w/m->logical.h);
-        int h=w*m->logical.h/m->logical.w;
-        SDL_SetRenderDrawColor(m->renderer,0,0,0,255);
-        SDL_RenderClear(m->renderer);
-        paint(m,(SDL_Rect){(width-w)/2,(height-h)/2,w,h});
-        SDL_RenderPresent(m->renderer);
+FcMovie *fc_movie_open(SDL_Window *window,const char *path,FcMovieSource *source){
+    SDL_Renderer *renderer=window?SDL_GetRenderer(window):NULL;
+    if(!renderer)return NULL;
+    plm_t *decoder=plm_create_with_filename(path);
+    if(!decoder)return NULL;
+    /* Inspect packets too. Some PC streams omit audio in the headers. */
+    plm_probe(decoder,500*1024);
+    int w=plm_get_width(decoder),h=plm_get_height(decoder);
+    SDL_Texture *texture=NULL;
+    if(plm_get_num_video_streams(decoder) && w>0 && h>0 && plm_get_framerate(decoder)>0)
+        texture=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_IYUV,SDL_TEXTUREACCESS_STREAMING,w,h);
+    FcMovie *m=texture?SDL_calloc(1,sizeof *m):NULL;
+    if(!m){
+        if(texture)SDL_DestroyTexture(texture);
+        plm_destroy(decoder);
+        return NULL;
     }
-    return !m->error && m->shown>before;
+    SDL_SetTextureScaleMode(texture,SDL_SCALEMODE_LINEAR);
+    m->decoder=decoder;
+    m->renderer=renderer;
+    m->texture=texture;
+    plm_set_video_decode_callback(decoder,video,m);
+    int rate=plm_get_num_audio_streams(decoder)?plm_get_samplerate(decoder):0;
+    *source=(FcMovieSource){renderer,w,h,rate};
+    return m;
 }
 
-int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
-                  int volume,int (*drive)(void),const char *captures){
-    SDL_Window *window=fc_game_window();
-    movie m={.logical={x,y,w,h},.name=file,.captures=captures};
-    if(!window || !(m.renderer=SDL_GetRenderer(window)) || w<=0 || h<=0)return 0;
-    plm_t *decoder=plm_create_with_filename(path);
-    if(!decoder)return 0;
-    /* Inspect packets too. Some PC program streams omit audio in their
-       system headers. Never wait for a nonexistent audio device. */
-    plm_probe(decoder,500*1024);
-    int width=plm_get_width(decoder),height=plm_get_height(decoder);
-    if(plm_get_num_video_streams(decoder) && width>0 && height>0 && plm_get_framerate(decoder)>0)
-        m.texture=SDL_CreateTexture(m.renderer,SDL_PIXELFORMAT_IYUV,SDL_TEXTUREACCESS_STREAMING,width,height);
-    if(!m.texture){
-        plm_destroy(decoder);
-        return 0;
+static FcMovieFrame status(FcMovie *m){
+    return (FcMovieFrame){m->frames,plm_has_ended(m->decoder),m->error};
+}
+
+FcMovieFrame fc_movie_start(FcMovie *m,float gain,double lead_seconds,FcMovieSamples samples){
+    if(samples){
+        m->gain=gain;
+        m->samples=samples;
+        plm_set_audio_decode_callback(m->decoder,audio,m);
+        plm_set_audio_lead_time(m->decoder,lead_seconds);
+        plm_decode(m->decoder,0); /* Prime without advancing video. */
+    }else{
+        plm_set_audio_enabled(m->decoder,0);
     }
-    SDL_SetTextureScaleMode(m.texture,SDL_SCALEMODE_LINEAR);
-    plm_set_video_decode_callback(decoder,video,&m);
-    int rate=plm_get_num_audio_streams(decoder)?plm_get_samplerate(decoder):0;
-    int sound=rate>0 && fc_movie_audio_open(rate);
-    Uint32 first_buffer_ms=0;
-    if(sound){
-        m.gain=SDL_clamp(volume,0,127)/127.0f;
-        plm_set_audio_decode_callback(decoder,audio,&m);
-        /* Keep the usual two MPEG frames of lead. For longer device
-           periods, queue a whole period plus one frame. Limit read-ahead
-           even if a driver reports an implausible buffer size. */
-        double frame=(double)PLM_AUDIO_SAMPLES_PER_FRAME/rate;
-        double period=fc_movie_audio_period_seconds();
-        if(period>0.5)period=0.5;
-        plm_set_audio_lead_time(decoder,frame+SDL_max(frame,period));
-        plm_decode(decoder,0); /* Prime audio without advancing video time. */
-        if(fc_movie_audio_start()){
-            first_buffer_ms=(Uint32)((period+frame)*1000);
-        }else{
-            fc_movie_audio_close();
-            sound=0;
-        }
-    }
-    if(!sound)plm_set_audio_enabled(decoder,0);
-    fprintf(stderr,"movie open=%s source=%dx%d box=%d,%d,%d,%d rate=%d sound=%d volume=%d\n",
-            file,width,height,x,y,w,h,rate,sound,volume);
-    for(unsigned key=1;key<256;key++)if(fc_key_bits(key)&128)fc_set_held_key(key,0);
-    int cursor=SDL_CursorVisible();
-    SDL_HideCursor();
-    Uint32 start=SDL_GetTicks(),last=start-1,progress=start;
-    const char *reason="error";
-    while(!m.error){
-        Uint32 now=SDL_GetTicks();
-        unsigned frames=m.frames;
-        if(!plm_has_ended(decoder))plm_decode(decoder,SDL_min(now-last,250u)/1000.0);
-        last=now;
-        if(m.error)break;
-        if(m.frames!=frames){
-            if(!render(&m))break;
-            progress=now;
-        }
-        /* A clip shorter than one device period may finish before the
-           first callback. Allow that callback while still accepting skip. */
-        if(plm_has_ended(decoder) &&
-           (now-start>=first_buffer_ms || !fc_movie_audio_pending())){
-            if(m.shown)reason="end";
-            break;
-        }
-        if(now-progress>1500 || (drive && !drive()))break;
-        fc_pad_pump(FC_PAD_PANEL);
-        SDL_Event e;
-        if(!SDL_WaitEventTimeout(&e,5) || !fc_game_event(&e))continue;
-        if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){
-            fc_post_close();
-            reason="quit";
-            break;
-        }
-        if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_LEFT){
-            reason="click";
-            break;
-        }
-        if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat && !(e.key.mod&SDL_KMOD_ALT)){
-            SDL_Scancode key=e.key.scancode;
-            if(key==SDL_SCANCODE_ESCAPE || key==SDL_SCANCODE_SPACE ||
-               key==SDL_SCANCODE_RETURN || key==SDL_SCANCODE_KP_ENTER){
-                reason="key";
-                break;
-            }
-        }
-    }
-    unsigned pcm=sound?fc_movie_audio_close():0;
-    fc_pad_pump(FC_PAD_OFF);
-    if(cursor)SDL_ShowCursor();else SDL_HideCursor();
-    SDL_DestroyTexture(m.texture);
-    plm_destroy(decoder);
-    fprintf(stderr,"movie close=%s reason=%s frames=%u shown=%d pcm=%u ms=%u\n",
-            file,reason,m.frames,m.shown,pcm,(Uint32)SDL_GetTicks()-start);
-    return SDL_strcmp(reason,"error")!=0;
+    return status(m);
+}
+
+FcMovieFrame fc_movie_advance(FcMovie *m,double seconds){
+    if(!plm_has_ended(m->decoder))plm_decode(m->decoder,seconds);
+    return status(m);
+}
+
+void fc_movie_close(FcMovie *m){
+    SDL_DestroyTexture(m->texture);
+    plm_destroy(m->decoder);
+    SDL_free(m);
 }

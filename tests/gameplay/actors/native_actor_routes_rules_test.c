@@ -1,59 +1,82 @@
-/* The route and its selector are separately observable. In particular,
-   an unclassified center event still runs the common actor method. */
-#include "gameplay/actors/native_actorsvc.h"
-#include "gameplay/weapons/native_dispatchsvc.h"
+/* Route class 80 through its real method. Observe the shared fallback
+   and check that a preset changes only the third byte of its settings. */
 #include <assert.h>
 #include <stdio.h>
+#include "gameplay/actors/actor_callbacks.h"
+#include "gameplay/actors/rewrite_actor_layout.h"
+#include "gameplay/ai/rewrite_route_layout.h"
+#include "route_queries.h"
+#include "gameplay/scripts/actor_inbox.h"
 
-static void check_center(uint32_t method) {
-    FcCenterRoute r=fc_center_route(method);
-    if (method==0 || method>14) {
-        assert(r.action==FC_CENTER_COMMON && r.selector==FC_CENTER_UNCLASSIFIED);
-        return;
-    }
-    if (method==1) assert(r.action==FC_CENTER_SIZE && r.selector==0);
-    else if (method==2) assert(r.action==FC_CENTER_INIT && r.selector==1);
-    else if (method==5) assert(r.action==FC_CENTER_RELEASE && r.selector==3);
-    else if (method==6) assert(r.action==FC_CENTER_TICK && r.selector==4);
-    else if ((method>=7 && method<=9) || method==12)
-        assert(r.action==FC_CENTER_COMMON && r.selector==7);
-    else {
-        assert(r.action==FC_CENTER_EMPTY);
-        assert(r.selector==(method<5?2:method<12?5:6));
-    }
+enum { GUIDE=0x10000, ORDER=0x10200, DEFINITION=0x10300, BUNDLE=0x10400,
+       ROUTE=GUIDE+PC_CENTER_ROUTE, SETTINGS=GUIDE+PC_CENTER_SETTINGS };
+static uint8_t bytes[2048],globals[8192];
+FcRecordPage fc_record_pages[FC_RECORD_PAGES]={
+    [1]={bytes,sizeof bytes}, [PC_ACTIVATION_CENTER>>16]={globals,sizeof globals}
+};
+static uint32_t method,common,starts,steps;
+uint32_t fc_common_actor_method(FcActorMessage message) {
+    assert(message.actor==GUIDE && message.method==method);
+    if (method==5) assert(fc_get_u32(PC_ACTIVATION_CENTER)!=GUIDE);
+    ++common;
+    return 17;
+}
+static void start_route(uint32_t cfg,uint32_t route,uint32_t graph,uint32_t actor) {
+    assert(cfg==DEFINITION+36 && route==ROUTE && graph==73 && actor==GUIDE);
+    assert(fc_get_u32(SETTINGS)==0x12345678);
+    ++starts;
+}
+uint32_t fc_run_expression(uint32_t p,uint32_t e,uint32_t v,uint32_t a) {
+    (void)p; (void)e; (void)v; (void)a; assert(0); return 0;
+}
+void fc_stop_actor_sound(int sound) { (void)sound; assert(0); }
+static uint32_t update_route(uint32_t route,uint32_t elapsed,uint32_t actor) {
+    assert(route==ROUTE && elapsed==ORDER && actor==GUIDE);
+    assert(fc_get_u32(SETTINGS)==0x12ab5678);
+    assert(fc_get_u16(pc_inbox_slot(GUIDE,0))==0x7305);
+    assert(!fc_get_u8(pc_inbox_slot(GUIDE,1)));
+    fc_set_u32(GUIDE+PC_ACTOR_Z,101);
+    fc_set_u8(ROUTE+PC_ROUTE_FLAGS,64);
+    ++steps;
+    return 1;
 }
 
-static void check_shot(uint8_t kind) {
-    FcShotRoute r=fc_actor_shot_route(kind);
-    if (kind==0 || kind>21) {
-        assert(r.aim==FC_SHOT_SPREAD && r.selector==FC_SHOT_UNCLASSIFIED);
-        return;
-    }
-    if (kind<=8) assert(r.selector==kind-1);
-    else if (kind<15) assert(r.selector==8);
-    else if (kind<=16) assert(r.selector==12);
-    else if (kind<20) assert(r.selector==9);
-    else assert(r.selector==kind-10);
-
-    switch (kind) {
-    case 2: assert(r.aim==FC_SHOT_LEAD); break;
-    case 4: case 20: assert(r.aim==FC_SHOT_SPLIT); break;
-    case 5: assert(r.aim==FC_SHOT_SHELL_BURST); break;
-    case 6: assert(r.aim==FC_SHOT_SPAWN_SEVEN); break;
-    case 7: assert(r.aim==FC_SHOT_FORWARD); break;
-    case 8: assert(r.aim==FC_SHOT_MOVING_MINE); break;
-    case 15: case 16: assert(r.aim==FC_SHOT_REUSE_DIRECTION); break;
-    default: assert(r.aim==FC_SHOT_TARGET); break;
+static void check_center(uint32_t code) {
+    method=code;
+    common=0;
+    uint32_t result=fc_activation_center_method(fc_actor_message(method,GUIDE,ORDER,0));
+    switch (method) {
+    case 1: assert(result==288 && !common); break;
+    case 2:
+        assert(!result && common==1 && starts==1);
+        assert(fc_get_u32(PC_ACTIVATION_CENTER)==GUIDE);
+        break;
+    case 3: case 4: case 10: case 11: case 13: case 14:
+        assert(!result && !common);
+        break;
+    case 6:
+        assert(!result && !common && steps==1);
+        assert(!fc_get_u32(PC_ACTIVATION_CENTER) && fc_get_u32(GUIDE+PC_ACTOR_CENTER_Z)==101);
+        break;
+    default: assert(result==17 && common==1);
     }
 }
 
 int main(void) {
-    for (uint32_t method=0;method<=UINT16_MAX;method++) {
-        check_center(method);
-        check_center(method|0x10000u);
-        check_center(method|0x80000000u);
-        check_center(method|0xffff0000u);
+    fc_test_routes((FcRouteHooks){ .start=start_route, .update=update_route });
+    fc_set_u32(ORDER+4,BUNDLE);
+    fc_set_u32(ORDER+8,DEFINITION);
+    fc_set_u32(BUNDLE+24,73);
+    fc_set_u32(DEFINITION+56,0x12345678);
+    fc_set_u16(pc_inbox_slot(GUIDE,0),0x8973);
+    fc_set_u16(pc_inbox_slot(GUIDE,1),0x7305);
+    fc_set_u16(pc_inbox_slot(GUIDE,2),0xab73);
+    for (uint32_t i=0;i<=UINT16_MAX;i++) {
+        if (i==6) fc_set_u32(PC_ACTIVATION_CENTER,GUIDE);
+        check_center(i);
+        check_center(i|0x10000u);
+        check_center(i|0x80000000u);
+        check_center(i|0xffff0000u);
     }
-    for (unsigned kind=0;kind<=UINT8_MAX;kind++) check_shot((uint8_t)kind);
-    puts("262144 activation center messages and all 256 actor shot kinds");
+    puts("262144 activation center messages");
 }

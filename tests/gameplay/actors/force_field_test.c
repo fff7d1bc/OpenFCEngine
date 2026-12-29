@@ -1,34 +1,42 @@
 /* Run a class 31 field against synthetic walkers. All impulses, clocks,
    damping and inbox operations go through the ordinary update. */
+#include "player_slots.h"
 #include <assert.h>
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/force_release.h"
-#include "gameplay/combat/rewrite_force_layout.h"
+#include "gameplay/actors/rewrite_actor_layout.h"
+#include "gameplay/ai/rewrite_route_layout.h"
+#include "terrain_queries.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/player/rewrite_form_layout.h"
-#include "gameplay/ai/rewrite_navigation.h"
-#include "gameplay/ai/rewrite_travel.h"
+#include "route_queries.h"
 #include "gameplay/scripts/actor_inbox.h"
 #include "gameplay/scripts/native_commands.h"
 #include "gameplay/physics/floor.h"
 #include "platform/records.h"
 #include "audio/game_audio.h"
-#include "rendering/models/native_packed.h"
-enum {SIZE=6144};
+/* Independent offsets into the synthetic class-31 records. */
+enum {
+    SIZE=6144, PC_FORCE_BUNDLE=4, PC_FORCE_DEFINITION=8, PC_FORCE_BUNDLE_GRAPH=24,
+    PC_FORCE_DEF_HEIGHT=40, PC_FORCE_DEF_GAIN=58, PC_FORCE_DEF_PERIODS=60,
+    PC_FORCE_ROUTE=160, PC_FORCE_RADIUS=308, PC_FORCE_GAIN=310,
+    PC_FORCE_ON_TIME=312, PC_FORCE_OFF_TIME=314, PC_FORCE_SHAPE=317,
+    PC_FORCE_TIMER=318, PC_FORCE_FLAGS=320, PC_FORCE_CHANNEL=321, PC_FORCE_SCALE=324,
+    PC_FORCE_ON=128, PC_FORCE_REQUIRE_HOVER_BLEND=4, PC_FORCE_ACTIVE_MASK=129,
+    PC_FORCE_RADIAL=1, PC_FORCE_ALONG_Z=2, PC_FORCE_ALONG_X=3
+};
+static uint32_t pc_force_history(uint32_t key,unsigned slot) {
+    return key+284+12*slot;
+}
 static uint32_t field,player[2],body[2],source,bundle,request,boxes,variant;
 static unsigned visits[8];
 static void event(uint32_t code,uint32_t a,uint32_t b,uint32_t c) {
     visits[code]++;
     (void)a; (void)b; (void)c;
 }
-uint32_t fc_ranked_floor(const volatile uint32_t point[3],int32_t rank) {
+static uint32_t floor_sample(const volatile uint32_t point[3],int32_t rank) {
     assert(rank==-1);
     event(1,point[0],point[1],point[2]);return point[2]^17;
-}
-void fc_model_point(const void *pose,const void *point,void *out) {
-    assert(pose==fc_game_pointer(field+PC_ACTOR_BASIS));
-    assert(point==fc_game_pointer(boxes+8));
-    event(2,0,0,0);memcpy(out,point,12);
 }
 uint32_t fc_common_actor_method(FcActorMessage m) {
     event(3,m.method,m.actor,m.argument);return 123;
@@ -36,12 +44,15 @@ uint32_t fc_common_actor_method(FcActorMessage m) {
 void fc_stop_actor_sound(int index) {
     event(4,index,0,0);fc_set_u32(field+PC_ACTOR_FLAGS,FC_ACTOR_CHANNEL_ACTIVE|0x82);
 }
-void fc_start_route(uint32_t cfg,uint32_t route,uint32_t graph,uint32_t actor) {
+static void start_route(uint32_t cfg,uint32_t route,uint32_t graph,uint32_t actor) {
     assert(actor==field);
     event(5,cfg,route,graph);
     if(variant&1)fc_set_u32(bundle+PC_FORCE_BUNDLE_GRAPH,0);
 }
-uint32_t fc_update_route(uint32_t route,uint32_t elapsed,uint32_t actor) {
+uint32_t fc_run_expression(uint32_t p,uint32_t e,uint32_t v,uint32_t a) {
+    (void)p; (void)e; (void)v; (void)a; assert(0); return 0;
+}
+static uint32_t update_route(uint32_t route,uint32_t elapsed,uint32_t actor) {
     event(6,route,elapsed,actor);
     fc_set_u32(actor+PC_ACTOR_X,fc_get_u32(actor+PC_ACTOR_X)+64);
     return variant&2;
@@ -53,7 +64,7 @@ static void setup(void) {
     memset(fc_game_pointer(field),0,SIZE);
     request=field+512;source=field+640;bundle=field+768;boxes=field+1024;
     body[0]=field+1280;body[1]=field+1792;player[0]=field+2304;player[1]=field+3328;
-    for(unsigned i=0;i<2;i++)fc_set_u32(PC_PLAYER_ACTORS+i*4,body[i]);
+    for(unsigned i=0;i<2;i++)fc_test_set_player(i,body[i]);
 }
 static void prepare(void) {
     fc_set_u32(request+PC_FORCE_DEFINITION,source);
@@ -162,7 +173,7 @@ static void check_release(FcFieldRelease *release,int x,int z,int want_x,int wan
     fc_set_u32(pending,120);
     fc_set_u32(pending+8,80);
     FcActorMessage message=fc_actor_message(FC_ACTOR_TICK_METHOD,field,8,0);
-    fc_field_before_actor(release,FC_ACTOR_FORCE,&message);
+    message.field_release=release;
     assert(!fc_force_field_method(message));
     assert((int32_t)fc_get_u32(previous)==want_x);
     assert((int32_t)fc_get_u32(previous+8)==want_z);
@@ -175,30 +186,33 @@ static void leaving_hover(void) {
     FcActorMessage other=fc_actor_message(FC_ACTOR_TICK_METHOD,0,8,0);
     /* A patrol followed by a flight limits both components. The sign
        change on X and the difference between the two orders matter. */
-    fc_field_before_actor(&pass,FC_ACTOR_RIG,&other);
-    fc_field_before_actor(&pass,FC_ACTOR_FLIGHT,&other);
+    pass=(FcFieldRelease){FC_RELEASE_FREE,FC_RELEASE_STOP};
+    other.field_release=&pass;
+    pass.x=FC_RELEASE_STEP;
     check_release(&pass,-232,412,8,0);
     check_release(&pass,-10,-20,-8,0);
-    fc_field_before_actor(&pass,FC_ACTOR_RIG,&other);
+    pass=(FcFieldRelease){FC_RELEASE_FREE,FC_RELEASE_STOP};
+    other.field_release=&pass;
     check_release(&pass,-46,6676,-35,0);
     assert(other.field_release==&pass);
     pass.x=FC_RELEASE_ONE;
     check_release(&pass,-5,6956,1,0);
     /* An updated vehicle has refreshed its bounds. A stationary one has
        only supplied the elapsed step. A new broadcast starts uncapped. */
-    fc_field_before_actor(&pass,FC_ACTOR_ANIMATED,&other);
+    other.field_release=&pass;
     assert(other.field_release==&pass);
-    fc_field_after_vehicle(other.field_release,FC_ROUTE_MOVED|FC_ROUTE_FACED);
+    pass=(FcFieldRelease){FC_RELEASE_FREE,FC_RELEASE_FREE};
     check_release(&pass,-4,6986,-3,5239);
-    fc_field_after_vehicle(other.field_release,0);
+    pass=(FcFieldRelease){FC_RELEASE_FREE,FC_RELEASE_STEP};
     check_release(&pass,-4,6986,-3,8);
     FcFieldRelease next={0};
     check_release(&next,-232,412,-174,309);
     /* Repulsion is never clamped, even after a patrol update. */
     fc_set_u16(field+PC_FORCE_GAIN,(uint16_t)-64);
     FcActorMessage message=fc_actor_message(FC_ACTOR_TICK_METHOD,field,8,0);
-    fc_field_before_actor(&pass,FC_ACTOR_RIG,&other);
-    fc_field_before_actor(&pass,FC_ACTOR_FORCE,&message);
+    pass=(FcFieldRelease){FC_RELEASE_FREE,FC_RELEASE_STOP};
+    other.field_release=&pass;
+    message.field_release=&pass;
     assert(!fc_force_field_method(message));
     assert(fc_get_u32(pc_force_history(field,0)+8)==231);
 }
@@ -274,6 +288,8 @@ static void inactive_route(void) {
 }
 
 int main(void) {
+    fc_test_routes((FcRouteHooks){ .start=start_route, .update=update_route });
+    fc_test_terrain(NULL,floor_sample,NULL,NULL);
     setup();
     start(1);
     assert(fc_force_field_method(fc_actor_message(FC_ACTOR_SIZE_METHOD,field,0,0))==328);

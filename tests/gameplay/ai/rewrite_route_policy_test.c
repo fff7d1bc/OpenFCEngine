@@ -1,32 +1,16 @@
-/* Drive a class 5 vehicle from the movement call in svc_cycle_tick.
-   The route, travel and steering code runs against a synthetic graph.
-   Supply the random words and stand in for the math tables and model. */
-#include "gameplay/combat/actor_search.h"
-#include "rendering/models/animation.h"
-#include "gameplay/physics/floor.h"
-#include "platform/game_memory.h"
-#include "rendering/models/native_packed.h"
-#include "gameplay/scripts/actor_inbox.h"
-#include "gameplay/scripts/rewrite_expression.h"
-#include "gameplay/actors/actor_lifecycle.h"
-#include "gameplay/actors/actor_callbacks.h"
-#include "math/native_rng.h"
+/* Follow a class 5 vehicle on a synthetic road through a four-way
+   junction. Supply the draw stream and observe the live route and pose. */
+#include "initial_world.h"
+#include "gameplay/actors/actor_class.h"
+#include "gameplay/actors/rewrite_animated_layout.h"
+#include "platform/records.h"
+#include "route_queries.h"
+#include "wreckage_queries.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "platform/records.h"
-#include "math/native_geometry.h"
-#include "math/rewrite_angles.h"
-#include "gameplay/actors/actor_class.h"
-#include "gameplay/actors/native_linkstate.h"
-#include "gameplay/actors/rewrite_animated_layout.h"
-#include "gameplay/ai/native_route_policy.h"
-#include "gameplay/ai/rewrite_navigation.h"
-#include "gameplay/ai/rewrite_travel.h"
-#include "math/native_vector.h"
 
-/* Synthetic angle tables in the same page as both lookup keys. */
 static _Alignas(uint32_t) uint8_t angles_page[65536];
 FcRecordPage fc_record_pages[FC_RECORD_PAGES]={[0x48]={angles_page,sizeof angles_page}};
 static uint32_t memory[1024];
@@ -55,7 +39,7 @@ void fc_test_route_pick(uint32_t route,uint32_t actor,uint32_t junction,int comp
     if (!complete) { assert(!picks); ++picks; }
     else assert(picks==1);
 }
-uint32_t fc_random_primary(void) {
+static uint32_t draw(void) {
     assert(draws<3 && fc_get_u16(ROUTE+PC_ROUTE_TARGET_SPEED)==100);
     assert(fc_get_u32(VEHICLE+PC_VEHICLE_SPEED)==100);
     /* A high word on each draw must not affect the score. Loading C
@@ -70,43 +54,7 @@ void fc_test_route_corner(uint32_t route,uint32_t actor) {
     ++samples;
 }
 
-/* The next vector is horizontal. Only C (+X,+Z) and D (-X,0)
-   are reachable in this example. Heading takes Z before X. */
-uint32_t fc_vector_length(const volatile uint32_t point[3]) {
-    assert(point==fc_game_pointer(ROUTE+PC_ROUTE_NEXT_X) && !point[1]);
-    return fc_distance_value(fc_distance2(point[0],point[2]));
-}
-void fc_scale_point(volatile uint32_t *point,uint32_t factor,FcScaleAxes axes) {
-    assert(point==fc_game_pointer(ROUTE+PC_ROUTE_NEXT_X) && axes==FC_SCALE_XYZ);
-    for (unsigned i=0;i<3;i++) point[i]=fc_fixed_product(point[i],factor);
-}
-uint32_t fc_heading(uint32_t z,uint32_t x,const volatile uint32_t *knots) {
-    assert(knots && knots==pc_bearing_knots());
-    if (!x && (int32_t)z>0) return 0; /* level pitch */
-    if ((int32_t)x>0 && x==z) return 512u<<12;
-    if ((int32_t)x<0 && !z) return 0u-(1024u<<12);
-    abort();
-}
-void fc_sincos(uint32_t phase,const volatile uint16_t *quarter,
-               volatile uint32_t *sine,volatile uint32_t *cosine) {
-    assert(quarter && quarter==pc_quarter_wave());
-    if (cosine==fc_game_pointer(ROUTE+PC_ROUTE_DIRECTION_Z)) {
-        assert(sine==fc_game_pointer(ROUTE+PC_ROUTE_DIRECTION_X));
-        assert(phase==fc_get_u16(ROUTE+PC_ROUTE_YAW));
-    } else assert(cosine==fc_game_pointer(ROUTE+PC_ROUTE_DIRECTION_Y));
-}
-void fc_vehicle_pose(uint32_t actor) {
-    assert(actor==VEHICLE);
-    ++poses;
-}
-void fc_model_point(const void *pose,const void *point,void *out) {
-    assert(pose==fc_game_pointer(VEHICLE+PC_ACTOR_BASIS));
-    assert(point==fc_game_pointer(BOXES+8));
-    assert(out==fc_game_pointer(VEHICLE+PC_ACTOR_BOUND_CENTER));
-    ++centers;
-}
-
-uint32_t fc_find_target(uint32_t source,FcTargetQuery query) {
+static uint32_t find_target(uint32_t source,FcTargetQuery query) {
     assert(source==VEHICLE && picks==1 && !searches && !draws);
     assert(query.field==4 && query.value==2 && query.mode==FC_SEARCH_RANGE);
     assert(query.range==0x30000 && query.cutoff==0xffff0000u && !query.prefer_priority);
@@ -116,34 +64,8 @@ uint32_t fc_find_target(uint32_t source,FcTargetQuery query) {
     return search_result;
 }
 
-/* Other policies, commands and travel modes are outside this trip. */
-void fc_test_compact(uint32_t actor,unsigned index) { (void)actor; (void)index; abort(); }
-uint32_t fc_common_actor_method(FcActorMessage message) { (void)message; abort(); }
-void fc_frame_bounds(uint32_t instance,uint32_t frame) {
-    (void)instance; (void)frame; abort();
-}
-uint32_t fc_clip_select(uint32_t state,uint32_t index,uint32_t request,uint8_t flags) {
-    (void)state; (void)index; (void)request; (void)flags; abort();
-}
-uint32_t fc_clip_step(uint32_t actor,uint32_t state,uint32_t elapsed,uint32_t selector) {
-    (void)actor; (void)state; (void)elapsed; (void)selector; abort();
-}
-void fc_retire_actor(uint32_t actor) { (void)actor; abort(); }
-void fc_rotate_axes(volatile uint32_t basis[9],FcRotationSpace space,
-                    uint32_t yaw,uint32_t pitch,uint32_t roll,
-                    const volatile uint16_t *quarter) {
-    (void)basis; (void)space; (void)yaw; (void)pitch; (void)roll; (void)quarter;
-    abort();
-}
-uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t normal[3],
-                         volatile uint32_t *material,volatile uint32_t *support) {
-    (void)point; (void)normal; (void)material; (void)support;
-    abort();
-}
-uint32_t fc_ranked_floor(const volatile uint32_t point[3],int32_t rank) {
-    (void)point; (void)rank;
-    abort();
-}
+static void retire(uint32_t actor) { (void)actor; abort(); }
+void fc_stop_actor_sound(int sound) { (void)sound; abort(); }
 uint32_t fc_run_expression(uint32_t program,uint32_t event,uint32_t initial,uint32_t owner) {
     (void)program; (void)event; (void)initial; (void)owner; abort();
 }
@@ -185,9 +107,21 @@ static void fork_road(unsigned traffic,unsigned tie) {
     fc_set_u32(ROUTE+PC_ROUTE_PROGRESS,64*256-100*ELAPSED);
 }
 
+uint32_t fc_move_vehicle(uint32_t actor,uint32_t elapsed);
 static void tick(void) {
     unsigned before=centers;
+    /* Empty model bounds must land at the translated origin. A basis
+       sentinel distinguishes a facing change from position alone. */
+    const uint32_t sentinel=0x5ea1face;
+    fc_set_u32(VEHICLE+PC_ACTOR_BASIS,sentinel);
+    fc_set_u32(VEHICLE+PC_ACTOR_BOUND_CENTER,sentinel);
     uint32_t changes=fc_move_vehicle(VEHICLE,ELAPSED);
+    if (fc_get_u32(VEHICLE+PC_ACTOR_BASIS)!=sentinel) ++poses;
+    if (fc_get_u32(VEHICLE+PC_ACTOR_BOUND_CENTER)!=sentinel) {
+        ++centers;
+        for (unsigned i=0;i<3;i++)
+            assert(fc_get_u32(VEHICLE+PC_ACTOR_BOUND_CENTER+4*i)==fc_get_u32(VEHICLE+PC_ACTOR_X+4*i));
+    }
     assert(centers==before+!!changes);
     assert(fc_get_u32(VEHICLE+PC_ACTOR_ID)==0x12345678);
 }
@@ -268,7 +202,7 @@ static void four_exits(void) {
    west of it. Reusing the slot changes the identity, not its position. */
 static void seek_actor(uint32_t cached,uint32_t current_id,uint32_t found) {
     fork_road(0,0);
-    fc_set_u32(ROUTE+PC_ROUTE_FLAGS,fc_route_set_mode(0,4));
+    fc_set_u32(ROUTE+PC_ROUTE_FLAGS,4u<<24);
     fc_set_u16(ROUTE+PC_ROUTE_RANGE,0x3000);
     fc_set_u16(ROUTE+PC_ROUTE_SELECTOR,2);
     fc_set_u32(ROUTE+PC_ROUTE_TARGET,cached);
@@ -304,9 +238,8 @@ static void route_targets(void) {
     assert(!fc_get_u32(ROUTE+PC_ROUTE_TARGET) && fc_get_u32(ROUTE+PC_ROUTE_TARGET_ID)==SAVED_ID);
 }
 
-/* A cached next link reaches drive_corner_rate without a fresh ballot.
-   Exercise the caller for every yaw gap checked by corner_speed in
-   native_route_policy_rules_test.c, starting near the wrap point. */
+/* A cached next link reaches corner braking without a fresh ballot.
+   Exercise all yaw gaps, starting near the wrap point. */
 static void cached_turn(unsigned gap) {
     fork_road(1,0);
     fc_set_u16(ROUTE+PC_ROUTE_NEXT,C);
@@ -361,6 +294,9 @@ static void corner_speed(void) {
 }
 
 int main(void) {
+    fc_geo_math(angles_page);
+    fc_test_routes((FcRouteHooks){ .draw=draw, .find=find_target, .retire=retire,
+        .plan=fc_test_route_plan, .pick=fc_test_route_pick, .corner=fc_test_route_corner });
     wreckage();
     four_exits();
     route_targets();

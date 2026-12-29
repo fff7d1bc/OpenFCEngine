@@ -2,11 +2,11 @@
 #include "record_setup.h"
 #include "resources/level_terrain.h"
 #include "resources/descriptor_list.h"
-#include "resources/game_pool.h"
+#include "mission_pool.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/effects/animation_channels.h"
-#include "math/native_rng.h"
+#include "random_check.h"
 #include "platform/records.h"
 #include <assert.h>
 
@@ -97,7 +97,7 @@ static void grid(void) {
     fc_set_u8(PC_GRID_REMAINING+3,1);
     fc_set_u8(PC_GRID_REMAINING+4,3);
     fc_set_u8(PC_GRID_REMAINING+5,0);
-    FcRandomState expected=*fc_random_state();
+    FcRandomState expected=fc_random_snapshot();
     unsigned a=64+(fc_draw(&expected.stream[0]).value&63);
     unsigned b=64+(fc_draw(&expected.stream[0]).value&63);
     fc_tick_materials(11);
@@ -105,7 +105,7 @@ static void grid(void) {
     assert(fc_get_u8(PC_GRID_REMAINING)==2 && fc_get_u8(PC_GRID_REMAINING+4)==0);
     assert(fc_get_u8(PC_GRID_PEAKS+3)==a && fc_get_u8(PC_GRID_REMAINING+3)==2*a);
     assert(fc_get_u8(PC_GRID_PEAKS+5)==b && fc_get_u8(PC_GRID_REMAINING+5)==2*b);
-    assert(!memcmp(fc_random_state(),&expected,sizeof expected));
+    assert(random_matches(&expected));
     fc_set_u8(PC_GRID_DYNAMIC,0);
 }
 

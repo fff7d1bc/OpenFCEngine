@@ -1,6 +1,8 @@
 #include "input/desktop_events.h"
 #include <assert.h>
 
+void fc_window_invalidate(void);
+
 int main(void){
     fc_pointer_event(FC_POINTER_MOVE,4,7);
     assert(!fc_desktop_active() && fc_desktop_next().kind==FC_DESKTOP_NONE);

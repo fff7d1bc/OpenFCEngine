@@ -1,4 +1,4 @@
-/* Standalone layout checks. Point and pad records are different types. */
+/* Standalone capture point layout checks. */
 #include <assert.h>
 #include <stddef.h>
 #include "gameplay/player/player_state.h"
@@ -38,23 +38,8 @@ FIELD(Point,trigger,PC_CAPTURE_TRIGGER);
 FIELD(Point,side,PC_CAPTURE_SIDE);
 FIELD(Point,pair,PC_CAPTURE_PAIR);
 
-typedef struct {
-    uint8_t prefix[160],clip[29],mode,reserved1[8];
-    int16_t trigger;
-    uint8_t reserved2[4];
-    int16_t timer;
-    uint8_t reserved3[2];
-    uint32_t actor;
-} Pad;
-FIELD(Pad,clip,PC_GRANT_CLIP);
-FIELD(Pad,mode,PC_GRANT_MODE);
-FIELD(Pad,trigger,PC_GRANT_TRIGGER);
-FIELD(Pad,timer,PC_GRANT_TIMER);
-FIELD(Pad,actor,PC_GRANT_ACTOR);
-
 _Static_assert(PC_ACTOR_MARKER_STYLE==35,"map marker style");
 _Static_assert(PC_ACTOR_U_SHIFT==146 && PC_ACTOR_V_SHIFT==147,"model UV offsets");
-_Static_assert(PC_CAPTAIN_ACTOR==PC_PLAYER_ACTORS+8,"two player slots");
 _Static_assert(PC_CAPTAIN_COUNTDOWN==24 && PC_CPU_CAPTURE_COUNT==58,"captain stats");
 _Static_assert(PC_PLAYER_CAPTURE_COUNT==18 && PC_PLAYER_USE_LATCH+4==64,"capture counter and Use edge");
 _Static_assert(PC_SESSION_EVENT==224,"session event");

@@ -1,3 +1,4 @@
+#include "active_slots.h"
 #include <assert.h>
 #include "gameplay/combat/targeting.h"
 #include "gameplay/combat/native_lock.h"
@@ -8,7 +9,7 @@
 static uint32_t enemy(uint32_t slot,uint32_t id,uint32_t distance) {
     uint32_t actor=fc_game_allocate(512);
     assert(actor);
-    fc_set_u32(PC_ACTIVE_SLOTS+4*slot,actor);
+    fc_test_set_active_slot(slot,actor);
     fc_set_u8(actor+PC_ACTOR_TEAM,1);
     fc_set_u32(actor+PC_ACTOR_ID,id);
     fc_set_u32(actor+PC_ACTOR_X,distance);
@@ -23,7 +24,7 @@ int main(void) {
     fc_set_u32(actor+PC_ACTOR_PLAYER,player);
     fc_set_u8(actor+PC_ACTOR_CLASS,FC_CLASS_PLAYER);
     fc_set_u32(actor+0xa0,65536);
-    fc_set_u32(PC_ACTIVE_COUNT,2);
+    fc_test_set_active_count(2);
     uint32_t a=enemy(0,42,65536);
     uint32_t b=enemy(1,43,65536);
     assert(fc_target_distance(actor,a,65536,0)==UINT32_MAX);

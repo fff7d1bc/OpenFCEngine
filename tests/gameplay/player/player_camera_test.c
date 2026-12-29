@@ -1,18 +1,22 @@
 /* Synthetic camera tables, live player actions and ordered mission commands. */
-#include "gameplay/player/player_setup.h"
+#include "player_slots.h"
+#include "player_fixture.h"
 #include "gameplay/player/camera_options.h"
 #include "gameplay/player/player_state.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/missions/native_progression.h"
-#include "gameplay/missions/native_region.h"
+#include "region_queries.h"
 #include "gameplay/missions/rewrite_region_layout.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/weapons/rewrite_weapon_layout.h"
 #include "input/native_action.h"
 #include "platform/records.h"
 #include "rendering/view/camera.h"
+#include "resources/game_pool.h"
+#include "camera_queries.h"
+#include "terrain_queries.h"
 #include "rendering/view/rewrite_view_layout.h"
-#include "core/startup/native_initial_geometry.h"
+#include "initial_world.h"
 #include <assert.h>
 
 enum { ACTOR=0x500000, STATE=0x500200, SPAWN=0x500600, REGION=0x500800,
@@ -32,10 +36,9 @@ void fc_camera_remember(unsigned player,unsigned mode) {
     remembered[player]++;
 }
 void fc_reset_meter(uint32_t meter) { assert(meter==pc_player_meter(STATE,0)); }
-uint32_t fc_create_camera(void) {
-    fc_set_u32(0x4a1d44,CAMERA);
-    fc_set_u32(CAMERA+136,camera_id);
-    return camera_id;
+uint32_t fc_pool_alloc(uint32_t bytes,uint32_t kind) {
+    assert(bytes==148 && kind==2);
+    return CAMERA;
 }
 uint32_t fc_random_primary(void) { return ++random_draws; }
 uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t normal[3],
@@ -59,6 +62,8 @@ static void spawn(unsigned player,unsigned expected,unsigned angle,unsigned head
     fc_set_u32(ACTOR+PC_ACTOR_PLAYER,STATE);
     fc_set_u16(SPAWN+0x24,256);
     fc_set_u32(SPAWN+12,42);
+    fc_set_u32(PC_VIEW_HEAD,0);
+    fc_set_u32(PC_VIEW_SERIAL,camera_id);
     fc_player_spawn(SPAWN,ACTOR);
     /* Pin the independent record offsets used by the weapon, map and
        score board consumers. A latch mask is followed by a full word. */
@@ -129,7 +134,7 @@ static void life_state(void) {
     assert(fc_get_u16(ACTOR+176)==0x8000);
     record[173]=record[765]=1;
     assert(!memcmp(record,fc_game_pointer(STATE),sizeof record));
-    fc_player_clear_transients(STATE);
+    fc_test_clear_transients(STATE);
     record[222]=record[327]=record[326]=0;
     record[804]=record[805]=record[806]=record[807]=0;
     record[208]=record[209]=record[162]=record[163]=0;
@@ -170,7 +175,7 @@ static void temporary_views(void) {
     update(0);
     assert(fc_get_u8(STATE+785)==17 && fc_get_u32(CAMERA+28)==512);
     fc_set_u32(PC_ACTIVATION_CENTER,GUIDE);
-    fc_set_u32(PC_PLAYER_ACTORS,ACTOR);
+    fc_test_set_player(0,ACTOR);
     fc_set_u8(GUIDE+PC_CENTER_PRESET,1);
     fc_set_u16(GUIDE+238,(uint16_t)-204);
     fc_frame_players();
@@ -222,6 +227,8 @@ static void profiles(void) {
 
 int main(void) {
     unsigned char *world=fc_game_storage_begin();
+    fc_test_camera(fc_random_primary,NULL,NULL,NULL);
+    fc_test_terrain(fc_floor_height,NULL,fc_cast_ray,NULL);
     assert(world);
     fc_geo_math(world);
     fc_geo_views(world);

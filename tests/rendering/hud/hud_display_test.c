@@ -1,8 +1,25 @@
 /* Synthetic PC font, radio, radar and Assault score table. No mission files. */
-#include "rendering/view/terrain.h"
+#include "player_slots.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
 #include <string.h>
-#include "rendering/hud/hud_internal.h"
+#include "platform/records.h"
+#include "rendering/rewrite_draw_layout.h"
+#include "gameplay/rewrite_session_layout.h"
+#include "gameplay/player/player_state.h"
+#include "rendering/opengl/wide.h"
+
+typedef struct { int32_t z,x; } FcRadarPoint;
+FcRadarPoint fc_radar_map(int32_t z,int32_t x);
+void fc_reset_hud(void);
+void fc_register_font(uint32_t resource);
+void fc_select_hud_font(void);
+void fc_results_board(void);
+int32_t fc_check_text_width(uint32_t key);
+void fc_check_draw_text(uint32_t key,int32_t x,int32_t y,uint16_t ink);
+void fc_check_update_radio(int present);
+void fc_check_draw_radio(uint32_t camera);
+void fc_check_draw_tactical(uint32_t actor,uint32_t center);
+void fc_check_draw_radar(uint32_t actor,uint32_t position,uint32_t direction);
 #include "rendering/hud/rewrite_radio_layout.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "platform/rewrite_display_layout.h"
@@ -79,14 +96,14 @@ static void radar(unsigned shifted) {
     fc_set_u32(0x4a3af8,353862);
     fc_set_u32(0x4a3afc,shifted ? 294894 : 252774);
     FcRadarPoint marker=fc_radar_map(0xe0000,0x120000);
-    assert(marker.z==(shifted ? 22u : 32u) && marker.x==(shifted ? 27u : 39u));
+    assert(marker.z==(shifted ? 22 : 32) && marker.x==(shifted ? 27 : 39));
     fc_set_u32(ACTOR+PC_ACTOR_PLAYER,PLAYER);
     fc_set_u32(POINT,0x180000);
     fc_set_u32(POINT+8,0xe0000);
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
     fc_set_u8(PC_SPLIT,1);
     sections=faces=0;
-    fc_draw_tactical(ACTOR,POINT);
+    fc_check_draw_tactical(ACTOR,POINT);
     assert(fc_get_u32(POINT)==(shifted ? 0x16c000u : 0x14c000u));
     assert(fc_get_u32(POINT+8)==0xe0000);
     assert(sections==6 && faces==17*26+8);
@@ -109,7 +126,7 @@ static void radar(unsigned shifted) {
     fc_set_u16(TRACKER+206,0x120000>>9);
     fc_set_u32(0x50e380+7*4,0x76543200);
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
-    fc_draw_radar(ACTOR,POINT,POINT);
+    fc_check_draw_radar(ACTOR,POINT,POINT);
     uint32_t square=PACKETS+5*FC_DRAW_PACKET_BYTES;
     assert(fc_get_u32(FC_DRAW_CURSOR)==square+FC_DRAW_PACKET_BYTES);
     assert(fc_get_u8(square+FC_DRAW_COMMAND)==0x35 && fc_get_u32(square+FC_DRAW_COLOUR)==0x76543200);
@@ -125,8 +142,9 @@ static void font(void) {
     fc_set_u32(PC_DISPLAY_REQUEST,4);
     fc_set_u8(PC_DISPLAY_RGB565,1);
     fc_reset_hud();
-    fc_draw_text("A",1,2,0);
-    assert(fc_get_u32(FC_DRAW_CURSOR)==PACKETS && !fc_text_width("A"));
+    fc_set_u32(POINT,65);
+    fc_check_draw_text(POINT,1,2,0);
+    assert(fc_get_u32(FC_DRAW_CURSOR)==PACKETS && !fc_check_text_width(POINT));
     fc_set_u32(RESOURCE,FONT);
     fc_set_u16(FONT+10,2);
     fc_set_u32(FONT+20,GLYPHS-FONT);
@@ -140,8 +158,9 @@ static void font(void) {
     fc_register_font(RESOURCE);
     fc_select_hud_font();
     /* The later duplicate wins. A control byte changes the second ink. */
-    assert(fc_text_width("A\014A")==14);
-    fc_draw_text("A\014A",20,10,8);
+    fc_set_u32(POINT,0x410c41);
+    assert(fc_check_text_width(POINT)==14);
+    fc_check_draw_text(POINT,20,10,8);
     uint32_t second=PACKETS+FC_DRAW_PACKET_BYTES;
     assert(fc_get_u32(FC_DRAW_CURSOR)==second+FC_DRAW_PACKET_BYTES);
     assert(fc_get_u16(fc_draw_x(PACKETS,0))==39 && fc_get_u16(fc_draw_x(second,0))==46);
@@ -154,7 +173,7 @@ static void radio(void) {
     fc_set_u32(PC_PHASE,FC_PHASE_PLAY);
     fc_set_u32(PC_PLAYER_COUNT,1);
     fc_set_u32(PC_PENDING_SOUND,7);
-    fc_update_radio(1);
+    fc_check_update_radio(1);
     assert(requests==1 && !fc_get_u32(PC_PENDING_SOUND));
     assert(fc_get_u32(PC_RADIO_FRAME)==123 && fc_get_u32(PC_RADIO_STREAM)==81);
     assert(tags[0]==1 && !tags[1]);
@@ -167,13 +186,13 @@ static void radio(void) {
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
     /* A world screen can own the portrait even with a zero low byte. */
     fc_set_u32(0x511c10,256);
-    fc_draw_radio(0);
+    fc_check_draw_radio(0);
     assert(fc_get_u32(FC_DRAW_CURSOR)==PACKETS);
     fc_set_u32(0x511c10,0);
     fc_set_u32(PC_PLAYER_COUNT,2);
     fc_set_u8(PC_SPLIT,1);
-    fc_draw_radio(0);
-    fc_draw_radio(1);
+    fc_check_draw_radio(0);
+    fc_check_draw_radio(1);
     assert(tag_count==6 && tags[2]==2 && !tags[3] && tags[4]==-2 && !tags[5]);
     assert(fc_get_u8(PACKETS+FC_DRAW_UV+2)==32);
     uint32_t right=PACKETS+4*FC_DRAW_PACKET_BYTES;
@@ -187,7 +206,7 @@ static void results(void) {
     fc_set_u8(PC_SPLIT,0);
     fc_set_u32(FC_LOCAL_ROLE,UINT32_MAX);
     fc_set_u32(PC_PHASE,FC_PHASE_BOARD);
-    fc_set_u32(PC_PLAYER_ACTORS,ACTOR);
+    fc_test_set_player(0,ACTOR);
     fc_set_u32(ACTOR+PC_ACTOR_PLAYER,PLAYER);
     fc_set_u32(PLAYER+72,1);
     fc_set_u32(PLAYER+PC_PLAYER_MAP_STATE,1);

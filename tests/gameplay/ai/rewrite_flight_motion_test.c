@@ -6,8 +6,8 @@
 #include "gameplay/combat/actor_search.h"
 #include "rendering/models/animation.h"
 #include "gameplay/physics/floor.h"
+#include "terrain_queries.h"
 #include "platform/records.h"
-#include "rendering/models/native_packed.h"
 #include "gameplay/scripts/rewrite_expression.h"
 #include "gameplay/actors/actor_lifecycle.h"
 #include "math/native_rng.h"
@@ -15,17 +15,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "gameplay/ai/native_flight.h"
+#include "flight_queries.h"
 #include "gameplay/ai/rewrite_aircraft_layout.h"
-#include "gameplay/ai/rewrite_flight.h"
-#include "gameplay/combat/native_combat.h"
 #include "gameplay/combat/cadence.h"
 #include "gameplay/physics/rewrite_contact_layout.h"
-#include "math/native_angles.h"
-#include "gameplay/ai/sky_captain.h"
 #include "math/native_math.h"
-#include "math/native_bank.h"
-#include "math/native_geometry.h"
+#include "math/native_vector.h"
 #include "math/normal_table.h"
 
 FcRecordPage fc_record_pages[FC_RECORD_PAGES];
@@ -43,25 +38,30 @@ typedef struct {
     int32_t pitch;
     FcVector direction,position;
     int32_t up_y;
+    int32_t raw_x, raw_z;
+    int32_t basis[9];
 } Sample;
 
 /* Both classes first pursue the same target. On the next tick its
    slot can still contain that target, or a new ID with identical low bits. */
 static const Sample first={
     {6144,3072,-3072}, {4536,556,-6018}, 2688,
-    {6408,2803,65148}, {212,57437,2163}, 56943
+    {6408,2803,65148}, {212,57437,2163}, 56943, 6144,62464,
+    {56871,-32381,-4205,32013,56943,-5596,6408,2803,65148}
 };
 static const Sample following={
     {6138,3037,-3123}, {4936,882,-5295}, 2555,
-    {12950,5274,64022}, {923,57726,5679}, 55368
+    {12950,5274,64022}, {923,57726,5679}, 55368, 6273,31012,
+    {55008,-34750,-8262,33284,55368,-11291,12950,5274,64022}
 };
 static const Sample returning={
     {-252,3037,-6777}, {3339,882,-6208}, 5110,
-    {6847,5683,64926}, {588,57749,5729}, 60300
+    {6847,5683,64926}, {588,57749,5729}, 60300, 6156,58371,
+    {60430,-25077,-4175,24484,60300,-7857,6847,5683,64926}
 };
 static const Sample *expected;
 static unsigned draws,homes,weapons,poses,commands,pitches;
-static uint32_t previous_up,command,prior_bank[3];
+static uint32_t previous_up,command;
 static void check_vector(uint32_t p,FcVector v) {
     assert(fc_get_u32(p)==v.x && fc_get_u32(p+4)==v.y && fc_get_u32(p+8)==v.z);
 }
@@ -85,13 +85,13 @@ static void setup(unsigned kind) {
     fc_set_u32(BANK,4000);
     fc_set_u32(BANK+4,(uint32_t)-35);
     fc_set_u32(BANK+8,(uint32_t)-7000);
-    fc_set_u32(PLANE+PC_AIRCRAFT_SPEED,fc_flight_speed(9600));
+    fc_set_u32(PLANE+PC_AIRCRAFT_SPEED,(9600u<<12)/300);
     fc_set_u16(PLANE+PC_AIRCRAFT_STEERING,12288);
     fc_set_u16(PLANE+PC_AIRCRAFT_LOWER,3072);
     fc_set_u16(PLANE+PC_AIRCRAFT_HEIGHT,4096);
     fc_set_u16(PLANE+PC_AIRCRAFT_UPPER,6144);
-    fc_set_u32(PLANE+PC_AIRCRAFT_LOWER_SCALE,fc_flight_reciprocal(1024));
-    fc_set_u32(PLANE+PC_AIRCRAFT_UPPER_SCALE,fc_flight_reciprocal(2048));
+    fc_set_u32(PLANE+PC_AIRCRAFT_LOWER_SCALE,0x80000000u/(1024*8));
+    fc_set_u32(PLANE+PC_AIRCRAFT_UPPER_SCALE,0x80000000u/(2048*8));
     fc_set_u16(PLANE+PC_AIRCRAFT_SEARCH_TIMER,2*ELAPSED);
     fc_set_u16(PLANE+PC_AIRCRAFT_MOVEMENT_TIMER,2*ELAPSED);
     fc_set_u16(PLANE+PC_AIRCRAFT_LIMIT_X,512);
@@ -118,24 +118,16 @@ void fc_test_flight_vector(uint32_t actor,const uint32_t destination[3],
     ++commands;
     assert(vector[0]==expected->command.x && vector[1]==expected->command.y);
     assert(vector[2]==expected->command.z);
-    /* Check every lane before damping, then compare the actual published
-       bank after the flight-specific Y adjustment. */
-    uint32_t input[]={expected->command.x,expected->command.y,expected->command.z};
-    fc_smooth_vector_history(input,prior_bank);
-    if (expected==&first)
-        assert(prior_bank[0]==4536 && prior_bank[1]==741 && prior_bank[2]==0u-6018);
-    check_vector(BANK,(FcVector){prior_bank[0],fc_flight_bank_y(prior_bank[1]),prior_bank[2]});
+    /* The reference samples include all three lanes after damping.
+       Preserve the raw direction as well as the normalized flight path. */
+    check_vector(BANK,expected->bank);
     ++pitches;
-    /* The next step limits pitch before normalizing this exact vector.
-       Check the limited component and independently predict all three
-       components that travel and the embedded weapon must observe. */
     FcVector direction={fc_get_u32(DIRECTION),fc_get_u32(DIRECTION+4),fc_get_u32(DIRECTION+8)};
-    FcFlightPitch pitch=fc_flight_pitch((int32_t)direction.y);
-    assert(pitch.value==expected->pitch);
-    direction.y=(uint32_t)pitch.value;
-    assert(fc_normalize(&direction,fc_game_pointer(fc_get_u32(PC_NORM_TABLE))));
-    assert(direction.x==expected->direction.x && direction.y==expected->direction.y &&
-           direction.z==expected->direction.z);
+    int32_t pitch=(int32_t)direction.y;
+    if (pitch>32768) pitch=32768;
+    if (pitch<-32768) pitch=-32768;
+    assert(pitch==expected->pitch);
+    assert((int32_t)direction.x==expected->raw_x && (int32_t)direction.z==expected->raw_z);
 }
 
 uint32_t fc_random_primary(void) {
@@ -175,20 +167,16 @@ void fc_test_aircraft_step(uint32_t actor,uint32_t elapsed) {
 void fc_test_flight_up(uint32_t actor,const uint32_t up[3]) {
     assert(actor==PLANE && up[1]==fc_get_u32(BANK+4)+8192);
 }
-void fc_model_point(const void *pose,const void *point,void *out) {
+static void check_pose(void) {
     assert(poses+1==weapons+homes);
     check_travel();
-    uint32_t direction[]={expected->direction.x,expected->direction.y,expected->direction.z};
-    uint32_t up[]={expected->bank.x,expected->bank.y+8192,expected->bank.z};
-    uint32_t basis[9];
-    fc_orientation(FC_FORWARD_UP,direction,up,basis,fc_game_pointer(fc_get_u32(PC_NORM_TABLE)));
-    for (unsigned i=0;i<9;i++) assert(fc_get_u32(BASIS+4*i)==basis[i]);
+    for (unsigned i=0;i<9;i++)
+        assert((int32_t)fc_get_u32(BASIS+4*i)==expected->basis[i]);
     assert((int32_t)fc_get_u32(PLANE+PC_AIRCRAFT_UP_Y)==expected->up_y);
     check_vector(PLANE+PC_ACTOR_FORWARD,expected->direction);
     ++poses;
-    assert(pose==fc_game_pointer(PLANE+PC_ACTOR_BASIS));
-    assert(point==fc_game_pointer(pc_contact_boxes(BOXES,0)));
-    assert(out==fc_game_pointer(PLANE+PC_ACTOR_BOUND_CENTER));
+    /* The fixture box is centered at the origin. */
+    check_vector(PLANE+PC_ACTOR_BOUND_CENTER,expected->position);
 }
 
 /* Initialization, landing and captain decisions are outside this motion test. */
@@ -203,9 +191,6 @@ void fc_sincos(uint32_t phase,const volatile uint16_t *quarter,
 void fc_clip_initialize(uint32_t header,uint32_t state,int forward,uint32_t index) {
     (void)header; (void)state; (void)forward; (void)index; abort();
 }
-void fc_set_captain_aim(uint32_t actor,uint32_t target) { (void)actor; (void)target; abort(); }
-void fc_refresh_captain_goal(uint32_t actor) { (void)actor; abort(); }
-void fc_choose_captain_orders(uint32_t actor) { (void)actor; abort(); }
 void fc_retire_actor(uint32_t actor) { (void)actor; abort(); }
 void fc_frame_bounds(uint32_t instance,uint32_t frame) {
     (void)instance; (void)frame; abort();
@@ -234,9 +219,9 @@ static void tick(const Sample *sample) {
     expected=sample;
     previous_up=fc_get_u32(PLANE+PC_AIRCRAFT_UP_Y);
     command=0;
-    for (unsigned i=0;i<3;i++) prior_bank[i]=fc_get_u32(BANK+4*i);
     unsigned before=poses;
     fc_update_aircraft(PLANE,ELAPSED);
+    check_pose();
     assert(poses==before+1 && commands==poses && pitches==poses);
     assert(fc_get_u32(PLANE+PC_ACTOR_ID)==1 && fc_get_u32(SAVED_ID)==ID);
     assert(fc_get_u32(COURSE)==(homes?0:TARGET));
@@ -271,11 +256,13 @@ static void steep_flight(void) {
        On the climb, a downward command does not cancel the old pitch. */
     static const Sample down={
         {6144,6144,-3072}, {4536,1132,-6018}, -32768,
-        {12030,-64160,-6015}, {399,0,-200}, 12528
+        {12030,-64160,-6015}, {399,0,-200}, 12528, 6144,-3072,
+        {-48351,-4929,-44074,42698,12528,-48242,12030,-64160,-6015}
     };
     static const Sample up={
         {6144,-3072,-3072}, {4536,-597,-6018}, 32768,
-        {12030,64160,-6015}, {399,84050,-200}, -11196
+        {12030,64160,-6015}, {399,84050,-200}, -11196, 6144,-3072,
+        {56151,-7434,32921,31546,-11196,-56334,12030,64160,-6015}
     };
     setup(FC_CLASS_AIRCRAFT);
     fc_set_u32(PLANE+PC_ACTOR_Y,1);
@@ -290,6 +277,13 @@ static void steep_flight(void) {
 }
 
 int main(void) {
+    fc_test_terrain(fc_floor_height,NULL,NULL,NULL);
+    fc_test_flight(&(FcFlightQueries){
+        .draw=fc_random_primary,.find=fc_find_target,.height=fc_flight_height,
+        .arm=fc_init_cadence,.service=fc_update_cadence,.retire=fc_retire_actor,.impact=fc_emit_impact,
+        .home=fc_test_home_goal,.step=fc_test_aircraft_step,
+        .command=fc_test_flight_vector,.up=fc_test_flight_up
+    });
     for (unsigned i=0;i*65536<sizeof memory;i++)
         fc_record_pages[i]=(FcRecordPage){(uint8_t *)memory+i*65536,sizeof memory-i*65536};
     normalization_table();

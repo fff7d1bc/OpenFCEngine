@@ -1,16 +1,17 @@
 /* A synthetic Crime War objective. Trace the same order through a region
    script, an owner with a mounted gun, its death and the mission clock.
    The programs, addresses, identities, times and scene are invented. */
-#include "gameplay/weapons/actor_fire.h"
+#include "active_slots.h"
+#include "actor_fire.h"
+#include "record_setup.h"
 #include "gameplay/actors/actor_factory.h"
-#include "gameplay/missions/regions.h"
+#include "region_queries.h"
 #include "gameplay/combat/actor_search.h"
-#include "rendering/models/model_draw.h"
 #include "rendering/models/animation.h"
 #include "platform/game_memory.h"
-#include "rendering/models/native_packed.h"
 #include "audio/game_audio.h"
 #include "resources/game_stream.h"
+#include "resources/game_pool.h"
 #include "gameplay/scripts/rewrite_messages.h"
 #include "gameplay/actors/actor_lifecycle.h"
 #include "gameplay/actors/actor_callbacks.h"
@@ -20,19 +21,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include "platform/records.h"
-#include "math/native_geometry.h"
-#include "math/rewrite_angles.h"
 #include "gameplay/actors/actor_class.h"
-#include "gameplay/actors/native_hinge.h"
+#include "gameplay/actors/native_schedsvc.h"
 #include "gameplay/actors/rewrite_actor_order.h"
 #include "gameplay/actors/rewrite_hinge_frame.h"
-#include "gameplay/actors/rewrite_linkstate.h"
-#include "gameplay/actors/rewrite_schedsvc.h"
 #include "gameplay/combat/rewrite_cadence_layout.h"
-#include "gameplay/missions/native_spawns.h"
 #include "gameplay/missions/rewrite_region_layout.h"
-#include "gameplay/missions/rewrite_spawns.h"
-#include "gameplay/scripts/native_expression.h"
+#define FC_TEST_SPAWN_SELECTION
+#include "script_program.h"
 #include "gameplay/scripts/rewrite_expression.h"
 #include "gameplay/scripts/rewrite_schedule.h"
 #include "gameplay/scripts/rewrite_schedule_layout.h"
@@ -57,10 +53,10 @@ uint32_t fc_stream_first(uint32_t key) { (void)key; abort(); }
 int fc_stream_request(uint32_t key,uint32_t actor,int force) {
     (void)key; (void)actor; (void)force; abort();
 }
-uint32_t fc_create_part(uint32_t owner,uint32_t definition,unsigned index,
-                        uint32_t model_slot,int squad) {
-    (void)owner; (void)definition; (void)index; (void)model_slot; (void)squad; abort();
+void fc_clip_initialize(uint32_t header,uint32_t state,int forward,uint32_t index) {
+    (void)header; (void)state; (void)forward; (void)index; abort();
 }
+void fc_queue_actor_effect(uint32_t actor) { (void)actor; abort(); }
 void fc_frame_bounds(uint32_t instance,uint32_t frame) {
     (void)instance; (void)frame; abort();
 }
@@ -77,6 +73,7 @@ uint32_t fc_target_distance(uint32_t source,uint32_t target,uint32_t radius,uint
     (void)source; (void)target; (void)radius; (void)cutoff;
     abort();
 }
+void fc_test_compact(uint32_t actor,unsigned slot) { (void)actor; (void)slot; abort(); }
 uint32_t fc_random_primary(void) { assert(0); return 0; }
 void fc_transform_points(const volatile uint32_t matrix[9],const volatile uint32_t *points,
                          volatile uint32_t *out,uint32_t count) {
@@ -126,7 +123,10 @@ void fc_test_program(uint32_t program,uint32_t event,uint32_t initial,uint32_t o
         assert(!event && initial==UINT32_MAX && !owner);
         switch (program) {
         case ALLOW: assert(!created && fc_get_u32(ENTRY+PC_ORDER_DESCRIPTOR)==ORDER); break;
-        case EMPTY: assert(created==1); break;
+        case EMPTY:
+            assert(created==1 && fc_get_u32(PC_ACTOR_HEAD)==OWNER);
+            assert(fc_get_u32(OWNER+PC_ACTOR_FLAGS)&FC_ACTOR_ORDERED);
+            break;
         case CHECK: case START: break;
         default: abort();
         }
@@ -137,31 +137,45 @@ void fc_test_spawn(FcSpawnSelection which,uint32_t selector,uint32_t entry,uint3
     assert(which==FC_LOOKUP_ID && selector==NUMBER && entry==ENTRY);
     assert(method==FC_SPAWN_SET_ENABLED && value==1);
 }
-/* Stand in for construction and model loading. Slot zero is empty. */
+/* Keep the real order and roster path. Supply a pool slot and a tiny
+   squad handler with a mounted gun in slot one. */
 uint32_t fc_common_actor_method(FcActorMessage message) { (void)message; abort(); }
-uint32_t fc_test_create_ordered(uint32_t request) {
+uint32_t fc_pool_alloc(uint32_t bytes,uint32_t kind) {
+    assert(bytes==512 && kind==3 && !created);
+    return OWNER;
+}
+static void initialize_owner(uint32_t request) {
     assert(request==ORDER+PC_ORDER_REQUEST);
     assert(fc_get_u32(ORDER+PC_ORDER_TEMPLATE)==TEMPLATE && fc_get_u32(TEMPLATE)==NUMBER);
     assert(!fc_get_u16(ORDER+PC_ORDER_REMAINING) && fc_get_u16(ORDER+PC_ORDER_LIVE)==1);
     ++created;
-    fc_set_u32(OWNER+PC_ACTOR_ID,OWNER_ID);
+    assert(fc_get_u32(OWNER+PC_ACTOR_ID)==OWNER_ID);
+    assert(fc_get_u32(OWNER+PC_ACTOR_METHOD)==FC_ACTOR_SQUAD);
+    assert(!(fc_get_u32(OWNER+PC_ACTOR_FLAGS)&FC_ACTOR_ORDERED));
     fc_set_u8(OWNER+PC_ACTOR_CLASS,FC_CLASS_SQUAD);
     fc_set_u16(OWNER+PC_ACTOR_NUMBER,fc_get_u32(TEMPLATE));
     fc_set_u32(OWNER+PC_ACTOR_RETIRE_SCRIPT,DEATH);
     fc_set_u8(OWNER+PC_SQUAD_PART_COUNT,2);
     fc_set_u32(OWNER+PC_ACTOR_PARTS+4,GUN);
-    fc_set_u32(OWNER+PC_PARENT_FLAGS,FC_HINGE_PARENT_WORLD);
+    fc_set_u32(OWNER+PC_PARENT_FLAGS,0x1000); /* world heading */
+    fc_set_u32(OWNER+PC_ACTOR_X,101);
+    fc_set_u32(OWNER+PC_ACTOR_Y,102);
+    fc_set_u32(OWNER+PC_ACTOR_Z,103);
     fc_set_u32(GUN+PC_ACTOR_ID,GUN_ID);
     fc_set_u8(GUN+PC_ACTOR_CLASS,FC_CLASS_COMPOUND_PART);
     fc_set_u16(GUN+PC_ACTOR_NUMBER,fc_get_u16(OWNER+PC_ACTOR_NUMBER));
     fc_set_u32(GUN+PC_HINGE_PARENT,OWNER);
-    fc_set_u16(GUN+PC_HINGE_FLAGS,FC_HINGE_FIXED_YAW);
+    fc_set_u16(GUN+PC_HINGE_FLAGS,0x20); /* fixed heading */
     fc_set_u16(GUN+PC_HINGE_HOME,123);
     fc_set_u8(GUN+PC_HINGE_SOCKET,1);
     fc_set_u32(GUN+PC_ACTOR_MODEL,MODEL);
     fc_set_u32(MODEL+PC_MODEL_CONTACT_BOXES,BOXES);
+    fc_set_u16(pc_contact_boxes(BOXES,0)+2,3);
+    /* Quarter-wave samples at yaw 123 and its complement. */
+    fc_set_u16(0x48b8c8+123*2,5000);
+    fc_set_u16(0x48b8c8+(1024-123)*2,32000);
     fc_set_u32(GUN+PC_CADENCE_SCRIPT,NOTIFY);
-    fc_set_u32(PC_ACTIVE_LIMIT,10);
+    fc_test_set_active_limit(10);
     fc_set_u32(FIRE+PC_CADENCE_CONFIG,CONFIG);
     fc_set_u8(CONFIG+PC_FIRE_ACTION,1);
     fc_set_u16(FIRE+PC_CADENCE_CHARGES,1);
@@ -172,42 +186,32 @@ uint32_t fc_test_create_ordered(uint32_t request) {
     fc_set_u16(FIRE+PC_CADENCE_RANGE,5);
     fc_set_u32(FIRE+PC_CADENCE_ACQUIRE,(uint32_t)-65536);
     fc_set_u16(FIRE+PC_CADENCE_PERIOD,4);
-    return OWNER_ID;
 }
 
 uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
+    if (target==FC_ACTOR_SQUAD) {
+        if (message.method==FC_ACTOR_SIZE_METHOD) return 512;
+        assert(message.method==FC_ACTOR_INIT_METHOD && message.actor==OWNER);
+        initialize_owner(message.argument);
+        return 0;
+    }
     assert(target==FC_ACTOR_ANIMATED);
     assert(message.method==FC_ACTOR_TICK_METHOD && message.actor==OWNER);
     return 0;
 }
-void fc_model_socket(uint32_t instance,uint32_t slot,void *out) {
+void fc_trace_mounts(void (*replace)(uint32_t,uint32_t),void (*socket)(uint32_t,uint32_t));
+static void observed_socket(uint32_t instance,uint32_t slot) {
     assert(fc_get_u32(GUN+PC_HINGE_PARENT)==OWNER);
     assert(fc_get_u16(GUN+PC_ACTOR_NUMBER)==NUMBER && fc_get_u32(GUN+PC_ACTOR_ID)==GUN_ID);
     ++part_ticks;
-    assert(instance==OWNER+PC_ACTOR_MODEL && slot==1 && out==fc_game_pointer(GUN+PC_ACTOR_X));
-}
-void fc_sincos(uint32_t phase,const volatile uint16_t *quarter,
-               volatile uint32_t *sine,volatile uint32_t *cosine) {
-    (void)phase; (void)quarter; (void)sine; (void)cosine;
-    abort();
-}
-uint32_t fc_heading(uint32_t z,uint32_t x,const volatile uint32_t *knots) {
-    (void)z; (void)x; (void)knots;
-    abort();
-}
-void fc_rotate_axes(volatile uint32_t basis[9],FcRotationSpace space,
-                    uint32_t yaw,uint32_t pitch,uint32_t roll,
-                    const volatile uint16_t *quarter) {
-    assert(space==FC_WORLD_ROTATION && quarter && quarter==pc_quarter_wave());
-    assert(yaw==123 && !pitch && !roll && basis==fc_game_pointer(GUN+PC_ACTOR_BASIS));
-}
-void fc_model_point(const void *pose,const void *point,void *out) { /* Model bounds. */
-    assert(pose==fc_game_pointer(GUN+PC_ACTOR_BASIS));
-    (void)point;
-    assert(out==fc_game_pointer(GUN+PC_ACTOR_BOUND_CENTER));
+    assert(instance==OWNER+PC_ACTOR_MODEL && slot==1);
 }
 uint32_t fc_find_target(uint32_t source,FcTargetQuery query) { /* First search finds nobody. */
     assert(fc_get_u16(GUN+PC_HINGE_YAW)==123);
+    assert(fc_get_u32(GUN+PC_ACTOR_X)==101 && fc_get_u32(GUN+PC_ACTOR_Z)==103);
+    assert(fc_get_u32(GUN+PC_ACTOR_Y)==102 && fc_get_u32(GUN+PC_ACTOR_CENTER_Y)==150);
+    assert(fc_get_u32(GUN+PC_MOTION_DIRECTION)==10000);
+    assert(fc_get_u32(GUN+PC_MOTION_DIRECTION+8)==64000);
     assert(source==GUN && query.field==1 && query.value==1 && query.mode==1);
     assert(query.range==80 && query.cutoff==(uint32_t)-65536 && !(uint8_t)query.prefer_priority);
     assert(fc_get_u16(FIRE+PC_CADENCE_COUNTDOWN)==4);
@@ -232,6 +236,8 @@ static void enter_region(void) {
     fc_set_u32(REGISTRY,1);
     fc_set_u32(REGISTRY+4,ENTRY);
     fc_set_u32(ENTRY+PC_ORDER_DESCRIPTOR,ORDER);
+    fc_test_seed_actor_serial(OWNER_ID-1);
+    fc_set_u32(ORDER+PC_ORDER_REQUEST,FC_ACTOR_SQUAD);
     fc_set_u32(ORDER+PC_ORDER_TEMPLATE,TEMPLATE);
     fc_set_u32(TEMPLATE,NUMBER);
     fc_set_u16(ORDER+PC_ORDER_PERIOD,10);
@@ -242,15 +248,15 @@ static void enter_region(void) {
     fc_set_u32(ORDER+PC_ORDER_CONDITION,ALLOW);
     fc_set_u32(ORDER+PC_ORDER_ACTION,EMPTY);
     fc_set_u32(PLAYER+PC_ACTOR_X,32);
-    int consumed=fc_region_contact(REGION,PLAYER);
+    int consumed=fc_test_region_contact(REGION,PLAYER,fc_run_expression,fc_retire_actor);
     assert(!crossings && fc_get_u16(ORDER+PC_ORDER_FLAGS)==1 && !consumed);
     fc_set_u32(PLAYER+PC_ACTOR_X,31);
-    consumed=fc_region_contact(REGION,PLAYER);
+    consumed=fc_test_region_contact(REGION,PLAYER,fc_run_expression,fc_retire_actor);
     assert(crossings==1 && !fc_get_u16(ORDER+PC_ORDER_FLAGS) && consumed==1);
     assert(!fc_get_u16(ORDER+PC_ORDER_TIME));
-    fc_service_spawns(0);
+    fc_test_service_spawns(0);
     assert(!created);
-    fc_service_spawns(1);
+    fc_test_service_spawns(1);
     assert(created==1 && fc_get_u16(ORDER+PC_ORDER_TIME)==9);
     puts("At the boundary the order stays disabled. Inside, the script enables it.");
     printf("Order %u created owner %u with gun %u in slot 1.\n",
@@ -312,6 +318,7 @@ int main(void) {
     memcpy(ram+START,start,sizeof start);
     ram[ALLOW]=LITERAL(1);
     ram[NOTIFY]=1;
+    fc_trace_mounts(NULL,observed_socket);
     enter_region();
     tick_owner(1);
     assert(searches==1 && !shots && fc_get_u8(FIRE+PC_CADENCE_PENDING));

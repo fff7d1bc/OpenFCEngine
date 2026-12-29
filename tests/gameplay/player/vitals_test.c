@@ -1,4 +1,9 @@
+#include "player_slots.h"
 #include <assert.h>
+#define fc_initialize_meter real_initialize_meter
+#define fc_reset_meter real_reset_meter
+#define fc_update_meter real_update_meter
+#define fc_refresh_injury real_refresh_injury
 #include "gameplay/player/vitals.h"
 #include "gameplay/combat/native_health.h"
 #include "gameplay/combat/rewrite_impact_layout.h"
@@ -50,7 +55,7 @@ static void pickup(uint32_t session,uint32_t actor,uint32_t player) {
 static void meter(uint32_t actor,uint32_t player) {
     uint32_t bar=pc_player_meter(player,1);
     sound_actor=actor;
-    fc_set_u32(PC_PLAYER_ACTORS+4,actor);
+    fc_test_set_player(1,actor);
     fc_reset_meter(bar);
     fc_set_u8(bar+PC_METER_ALARM,57);
     fc_initialize_meter(bar,60,90);

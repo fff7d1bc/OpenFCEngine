@@ -1,12 +1,16 @@
 /* Model geometry, display clipping and glow command publication. */
-#include "rendering/models/native_packed.h"
-#include "rendering/models/glow.h"
-#include "rendering/view/project_points.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/opengl/wide.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "platform/records.h"
 #include <assert.h>
+
+typedef struct { uint8_t clip[256]; uint32_t captured; } FcModelColumns;
+_Static_assert(sizeof(FcModelColumns)==260 && _Alignof(FcModelColumns)==4,"clip storage");
+enum FcGlowStyle { FC_GLOW_FAN, FC_GLOW_STAR };
+void fc_draw_glow(enum FcGlowStyle style,const void *projected,
+                  uint32_t primary,uint32_t secondary,uint32_t cap,
+                  uint32_t size,uint32_t bias,uint32_t phase);
 
 enum { PACKETS=0x630000 };
 static uint8_t world[65536],packets[4*FC_DRAW_PACKET_BYTES];
@@ -17,46 +21,27 @@ FcRecordPage fc_record_pages[FC_RECORD_PAGES]={
     [0x63]={packets,sizeof packets}
 };
 
-uint32_t fc_wide_horizontal(uint32_t side) { return side; }
 
 static int allowed;
-static uint8_t masks[3],display[3];
+static uint8_t masks[3];
+void fc_check_columns(void *,uint8_t *,uint32_t,FcModelColumns *,uint32_t);
 int fc_wide_running(void) { return 1; }
 int fc_wide_fan_room(uint32_t cap) { assert(cap==4);return allowed; }
 int fc_wide_margin(void) { return 0; }
-uint8_t *fc_wide_model_columns(const uint8_t *out,unsigned count,unsigned *margin) {
-    assert(out==masks && count==3);
-    *margin=160;
-    return display;
-}
 
-static void transforms(void) {
-    const uint32_t identity[12]={4096,0,0,0,4096,0,0,0,4096,11,22,33};
-    uint32_t basis[12];
-    int16_t point[4]={4096,-2,3,601};
-    /* A single point samples each row after the previous store. A batch
-       snapshots the complete pose so that writing the same rows differs. */
-    memcpy(basis,identity,sizeof basis);
-    fc_model_point(basis,point,basis+1);
-    assert(basis[1]==4107 && basis[2]==4127 && basis[3]==4163);
-    memcpy(basis,identity,sizeof basis);
-    fc_model_batch(FC_MODEL_WORLD,basis,point,basis+1,1);
-    assert(basis[1]==4107 && basis[2]==20 && basis[3]==36);
-    for (unsigned j=0;j<12;j++) basis[j]=16*identity[j];
-    fc_model_batch(FC_MODEL_VECTOR,basis,point,point,1);
-    assert(point[0]==4096 && point[1]==-2 && point[2]==3 && point[3]==601);
-    fc_model_batch(FC_MODEL_LOCAL,basis,point,point,1);
-    assert(point[0]==4107 && point[1]==20 && point[2]==36 && point[3]==601);
-}
+
+void fc_project_points(void *points,uint8_t *masks,uint32_t count);
 
 static void projection(void) {
     int16_t points[][4]={{-1281,5,4096,14},{16159,0,1030,15},{99,98,1029,16}};
-    fc_project_points(points,masks,3);
+    FcModelColumns extra={0};
+    fc_check_columns(points,masks,3,&extra,160);
+    assert(extra.captured==3);
     assert(points[0][0]==-1 && points[0][1]==955);
-    assert(masks[0]==0x80 && display[0]==0xc0);
+    assert(masks[0]==0x80 && extra.clip[0]==0xc0);
     /* 65539 wraps to three, but remains outside both views. */
-    assert(points[1][0]==3 && masks[1]==0x80 && display[1]==0x80);
-    assert(points[2][0]==99 && points[2][1]==98 && masks[2]==1 && display[2]==1);
+    assert(points[1][0]==3 && masks[1]==0x80 && extra.clip[1]==0x80);
+    assert(points[2][0]==99 && points[2][1]==98 && masks[2]==1 && extra.clip[2]==1);
     fc_set_u8(PC_SPLIT,1);
     points[0][0]=0;
     fc_project_points(points,masks,3);
@@ -88,7 +73,6 @@ static void glow(void) {
 }
 
 int main(void) {
-    transforms();
     projection();
     glow();
     return 0;

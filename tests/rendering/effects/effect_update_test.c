@@ -1,16 +1,17 @@
 /* Timed effects, scripted cancellation and the camera-proximity queue.
    Record the arguments observed by downstream generators and allocators. */
 #include "record_setup.h"
+#include "actor_effect_queries.h"
 #include "rendering/effects/actor_effects.h"
 #include "rendering/effects/effect_callbacks.h"
 #include "rendering/effects/effect_request.h"
 #include "rendering/effects/effect_update.h"
 #include "rendering/effects/native_effectsvc.h"
 #include "rendering/effects/rewrite_effect_layout.h"
-#include "rendering/effects/sprites.h"
+#include "sprite_queries.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/rewrite_session_layout.h"
-#include "gameplay/weapons/weapon_effects.h"
+#include "gameplay/weapons/impact.h"
 #include "platform/records.h"
 #include "resources/effect_catalogue.h"
 #include "resources/game_pool.h"
@@ -24,15 +25,12 @@ enum {
 static struct {
     uint32_t events[128],count;
     uint32_t spawned[5],requested[32],actors[32],banks[32],requests,attached;
-    uint32_t taken,renew,fail,freed;
+    uint32_t taken,renew,fail,freed,replace;
 } seen;
 
 static void event(uint32_t value) {
     assert(seen.count<128);
     seen.events[seen.count++]=value;
-}
-uint32_t fc_effect_control(uint8_t id,uint32_t bank) {
-    return PC_FX_MODES+fc_effect_bank_offset(bank,id);
 }
 void fc_pool_free(uint32_t key) {
     if (key) event(key);
@@ -41,9 +39,6 @@ void fc_pool_free(uint32_t key) {
 uint32_t fc_pool_take(uint32_t pool) {
     assert(pool==POOL);
     return pool+8*++seen.taken;
-}
-uint32_t fc_matches_player_impact(uint32_t actor) {
-    return actor==OTHER;
 }
 uint32_t fc_request_effect(uint32_t actor,uint32_t code,const void *overrides,
                            uint32_t bank,uint32_t handler) {
@@ -58,6 +53,8 @@ uint32_t fc_effect_dispatch(enum FcEffectHandler handler,FcEffectMessage message
     assert(handler==fc_get_u32(message.owner+PC_FX_METHOD));
     event(message.method);
     event(message.owner);
+    if (seen.replace && message.method==FC_FX_METHOD_STOP)
+        fc_set_u32(message.owner+PC_FX_NEXT,seen.replace);
     return seen.renew;
 }
 void fc_remove_sprite(uint32_t node) { event(node); }
@@ -88,6 +85,7 @@ uint32_t fc_spawn_effect(uint32_t link,uint32_t parent,uint32_t code,
 
 static void clear(void) {
     fc_test_world_clear();
+    fc_set_u8(OTHER+PC_ACTOR_CLASS,FC_CLASS_PLAYER);
     memset(&seen,0,sizeof seen);
 }
 static uint32_t define(unsigned bank,unsigned id,unsigned next) {
@@ -175,6 +173,39 @@ static void injury(void) {
     fc_publish_injury_effects(ACTOR,0xffff);
     assert(seen.requests==3 && seen.events[seen.count-2]==FC_FX_METHOD_STOP);
 }
+static void cancellation(void) {
+    for (unsigned mode=0;mode<=255;mode++) {
+        clear();
+        uint32_t def=define(0,1,0);
+        fc_set_u32(PC_FX_ACTIVE,EFFECT);
+        fc_set_u32(EFFECT+PC_FX_DEFINITION,def);
+        fc_set_u32(EFFECT+PC_FX_ATTACHMENT,LINK);
+        fc_set_u32(LINK+PC_FX_LINK_OWNER,ACTOR);
+        fc_set_u8(EFFECT+PC_FX_MODE,mode);
+        fc_set_u32(CHILD+PC_FX_DEFINITION,def);
+        fc_set_u32(CHILD+PC_FX_ATTACHMENT,LINK);
+        fc_set_u32(PC_FX_PROXIMITY,REQUEST);
+        fc_set_u8(REQUEST+PC_FX_REQUEST_ID,1);
+        fc_set_u32(REQUEST+PC_FX_REQUEST_OWNER,ACTOR);
+        fc_set_actor_effect(ACTOR,2,0);
+        assert(!seen.count && !fc_get_u8(EFFECT+PC_FX_FLAGS));
+        seen.replace=CHILD;
+        fc_set_actor_effect(ACTOR,1,0);
+        assert(seen.freed==1 && !fc_get_u32(PC_FX_PROXIMITY));
+        assert(fc_get_u8(EFFECT+PC_FX_FLAGS)==((mode&4)?FC_FX_DELAY_DONE:FC_FX_REMOVE));
+        assert(fc_get_u8(CHILD+PC_FX_FLAGS)==((mode&4)?FC_FX_REMOVE:0));
+        fc_set_u8(EFFECT+PC_FX_FLAGS,0);
+        fc_set_u8(CHILD+PC_FX_FLAGS,0);
+        fc_set_u16(ACTOR+PC_ACTOR_HEALTH,90);
+        fc_set_u16(ACTOR+PC_ACTOR_MAX_HEALTH,100);
+        fc_publish_injury_effects(ACTOR,0);
+        assert(fc_get_u8(EFFECT+PC_FX_FLAGS)==((mode&4)?FC_FX_DELAY_DONE:0));
+        assert(!fc_get_u8(CHILD+PC_FX_FLAGS));
+        fc_set_actor_effect(ACTOR,1,1);
+        assert(seen.requests==1 && seen.actors[0]==ACTOR && !seen.banks[0] && seen.requested[0]==1);
+    }
+}
+
 static void proximity(void) {
     clear();
     define(0,1,0);
@@ -205,6 +236,7 @@ int main(void) {
     classification();
     timer();
     injury();
+    cancellation();
     proximity();
     fc_game_storage_end();
     return 0;

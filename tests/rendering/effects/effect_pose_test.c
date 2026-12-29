@@ -1,11 +1,10 @@
 /* Local vertex choices, inherited state and effect pose publication. */
 #include "record_setup.h"
-#include "rendering/effects/effect_pose.h"
 #include "rendering/effects/rewrite_effect_layout.h"
-#include "rendering/models/sockets.h"
+#include "effect_pose_queries.h"
 #include "rendering/models/rewrite_model_layout.h"
 #include "platform/records.h"
-#include "math/native_rng.h"
+#include "random_check.h"
 #include <assert.h>
 
 enum {
@@ -37,7 +36,7 @@ static void local_vertices(void) {
     fc_local_socket(MODEL,255,0,point);
     assert(point[0]==123*16);
 
-    FcRandomState expected=*fc_random_state();
+    FcRandomState expected=fc_random_snapshot();
     unsigned vertex=((fc_draw(&expected.stream[1]).value&4095)*3)>>12;
     fc_local_socket(MODEL,0,1,point);
     assert(point[0]==(vertex==2?-240u:0));
@@ -50,7 +49,7 @@ static void local_vertices(void) {
     assert(point[0]==7*16);
     fc_local_socket(MODEL,2,1,point);
     assert(!point[0]);
-    assert(!memcmp(fc_random_state(),&expected,sizeof expected));
+    assert(random_matches(&expected));
 }
 
 static void placements(void) {
@@ -93,10 +92,10 @@ static void placements(void) {
     fc_set_u16(DEF+28,10);
     fc_set_u16(DEF+60,-32);
     fc_set_u16(DEF+62,-2048);
-    FcRandomState expected=*fc_random_state();
+    FcRandomState expected=fc_random_snapshot();
     for (unsigned i=0;i<4;i++) fc_draw(&expected.stream[0]);
     fc_refresh_effect_pose(DEF,0,0,0,pose,&width,&selector);
-    assert(!memcmp(fc_random_state(),&expected,sizeof expected));
+    assert(random_matches(&expected));
 }
 
 static void instance(void) {

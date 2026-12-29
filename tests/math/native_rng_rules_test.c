@@ -1,6 +1,6 @@
 /* A single world interleaves gameplay and effect draws. The literal
    sequences here are from an independent model of the PC arithmetic. */
-#include "math/native_rng.h"
+#include "random_check.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -8,11 +8,11 @@
 static void check_seed(uint32_t seed,uint32_t first,uint32_t last,
                        uint32_t second,uint32_t final) {
     fc_random_seed(seed);
-    const FcRandomState *s=fc_random_state();
-    assert(s->stream[0].cursor==20 && s->stream[1].cursor==20);
-    assert(s->stream[0].word[0]==first && s->stream[0].word[19]==last);
-    assert(s->stream[1].word[0]==second && s->stream[1].word[19]==final);
-    assert(s->scalar==final);
+    const FcRandomState s=fc_random_snapshot();
+    assert(s.stream[0].cursor==20 && s.stream[1].cursor==20);
+    assert(s.stream[0].word[0]==first && s.stream[0].word[19]==last);
+    assert(s.stream[1].word[0]==second && s.stream[1].word[19]==final);
+    assert(s.scalar==final);
 }
 
 static void sequences(void) {
@@ -32,19 +32,18 @@ static void sequences(void) {
         {1,1535974775u},{0,3457846839u},{0,2055692704u}
     };
     fc_random_seed(1111);
-    const FcRandomState *s=fc_random_state();
     FcRandomState expected={.scalar=1913973096};
     for(unsigned j=0;j<2;j++){
         memcpy(expected.stream[j].word,words[j],sizeof words[j]);
         expected.stream[j].cursor=20;
     }
-    assert(!memcmp(&expected,s,sizeof expected));
+    assert(random_matches(&expected));
     for(unsigned i=0;i<sizeof draws/sizeof *draws;i++){
         unsigned j=draws[i].stream;
         uint32_t word=j?fc_random_secondary():fc_random_primary();
         assert(word==draws[i].value);
         expected.stream[j].word[--expected.stream[j].cursor]=word;
-        assert(!memcmp(&expected,s,sizeof expected));
+        assert(random_matches(&expected));
     }
 }
 
@@ -65,9 +64,9 @@ static void wraparound(void) {
 }
 
 int main(void) {
-    const FcRandomState *s=fc_random_state();
-    assert(s->scalar==0x89696798u);
-    assert(!s->stream[0].cursor && !s->stream[1].cursor);
+    const FcRandomState s=fc_random_snapshot();
+    assert(s.scalar==0x89696798u);
+    assert(!s.stream[0].cursor && !s.stream[1].cursor);
     assert(!fc_random_primary() && !fc_random_secondary());
     sequences();
     check_seed(0,0,0,0,0);

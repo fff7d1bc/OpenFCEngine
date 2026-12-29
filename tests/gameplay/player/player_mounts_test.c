@@ -1,6 +1,7 @@
 /* Two weapon models inherit different joints from the same upper body.
    A stale target must be dropped before calculating the new aim. */
 #include "record_setup.h"
+#include "player_movement.h"
 #include "gameplay/player/player_mounts.h"
 #include "gameplay/player/rewrite_form_layout.h"
 #include "gameplay/weapons/rewrite_weapon_layout.h"
@@ -25,7 +26,7 @@ static void rig(void) {
     fc_set_u32(ACTOR+PC_ACTOR_X,1000);
     fc_set_u32(PLAYER+PC_PLAYER_TARGET,TARGET);
     fc_set_u32(PLAYER+PC_PLAYER_TARGET_ID,17);
-    fc_set_u32(TARGET+PC_ACTOR_ID,18);
+    fc_set_u32(TARGET+PC_ACTOR_ID,0x10011);
     fc_set_u32(PROXY+PC_ACTOR_MODEL,MODEL);
     fc_set_u32(FIRST,MODEL);
     fc_set_u32(SECOND,MODEL);
@@ -52,6 +53,7 @@ int main(void) {
     rig();
     fc_update_player_mounts(PROXY,8);
     assert(!fc_get_u32(PLAYER+PC_PLAYER_TARGET));
+    assert(fc_get_u32(PLAYER+PC_PLAYER_TARGET_ID)==17);
     assert(fc_get_u32(PROXY+PC_ACTOR_X)==1000);
     assert(fc_get_u32(PLAYER+PC_PLAYER_GUN_ORIGIN)==1000+3*16);
     assert(fc_get_u32(FIRST+PC_SHAPE_ORIGIN)==1000+(4+5)*16);
@@ -68,6 +70,11 @@ int main(void) {
     assert(!fc_get_u16(PLAYER+PC_WEAPON_HEAVY_TIMER));
     assert(fc_get_u16(PLAYER+PC_WEAPON_HEAVY_TIMER+2)==16);
     assert((int32_t)fc_get_u32(SECOND+PC_SHAPE_ORIGIN+8)==-128);
+    /* The recoil moves the origin after aiming. The old center remains
+       visible until the next refresh. */
+    assert(!fc_get_u32(SECOND+PC_SHAPE_Z));
+    fc_refresh_model_center(SECOND);
+    assert((int32_t)fc_get_u32(SECOND+PC_SHAPE_Z)==-128);
     fc_game_storage_end();
     return 0;
 }

@@ -4,9 +4,20 @@
 #include <stdio.h>
 #include <SDL3/SDL_main.h>
 #include "platform/game_window.h"
+#include <stddef.h>
+
+_Static_assert(sizeof(SDL_Event)==128 && offsetof(SDL_WindowEvent,windowID)==16 &&
+    offsetof(SDL_KeyboardEvent,windowID)==16 && offsetof(SDL_TextEditingEvent,windowID)==16 &&
+    offsetof(SDL_TextEditingCandidatesEvent,windowID)==16 && offsetof(SDL_TextInputEvent,windowID)==16 &&
+    offsetof(SDL_MouseMotionEvent,windowID)==16 && offsetof(SDL_MouseButtonEvent,windowID)==16 &&
+    offsetof(SDL_MouseWheelEvent,windowID)==16,"event storage and common window ID");
+_Static_assert(SDL_EVENT_WINDOW_FIRST==0x202 && SDL_EVENT_WINDOW_LAST==0x21a,
+    "SDL window event range");
 
 static void check_events(Uint32 id,int expected){
     SDL_Event events[]={
+        {.window={.type=SDL_EVENT_WINDOW_FIRST,.windowID=id}},
+        {.window={.type=SDL_EVENT_WINDOW_LAST,.windowID=id}},
         {.window={.type=SDL_EVENT_WINDOW_FOCUS_LOST,.windowID=id}},
         {.window={.type=SDL_EVENT_WINDOW_CLOSE_REQUESTED,.windowID=id}},
         {.key={.type=SDL_EVENT_KEY_DOWN,.windowID=id}},
@@ -38,6 +49,12 @@ static void deliver(SDL_Event event){
     if(event.type==SDL_EVENT_QUIT)received++;
     else assert(!fc_is_window_event(event.type) && event.type!=SDL_EVENT_KEY_DOWN);
 }
+static int unbind(const SDL_Event *event){
+    assert(event->type==SDL_EVENT_KEY_DOWN);
+    fc_bind_game_window(NULL);
+    return 1;
+}
+
 static void check_pump(Uint32 other,Uint32 game){
     SDL_Event events[]={
         {.window={.type=SDL_EVENT_WINDOW_CLOSE_REQUESTED,.windowID=other}},
@@ -58,6 +75,15 @@ static void check_pump(Uint32 other,Uint32 game){
     assert(SDL_PushEvent(&events[3]));
     fc_pump_game_events(deliver,consume);
     assert(received==2);
+
+    /* A callback that ends the binding must leave the next event queued. */
+    SDL_Window *window=fc_game_window();
+    assert(SDL_PushEvent(&events[2]));
+    assert(SDL_PushEvent(&events[4]));
+    fc_pump_game_events(deliver,unbind);
+    assert(!fc_game_window() && received==2 && SDL_HasEvent(SDL_EVENT_QUIT));
+    fc_bind_game_window(window);
+    SDL_FlushEvents(SDL_EVENT_FIRST,SDL_EVENT_LAST);
 }
 
 static SDL_Window *open_window(void){

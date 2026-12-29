@@ -16,6 +16,9 @@ name: Desktop
 permissions:
   contents: read
 
+env:
+  RUSTUP_TOOLCHAIN: "1.100.1"
+
 jobs:
   native:
     name: Native (${{ inputs.platform || 'Linux' }})
@@ -34,6 +37,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build glslc pkg-config libssl-dev libgl-dev libasound2-dev \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev libxfixes-dev libxss-dev libxtst-dev
+
+      - name: Install native Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
       - name: Build the native player and run engine checks
         run: |
@@ -65,6 +71,9 @@ jobs:
           test "$(git rev-parse "$object^{commit}")" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor HEAD refs/remotes/origin/master
           echo "object=$object" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain and Windows target
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-gnu
 
       - name: Run engine checks
         run: python3 -B player/ci.py --cc gcc

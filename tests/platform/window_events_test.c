@@ -1,33 +1,75 @@
-#include "platform/window_events.h"
 #include "core/play_session.h"
+#include "input/desktop_events.h"
+#include "platform/records.h"
+#include "platform/rewrite_display_layout.h"
+#include "platform/window_events.h"
+#include "ui/rewrite_menu_layout.h"
+#include <assert.h>
+int fc_poll_quit(void);
+void fc_main_window_init(uint32_t width,uint32_t height);
+void fc_window_invalidate(void);
 
-#include <stdio.h>
-#include <stdlib.h>
-
-static int order, close_pending;
-#define CHECK(ok) do { if (!(ok)) { fprintf(stderr, "line %d, step %d\n", __LINE__, order); exit(1); } } while (0)
-
-void fc_session_pump(void) {
-    CHECK(order == 0);
-    order = 1;
+static const char *order;
+static int recorded_close,live_close;
+static void expect(char event) {
+    assert(*order==event);
+    ++order;
 }
-int fc_window_drain(void) {
-    CHECK(order == 1);
-    order = 2;
-    return close_pending;
+void fc_session_pump(void) {
+    expect('s');
+    if(recorded_close)fc_post_close();
+}
+void fc_screen_pump(void) {
+    expect('p');
+    if(live_close)fc_post_close();
+}
+void fc_session_window_close(void) {
+    expect('c');
+    assert(fc_get_u8(PC_DISPLAY_FOCUS)==1);
 }
 void fc_request_exit(void) {
-    CHECK(order == 2 && close_pending);
-    order = 3;
+    expect('x');
+    assert(!fc_get_u8(PC_DISPLAY_FOCUS));
+}
+void fc_menu_button(unsigned button,int down) {
+    expect('b');
+    assert(button==1 && down);
+    fc_pointer_event(FC_POINTER_MOVE,8,7);
+    fc_pointer_event(FC_LEFT_RELEASE,8,7);
+    fc_window_invalidate();
+}
+void fc_menu_motion(int32_t x,int32_t y) {
+    expect('m');
+    assert(x==8 && y==7);
+    /* This callback takes the menu down before the release arrives. */
+    fc_set_u8(PC_MENU_ACTIVE,0);
+}
+void fc_redraw_window(void) { expect('r'); }
+
+static void start(const char *events) {
+    order=events;
+    fc_main_window_init(640,480);
+    assert(fc_get_u8(PC_DISPLAY_FOCUS)==1);
 }
 
 int main(void) {
-    for (close_pending = 0; close_pending <= 1; ++close_pending) {
-        order = 0;
-        CHECK(fc_poll_quit() == close_pending && order == 2);
-        order = 0;
-        fc_process_events();
-        CHECK(order == 2 + close_pending);
+    assert(fc_game_storage_begin());
+    for(recorded_close=0;recorded_close<=1;++recorded_close) {
+        for(live_close=0;live_close<=1;++live_close) {
+            start(recorded_close?"sc":live_close?"spc":"sp");
+            assert(fc_poll_quit()==(recorded_close||live_close));
+            assert(!*order);
+            start(recorded_close?"scx":live_close?"spcx":"sp");
+            fc_process_events();
+            assert(!*order);
+        }
     }
+    recorded_close=live_close=0;
+    start("sbmrp");
+    fc_set_u8(PC_MENU_ACTIVE,1);
+    fc_pointer_event(FC_LEFT_PRESS,5,2);
+    fc_process_events();
+    assert(!*order);
+    fc_game_storage_end();
     return 0;
 }

@@ -6,43 +6,11 @@
 #include "gameplay/rewrite_session_layout.h"
 
 static void progression(void) {
-    for (int selected=-128;selected<=127;selected++) {
-        for (int high=-128;high<=127;high++) {
-            FcCampaignAdvance next=fc_campaign_advance(selected,high);
-            unsigned last=high==8 || selected<high;
-            if (last) {
-                assert(next.action==FC_PROGRESS_KEEP && next.selected==(uint8_t)selected);
-                assert(next.unlocked==(uint8_t)high);
-            } else if (high<7) {
-                assert(next.action==FC_PROGRESS_NEXT && next.selected==(uint8_t)(selected+1));
-                assert(next.unlocked==(uint8_t)(high+1));
-            } else {
-                assert(next.action==FC_PROGRESS_COMPLETE && next.selected==(uint8_t)selected);
-                assert(next.unlocked==8);
-            }
-            enum FcAdvance pa=fc_assault_advance(selected,high);
-            if (high==10) assert(pa==FC_PROGRESS_COMPLETE);
-            else if (high>selected) assert(pa==FC_PROGRESS_KEEP);
-            else if (high<9) assert(pa==FC_PROGRESS_NEXT);
-            else assert(pa==FC_PROGRESS_COMPLETE);
-            assert(fc_coop_option(high,selected)==(selected<high?high:selected));
-            assert(fc_lax_slot(selected,high)==(selected==1 && high==6));
-        }
-    }
-    assert(fc_campaign_advance(6,6).selected==7);
-    assert(fc_campaign_advance(7,7).unlocked==8);
-    assert(fc_assault_advance(0,10)==FC_PROGRESS_COMPLETE);
-    assert(fc_assault_advance(0,9)==FC_PROGRESS_KEEP);
-    assert(fc_level_advanced(-1,0) && !fc_level_advanced(0,0));
     /* The board compares whole words. Both may be nonzero, even with
        the same low byte, and only equality counts as a loss. */
     assert(!fc_assault_won(0,0) && !fc_assault_won(1,1));
     assert(fc_assault_won(0,1) && fc_assault_won(1,0));
     assert(fc_assault_won(1,0x101) && fc_assault_won(0x80000001,1));
-    for (int i=0;i<10;i++) {
-        assert(fc_level_advanced(i,i+1)); /* solo board */
-        assert(!fc_level_advanced(i,i));  /* loss or Custom restoration */
-    }
 }
 
 static void outcomes(void) {
@@ -87,52 +55,12 @@ static void save_layout(void) {
     assert(PC_SAVE_OPTION==0x511e14 && PC_PAGE_LAYOUT==0x511e44 && PC_SESSION_LEVEL==76);
     assert(FC_SAVE_BYTES==68 && !fc_progress_indices_valid(NULL));
     assert(fc_progress_indices_valid(stock));
-    memcpy(trial,stock,sizeof trial);
-    fc_snapshot_loadout(trial,0,3,18,36);
-    fc_snapshot_loadout(trial,1,5,21,34);
-    assert(!memcmp(trial+22,(uint8_t[]){3,5,18,21,36,34},6));
-    fc_snapshot_loadout(trial,0,0,16,32);
-    fc_snapshot_loadout(trial,1,0,0,0);
-    fc_snapshot_loadout(trial,1,0x100,16,32);
-    fc_snapshot_loadout(trial,2,1,20,36);
-    assert(!memcmp(trial+22,(uint8_t[]){0,5,16,21,32,34},6));
-    assert(!memcmp(trial,stock,22) && !memcmp(trial+28,stock+28,40));
     for (unsigned i=0;i<68;i++) {
         memcpy(trial,stock,sizeof trial);
         for (unsigned x=0;x<256;x++) {
             trial[i]=(uint8_t)x;
             assert(fc_progress_indices_valid(trial)==allowed(i,x));
         }
-    }
-    for (unsigned slot=0;slot<6;slot++) {
-        for (unsigned i=0;i<68;i++) trial[i]=(uint8_t)(i+42);
-        fc_prepare_custom_slot(trial,slot);
-        for (unsigned i=0;i<68;i++) {
-            unsigned value=i+42;
-            if (!i) value=slot;
-            if (i>=4 && i<=6) value=1;
-            if (i==7+slot) value=10;
-            if (i==13+slot) value=0;
-            assert(trial[i]==value);
-        }
-    }
-    assert(!fc_all_options_available(NULL) && !fc_all_options_available(stock));
-    stock[0]=6;
-    stock[1]=0xff;
-    stock[13]=9;
-    stock[14]=10;
-    stock[37]=0x13;
-    stock[38]=0x21;
-    fc_unlock_progress(NULL);
-    fc_unlock_progress(stock);
-    assert(fc_progress_indices_valid(stock) && fc_all_options_available(stock));
-    assert(stock[0]==0 && stock[1]==0 && stock[2]==8 && stock[13]==9 && stock[14]==0);
-    assert(stock[36]==1 && stock[37]==0x13 && stock[38]==0x21);
-    for (unsigned i=2;i<=12;i++) {
-        if (i==3) continue;
-        memcpy(trial,stock,sizeof trial);
-        trial[i]=0;
-        assert(!fc_all_options_available(trial));
     }
 }
 

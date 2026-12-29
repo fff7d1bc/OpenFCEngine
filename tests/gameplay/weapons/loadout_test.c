@@ -7,14 +7,21 @@
 #include "gameplay/weapons/rewrite_pulse_layout.h"
 #include "gameplay/actors/actor_class.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
-#include "rendering/effects/dome.h"
+#include "dome_queries.h"
 #include "rendering/effects/rewrite_dome_layout.h"
-#include "rendering/effects/record_pool.h"
-#include "resources/game_pool.h"
+#include "record_pool_queries.h"
+#include "mission_pool.h"
 #include "platform/records.h"
 #include <assert.h>
 
 enum { ACTOR=TEST_RECORD(0x5000), OTHER=TEST_RECORD(0x6000), PLAYER=TEST_RECORD(0x7000), SESSION=TEST_RECORD(0x8000) };
+
+void fc_begin_area_weapons(void);
+void fc_end_area_weapons(void);
+void fc_test_sweep_area_weapons(void);
+uint32_t fc_test_reserve_pulse(uint32_t actor,unsigned slot);
+
+void fc_release_dome(uint32_t dome) { fc_check_release_dome(dome); }
 
 static void record_lists(void) {
     assert(!fc_create_record_pool(PC_BOLT_POOL,72,0));
@@ -37,7 +44,7 @@ static void record_lists(void) {
     fc_set_u32(a+PC_AREA_SOURCE_ID,18);
     uint32_t point=fc_take_record(PC_AREA_POINTS);
     fc_set_u8(point+PC_POINT_FLAGS,FC_AREA_RELEASE);
-    fc_sweep_area_weapons();
+    fc_test_sweep_area_weapons();
     assert(!fc_get_u32(PC_AREA_POINTS+PC_RECORD_ACTIVE));
     assert(fc_get_u32(PC_AREA_CHAINS+PC_RECORD_ACTIVE)==a);
     assert(!fc_get_u32(a+PC_AREA_NEXT));
@@ -52,7 +59,7 @@ static void record_lists(void) {
 static void mesh(void) {
     fc_set_u32(PC_TERRAIN_POINTS,TEST_RECORD(0x9000));
     fc_set_u32(0x511c04,TEST_RECORD(0x9800));
-    uint32_t dome=fc_create_dome(256,FC_DOME_HALF_COLUMN_STEPS|FC_DOME_SHAPED);
+    uint32_t dome=fc_check_create_dome(256,FC_DOME_HALF_COLUMN_STEPS|FC_DOME_SHAPED);
     assert(dome && fc_get_u16(dome+PC_DOME_VERTEX_COUNT)==13 && fc_get_u16(dome+PC_DOME_FACE_COUNT)==8);
     assert(fc_get_u8(dome+PC_DOME_COLUMN_STEPS)==2 && fc_get_u8(dome+PC_DOME_ROW_STEPS)==2);
     assert(fc_get_u32(dome+PC_DOME_POINTS)==TEST_RECORD(0x9000) && fc_get_u32(dome+PC_DOME_MASKS)==TEST_RECORD(0x9800));
@@ -65,7 +72,7 @@ static void mesh(void) {
     assert(!memcmp(fc_game_pointer(faces+10),quad,sizeof quad));
     assert(!memcmp(fc_game_pointer(faces+35),last,sizeof last));
     fc_release_dome(dome);
-    assert(!fc_create_dome(1,0));
+    assert(!fc_check_create_dome(1,0));
 }
 
 static void weapons(unsigned side) {
@@ -87,7 +94,7 @@ static void weapons(unsigned side) {
         fc_set_u8(primary+PC_VARIANT_BURST,7+i);
         fc_set_u8(primary+PC_VARIANT_KIND,i==1 ? 13 : 1);
     }
-    assert(fc_load_player_ammo(ACTOR));
+    assert(fc_load_player_ammo(ACTOR).ok);
     assert(fc_get_u16(pc_ammo(PLAYER,0,FC_AMMO_PRIMARY))==(side ? 9999 : 25));
     assert((int16_t)fc_get_u16(pc_ammo(PLAYER,1,FC_AMMO_BOOST))==(side ? 9999 : -7));
     assert(fc_get_u8(pc_weapon_burst(PLAYER,0))==9 && !fc_get_u32(pc_weapon_cooldown(PLAYER,2)));
@@ -104,13 +111,14 @@ static void weapons(unsigned side) {
         assert(fc_get_u32(end+PC_ENDPOINT_DZ)==65536 && fc_get_u8(end+PC_ENDPOINT_TURN)==1);
         assert(!fc_get_u32(end+PC_ENDPOINT_DEADLINE) && !fc_get_u8(end+PC_ENDPOINT_FLAGS));
     }
-    uint32_t another=fc_reserve_pulse(OTHER,0);
+    uint32_t another=fc_test_reserve_pulse(OTHER,0);
     assert(another && fc_get_u8(another+PC_PULSE_COLOR)==96);
     assert(fc_get_u8(fc_get_u32(another+PC_PULSE_DOME)+PC_DOME_FLAGS)==13);
-    assert(fc_reserve_pulse(OTHER,0) && fc_reserve_pulse(OTHER,0));
-    assert(!fc_reserve_pulse(OTHER,0));
+    assert(fc_test_reserve_pulse(OTHER,0) && fc_test_reserve_pulse(OTHER,0));
+    assert(!fc_test_reserve_pulse(OTHER,0));
     fc_set_u8(pc_weapon_id(PLAYER,0),255);
-    assert(!fc_load_player_ammo(ACTOR));
+    FcAmmoLoad missing=fc_load_player_ammo(ACTOR);
+    assert(!missing.ok && missing.side==side && missing.id==255);
 }
 
 int main(void) {

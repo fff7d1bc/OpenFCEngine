@@ -1,21 +1,24 @@
 /* The scene emitters own projection and packet contents. Track their
    model, socket and lighting boundaries without starting a renderer. */
+#include "player_slots.h"
 #include <assert.h>
 #include <stdio.h>
 #include "platform/records.h"
-#include "core/startup/native_initial_geometry.h"
+#include "initial_world.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/physics/floor.h"
 #include "math/native_rng.h"
 #include "rendering/models/player_draw.h"
-#include "rendering/models/model_draw.h"
 #include "rendering/opengl/local_lights.h"
 #include "rendering/opengl/shadow.h"
 #include "rendering/opengl/wide.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "rendering/view/rewrite_view_layout.h"
-#include "rendering/view/scene_effects.h"
+void fc_cast_model_shadow(uint32_t model);
+void fc_draw_strokes(uint32_t strand,const void *eye);
+
+void fc_check_draw_player_proxy(uint32_t proxy);
 
 enum { CAMERA=0x10000,PROXY=0x10200,ACTOR=0x10300,PLAYER=0x10400,
        BODY=0x10900,CLIP=0x10a00,SHEET=0x10b00,SESSION=0x10c00,PEER=0x10d00,
@@ -28,11 +31,6 @@ static uint32_t flash_frame,flash_depth,beacon_depth,uv;
 int fc_wide_margin(void) {return 0;}
 int fc_wide_running(void) {return 0;}
 int fc_wide_fan_room(uint32_t cap) {(void)cap;return 1;}
-uint32_t fc_wide_horizontal(uint32_t value) {return value;}
-uint8_t *fc_wide_model_columns(const uint8_t *clips,unsigned count,unsigned *margin) {
-    (void)clips; (void)count; (void)margin;
-    return NULL;
-}
 uint32_t fc_random_primary(void) {
     random_calls++;
     return flash_frame;
@@ -96,21 +94,21 @@ static void player(void) {
 
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
     fc_set_u16(PLAYER+PC_PLAYER_RESPAWN,1);
-    fc_draw_player_proxy(PROXY);
+    fc_check_draw_player_proxy(PROXY);
     assert(!models && !random_calls);
     fc_set_u16(PLAYER+PC_PLAYER_RESPAWN,0);
     fc_set_u8(PLAYER+0x2fc,255);
-    fc_draw_player_proxy(PROXY);
+    fc_check_draw_player_proxy(PROXY);
     assert(models==5 && !random_calls && !flashes && !uv);
     fc_set_u8(PLAYER+0x2fc,0);
-    fc_draw_player_proxy(PROXY);
+    fc_check_draw_player_proxy(PROXY);
     assert(random_calls==1 && !flashes && fc_get_u32(FC_DRAW_CURSOR)==PACKETS);
 
     flash_depth=65536;
     for (flash_frame=0;flash_frame<3;flash_frame++) {
         fc_set_u8(PC_SPLIT,flash_frame&1);
         fc_set_u32(FC_DRAW_CURSOR,PACKETS);
-        fc_draw_player_proxy(PROXY);
+        fc_check_draw_player_proxy(PROXY);
         assert(random_calls==flash_frame+2 && flashes==flash_frame+1 && !beacons);
         assert(fc_get_u32(FC_DRAW_CURSOR)==PACKETS+FC_DRAW_PACKET_BYTES);
         assert(fc_get_u32(0x48c530)==fc_get_u32(0x48c540+flash_frame*4));
@@ -123,20 +121,20 @@ static void player(void) {
     fc_set_u8(PLAYER+0x2fc,255);
     fc_set_u32(PC_PLAYER_COUNT,2);
     fc_set_u32(PC_SESSION,SESSION);
-    fc_set_u32(PC_PLAYER_ACTORS+4,PEER);
+    fc_test_set_player(1,PEER);
     fc_set_u32(PC_PLAYER_SEPARATION,0x20000);
     fc_set_u32(ACTOR+PC_ACTOR_Z,65536);
     fc_set_u32(PEER+PC_ACTOR_X,16384);
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
-    fc_draw_player_proxy(PROXY);
+    fc_check_draw_player_proxy(PROXY);
     assert(fc_get_u32(FC_DRAW_CURSOR)==PACKETS+4*FC_DRAW_PACKET_BYTES);
     assert(fc_get_u8(PACKETS+4)==0x3c && fc_get_u8(PACKETS+60)==0x3b);
     fc_set_u32(SESSION+PC_SESSION_MODE,1);
     fc_set_u32(FC_DRAW_CURSOR,PACKETS);
-    fc_draw_player_proxy(PROXY);
+    fc_check_draw_player_proxy(PROXY);
     assert(fc_get_u32(FC_DRAW_CURSOR)==PACKETS);
     beacon_depth=65536;
-    fc_draw_player_proxy(PROXY);
+    fc_check_draw_player_proxy(PROXY);
     assert(beacons==2 && !uv && random_calls==4);
 }
 

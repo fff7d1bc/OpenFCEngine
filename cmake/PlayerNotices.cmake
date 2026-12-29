@@ -30,7 +30,7 @@ if(WIN32)
 endif()
 
 set(credits LICENSE NOTICE port/notices/PCRecomp-LICENSE.txt port/notices/SDL3-COMPONENTS.txt
-    port/notices/SDL3_ttf-COMPONENTS.txt)
+    port/notices/SDL3_ttf-COMPONENTS.txt port/notices/Rust-MIT.txt)
 if(NOT OPENFC_USE_SYSTEM_SDL)
     list(APPEND credits vendor/SDL3/LICENSE.txt vendor/SDL3_ttf/LICENSE.txt
         vendor/SDL3_ttf/external/freetype/LICENSE.TXT

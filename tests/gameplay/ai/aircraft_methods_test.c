@@ -1,18 +1,19 @@
 /* Captain setup shares the aircraft initializer but adds two controllers,
    strategy state and a difficulty-dependent starting army. */
+#include "player_slots.h"
 #include "record_setup.h"
 #include <assert.h>
-#include <setjmp.h>
+#include "terrain_queries.h"
+#include "rendering/models/animation.h"
+#include "gameplay/scripts/rewrite_expression.h"
 #include <stdlib.h>
 #include "gameplay/actors/rewrite_actor_order.h"
-#include "gameplay/ai/native_flight.h"
+#include "flight_queries.h"
 #include "gameplay/ai/rewrite_aircraft_layout.h"
-#include "gameplay/ai/rewrite_flight.h"
-#include "gameplay/ai/sky_captain.h"
 #include "gameplay/ai/sky_captain_mode.h"
 #include "gameplay/combat/cadence.h"
 #include "gameplay/player/vitals.h"
-#include "math/native_rng.h"
+#include "random_check.h"
 #include "platform/player_exit.h"
 #include "platform/records.h"
 #include "resources/game_pool.h"
@@ -21,12 +22,11 @@ enum {
     ACTOR=TEST_RECORD(0),PROFILE=TEST_RECORD(0x1000),DEFINITION=TEST_RECORD(0x2000),STATE=TEST_RECORD(0x3000),
     SESSION=TEST_RECORD(0x4000),PLAYER=TEST_RECORD(0x5000),SOURCE=TEST_RECORD(0x6000)
 };
-enum { AIRCRAFT=1,ALLOCATE,WEAPON,GOAL,RESET,METER,RESTART,UPDATE,FLIGHT,COMMON };
+enum { AIRCRAFT=1,ALLOCATE,WEAPON,GOAL,RESET,METER,COMMON };
 static struct {
     uint32_t events[12],count,change,fail,first,second,weapons;
-    uint32_t current,maximum,extra,update,threshold;
+    uint32_t current,maximum,extra;
 } seen;
-static jmp_buf failed;
 
 static void record(unsigned event) {
     assert(seen.count<sizeof seen.events/sizeof *seen.events);
@@ -34,14 +34,16 @@ static void record(unsigned event) {
 }
 _Noreturn void fc_player_fatal(const char *format,...) {
     assert(seen.fail && strstr(format,"Sky Captain"));
-    longjmp(failed,1);
+    assert(seen.count==2 && !fc_get_u32(PC_CAPTAIN_ACTOR));
+    fc_game_storage_end();
+    exit(EXIT_SUCCESS);
 }
 uint32_t fc_pool_alloc(uint32_t size,uint32_t kind) {
     record(ALLOCATE);
     assert(size==PC_CAPTAIN_BYTES && kind==2);
     return seen.fail?0:STATE;
 }
-void fc_initialize_aircraft(FcActorMessage message) {
+static void check_initializer(FcActorMessage message) {
     record(AIRCRAFT);
     assert(message.actor==ACTOR && message.method==FC_ACTOR_INIT_METHOD);
     assert(message.argument==PROFILE);
@@ -50,13 +52,17 @@ void fc_initialize_aircraft(FcActorMessage message) {
     if (seen.change) fc_set_u32(SESSION+PC_SESSION_LEVEL,8);
 }
 void fc_init_cadence(uint32_t settings,uint32_t weapon) {
+    if (weapon==ACTOR+PC_AIRCRAFT_CADENCE) {
+        assert(settings==DEFINITION+PC_AIRCRAFT_DEF_AIM);
+        return;
+    }
     record(WEAPON);
     assert(seen.weapons<2 && settings==DEFINITION+88+16*seen.weapons);
     assert(weapon==STATE+PC_CAPTAIN_FIRST_WEAPON+PC_CADENCE_BYTES*seen.weapons);
     if (!seen.weapons) seen.second=fc_get_u16(settings+PC_AIM_FLAGS);
     seen.weapons++;
 }
-void fc_refresh_captain_goal(uint32_t actor) {
+static void check_goal(uint32_t actor) {
     record(GOAL);
     assert(actor==ACTOR && !fc_get_u32(PC_CAPTAIN_ACTOR));
     assert(fc_get_u32(STATE+PC_ORDER_CPU_COUNTERS)==0xababababu);
@@ -75,21 +81,27 @@ void fc_initialize_meter(uint32_t meter,uint32_t current,uint32_t maximum) {
     seen.current=current;
     seen.maximum=maximum;
 }
-void fc_restart_captain(uint32_t actor) { assert(actor==ACTOR); record(RESTART); }
-void fc_update_captain(uint32_t actor,uint32_t elapsed) {
-    assert(actor==ACTOR); record(UPDATE); seen.update=elapsed;
+static uint32_t flat(const volatile uint32_t *p,volatile uint32_t *up,
+                     volatile uint32_t *material,volatile uint32_t *support) {
+    assert(p && !up && !material && !support);
+    return 0;
 }
-void fc_update_aircraft(uint32_t actor,uint32_t elapsed) {
-    assert(actor==ACTOR); record(FLIGHT); seen.update=elapsed;
+void fc_refresh_injury(uint32_t a,int32_t h) { (void)a; (void)h; abort(); }
+void fc_clip_initialize(uint32_t a,uint32_t b,int c,uint32_t d) {
+    (void)a; (void)b; (void)c; (void)d; abort();
+}
+uint32_t fc_clip_step(uint32_t a,uint32_t b,uint32_t c,uint32_t d) {
+    (void)a; (void)b; (void)c; (void)d; abort();
+}
+void fc_frame_bounds(uint32_t shape,uint32_t frame) { (void)shape; (void)frame; abort(); }
+uint32_t fc_run_expression(uint32_t p,uint32_t e,uint32_t initial,uint32_t owner) {
+    (void)p; (void)e; (void)initial; (void)owner; abort();
 }
 uint32_t fc_common_actor_method(FcActorMessage message) {
     assert(message.actor==ACTOR);
-    record(COMMON);
+    if (message.method==FC_ACTOR_INIT_METHOD) check_initializer(message);
+    else record(COMMON);
     return 17;
-}
-uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
-    assert(target==FC_ACTOR_FLIGHT);
-    return fc_aircraft_method(message);
 }
 static void setup(int level) {
     memset(&seen,0,sizeof seen);
@@ -99,13 +111,15 @@ static void setup(int level) {
     fc_set_u32(PC_SESSION,SESSION);
     fc_set_u32(SESSION+PC_SESSION_LEVEL,level);
     fc_set_u32(SESSION+PC_SESSION_CPU_AIR,19);
-    fc_set_u32(PC_PLAYER_ACTORS,PLAYER);
+    fc_test_set_player(0,PLAYER);
     fc_set_u16(PLAYER+PC_ACTOR_NUMBER,87);
     fc_set_u32(PLAYER+PC_ACTOR_Z,103);
     fc_set_u32(PROFILE+8,DEFINITION);
     fc_set_u8(DEFINITION+84,45);
     fc_set_u8(ACTOR+PC_ACTOR_CLASS,FC_CLASS_CAPTAIN);
     fc_set_u32(ACTOR+PC_ACTOR_X,21);
+    fc_set_u32(ACTOR+PC_ACTOR_MODEL,SOURCE+256);
+    fc_set_u16(DEFINITION+PC_AIRCRAFT_DEF_SPEED,4800);
     fc_set_u16(ACTOR+PC_ACTOR_MAX_HEALTH,400);
     fc_set_u16(ACTOR+PC_ACTOR_HEALTH,349);
     fc_set_u32(ACTOR+PC_AIRCRAFT_SPEED,65536);
@@ -122,6 +136,7 @@ static void levels(void) {
         FcRandomState streams;
         fc_seed_streams(&streams,17);
         unsigned l=level<0?0:level>9?9:level;
+        (void)fc_draw(&streams.stream[0]); /* initial heading */
         uint32_t threshold=expected[l]/2-(fc_draw(&streams.stream[0]).value&63);
         uint32_t policy=fc_draw(&streams.stream[0]).value&1;
         uint32_t ground=l?9-l+(fc_draw(&streams.stream[0]).value&3):0;
@@ -135,7 +150,7 @@ static void levels(void) {
         assert(fc_get_u8(STATE+PC_CAPTAIN_MODE)==FC_SKY_DEFEND);
         assert(fc_get_u32(SESSION+PC_SESSION_CPU_GROUND)==(ground>=10?10:ground));
         assert(fc_get_u32(SESSION+PC_SESSION_CPU_AIR)==(ground>=10?19:l?10-ground:0));
-        assert(!memcmp(fc_random_state(),&streams,sizeof streams));
+        assert(random_matches(&streams));
         const uint32_t weapons[]={ACTOR+PC_AIRCRAFT_CADENCE,STATE+PC_CAPTAIN_FIRST_WEAPON,
                                   STATE+PC_CAPTAIN_SECOND_WEAPON};
         for (unsigned i=0;i<3;i++) {
@@ -147,16 +162,11 @@ static void levels(void) {
     seen.change=1;
     fc_sky_captain_method(start());
     assert((seen.first&6)==6 && (seen.second&6)==0 && seen.maximum==450);
-    setup(2);
-    seen.fail=1;
-    if (!setjmp(failed)) {
-        fc_sky_captain_method(start());
-        abort();
-    }
-    assert(seen.count==2 && !fc_get_u32(PC_CAPTAIN_ACTOR));
 }
 static void messages(void) {
     setup(3);
+    memset(fc_game_pointer(STATE),0,PC_CAPTAIN_BYTES);
+    fc_set_u32(ACTOR+PC_ACTOR_CAPTAIN_STATE,STATE);
     fc_set_u8(ACTOR+PC_AIRCRAFT_MOVEMENT,FC_AIRCRAFT_WAIT_RESET);
     fc_set_u16(PC_MISSION_DELTA,7);
     fc_set_u16(ACTOR+PC_AIRCRAFT_RESET_TIMER,14);
@@ -164,7 +174,10 @@ static void messages(void) {
     fc_sky_captain_method(fc_actor_message(FC_ACTOR_DEATH_METHOD,ACTOR,0,0));
     assert(!seen.count && fc_get_u16(ACTOR+PC_AIRCRAFT_RESET_TIMER)==7);
     fc_sky_captain_method(fc_actor_message(FC_ACTOR_DEATH_METHOD,ACTOR,0,0));
-    assert(seen.count==1 && seen.events[0]==RESTART);
+    assert(!seen.count && fc_get_u32(SESSION+PC_SESSION_EVENT)==9);
+    assert(fc_get_u16(ACTOR+PC_ACTOR_HEALTH)==400);
+    assert(fc_get_u8(ACTOR+PC_AIRCRAFT_MOVEMENT)==FC_FLIGHT_NORMAL);
+    fc_set_u32(SESSION+PC_SESSION_EVENT,0);
     FcActorImpact impact={.id=0x10057};
     assert(fc_sky_captain_method(fc_impact_message(ACTOR,&impact,0))==17);
     assert(!fc_get_u32(SESSION+PC_SESSION_EVENT));
@@ -175,8 +188,13 @@ static void messages(void) {
 }
 int main(void) {
     assert(fc_test_world_begin());
+    fc_test_terrain(flat,NULL,NULL,NULL);
+    fc_test_flight(&(FcFlightQueries){.arm=fc_init_cadence,.initial_goal=check_goal});
     levels();
     messages();
-    fc_game_storage_end();
-    return 0;
+    /* The fatal handler checks the final state and exits from C. */
+    setup(2);
+    seen.fail=1;
+    fc_sky_captain_method(start());
+    abort();
 }

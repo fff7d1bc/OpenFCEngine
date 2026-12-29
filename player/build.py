@@ -57,6 +57,7 @@ def source_version():
 
 def engine_inputs():
     files = sources.engine()+sources.includes()+['src/platform/notices.rc']
+    files += [*sources.rust_inputs(), 'port/notices/Rust-MIT.txt']
     startup.header()
     files += ['LICENSE', 'NOTICE', 'port/notices/PCRecomp-LICENSE.txt']
     files += ['port/notices/'+name for name in NOTICE_FILES]
@@ -77,6 +78,7 @@ def plan():
     for name in sources.engine():
         print('    '+name)
     print(')')
+    print('set(rust_sources', *sources.RUST, ')')
 
 
 def title(folder):
@@ -84,6 +86,13 @@ def title(folder):
     day = datetime.fromtimestamp(epoch, timezone.utc).date().isoformat()
     title = f'OpenFCEngine | {day} | {revision[:12]}'
     save(folder/'build_title.h', f'#define FC_PC_APP_BUILD_TITLE "{title}"\n'.encode('ascii'))
+
+
+def windows_notices():
+    resources = (ROOT/'src/platform/notices.rc').read_text(encoding='ascii')
+    paths = re.findall(r'^\w+\s+RCDATA\s+"([^"]+)"', resources, re.M)
+    require('port/notices/Rust-MIT.txt' in paths, 'Missing Rust license')
+    return paths
 
 
 def windows_receipt(folder, configuration):
@@ -96,10 +105,8 @@ def windows_receipt(folder, configuration):
             'The source revision changed during compilation. Rebuild the player.')
     verify_decoder_notice(binary)
     require(b'installed startup data sha256=' in binary, 'Missing installed-data loader')
-    resources = (ROOT/'src/platform/notices.rc').read_text(encoding='ascii')
-    paths = re.findall(r'^\w+\s+RCDATA\s+"([^"]+)"', resources, re.M)
     notices = {}
-    for name in paths:
+    for name in windows_notices():
         data = (folder/name).read_bytes()
         require(data and data in binary, 'Missing notice '+name)
         notices[name] = sha256(data).hexdigest()

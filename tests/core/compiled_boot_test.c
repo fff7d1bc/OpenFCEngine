@@ -7,7 +7,11 @@
 
 #include "platform/game_memory.h"
 #include "platform/records.h"
-static unsigned sounds;
+#include "audio/menu_audio.h"
+FcAudioStatus fc_read_installed_data(FILE *file, const char **digest);
+int fc_compiled_boot(void);
+size_t fc_test_sound_sample(unsigned id, uint8_t *bytes, size_t capacity);
+#define FC_MENU_SHA256 "f696a33885602b79f311604ee25f9f20db865674ec4c11befb2aef6ab4b9fac3"
 enum ReadFault { NORMAL, BUFFER, SEEK_LENGTH, LENGTH_QUERY, SEEK_SAMPLE, SHORT_SAMPLE };
 static enum ReadFault fault;
 static unsigned sample_reads;
@@ -34,26 +38,24 @@ static size_t read_sample(void *dest, size_t size, size_t count, FILE *file) {
 #define fseek move_stream
 #define ftell query_length
 #define setvbuf unbuffer
-#include <core/compiled_boot.c>
+#include <platform/data_stream.c>
 #undef setvbuf
 #undef ftell
 #undef fseek
 #undef fread
-#include <core/startup/native_initial_labels.h>
+#include "ui/rewrite_menu_layout.h"
+enum { FC_CI_NUM0=96, FC_CI_DIV=111 };
+enum { FC_MN_CONNECTED=0x487ac8, FC_MN_LEFT=0x488148, FC_MN_RIGHT=0x488170 };
 
-static unsigned char expected[sizeof initial_data];
+static unsigned char expected[19347];
 static FcAudioStatus verification=FC_AUDIO_MISMATCH;
 
-FcAudioStatus fc_check_menu_samples(unsigned char *bytes,unsigned n,const char *digest) {
-    assert(n==sizeof expected && !strcmp(digest,FC_MENU_SHA256));
-    assert(sample_reads==9 && !memcmp(bytes,expected,n));
-    return verification;
-}
-
-int fc_ui_sound(const uint8_t *pcm,unsigned n) {
-    assert(sounds<LENGTH(data_reads) && data_reads[sounds].size==n);
-    assert(!memcmp(pcm,expected+data_reads[sounds].offset,n));
-    return ++sounds;
+int fc_sample_digest(unsigned char *bytes,unsigned n,char digest[65]) {
+    assert(n==sizeof expected && sample_reads==9 && !memcmp(bytes,expected,n));
+    if(verification==FC_AUDIO_CHECK_FAILED)return 0;
+    memcpy(digest,FC_MENU_SHA256,65);
+    if(verification==FC_AUDIO_MISMATCH)digest[63]=digest[63]=='0'?'1':'0';
+    return 1;
 }
 
 static FcAudioStatus read_source(const char *name) {
@@ -176,12 +178,12 @@ static void drawing_modes(void) {
 }
 
 int main(void) {
-    unsigned n=0;
+    uint8_t sample[6000];
     FILE *f=fopen("expected.dat","rb");
     assert(f && fread(expected,1,sizeof expected,f)==sizeof expected);
     assert(fgetc(f)==EOF && feof(f) && !fclose(f));
     assert(!fc_compiled_boot());
-    assert(fc_menu_effect(154,&n)==-1 && !n);
+    assert(!fc_test_sound_sample(154,sample,sizeof sample));
     assert(read_source("source.dat")==FC_AUDIO_MISMATCH && !fc_compiled_boot());
     verification=FC_AUDIO_CHECK_FAILED;
     assert(read_source("source.dat")==FC_AUDIO_CHECK_FAILED && !fc_compiled_boot());
@@ -199,22 +201,27 @@ int main(void) {
     /* Initialization leaves former host service slots empty. */
     for (unsigned i=0x514424;i<=0x51476c;i+=4)
         assert(fc_get_u32(i)==0);
-    assert(fc_menu_effect(153,&n)==-1 && fc_menu_effect(163,&n)==-1 && !n);
+    assert(!fc_test_sound_sample(153,sample,sizeof sample));
+    assert(!fc_test_sound_sample(163,sample,sizeof sample));
+    const unsigned lengths[]={669,1751,989,2936,1821,2085,2397,896,5803};
+    size_t offset=0;
     for (unsigned id=154;id<=162;++id) {
-        assert(fc_menu_effect(id,&n)==(int)(id-153));
-        assert(n==data_reads[id-154].size);
+        size_t n=lengths[id-154];
+        assert(!fc_test_sound_sample(id,sample,n-1));
+        assert(fc_test_sound_sample(id,sample,sizeof sample)==n);
+        assert(!memcmp(sample,expected+offset,n));
+        offset+=n;
     }
-    assert(sounds==9);
-    label(0x488c40,FC_MENU_CONNECTION,14);
-    label(0x48c8c4,FC_GEOMETRY_TITLE,21);
-    label(0x48c8f8,FC_GEOMETRY_CONSOLE,35);
+    assert(offset==sizeof expected);
+    label(0x488c40,"Linked player",14);
+    label(0x48c8c4,"Future Cop LAPD",21);
+    label(0x48c8f8,"\nNot enough memory to start.",35);
     /* A failed second read revokes the previously accepted audio. */
     verification=FC_AUDIO_MISMATCH;
     assert(read_source("source.dat")==FC_AUDIO_MISMATCH && !fc_compiled_boot());
-    n=0;
-    assert(fc_menu_effect(162,&n)==-1 && !n);
-    label(0x488c40,FC_MENU_CONNECTION,14);
-    label(0x48c8f8,FC_GEOMETRY_CONSOLE,35);
+    assert(!fc_test_sound_sample(162,sample,sizeof sample));
+    label(0x488c40,"Linked player",14);
+    label(0x48c8f8,"\nNot enough memory to start.",35);
     fc_game_storage_end();
     return 0;
 }

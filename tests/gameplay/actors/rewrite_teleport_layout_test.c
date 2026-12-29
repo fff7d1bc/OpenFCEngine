@@ -2,7 +2,6 @@
 #include <assert.h>
 #include <stddef.h>
 #include "gameplay/actors/rewrite_teleport_layout.h"
-#include "gameplay/native_viewloop.h"
 
 #define FIELD(type,member,value) \
     _Static_assert(offsetof(type,member)==(value),#type "." #member)
@@ -49,8 +48,5 @@ int main(void) {
     assert(pc_player_flash(1)==0x511f6e);
     assert(pc_player_flash((uint32_t)-1)==0x511f6a);
     assert(PC_TELEPORT_FLASH_LEVEL==300);
-    assert(vl_decay(PC_TELEPORT_FLASH_LEVEL,31)==254);
-    assert(vl_shade(PC_TELEPORT_FLASH_LEVEL)==127);
-    assert(vl_decay(PC_TELEPORT_FLASH_LEVEL,200)==0);
     return 0;
 }

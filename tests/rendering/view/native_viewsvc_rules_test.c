@@ -1,9 +1,11 @@
 /* Run the camera and tile arithmetic without a graphics context. */
-#include "rendering/view/native_viewsvc.h"
-#include "rendering/view/native_terrain_material.h"
+#include "rendering/view/native_projection.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
 #include <assert.h>
 #include <stdio.h>
+uint32_t fc_check_terrain_rows(uint32_t mask,uint32_t rows[17]);
+uint32_t fc_check_terrain_tiles(uint32_t mask);
+int fc_check_terrain_side(uint32_t command,int32_t side);
 
 /* Walk the stored rows of a rectangular grid from its first sentinel.
    The last row is a border. Only the leading column of each remaining
@@ -38,22 +40,9 @@ static void terrain_edges(void) {
             int x=4*(bit/4),z=4*(bit%4);
             for (int i=0;i<5;i++) rows[x+i]|=31u<<z;
         }
-        uint32_t prior=0;
-        unsigned corners=0;
-        for (unsigned row=0;row<17;row++) {
-            uint32_t bits=fc_terrain_row_bits(pattern<<16,row);
-            uint32_t active=bits|prior,edge=0,visited=0;
-            for (unsigned col=0;col<17;col+=4) {
-                FcTerrainRun run=fc_terrain_corner_run(active,edge);
-                assert(run.count<=4 && col+run.count<=17);
-                corners+=run.count;
-                visited|=((1u<<run.count)-1)<<col;
-                edge=run.right_edge;
-                active<<=1;
-            }
-            assert(visited==rows[row]);
-            prior=bits;
-        }
+        uint32_t visited[17];
+        unsigned corners=fc_check_terrain_rows(pattern,visited);
+        for (unsigned row=0;row<17;row++) assert(visited[row]==rows[row]);
         if (pattern==0x8000 || pattern==0xc000) {
             int single=pattern==0x8000;
             assert(corners==(single?25u:45u));
@@ -68,11 +57,11 @@ int main(void) {
     terrain_edges();
     for (unsigned flags=0;flags<=UINT16_MAX;flags++) {
         int positive=(flags&0x800)!=0,negative=(flags&0x1000)!=0;
-        assert(fc_view_face_visible(flags,INT32_MIN)==negative);
-        assert(fc_view_face_visible(flags,-1)==negative);
-        assert(fc_view_face_visible(flags,0)==(positive && negative));
-        assert(fc_view_face_visible(flags,1)==positive);
-        assert(fc_view_face_visible(flags,INT32_MAX)==positive);
+        assert(fc_check_terrain_side(flags,INT32_MIN)==negative);
+        assert(fc_check_terrain_side(flags,-1)==negative);
+        assert(fc_check_terrain_side(flags,0)==(positive && negative));
+        assert(fc_check_terrain_side(flags,1)==positive);
+        assert(fc_check_terrain_side(flags,INT32_MAX)==positive);
     }
     for (unsigned split=0;split<2;split++) {
         unsigned center=split?640:1280;
@@ -92,14 +81,6 @@ int main(void) {
     assert(fc_view_project_scale(0)==0x10000000);
     assert(fc_view_project_scale(4096)==65536);
     assert(fc_view_project_scale(0u-4096)==0u-65536);
-    FcViewRay ray=fc_view_ray(4096,1000,65536);
-    assert(ray.distance==4096 && ray.reciprocal==65536 && !ray.negative);
-    ray=fc_view_ray(0u-4096,0u-2000,65536);
-    assert(ray.distance==2096 && ray.negative);
-    ray=fc_view_ray(4096,0u-1000,0u-65536);
-    assert(ray.distance==5096 && ray.negative && ray.reciprocal==65536);
-    assert(fc_view_ray(4096,1,1).reciprocal==0x80000000u);
-
     /* Repack all 65,536 possible visibility patterns from recursive
        quarter order into the row-major order consumed by the renderer. */
     for (unsigned pattern=0;pattern<65536;pattern++) {
@@ -113,14 +94,8 @@ int main(void) {
         }
         unsigned expect=0;
         for (unsigned i=0;i<16;i++)expect|=((pattern>>i)&1)<<(15-i);
-        assert(fc_view_tile_mask(mask)==expect);
-        assert(fc_view_tile_mask(mask&~1u)==0);
-
-        FcTerrainColor color=fc_terrain_color(pattern);
-        unsigned scale=(pattern&32768)?8:4;
-        assert(color.r==((pattern>>10)&31)*scale);
-        assert(color.g==((pattern>>5)&31)*scale);
-        assert(color.b==(pattern&31)*scale);
+        assert(fc_check_terrain_tiles(mask)==expect);
+        assert(fc_check_terrain_tiles(mask&~1u)==0);
     }
     return 0;
 }

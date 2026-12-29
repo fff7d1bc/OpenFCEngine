@@ -1,0 +1,198 @@
+//! Run one visit on the game thread. The front end owns event pumping,
+//! display changes and replay observations, including the clock override.
+use super::{begin, release};
+use crate::{
+    actors::{self, Actor, DELTA, PLAYER_COUNT, SCHEDULER, pilots},
+    actors_ffi::{self, Host},
+    camera,
+    catalogue::channels,
+    catalogue_ffi::{delivery::drain, reject},
+    clock_ffi::Timeline,
+    contacts, effects_ffi,
+    mission::flow::{self, Status, frame},
+    mission::phase::{BOARD, FROZEN, LEAVE, OUTRO, PAUSE, PAUSED, PHASE, PLAY},
+    records::Records,
+    scripts_ffi, weapons_ffi,
+};
+
+use crate::mission::level::ROLE;
+
+fn load(r: Records<'_>) -> bool {
+    frame::loading(r);
+    crate::input_ffi::window::process(r);
+    while r.u32(PHASE) != PLAY {
+        crate::menu_ffi::progress(r, flow::pixels(crate::stream_ffi::progress()));
+        if !drain(r) {
+            return false;
+        }
+    }
+    crate::render_ffi::display::clear_back(r, 0);
+    crate::hud::radio::update(r, &crate::render_ffi::Display, false);
+    crate::render_ffi::display::clear_back(r, 0);
+    crate::sound::enable(1);
+    for slot in 0..2 {
+        let Some(actor) = Actor::at(r.player_key(slot)) else {
+            continue;
+        };
+        if let Err(missing) = weapons_ffi::load_ammo(r, actor) {
+            crate::log!(
+                "Cannot load player {} weapon {} (missing definition)",
+                u32::from(missing.side) + 1,
+                missing.id
+            );
+            reject(r);
+            return false;
+        }
+    }
+    if r.u32(camera::GUIDE) != 0 {
+        camera::frame_players(r);
+    }
+    Status::Defeat.publish(r);
+    true
+}
+
+/// Speech may still be playing after the loader has left the outro.
+fn finish_outro(r: Records<'_>, time: &mut Timeline) -> bool {
+    r.set_u32(PHASE, OUTRO);
+    // SAFETY: speech is queried only after the phase changes.
+    while r.u32(PHASE) == OUTRO || crate::sound::speech_active() != 0 {
+        time.outro_tick(r);
+        crate::render_ffi::display::present(r, true, 0);
+        if !drain(r) {
+            return false;
+        }
+    }
+    true
+}
+
+fn start_tick(r: Records<'_>, time: &mut Timeline) {
+    frame::next(r);
+    actors::wreckage::CURRENT.clear();
+    crate::input_ffi::window::process(r);
+    // SAFETY: the mission holds no scheduler borrow during the session callback.
+    crate::lifecycle::tick();
+    time.measure(r);
+    let visit = crate::input_ffi::sample_players(r);
+    time.publish(
+        r,
+        || crate::input_ffi::session::publish(r, visit),
+        |elapsed| SCHEDULER.with(|s| s.retries.advance(r, elapsed)),
+        |elapsed| channels::tick_materials(r, elapsed),
+        |elapsed| channels::tick_surfaces(r, elapsed),
+    );
+    actors::active::palette(r);
+}
+
+fn update_audio(r: Records<'_>) {
+    use crate::actors::pilots::CAMERA_ID;
+    const YAW: u32 = 32;
+    use crate::actors::fields::POSITION;
+    actors::props::age(r, &Host, r.u32(DELTA));
+    let mut listeners = 0;
+    for player in 0..2 {
+        let actor = r.player_key(player);
+        if actor == 0 {
+            break;
+        }
+        let block = r.u32(actor + pilots::BLOCK);
+        camera::View::select(r, r.u8(block + CAMERA_ID) as i8 as u32);
+        let guide = r.u32(camera::GUIDE);
+        let heading = r.u32(r.u32(camera::VIEW) + YAW);
+        let listener = if guide == 0 {
+            r.player_key(player)
+        } else {
+            guide
+        };
+        let position = contacts::vector(r, listener + POSITION);
+        crate::sound::listener(player, position, heading);
+        if (r.u32(ROLE) as i32) < 0 {
+            let command = crate::input_ffi::shortcut();
+            flow::shortcut(
+                r,
+                player,
+                command,
+                |digits| scripts_ffi::apply(r, digits, player),
+                |event, actor| crate::sound::event(event, actor),
+            );
+        }
+        listeners += 1;
+    }
+    crate::sound::tick(listeners)
+}
+
+fn pause_menu(r: Records<'_>, time: &mut Timeline) {
+    if r.u32(PLAYER_COUNT) == 1 {
+        crate::hud::radio::update(r, &crate::render_ffi::Display, true);
+    }
+    if !flow::wants_pause(r) {
+        return;
+    }
+    // Interrupt the current stream before snapshotting its phase.
+    crate::stream_ffi::interrupt(r);
+    let previous = r.u32(PHASE);
+    r.set_u32(PHASE, PAUSE);
+    r.set_u32(PAUSED, 1);
+    crate::sound::enable(0);
+    if r.u8(FROZEN) == 0 {
+        time.pause();
+    }
+    let quit = crate::lifecycle::pause();
+    if !quit {
+        crate::hud::font::select_mode(r);
+    }
+    time.resume_menu(r);
+    if flow::resume(r, previous, quit) {
+        crate::sound::enable(1);
+        r.set_u32(PAUSED, 0);
+    }
+}
+
+fn play(r: Records<'_>, time: &mut Timeline) {
+    use crate::render::software::submit::{self, CAMERA_INDEX};
+    time.start(r);
+    while matches!(r.u32(PHASE), PLAY | BOARD | PAUSE) {
+        start_tick(r, time);
+        actors_ffi::tick::advance(r, &Host, time);
+        update_audio(r);
+        if r.u32(PHASE) == BOARD {
+            r.set_u32(CAMERA_INDEX, r.u32(ROLE) & 15);
+            crate::render_ffi::hud::board(r);
+            submit::packets(r, &crate::render_ffi::software::Surface, true);
+        }
+        pause_menu(r, time);
+        if matches!(r.u32(PHASE), PLAY | BOARD) {
+            // SAFETY: each service completes before the next record lookup.
+            flow::advance_countdown(
+                r,
+                || crate::stream_ffi::service(r),
+                |actor| crate::sound::sound_loop(39, actor.key()),
+            );
+            // A rejected resource changes phase. Still present this frame.
+            drain(r);
+            crate::render_ffi::display::present(r, false, 0);
+        }
+    }
+}
+
+pub(crate) fn visit(r: Records<'_>, archive: u32) {
+    // SAFETY: the front end retains the archive name throughout the visit.
+    crate::lifecycle::start();
+    flow::reset(r);
+    if !crate::game_files_ffi::exists(r, archive) {
+        return;
+    }
+    let mut time = begin(r, archive);
+    if load(r) {
+        effects_ffi::world(r).drain();
+        if crate::menu_ffi::close(r) {
+            crate::hud::font::select_mode(r);
+            play(r, &mut time);
+        } else {
+            r.set_u32(PHASE, LEAVE);
+        }
+    }
+    // SAFETY: record the exit phase before the outro can replace it.
+    crate::lifecycle::track_phase();
+    flow::result(r, || finish_outro(r, &mut time)).publish(r);
+    release(r);
+}

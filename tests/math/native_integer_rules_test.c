@@ -1,8 +1,6 @@
 /* Independent signed arithmetic with a wide, non-wrapping reference. */
 #include <assert.h>
 #include "math/native_integer.h"
-#include "math/native_angles.h"
-#include "rendering/software/native_drawpacket.h"
 #include "math/native_vector.h"
 
 /* Use division and floor correction so that a signed shift, a narrow
@@ -20,17 +18,13 @@ static void check_word(uint32_t bits) {
     int64_t value=bits;
     if (value>INT32_MAX) value-=INT64_C(1)<<32;
     uint32_t size=(uint32_t)(value<0?-value:value);
-    assert(fc_magnitude32(bits)==size && fc_angle_magnitude(bits)==size);
+    assert(fc_magnitude32(bits)==size);
     for (unsigned shift=0;shift<32;shift++) {
         int64_t unit=INT64_C(1)<<shift;
         int64_t quotient=value/unit;
         if (value%unit<0) --quotient;
         uint32_t expected=(uint32_t)quotient;
         assert(fc_asr32(bits,shift)==expected);
-        assert(fc_shift_signed(bits,shift)==expected);
-        assert(fc_dp_asr(bits,shift)==expected);
-        assert(fc_dp_asr(bits,shift+32)==expected);
-        assert(fc_dp_asr(bits,0xffffffe0u+shift)==expected);
     }
 }
 

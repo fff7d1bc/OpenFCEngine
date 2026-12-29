@@ -1,43 +1,37 @@
 /* Damage can spawn another effect before the outer ring has finished
    moving. Both traversals must retain their own current ring. */
 #include "record_setup.h"
-#include "rendering/effects/ring.h"
 #include "rendering/effects/effect_callbacks.h"
-#include "rendering/effects/dome.h"
+#include "rendering/effects/rewrite_dome_layout.h"
 #include "rendering/effects/rewrite_effect_layout.h"
 #include "gameplay/rewrite_session_layout.h"
-#include "gameplay/combat/damage.h"
+#include "wave_queries.h"
 #include "platform/records.h"
 #include "resources/game_pool.h"
 #include <assert.h>
 
+void fc_update_rings(uint32_t first,uint32_t elapsed);
+
 enum { FIRST=TEST_RECORD(0x5000), SECOND=TEST_RECORD(0x5100), NESTED=TEST_RECORD(0x5200), DEF=TEST_RECORD(0x7000), MESH=TEST_RECORD(0x8000) };
+uint32_t fc_create_ring(uint32_t definition);
 static uint32_t next;
-static unsigned hits,released;
+static unsigned hits,released,allocations;
 uint32_t fc_pool_alloc(uint32_t bytes,uint32_t kind) {
-    assert(bytes==160 && kind==1);
-    return next;
+    assert(kind==1);
+    if (bytes==160) return next;
+    static const unsigned sizes[]={PC_DOME_BYTES,8*13,5*8};
+    assert(allocations<3 && bytes==sizes[allocations]);
+    return MESH+256*allocations++;
 }
-void fc_pool_free(uint32_t ring) {
-    assert(ring==FIRST && released==1);
-    ++released;
+void fc_pool_free(uint32_t key) {
+    static const uint32_t order[]={MESH+256,MESH+512,MESH,FIRST};
+    assert(released<4 && key==order[released++]);
 }
-uint32_t fc_prepare_effect(FcEffectMessage message) {
-    assert(message.owner);
-    return 0;
-}
-uint32_t fc_common_effect_method(FcEffectMessage message) {
+uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
+    (void)target;
     (void)message;
     assert(0);
     return 0;
-}
-uint32_t fc_create_dome(int16_t divisions,uint8_t mode) {
-    assert(divisions==256 && mode==2);
-    return MESH;
-}
-void fc_release_dome(uint32_t mesh) {
-    assert(mesh==MESH);
-    ++released;
 }
 static void create(uint32_t ring,unsigned power,unsigned radius) {
     uint32_t def=DEF+(ring-FIRST);
@@ -83,6 +77,7 @@ int main(void) {
     assert(fc_test_world_begin());
     assert(!fc_create_ring(DEF));
     create(FIRST,7,100);
+    assert(allocations==3 && fc_get_u8(MESH+PC_DOME_FLAGS)==FC_DOME_POSITIVE_Y);
     create(SECOND,8,50);
     fc_set_u32(PC_FRAME_SERIAL,3);
     fc_update_rings(FIRST,1);
@@ -91,7 +86,7 @@ int main(void) {
     assert(fc_get_u16(SECOND+PC_FX_WIDTH)==66 && !fc_get_u8(SECOND+PC_FX_FLAGS));
     assert(fc_get_u16(NESTED+PC_FX_WIDTH)==68 && !fc_get_u8(NESTED+PC_FX_FLAGS));
     fc_ring_effect((FcEffectMessage){.owner=FIRST,.method=FC_FX_METHOD_RELEASE});
-    assert(released==2);
+    assert(released==4);
     fc_game_storage_end();
     return 0;
 }

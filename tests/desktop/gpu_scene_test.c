@@ -9,7 +9,6 @@
 #include "rendering/gpu/gpu_program.h"
 #include "rendering/rewrite_draw_layout.h"
 #include "rendering/opengl/appearance.h"
-#include "rendering/opengl/texture_cache.h"
 
 enum { WIDTH=320,HEIGHT=240,BASE=0x10000,STEP=FC_DRAW_PACKET_BYTES,
        INDICES=STEP*6,PALETTE=INDICES+FC_PAGE_PIXELS };

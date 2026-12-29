@@ -1,5 +1,7 @@
 /* Generated data only. No game installation, window or GL required. */
-#include "rendering/opengl/texture_scale.h"
+#include "rendering/opengl/texture_mode.h"
+void fc_art_enlarge(uint16_t *dst,const uint16_t *source,
+                    const uint8_t *indices,const uint8_t *neutral,int mode);
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -54,16 +56,6 @@ static void transpose(void) {
 }
 
 static void contrast(void) {
-    for (int low=0;low<32;low++) for (int high=low;high<32;high++) {
-        int last=low;
-        for(int i=low;i<=high;i++) {
-            int v=fc_art_steepen(i,i,low,high,i,i);
-            assert(v>=last && v<=high && v-i<=4 && i-v<=4);
-            assert(v==31-fc_art_steepen(31-i,31-i,31-low,31-high,31-i,31-i));
-            if(high-low<=5 || i==low || i==high)assert(i==v);
-            last=v;
-        }
-    }
     /* A high-contrast stroke with a shaded outer edge, beside a fine
        low-contrast surface. Keep it neutral without widening its base. */
     memset(idx,1,sizeof idx);
@@ -76,10 +68,10 @@ static void contrast(void) {
     const uint16_t *sharp=enlarge(FC_TEXTURE_4X_SHARP);
     int stronger=0;
     for(int x=98*4;x<105*4;x++) {
-        fc_art_pixel v=fc_art_rgb(sharp[x]);
-        assert(v.r==v.g && v.g==v.b && v.r>=2 && v.r<=16);
+        unsigned v=sharp[x]&31;
+        assert(sharp[x]==v*0x421 && v>=2 && v<=16);
         assert(sharp[x]==sharp[203*4-1-x]);
-        stronger+=v.r>fc_art_rgb(other[x]).r;
+        stronger+=v>(other[x]&31);
     }
     assert(stronger>0);
 }
@@ -96,15 +88,6 @@ int main(void) {
         unsigned w=256*fc_texture_scale(mode);
         for (unsigned i=0;i<w*w;i++) assert(out[i]==0x7c1f);
     }
-    fc_art_pixel red=fc_art_rgb(0x7c00), blue=fc_art_rgb(0x1f);
-    int ac=fc_art_cross(red,blue,blue,blue);
-    assert(ac<0 && fc_art_cross(red,red,blue,red)>0);
-    uint16_t bilinear=fc_art_sample(red,blue,blue,blue,0,3,3);
-    uint16_t corner=fc_art_sample(red,blue,blue,blue,ac,3,3);
-    assert(corner<bilinear && corner>0x1f && !(corner&0x3e0));
-    assert(fc_art_boost(16,0,0,0,30)==2 && !fc_art_boost(31,2,2,2,2));
-    assert(fc_art_boost(16,30,30,30,2)==-2 && !fc_art_boost(0,30,30,30,30));
-    assert(fc_art_boost(10,9,17,20,20)==-1 && fc_art_boost(21,22,14,11,11)==1);
     contrast();
     coverage();
     transpose();

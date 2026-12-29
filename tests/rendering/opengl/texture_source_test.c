@@ -1,9 +1,19 @@
 /* The loader may free the source immediately, then reload another bitmap
    at both old addresses. Use deliberately unaligned synthetic data. */
 #include "rendering/opengl/texture_source.h"
+#include "platform/game_memory.h"
+#include "platform/rewrite_display_layout.h"
+#include "rendering/rewrite_draw_layout.h"
+#include "resources/game_pool.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+void fc_check_register_bitmap(uint32_t item);
+void fc_texture_reset(void);
+void fc_texture_forget(unsigned slot);
+void fc_texture_capture(unsigned slot,uint32_t bank,uint32_t asset,uint32_t size,
+                        uint32_t descriptor,const uint8_t *(*read)(uint32_t,size_t));
 
 enum {
     ASSET=0x13000000, BANK=0x14000000, INDEX=BANK+64,
@@ -156,9 +166,69 @@ static void invalid(void) {
     capture(0);
     assert(!resolve(0,0,NULL));
 }
+/* The mission path must publish the installed bank before release and
+   copy any original art while the upload is still owned by the loader. */
+enum { LOOKUP=SIZE+8, ITEM=ASSET+LOOKUP+1024 };
+static unsigned allocations,releases;
+
+uint32_t fc_pool_alloc(uint32_t bytes,uint32_t kind) {
+    assert(bytes==INSTALLED && kind==2 && allocations==releases);
+    allocations++;
+    return BANK;
+}
+void fc_pool_free(uint32_t item) {
+    assert(item==ITEM && allocations==releases+1);
+    uint32_t bank;
+    memcpy(&bank,fc_game_pointer(FC_DRAW_SHEETS),sizeof bank);
+    assert(bank==BANK);
+    releases++;
+}
+static void registration(void) {
+    assert(fc_game_storage_begin());
+    assert(fc_map_record_pages(ASSET>>16,3*65536));
+    assert(fc_map_record_pages(BANK>>16,2*65536));
+    uint8_t *asset=fc_game_pointer(ASSET),*bank=fc_game_pointer(BANK),*item=fc_game_pointer(ITEM);
+    prepare(0);
+    memcpy(asset,data,SIZE);
+    put(asset+CCB+36,7u<<16);
+    memcpy(asset+SIZE,"pUkL",4);
+    put(asset+SIZE+4,1032);
+    memset(asset+LOOKUP,1,1024); /* one candidate for every nonzero word */
+    put(item,ASSET);put(item+28,1);put(item+32,LOOKUP+1024);
+    *(uint8_t *)fc_game_pointer(PC_DISPLAY_RGB565)=1;
+    fc_check_register_bitmap(ITEM);
+    assert(allocations==1 && releases==1);
+    assert(!memcmp(bank+64,image+64,INSTALLED-64));
+    uint64_t serial=fc_texture_original(0,INDEX,bank+64,bank+64+COUNT,0,decoded);
+    assert(serial && decoded[0]==0 && decoded[0xffff]==0xffff);
+
+    /* Valid software data with a partial trailing chunk cannot supply HD. */
+    put(item+32,LOOKUP+1023);
+    /* Keep a complete lookup before appending malformed tail bytes. */
+    put(asset+SIZE+4,1030);
+    fc_check_register_bitmap(ITEM);
+    assert(allocations==2 && releases==2 && !resolve(0,0,NULL));
+    assert(!memcmp(bank+64,image+64,INSTALLED-64));
+
+    /* RGB555 keeps the original marker high and never publishes a page. */
+    put(asset+SIZE+4,1032);
+    put(item+32,LOOKUP+1024);
+    *(uint8_t *)fc_game_pointer(PC_DISPLAY_RGB565)=0;
+    fc_check_register_bitmap(ITEM);
+    assert(allocations==3 && releases==3 && !resolve(0,0,NULL));
+    assert(bank[64+COUNT+2]==0 && bank[64+COUNT+3]==128);
+    put(item+32,7);
+    fc_check_register_bitmap(ITEM);
+    assert(allocations==4 && releases==4);
+    fc_unmap_record_pages(ASSET>>16);
+    fc_unmap_record_pages(BANK>>16);
+    fc_game_storage_end();
+}
+
 int main(void) {
     lifetime();
     invalid();
+    registration();
     puts("PASS texture source words, stable copies, invalidation, reused addresses and malformed sheets");
     return 0;
 }

@@ -1,5 +1,6 @@
 # Use an external build folder and a separate, writable game installation.
 /build/
+/rust/target/
 /out/
 /cache/
 /work/
@@ -52,6 +53,9 @@ FutureCop-logs/
 *.[Ff][Cc][Ss]
 
 # These engine modules share names with installation data folders.
+!/rust/src/video/
+/rust/src/video/*
+!/rust/src/video/*.rs
 !/src/video/
 /src/video/*
 !/src/video/*.[ch]
@@ -61,9 +65,11 @@ FutureCop-logs/
 !/tests/video/
 /tests/video/*
 !/tests/video/*_test.c
+!/tests/video/*.h
 !/tests/gameplay/missions/
 /tests/gameplay/missions/*
 !/tests/gameplay/missions/*_test.c
+!/tests/gameplay/missions/*.h
 
 # SDL source and the FreeType module list match installation ignore rules.
 !/vendor/SDL3/src/video/

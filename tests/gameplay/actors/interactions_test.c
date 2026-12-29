@@ -1,20 +1,19 @@
 /* Keep these independent byte offsets. A producer and its consumer
    moving a field together must still break this test. */
+#include "player_slots.h"
 #include "gameplay/mission_view.h"
-#include "gameplay/actors/interactions.h"
+#include "gameplay/actors/actor_callbacks.h"
+#include "terrain_queries.h"
 #include "gameplay/actors/actor_lifecycle.h"
-#include "gameplay/actors/native_setupsvc.h"
 #include "gameplay/physics/floor.h"
 #include "gameplay/scripts/rewrite_expression.h"
 #include "math/native_geometry.h"
-#include "math/native_math.h"
-#include "math/native_euler.h"
 #include "platform/records.h"
-#include "gameplay/actors/native_linkstate.h"
+#include "wreckage_queries.h"
 #include "rendering/models/animation.h"
-#include "rendering/models/model_draw.h"
-#include "rendering/models/native_packed.h"
 #include <assert.h>
+
+void fc_flash_range(const volatile uint32_t point[3]);
 #include <stdlib.h>
 
 static uint32_t memory[0x520000/4];
@@ -24,11 +23,11 @@ enum {
     TRIGGER=0x10000, FIRST=0x13000, SECOND=0x14000, HEAD=0x50e400,
     TELEPORTER=0x20000, REQUEST=0x21000, DEF=0x22000,
     PROXY=0x23020, SUBJECT=0x24040, PLAYER=0x25000, MODEL=0x26000, BOXES=0x27000,
-    FLASH=0x511f6c, DELTA=0x511f58, COUNT=0x511f50, SLOTS=0x511fd0,
+    FLASH=0x511f6c, DELTA=0x511f58, COUNT=0x511f50,
     PARTNER=0x28000, STATE=0x29000, PICKUP=0x2a000, PAD=0x2b000, SESSION=0x2c000,
     MARKER=0x2d000
 };
-static unsigned heights,centers,scripts,sockets;
+static unsigned heights,scripts,sockets;
 static unsigned special_layers,filter,value,subject_class,slot;
 
 static uint32_t teleport(unsigned code,unsigned other) {
@@ -49,20 +48,20 @@ uint32_t fc_common_actor_method(FcActorMessage message) {
     fc_set_u32(TELEPORTER+88,71);
     return 0;
 }
-uint32_t fc_ranked_floor(const volatile uint32_t point[3],int32_t rank) {
-    if (point==fc_game_pointer(TRIGGER+80)) {
+static uint32_t ranked(const volatile uint32_t point[3],int32_t rank) {
+    if (!point[0] && !point[2]) {
         assert(rank==-1);
         return 0;
     }
     if (heights++==0) {
-        assert(point==fc_game_pointer(TELEPORTER+160));
+        assert(fc_get_u32(TELEPORTER+160)==point[0]);
         assert(rank==(special_layers?-1:-130));
         assert(point[0]==62 && point[1]==0 && point[2]==(uint32_t)-82);
         fc_set_u16(DEF+44,(uint16_t)-3);
         fc_set_u8(DEF+47,special_layers?1:0xfe);
         return 728;
     }
-    assert(heights==2 && point==fc_game_pointer(TELEPORTER+80));
+    assert(heights==2 && point[0]==fc_get_u32(TELEPORTER+80));
     assert(rank==(special_layers?-2:252));
     assert(point[0]==51 && point[2]==71 && fc_get_u32(TELEPORTER+164)==680);
     fc_set_u16(DEF+54,5);
@@ -98,20 +97,6 @@ static void construct(unsigned kind,unsigned target,int sentinels) {
     assert(fc_get_u16(TELEPORTER+174)==value);
 }
 
-/* Change the subject class and script after the move. Contact must use
-   the updated fields and publish the flash before invoking the script. */
-void fc_model_point(const void *pose,const void *point,void *out) {
-    assert(pose==fc_game_pointer(SUBJECT+44) && point==fc_game_pointer(BOXES-8));
-    assert(out==fc_game_pointer(SUBJECT+92));
-    assert(fc_get_u32(SUBJECT+80)==62 && fc_get_u32(SUBJECT+84)==680 && fc_get_u32(SUBJECT+88)==(uint32_t)-82);
-    assert(fc_get_u32(FLASH)==0x0016000b && fc_get_u32(PROXY+80)==42);
-    fc_set_u8(SUBJECT+22,subject_class);
-    fc_set_u32(SUBJECT+172,PLAYER);
-    fc_set_u8(PLAYER+193,slot);
-    fc_set_u16(SUBJECT+20,0xc123);
-    fc_set_u32(TELEPORTER+148,0x1234);
-    ++centers;
-}
 uint32_t fc_run_expression(uint32_t program,uint32_t event,uint32_t initial,uint32_t owner) {
     if (owner==TRIGGER) {
         assert(program==DEF && !event && initial==UINT32_MAX);
@@ -125,6 +110,9 @@ uint32_t fc_run_expression(uint32_t program,uint32_t event,uint32_t initial,uint
         fc_set_u16(PAD+204,5);
         return 0;
     }
+    assert(fc_get_u32(SUBJECT+80)==62 && fc_get_u32(SUBJECT+84)==680 && fc_get_u32(SUBJECT+88)==(uint32_t)-82);
+    assert(fc_get_u32(SUBJECT+92)==62 && fc_get_u32(SUBJECT+96)==728 && fc_get_u32(SUBJECT+100)==(uint32_t)-82);
+    assert(fc_get_u32(PROXY+80)==42);
     assert(program==0x1234 && event==0 && initial==0x4123 && owner==TELEPORTER);
     assert(fc_get_u16(FLASH)==(subject_class==1 && slot==0?300:11));
     assert(fc_get_u16(FLASH+2)==(subject_class==1 && slot==1?300:22));
@@ -137,25 +125,22 @@ static void contact(unsigned actor,unsigned after,unsigned index) {
     slot=index;
     fc_set_u32(FLASH,0x0016000b);
     fc_set_u16(FLASH-2,33);
-    fc_set_u8(SUBJECT+22,after==1?5:1);
+    fc_set_u8(SUBJECT+22,after);
+    fc_set_u32(SUBJECT+172,PLAYER);
+    fc_set_u8(PLAYER+193,slot);
+    fc_set_u16(SUBJECT+20,0xc123);
+    fc_set_u32(SUBJECT+60,65536);
+    fc_set_u16(BOXES-8+2,3); /* local Y for frame -1 */
     fc_set_u32(SUBJECT+40,MODEL);
     fc_set_u32(MODEL+52,BOXES);
     fc_set_u16(SUBJECT+112,0xffff);
     fc_set_u32(SUBJECT+80,0);
-    fc_set_u32(TELEPORTER+148,0);
+    fc_set_u32(TELEPORTER+148,0x1234);
     unsigned before=scripts;
-    assert(teleport(11,actor)==0 && centers==before+1 && scripts==centers);
+    assert(teleport(11,actor)==0 && scripts==before+1);
 }
-static unsigned distances;
 void fc_sound_point(uint32_t event,uint32_t x,uint32_t z) {
     (void)event; (void)x; (void)z; abort();
-}
-
-uint32_t fc_separation(const volatile uint32_t source[3],const volatile uint32_t player[3]) {
-    assert(source==fc_game_pointer(TELEPORTER+80) && distances<2);
-    assert(player==fc_game_pointer(fc_get_u32(SLOTS+4*distances)+80));
-    fc_set_u32(COUNT,2);
-    return distances++?0x6200:0x5000;
 }
 
 static void views(void) {
@@ -172,10 +157,26 @@ static void views(void) {
     assert(fc_get_u32(CURSOR)==PACKET+56 && fc_get_u32(PACKET+24)==0x7f7f7f00);
     assert(fc_get_u16(PACKET+44)==1280 && fc_get_u16(PACKET+50)==1920);
     fc_set_u32(COUNT,1);
-    fc_set_u32(SLOTS,SUBJECT);
-    fc_set_u32(SLOTS+4,PROXY);
+    fc_test_set_player(0,SUBJECT);
+    fc_test_set_player(1,PROXY);
+    /* The teleporter checks resume at their old coordinates afterward. */
+    uint32_t positions[6];
+    for (unsigned i=0;i<3;i++) {
+        positions[i]=fc_get_u32(SUBJECT+80+4*i);
+        positions[i+3]=fc_get_u32(PROXY+80+4*i);
+        uint32_t point=fc_get_u32(TELEPORTER+80+4*i);
+        fc_set_u32(SUBJECT+80+4*i,point+(i==0?0x5000:0));
+        fc_set_u32(PROXY+80+4*i,point+(i==2?0x6200:0));
+    }
     fc_flash_range(fc_game_pointer(TELEPORTER+80));
-    assert(distances==2 && fc_get_u16(FLASH)==360 && fc_get_u16(FLASH+2)==358);
+    assert(fc_get_u16(FLASH)==360 && fc_get_u16(FLASH+2)==254);
+    fc_set_u32(COUNT,2);
+    fc_flash_range(fc_game_pointer(TELEPORTER+80));
+    assert(fc_get_u16(FLASH)==360 && fc_get_u16(FLASH+2)==358);
+    for (unsigned i=0;i<3;i++) {
+        fc_set_u32(SUBJECT+80+4*i,positions[i]);
+        fc_set_u32(PROXY+80+4*i,positions[i+3]);
+    }
 }
 
 static void teleporters(void) {
@@ -204,13 +205,10 @@ static void trigger(unsigned code) {
     assert(!fc_contact_trigger_method(fc_actor_message(code,TRIGGER,REQUEST,0)));
 }
 
-uint32_t fc_root_q16(uint32_t value) { assert(value==0); return 0; }
-
-void fc_model_socket(uint32_t instance,uint32_t index,void *out) {
-    assert(instance==SECOND+40 && index==2 && out==fc_game_pointer(TRIGGER+80));
+void fc_trace_mounts(void (*replace)(uint32_t,uint32_t),void (*socket)(uint32_t,uint32_t));
+static void observed_socket(uint32_t instance,uint32_t index) {
+    assert(instance==SECOND+40 && index==2);
     ++sockets;
-    uint32_t point[]={17,19,23};
-    memcpy(out,point,sizeof point);
 }
 
 static void setup(unsigned cls, uint16_t number, uint8_t point) {
@@ -271,8 +269,13 @@ static void follow(void) {
     assert(fc_get_u32(TRIGGER+172)==0xfffffffdu && fc_get_u32(TRIGGER+92)==41);
     assert(fc_get_u32(TRIGGER+168)==SECOND);
     fc_set_u16(FIRST+20,8);
+    fc_set_u32(SECOND+80,17);
+    fc_set_u32(SECOND+84,19);
+    fc_set_u32(SECOND+88,23);
+    fc_trace_mounts(NULL,observed_socket);
     setup(38,7,3);
     trigger(6);
+    fc_trace_mounts(NULL,NULL);
     assert(sockets==1);
     assert(fc_get_u32(TRIGGER+92)==17 && fc_get_u32(TRIGGER+96)==19 && fc_get_u32(TRIGGER+100)==23);
 }
@@ -289,28 +292,14 @@ static void miss(void) {
     assert(!fc_get_u8(TRIGGER+177) && !fc_get_u32(TRIGGER+168));
 }
 
-static unsigned retirements,meters,refills,boosts,effects;
+static unsigned meters,effects;
 
-void fc_retire_actor(uint32_t actor) {
-    assert(actor==PICKUP);
-    ++retirements;
-}
+void fc_stop_actor_sound(int32_t voice) { (void)voice; abort(); }
 
 void fc_update_meter(uint32_t player,unsigned index,uint32_t amount) {
     assert((player==PLAYER || player==STATE) && !index);
     assert(amount==fc_get_u16((player==PLAYER?SUBJECT:PARTNER)+28));
     ++meters;
-}
-
-int fc_refill_slot(uint32_t actor,unsigned slot,int32_t amount) {
-    assert(actor==SUBJECT && slot==2 && amount==3);
-    ++refills;
-    return 0;
-}
-
-void fc_boost_slot(uint32_t actor,unsigned slot) {
-    assert(actor==SUBJECT && slot==1);
-    ++boosts;
 }
 
 uint32_t fc_request_effect(uint32_t actor,uint32_t code,const void *data,uint32_t bank,uint32_t handler) {
@@ -332,15 +321,15 @@ void fc_frame_bounds(uint32_t instance,uint32_t frame) {
 
 uint32_t fc_clip_select(uint32_t state,uint32_t index,uint32_t request,uint8_t flags) {
     assert(state==PAD+160 && request==1);
-    assert((index==3 && flags==1) || (!index && !flags));
+    assert(((index==1 || index==3) && flags==1) || (!index && !flags));
     return 0;
 }
 
 static void pickup(void) {
     fc_set_u32(0x511f80,SESSION);
     fc_set_u32(COUNT,2);
-    fc_set_u32(SLOTS,SUBJECT);
-    fc_set_u32(SLOTS+4,PARTNER);
+    fc_test_set_player(0,SUBJECT);
+    fc_test_set_player(1,PARTNER);
     fc_set_u8(SUBJECT+22,1);
     fc_set_u32(SUBJECT+172,PLAYER);
     fc_set_u32(PARTNER+172,STATE);
@@ -348,6 +337,15 @@ static void pickup(void) {
     fc_set_u16(PARTNER+28,98);
     fc_set_u16(SUBJECT+30,100);
     fc_set_u16(PARTNER+30,100);
+    /* Exercise the actual weapon banks as well as the pickup mask. */
+    const uint32_t weapon=0x4c9678;
+    fc_set_u32(weapon+6*84,1);
+    fc_set_u8(weapon,12);
+    fc_set_u16(weapon+8,30);
+    fc_set_u16(weapon+40,11);
+    fc_set_u8(weapon+42,7);
+    fc_set_u8(PLAYER+145,12);
+    fc_set_u8(PLAYER+146,12);
     fc_set_u32(PICKUP+8,7);
     for (unsigned i=0;i<3;i++) {
         fc_set_u32(SUBJECT+80+4*i,16);
@@ -363,7 +361,10 @@ static void pickup(void) {
     assert(!meters && fc_get_u32(PICKUP+208)==7);
     fc_set_u32(SUBJECT+88,16);
     assert(!fc_pickup_method(hit));
-    assert(meters==2 && refills==1 && boosts==1 && !retirements);
+    assert(meters==2 && fc_get_u32(PICKUP+8)==7);
+    assert(fc_get_u16(PLAYER+136)==3 && fc_get_u16(PLAYER+140)==11);
+    assert(fc_get_u8(PLAYER+148)==7);
+    assert(!fc_get_u16(STATE+136) && !fc_get_u16(STATE+140));
     assert(fc_get_u16(SUBJECT+28)==46 && fc_get_u16(PARTNER+28)==100);
     assert(fc_get_u32(PICKUP+208)==1);
     assert(fc_get_u16(PLAYER+804)==13500 && fc_get_u16(PLAYER+806)==6000);
@@ -371,7 +372,7 @@ static void pickup(void) {
     fc_set_u32(DELTA,8);
     fc_set_u32(PICKUP+200,0x2020000);
     assert(!fc_pickup_method(hit));
-    assert(meters==2 && retirements==1 && fc_get_u32(PICKUP+208)==9);
+    assert(meters==2 && !fc_get_u32(PICKUP+8) && fc_get_u32(PICKUP+208)==9);
 }
 
 static void pad(void) {
@@ -380,11 +381,24 @@ static void pad(void) {
     fc_set_u16(SUBJECT+20,0xc123);
     fc_set_u32(PAD+156,DEF);
     fc_set_u8(DEF,1);
-    fc_set_u8(PAD+189,5);
-    fc_set_u16(PAD+204,400);
+    /* Pair permission is independent of using the pad. An idle pad
+       opens on approach. A ready pad also checks the use latch. */
+    FcActorMessage query=fc_actor_message(10,PAD,PROXY,0);
+    fc_set_u8(PAD+188,8);
+    fc_set_u16(PAD+186,1);
+    fc_set_u16(PAD+198,-1024);
+    assert(fc_supply_pad_method(query)==1 && !fc_get_u8(PAD+189));
+    fc_set_u16(PAD+198,0);
+    assert(fc_supply_pad_method(query)==1 && fc_get_u8(PAD+189)==1);
+    fc_set_u8(PAD+189,2);
+    fc_set_u32(PAD+104,1);
+    fc_set_u32(PLAYER+64,1);
+    assert(fc_supply_pad_method(query)==1 && fc_get_u8(PAD+189)==2);
+    fc_set_u32(PLAYER+64,0);
+    assert(fc_supply_pad_method(query)==1 && fc_get_u8(PAD+189)==5);
+    assert(fc_get_u16(PAD+204)==400 && fc_get_u32(PAD+208)==SUBJECT && meters==2);
     fc_set_u32(PAD+180,0x1020000);
     fc_set_u16(PAD+196,0xffff);
-    fc_set_u32(PAD+208,SUBJECT);
     fc_wreckage_motion(73);
     assert(!fc_supply_pad_method(fc_actor_message(6,PAD,8,0)));
     assert(!fc_wreckage_tag(FC_ACTOR_LINKED_MODEL,0,0,0));
@@ -416,7 +430,7 @@ static void marker(void) {
     fc_set_u32(DEF+36,0x4433ee02);
     for (unsigned i=0;i<44;i++) fc_set_u8(DEF+40+i,0x80+i);
     memset(fc_game_pointer(MARKER+159),0x6d,50);
-    fc_initialize_marker(fc_actor_message(2,MARKER,REQUEST,0));
+    assert(!fc_map_marker_method(fc_actor_message(2,MARKER,REQUEST,0)));
     assert(fc_get_u32(MARKER+160)==0x44330102);
     assert(!memcmp(fc_game_pointer(MARKER+164),fc_game_pointer(DEF+40),44));
     assert(fc_get_u8(MARKER+159)==0x6d && fc_get_u8(MARKER+208)==0x6d);
@@ -431,43 +445,31 @@ static void video_surface(void) {
     fc_set_u32(FIRST+36,0x28);
     fc_set_u8(FIRST+160,0x81);
     fc_set_u16(FIRST+164,0x8001);
-    fc_tick_video_surface(FIRST);
+    assert(!fc_video_surface_method(fc_actor_message(6,FIRST,0,0)));
     assert(fc_get_u8(FIRST+160)==0x81 && fc_get_u32(0x511c10)==256);
     fc_set_u32(0x50e8ec,MODEL);
-    fc_tick_video_surface(FIRST);
-    fc_tick_video_surface(FIRST);
+    assert(!fc_video_surface_method(fc_actor_message(6,FIRST,0,0)));
+    assert(!fc_video_surface_method(fc_actor_message(6,FIRST,0,0)));
     assert(fc_get_u8(FIRST+160)==0x83 && fc_get_u32(0x511c10)==256);
     fc_set_u32(0x50e8f0,0x8001);
-    fc_tick_video_surface(FIRST);
-    fc_tick_video_surface(FIRST);
+    assert(!fc_video_surface_method(fc_actor_message(6,FIRST,0,0)));
+    assert(!fc_video_surface_method(fc_actor_message(6,FIRST,0,0)));
     assert(fc_get_u32(0x511c10)==255 && fc_get_u8(FIRST+160)==0x80);
     assert(fc_get_u16(FIRST+164)==0xfff6 && fc_get_u32(FIRST+36)==0x20);
 }
 
 /* No rendering or player callbacks may run other than those checked above. */
 void fc_refresh_injury(uint32_t a,int32_t h) { (void)a; (void)h; abort(); }
-void fc_restore_captain_health(uint32_t a) { (void)a; abort(); }
-void fc_touch_grant(uint32_t a,uint32_t b) { (void)a; (void)b; abort(); }
-void fc_initialize_model(uint32_t a,uint32_t b,uint32_t c) { (void)a; (void)b; (void)c; abort(); }
 int fc_wide_model(uint32_t a,const void *b,uint32_t c) { (void)a; (void)b; (void)c; abort(); }
 void fc_clip_initialize(uint32_t a,uint32_t b,int c,uint32_t d) {
     (void)a; (void)b; (void)c; (void)d; abort();
 }
-void fc_rotate_axes(volatile uint32_t m[9],FcRotationSpace s,uint32_t y,uint32_t x,uint32_t z,
-                    const volatile uint16_t *q) {
-    (void)m; (void)s; (void)y; (void)x; (void)z; (void)q; abort();
-}
-void fc_transpose(const volatile uint32_t a[9],volatile uint32_t b[9]) {
-    (void)a; (void)b; abort();
-}
-void fc_transform_point(const volatile uint32_t m[9],const volatile uint32_t a[3],
-                        volatile uint32_t b[3]) {
-    (void)m; (void)a; (void)b; abort();
-}
+uint32_t fc_stream_palette(void) { abort(); }
 
 int main(void) {
     for (unsigned i=0;i<sizeof memory/65536;i++)
         fc_record_pages[i]=(FcRecordPage){(uint8_t *)memory+65536*i,sizeof memory-65536*i};
+    fc_test_terrain(NULL,ranked,NULL,NULL);
     roster();
     follow();
     miss();

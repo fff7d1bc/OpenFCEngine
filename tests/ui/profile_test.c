@@ -19,6 +19,13 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #endif
+
+_Static_assert(sizeof(fc_profile_data)==184 && offsetof(fc_profile_data,saved_utc)==72 &&
+               offsetof(fc_profile_data,label)==84,"slot metadata");
+_Static_assert(sizeof(fc_profile_preferences)==132 && offsetof(fc_profile_preferences,layout)==40 &&
+               offsetof(fc_profile_preferences,camera)==124,"preference draft");
+_Static_assert(sizeof(fc_pad_layout)==15 && sizeof(fc_camera_options)==4,"control records");
+
 static const char *fault_phase;
 static int crash_now;
 static unsigned fault_skip;
@@ -53,7 +60,8 @@ static void check_sibling(void) {
     observed_writes++;
 }
 #endif
-int fc_profile_test_fault(const char *phase) {
+void fc_test_profile_fault(int (*hook)(const char *));
+static int fc_profile_test_fault(const char *phase) {
 #ifdef _WIN32
     if(*long_root && !strcmp(phase,"after-write"))check_sibling();
 #endif
@@ -772,8 +780,52 @@ static void display_choices(const fc_profile_store *store) {
     raw_write(file,record,sizeof record);
 }
 
+/* Each run has its own executable-local folder and starts at serial 1. */
+static void occupied_path(char out[8192],const fc_profile_store *store,unsigned id){
+    char name[96];
+#ifdef _WIN32
+    int n=snprintf(name,sizeof name,".%08x",(unsigned)GetCurrentProcessId()^id);
+#else
+    int n=snprintf(name,sizeof name,".slot-01.fcp.tmp-%lu-%u",(unsigned long)getpid(),id);
+#endif
+    assert(n>0 && n<(int)sizeof name);
+    path(out,store,name);
+}
+static int occupied_siblings(void){
+    fc_profile_store store;
+    assert(fc_profile_init(&store)==FC_PROFILE_OK);
+#ifdef _WIN32
+    wchar_t root[FC_PROFILE_PATH_BYTES];
+    assert(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,store.directory,-1,root,FC_PROFILE_PATH_BYTES));
+    assert(CreateDirectoryW(root,NULL));
+#else
+    assert(!mkdir(store.directory,0700));
+#endif
+    uint8_t sentinel[104]={42},copy[104],progress[68];
+    char file[8192];
+    for(unsigned i=1;i<=64;++i){
+        occupied_path(file,&store,i);
+        raw_write(file,sentinel,sizeof sentinel);
+    }
+    fill(progress,1);
+    fc_profile_data slot;
+    assert(fc_profile_save(&store,1,progress,0)==FC_PROFILE_IO);
+    assert(fc_profile_load(&store,1,&slot)==FC_PROFILE_EMPTY);
+    assert(fc_profile_save(&store,1,progress,0)==FC_PROFILE_OK);
+    assert(fc_profile_load(&store,1,&slot)==FC_PROFILE_OK && !memcmp(slot.progress,progress,sizeof progress));
+    for(unsigned i=1;i<=64;++i){
+        occupied_path(file,&store,i);
+        raw_read(file,copy);
+        assert(!memcmp(copy,sentinel,sizeof sentinel));
+    }
+    puts("PASS 64 occupied temporary names, no partial slot and next save succeeds");
+    return 0;
+}
+
 int main(int argc,char **argv) {
+    fc_test_profile_fault(fc_profile_test_fault);
     check_file_crc();
+    if(argc==2 && !strcmp(argv[1],"--occupied"))return occupied_siblings();
     fc_profile_store store;
 #ifdef _WIN32
     if(argc==2 && !strcmp(argv[1],"--long"))return long_profile();

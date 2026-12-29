@@ -4,7 +4,7 @@
 #include "gameplay/physics/floor.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
 #include "gameplay/actors/rewrite_moving_platform_layout.h"
-#include "core/startup/native_initial_geometry.h"
+#include "initial_world.h"
 #include "math/native_math.h"
 #include "platform/records.h"
 #include <assert.h>
@@ -122,10 +122,6 @@ static void platforms(void) {
     face(0,70,2);
     assert(fc_floor_height(point,NULL,&material,&support)==2304);
     assert(!support && material==9);
-
-    uint32_t pose[12]={65536,0,0,0,65536,0,0,0,65536,10,20,30};
-    fc_local_point(pose,point,point);
-    assert(point[0]==10 && point[1]==3020 && point[2]==30);
 }
 
 int main(void) {

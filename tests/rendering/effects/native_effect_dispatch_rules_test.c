@@ -5,24 +5,12 @@
 
 static FcEffectMessage seen;
 static unsigned visits;
-static uint32_t record(unsigned target,FcEffectMessage message) {
+uint32_t fc_check_effect_dispatch(uint32_t handler,FcEffectMessage message);
+uint32_t fc_check_effect_target(uint32_t target,FcEffectMessage message) {
     ++visits;
     seen=message;
-    return 0x80000000u|target;
+    return 0x80000000u|(target+1);
 }
-
-#define CAPTURE(number,handler) \
-    uint32_t handler(FcEffectMessage message) { return record(number,message); }
-CAPTURE(1,fc_ring_effect)
-CAPTURE(2,fc_cloud_effect)
-CAPTURE(3,fc_sprite_effect)
-CAPTURE(4,fc_fragment_effect)
-CAPTURE(5,fc_glow_effect)
-CAPTURE(6,fc_strand_effect)
-CAPTURE(7,fc_ribbon_effect)
-CAPTURE(8,fc_point_attachment)
-CAPTURE(9,fc_chain_attachment)
-#undef CAPTURE
 
 int main(void) {
     const enum FcEffectHandler targets[]={
@@ -35,7 +23,7 @@ int main(void) {
     for (unsigned i=0;i<9;i++) {
         for (unsigned op=0;op<256;op++) {
             FcEffectMessage request={op,0x51000000u+i,0x80003000u-i,UINT32_MAX-op,&op};
-            uint32_t result=fc_effect_dispatch(targets[i],request);
+            uint32_t result=fc_check_effect_dispatch(targets[i],request);
             ++count;
             assert(result==(0x80000000u|(i+1)) && visits==count);
             assert(seen.method==request.method && seen.owner==request.owner);
@@ -45,7 +33,7 @@ int main(void) {
     }
     const unsigned invalid[]={FC_FX_NONE,10,255,0x10001,UINT32_MAX};
     for (unsigned i=0;i<sizeof invalid/sizeof *invalid;i++) {
-        assert(fc_effect_dispatch((enum FcEffectHandler)invalid[i],seen)==0);
+        assert(fc_check_effect_dispatch((enum FcEffectHandler)invalid[i],seen)==0);
         assert(visits==count);
     }
     return 0;

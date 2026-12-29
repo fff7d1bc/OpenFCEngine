@@ -1,10 +1,12 @@
 /* Exercise a complete visit with synthetic GRDB, tFUN, tEXT and tTOS
    chunks. All records live in the regular mission allocator. */
+#include "active_slots.h"
 #include "record_setup.h"
-#include "resources/mission_data.h"
+#define fc_create_camera real_create_camera
+#include "mission_data.h"
 #include "resources/level_terrain.h"
 #include "resources/descriptor_list.h"
-#include "resources/game_pool.h"
+#include "mission_pool.h"
 #include "resources/game_stream.h"
 #include "platform/records.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
@@ -16,9 +18,10 @@
 #include "gameplay/missions/rewrite_region_layout.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "rendering/effects/rewrite_sprite_layout.h"
-#include "math/native_rng.h"
+#include "random_check.h"
 #include <assert.h>
 
+void fc_build_flight_field(void);
 static uint32_t stream_table;
 void fc_stream_set_resources(uint32_t table) { stream_table=table; }
 
@@ -53,11 +56,11 @@ static void scripts(void) {
         fc_set_u32(row+12,40+2*i);
         fc_set_u32(row+16,41+2*i);
     }
-    FcRandomState expected=*fc_random_state();
+    FcRandomState expected=fc_random_snapshot();
     fc_draw(&expected.stream[0]); /* Even the zero period consumes a draw. */
     unsigned delay=fc_draw(&expected.stream[0]).value%5;
     fc_load_level_rules(rules);
-    assert(!memcmp(fc_random_state(),&expected,sizeof expected));
+    assert(random_matches(&expected));
     assert(fc_get_u32(PC_RULE_TABLE)==table && fc_get_u32(PC_RULE_COUNT)==3);
     assert(fc_get_u32(table+4)==5 && fc_get_u32(table+8)==5);
     assert(fc_get_u32(table+24)==0 && fc_get_u32(table+28)==0);
@@ -69,6 +72,15 @@ static void scripts(void) {
         assert(fc_get_u32(row+16)==programs+41+2*i);
     }
     assert(fc_get_u32(PC_DESCRIPTOR_HEAD)==audio && fc_get_u32(PC_DESCRIPTOR_TAIL)==rules);
+
+    /* A broken tEXT span cannot supply a program base. Publishing no
+       rules also keeps their random countdowns out of the stream. */
+    uint32_t malformed=descriptor(44);
+    chunk(malformed+48,0x7446554e,32);
+    chunk(malformed+80,0x74455854,0);
+    fc_load_level_rules(malformed);
+    assert(!fc_get_u32(PC_RULE_TABLE) && !fc_get_u32(PC_RULE_COUNT));
+    assert(random_matches(&expected));
 }
 
 static void terrain(uint32_t z,uint32_t x) {
@@ -82,7 +94,12 @@ static void terrain(uint32_t z,uint32_t x) {
     fc_set_u32(grid+12,z);
     fc_set_u32(grid+16,x);
     fc_set_u32(grid+24,4);
-    fc_load_level_grid(record);
+    assert(fc_load_level_grid(record));
+    /* Malformed replacement records are released. The current grid and
+       its indices survive, and teardown must still coalesce the pool. */
+    uint32_t bad=descriptor(12);
+    chunk(bad+48,0x47524442,0);
+    assert(!fc_load_level_grid(bad));
     assert(fc_get_u32(PC_TERRAIN_GRID)==grid);
     assert(fc_get_u32(0x4a3038)==52 && fc_get_u32(0x4a303c)==60);
     assert(fc_get_u32(0x4a31b0) && fc_get_u32(fc_get_u32(0x4a31b0)-4)>=52*60);
@@ -166,7 +183,7 @@ static void visit(unsigned mode) {
     assert(fc_get_u32(0x4a2910)==0x76543201);
     assert(!fc_get_u32(PC_GRAPH_COUNT) && !fc_get_u32(PC_WEAPON_COUNT));
     assert(!fc_get_u32(PC_CADENCE_CONFIG_COUNT));
-    assert(fc_get_u32(0x50e424)==(mode==1 ? 254u : mode==2 ? 300u : 200u));
+    assert(fc_test_active_limit()==(mode==1 ? 254u : mode==2 ? 300u : 200u));
     /* Model loading borrows four consecutive banks from the terrain
        points. Their pointer fields occur in a different order. */
     uint32_t points=fc_get_u32(PC_TERRAIN_POINTS);

@@ -1,7 +1,16 @@
 /* Exercise the native read paths in the check runner's disposable folder. */
+/* The independent ring test replaces its archive provider. This test
+   links the actual platform and archive with the same public signatures. */
+#define fc_game_movie_path real_game_movie_path
+#define fc_archive_open real_archive_open
+#define fc_archive_ready real_archive_ready
+#define fc_archive_begin_close real_archive_begin_close
+#define fc_archive_close real_archive_close
 #include "platform/game_files.h"
-#include "resources/archive_io.h"
+#include "reader_check.h"
 #include "maps/custom.h"
+int fc_game_movie_path(const char *requested,char *path,size_t capacity);
+int fc_game_exists(const char *requested);
 #include <assert.h>
 #include <fcntl.h>
 #include <string.h>
@@ -70,6 +79,8 @@ static void check_paths(void) {
     assert(fc_game_movie_path("c:/MOVIES\\rules.MPG",path,sizeof path));
     assert(!strcmp(path,"MovIes/RULeS.mpg"));
     assert(!fc_game_movie_path("movies/absent.mpg",path,sizeof path));
+    strcpy(path,".\\MiSSIONS/./mP");
+    assert(fc_game_file_path(path,path,sizeof path)==1);
     assert(fc_game_exists("controls.txt"));
     assert(!fc_game_exists("D:\\missions\\mp"));
     assert(!fc_game_exists("/missions/mp"));

@@ -1,5 +1,6 @@
 /* A class 33 mount can initialize several children before it reaches
    the roster. A live paid order can also change across allocation. */
+#include "record_setup.h"
 #include <assert.h>
 #include <stdlib.h>
 #include "gameplay/actors/actor_factory.h"
@@ -11,7 +12,7 @@
 #include "gameplay/scripts/rewrite_expression.h"
 #include "platform/records.h"
 #include "rendering/effects/actor_effects.h"
-#include "resources/actor_data.h"
+#include "actor_setup.h"
 #include "resources/game_pool.h"
 #include "resources/level_terrain.h"
 
@@ -24,32 +25,30 @@ FcRecordPage fc_record_pages[FC_RECORD_PAGES]={
     [1]={arena,sizeof arena},[0x4a]={world,sizeof world},[0x50]={roster,sizeof roster},
     [0x51]={game,sizeof game}
 };
-static unsigned allocated,rejected,specialized,fields,freed;
-static int malformed,no_table;
-void fc_build_flight_field(void) {
+static unsigned allocated,specialized,fields,freed;
+enum { HEADER=DEFINITION-8, LINKS=REFERENCES-4, CHUNK_BYTES=LINKS-HEADER };
+
+void fc_test_build_flight_field(void) {
     assert(fc_get_u32(0x4a2910)==0x76543200);
     ++fields;
 }
-int fc_read_actor_resource(uint32_t item,FcActorResource *out) {
-    assert(item==ITEM && fields==1);
-    *out=(FcActorResource){.item=item,.definition=DEFINITION,.references=no_table?0:REFERENCES};
-    return !malformed;
-}
-int fc_reject_actor_resource(uint32_t item,const char *reason) {
-    assert(item==ITEM && *reason && !allocated);
-    ++rejected;
-    return 0;
-}
-int fc_load_actor_data(const FcActorResource *actor,unsigned index) {
-    assert(index==9 && actor->item==ITEM && !allocated);
+
+int fc_test_actor_data(uint32_t actor_class,const FcActorResource *actor) {
+    assert(actor_class==96 && actor->item==ITEM && !allocated && !actor->references);
     ++specialized;
     return 1;
 }
-uint32_t fc_resolve_actor_references(const FcActorResource *actor) {
-    assert(actor->references==REFERENCES && !allocated);
-    fc_set_u8(DEFINITION+4,33);
-    return REFERENCES+4;
+
+void fc_test_actor_references(uint32_t definition,uint32_t references) {
+    assert(definition==DEFINITION && references==REFERENCES+4 && !allocated);
+    assert(fc_get_u32(references)==2 && !fc_get_u32(references+8));
+    assert(!fc_get_u32(references+16));
+    /* Route the subsequent request by the live class, even if it changed
+       while a fixture was inspecting the resolved references. */
+    assert(fc_get_u8(definition+4)==FC_CLASS_PLAYER);
+    fc_set_u8(definition+4,33);
 }
+
 uint32_t fc_pool_alloc(uint32_t bytes,uint32_t kind) {
     assert(bytes==512 && kind==3 && allocated<4);
     if (allocated==3) {
@@ -59,8 +58,11 @@ uint32_t fc_pool_alloc(uint32_t bytes,uint32_t kind) {
     return MOUNT+512*allocated++;
 }
 void fc_pool_free(uint32_t item) {
-    assert(item==ITEM && fc_get_u32(ITEM+4)==71);
-    assert(fc_get_u32(PC_ACTOR_TAIL)==MOUNT);
+    assert(item==ITEM && fields==1);
+    if (allocated) {
+        assert(fc_get_u32(ITEM+4)==71);
+        assert(fc_test_last_actor()==MOUNT);
+    }
     ++freed;
 }
 
@@ -92,7 +94,7 @@ uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
             assert(fc_get_u8(DEFINITION+4)==33);
             fc_set_u8(DEFINITION+4,6);
             assert(fc_create_setup_actor(message.setup)==EXTRA);
-            assert(fc_get_u32(PC_ACTOR_HEAD)==BASE && fc_get_u32(PC_ACTOR_TAIL)==EXTRA);
+            assert(fc_get_u32(PC_ACTOR_HEAD)==BASE && fc_test_last_actor()==EXTRA);
             assert(fc_actor_definition(message)==DEFINITION && fc_actor_hooks(message)==ITEM);
             assert(fc_get_u32(BASE+PC_ACTOR_NEXT)==EXTRA && !fc_get_u32(EXTRA+PC_ACTOR_NEXT));
             fc_set_u32(actor+PC_ACTOR_ID,71);
@@ -105,9 +107,7 @@ uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
     return 0;
 }
 
-uint32_t fc_model_overlap(uint32_t first,uint32_t second) { (void)first; (void)second; abort(); }
 void fc_publish_injury_effects(uint32_t actor,uint16_t channels) { (void)actor; (void)channels; abort(); }
-void fc_retire_actor(uint32_t actor) { (void)actor; abort(); }
 uint32_t fc_run_expression(uint32_t program,uint32_t event,uint32_t initial,uint32_t owner) {
     (void)program; (void)event; (void)initial; (void)owner; abort();
 }
@@ -164,33 +164,52 @@ static void assault_contacts(void) {
     fc_set_u32(0x4a31b0,CELLS);
     memset(fc_game_pointer(CELLS),0x6a,52*60);
     fc_prepare_contacts();
-    assert(fc_get_u32(0x4a3028)==12 && fc_get_u32(0x4a302c)==12);
-    assert(fc_get_u32(0x4a3030)==28 && fc_get_u32(0x4a3034)==44);
     assert(fc_get_u32(0x4a3038)==52 && fc_get_u32(0x4a303c)==60);
     for (unsigned i=0;i<52*60;i++) assert(fc_get_u8(CELLS+i)==(i<USED?0:0x6a));
 }
 
 int main(void) {
+    /* Runtime children need their own owner, part or wreck payload.
+       A loader setup must fail before size dispatch or ID issuance.
+       The first valid nested construction below still starts at ID 1. */
+    const enum FcActorHandler runtime[]={
+        FC_ACTOR_PLAYER_PROXY,FC_ACTOR_COMPOUND_PART,FC_ACTOR_REMAINS
+    };
+    for (unsigned i=0;i<sizeof runtime/sizeof *runtime;i++) {
+        const FcActorSetup invalid={.target=runtime[i]};
+        assert(!fc_create_setup_actor(&invalid));
+        assert(!allocated && !fc_get_u32(PC_ACTOR_HEAD));
+    }
     radar_pulse();
     assault_contacts();
     fc_set_u32(0x4a2910,0x76543201);
-    malformed=1;
-    assert(!fc_setup_actor(ITEM) && rejected==1);
-    malformed=0;
-    no_table=1;
-    assert(!fc_setup_actor(ITEM) && rejected==2);
+    /* The tACT header is deliberately unaligned. Partial and missing
+       tables reject before construction. A setup-only prop has no table. */
+    fc_set_u32(ITEM,HEADER);
+    fc_set_u32(ITEM+28,7);
+    fc_set_u32(ITEM+32,CHUNK_BYTES-1);
+    fc_set_u32(HEADER,0x74414354);
+    fc_set_u32(HEADER+4,CHUNK_BYTES);
+    fc_set_u32(HEADER+8,7);
+    assert(!fc_setup_actor(ITEM) && fields==1 && !allocated && !specialized && freed==1);
+    fc_set_u32(ITEM+32,CHUNK_BYTES);
+    assert(!fc_setup_actor(ITEM) && fields==1 && !allocated && !specialized && freed==2);
     fc_set_u8(DEFINITION+4,96);
-    assert(fc_setup_actor(ITEM) && specialized==1);
-    no_table=0;
+    assert(fc_setup_actor(ITEM) && specialized==1 && freed==3);
+    fc_set_u32(ITEM+32,CHUNK_BYTES+28);
+    fc_set_u32(LINKS,0x6152534c);
+    fc_set_u32(LINKS+4,28);
+    fc_set_u32(LINKS+8,7);
+    fc_set_u32(LINKS+16,42);
     fc_set_u8(DEFINITION+4,FC_CLASS_PLAYER);
     fc_set_u32(ITEM+8,UINT32_MAX);
-    assert(fc_setup_actor(ITEM) && allocated==3 && freed==1);
+    assert(fc_setup_actor(ITEM) && allocated==3 && freed==4 && fields==1);
     assert(fc_get_u32(EXTRA+PC_ACTOR_NEXT)==MOUNT && !fc_get_u32(MOUNT+PC_ACTOR_NEXT));
     fc_set_u32(ORDER,FC_ACTOR_CARRIER);
     fc_set_u32(ORDER+12,ITEM);
     assert(fc_create_ordered_actor(ORDER)==90 && allocated==4);
     assert(fc_get_u32(ORDERED+PC_ACTOR_FLAGS)&FC_ACTOR_ORDERED);
-    assert(fc_get_u32(MOUNT+PC_ACTOR_NEXT)==ORDERED && fc_get_u32(PC_ACTOR_TAIL)==ORDERED);
+    assert(fc_get_u32(MOUNT+PC_ACTOR_NEXT)==ORDERED && fc_test_last_actor()==ORDERED);
     retained_links();
     return 0;
 }

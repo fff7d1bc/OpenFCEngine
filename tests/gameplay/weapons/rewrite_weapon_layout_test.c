@@ -27,16 +27,12 @@ int main(void) {
     assert(pc_variant(definition,FC_AMMO_PRIMARY)+PC_VARIANT_CAPACITY==208);
     assert(pc_variant(definition,FC_AMMO_BOOST)+PC_VARIANT_START==238);
     assert(pc_variant(definition,FC_AMMO_BOOST)+PC_VARIANT_CAPACITY==240);
-    /* A last boosted round still takes its delay from the selected variant.
-       The restored burst for the next shot belongs to the primary. */
     uint32_t boosted=pc_variant(definition,fc_ready_bank(1));
-    FcShotCost last=fc_shot_cost(1,FC_AMMO_BOOST,0);
-    assert(last.restore_primary && !last.remaining);
-    assert(pc_weapon_delay(boosted,fc_burst_step(1))==244);
-    assert(pc_weapon_delay(boosted,fc_burst_step(2))==246);
-    uint32_t next=pc_variant(definition,fc_ready_bank(last.remaining));
+    assert(boosted+PC_VARIANT_RELOAD==244);
+    assert(boosted+PC_VARIANT_INTERVAL==246);
+    uint32_t next=pc_variant(definition,fc_ready_bank(0));
     assert(next+PC_VARIANT_BURST==210);
-    assert(pc_weapon_delay(next,fc_burst_step(1))==212);
-    assert(pc_weapon_delay(next,fc_burst_step(2))==214);
+    assert(next+PC_VARIANT_RELOAD==212);
+    assert(next+PC_VARIANT_INTERVAL==214);
     return 0;
 }

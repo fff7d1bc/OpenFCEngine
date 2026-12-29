@@ -2,6 +2,7 @@
    script spends the request, and the next spawn pass can create the actor.
    Use actual mission and actor services with a one-slot pool and a tiny
    actor handler. No mission data, model or audio is needed. */
+#include "record_setup.h"
 #include "resources/game_pool.h"
 #include "resources/game_stream.h"
 #include "gameplay/scripts/rewrite_messages.h"
@@ -16,17 +17,13 @@
 #include "gameplay/actors/actor_class.h"
 #include "gameplay/actors/native_schedsvc.h"
 #include "gameplay/actors/rewrite_actor_order.h"
-#include "gameplay/actors/rewrite_schedsvc.h"
-#include "gameplay/ai/native_flight.h"
+#include "flight_queries.h"
 #include "gameplay/ai/rewrite_aircraft_layout.h"
-#include "gameplay/ai/sky_captain.h"
-#include "gameplay/ai/sky_captain_rules.h"
 #include "gameplay/missions/native_progression.h"
-#include "gameplay/missions/native_spawns.h"
-#include "gameplay/missions/rewrite_spawns.h"
-#include "gameplay/scripts/native_expression.h"
+#define FC_TEST_SPAWN_SELECTION
+#include "script_program.h"
 #include "gameplay/scripts/rewrite_expression.h"
-#include "gameplay/scripts/rewrite_schedule.h"
+#include "gameplay/actors/active_roster.h"
 #include "gameplay/scripts/rewrite_schedule_layout.h"
 #include "platform/records.h"
 
@@ -49,21 +46,21 @@ static unsigned counter(unsigned field) {
 /* Full home defense lets the captain patrol. Hold ordinary reservations
    at capacity to isolate the special payment and require zero draws. */
 static void add_friendly(uint32_t actor,uint8_t kind) {
-    fc_set_u32(pc_actor_link_after(fc_get_u32(PC_ACTOR_TAIL)),actor);
-    fc_set_u32(PC_ACTOR_TAIL,actor);
+    fc_test_link_actor(actor);
     fc_set_u32(actor+PC_ACTOR_ID,actor);
     fc_set_u8(actor+PC_ACTOR_CLASS,kind);
     fc_set_u8(actor+PC_ACTOR_TEAM,TEAM);
 }
 static void setup(void) {
     memset(ram,0,sizeof ram);
+    fc_test_seed_actor_serial(0);
     for (unsigned i=0;i<sizeof ram/65536;i++)
         fc_record_pages[i]=(FcRecordPage){ram+i*65536,sizeof ram-i*65536};
     fc_set_u32(PC_SESSION,WORLD);
     fc_set_u32(WORLD+PC_SESSION_MODE,FC_SESSION_ASSAULT);
     fc_set_u32(WORLD+PC_SESSION_LEVEL,6);
-    fc_set_u32(WORLD+PC_SESSION_CPU_GROUND,FC_SKY_UNIT_LIMIT);
-    fc_set_u32(WORLD+PC_SESSION_CPU_AIR,FC_SKY_UNIT_LIMIT);
+    fc_set_u32(WORLD+PC_SESSION_CPU_GROUND,20);
+    fc_set_u32(WORLD+PC_SESSION_CPU_AIR,20);
     add_friendly(CAPTAIN,FC_CLASS_CAPTAIN);
     for (unsigned i=0;i<10;++i) add_friendly(TURRETS+512*i,FC_CLASS_TURRET);
     fc_set_u32(PC_CAPTAIN_ACTOR,CAPTAIN);
@@ -105,11 +102,11 @@ static void setup(void) {
 }
 static void pay(unsigned points,unsigned posts,unsigned balance,unsigned paid) {
     fc_set_u32(POINTS,points);
-    uint32_t tail=fc_get_u32(PC_ACTOR_TAIL);
+    uint32_t tail=fc_test_last_actor();
     fc_choose_captain_orders(CAPTAIN);
     assert(fc_get_u8(BRAIN+PC_CAPTAIN_MODE)==FC_SKY_PATROL);
     for (unsigned i=0;i<4;i++) assert(fc_get_u32(WORLD+PC_SESSION_OUTPOSTS+4*i)==(i<4-posts?0:TEAM));
-    assert(fc_get_u32(POINTS)==balance && fc_get_u32(PAID)==paid && fc_get_u32(PC_ACTOR_TAIL)==tail);
+    assert(fc_get_u32(POINTS)==balance && fc_get_u32(PAID)==paid && fc_test_last_actor()==tail);
     assert(counter(PC_ORDER_CREATED)==created && counter(PC_ORDER_RELEASED)==released);
     printf("%u points -> %u posts held, %u left, %u paid, %u live\n",
            points,posts,balance,paid,(unsigned)fc_get_u16(LIVE));
@@ -140,11 +137,16 @@ void fc_test_program(uint32_t program,uint32_t event,uint32_t initial,uint32_t o
     if (program==ALLOW) {
         assert(fc_get_u32(ENTRY+PC_ORDER_DESCRIPTOR)==ORDER && !fc_get_u32(PAID));
         assert(fc_get_u16(FLAGS)==0x1001 && !fc_get_u16(LIVE));
+        /* A script may redirect a subsequent request. This one must
+           remain bound to the descriptor chosen before the predicate. */
+        fc_set_u32(ENTRY+PC_ORDER_DESCRIPTOR,0);
         ++attempts;
     } else if (program==AFTER) {
         assert(fc_get_u32(previous_tail+PC_ACTOR_NEXT)==ACTOR && !fc_get_u32(ACTOR+PC_ACTOR_NEXT));
-        assert(actions<created && fc_get_u32(PC_ACTOR_TAIL)==ACTOR);
+        assert(actions<created && fc_test_last_actor()==ACTOR);
         assert(fc_get_u32(ACTOR+PC_ACTOR_FLAGS)&FC_ACTOR_ORDERED);
+        assert(!fc_get_u32(ENTRY+PC_ORDER_DESCRIPTOR));
+        fc_set_u32(ENTRY+PC_ORDER_DESCRIPTOR,ORDER);
         ++actions;
     } else assert(program==CHECK || program==REQUEST);
 }
@@ -178,7 +180,7 @@ uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
         assert(fc_get_u16(LIVE)==1);
         assert(counter(PC_ORDER_CREATED)==created+1 && counter(PC_ORDER_RELEASED)==released);
         assert(fc_get_u16(LEFT)==(created?0:UINT16_MAX));
-        previous_tail=fc_get_u32(PC_ACTOR_TAIL);
+        previous_tail=fc_test_last_actor();
         assert(previous_tail && !fc_get_u32(previous_tail+PC_ACTOR_NEXT));
         return 512;
     }
@@ -186,7 +188,7 @@ uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
         assert(message.actor==ACTOR && message.argument==ORDER+PC_ORDER_REQUEST);
         assert(!message.setup && !message.request && fc_actor_definition(message)==TEMPLATE);
         assert(fc_actor_references(message)==RULES && !fc_actor_hooks(message));
-        assert(fc_get_u32(PC_ACTOR_TAIL)!=ACTOR && fc_get_u32(ACTOR+PC_ACTOR_ID)==fc_get_u32(PC_ACTOR_SERIAL));
+        assert(fc_test_last_actor()!=ACTOR && fc_get_u32(ACTOR+PC_ACTOR_ID)==fc_test_actor_serial());
         assert(!(fc_get_u32(ACTOR+PC_ACTOR_FLAGS)&FC_ACTOR_ORDERED));
         fc_set_u16(ACTOR+PC_ACTOR_NUMBER,fc_get_u32(TEMPLATE));
         fc_set_u8(ACTOR+PC_ACTOR_CLASS,FC_CLASS_SQUAD);
@@ -202,15 +204,15 @@ uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
     return 0;
 }
 void fc_pool_free(uint32_t actor) {
-    assert(actor==ACTOR && fc_get_u32(PC_ACTOR_TAIL)!=ACTOR && released==created);
+    assert(actor==ACTOR && fc_test_last_actor()!=ACTOR && released==created);
 }
 
 /* Mirror the order in vl_after_views. A request accepted by the schedule
    misses this update's spawn service. */
 static void update(unsigned elapsed) {
-    fc_service_spawns(elapsed);
-    fc_update_mission_schedule(elapsed);
-    fc_sweep_actors();
+    fc_set_u32(PC_MISSION_DELTA,elapsed);
+    fc_test_service_spawns(elapsed);
+    fc_finish_actor_update();
 }
 
 static void paid_order(void) {
@@ -227,7 +229,7 @@ static void paid_order(void) {
     assert(!counter(PC_ORDER_CREATED));
     update(1);
     uint32_t first=fc_get_u32(ACTOR+PC_ACTOR_ID);
-    assert(first==1 && fc_get_u32(PC_ACTOR_TAIL)==ACTOR && fc_get_u16(ACTOR+PC_ACTOR_NUMBER)==NUMBER);
+    assert(first==1 && fc_test_last_actor()==ACTOR && fc_get_u16(ACTOR+PC_ACTOR_NUMBER)==NUMBER);
     assert(actions==1 && attempts==1 && created==1 && fc_get_u16(FLAGS)==1 && fc_get_u16(LIVE)==1);
     printf("Mission request -> next spawn pass -> actor %u, one creation credited\n",first);
 
@@ -237,14 +239,14 @@ static void paid_order(void) {
     update(4);
     assert(fc_get_u32(POINTS)==7 && fc_get_u16(LIVE)==1 && fc_get_u16(LEFT)==UINT16_MAX);
     assert(attempts==1 && created==1 && actions==1 && counter(PC_ORDER_CREATED)==1);
-    assert(fc_get_u32(PC_ACTOR_TAIL)==ACTOR && fc_get_u32(ACTOR+PC_ACTOR_ID)==first);
+    assert(fc_test_last_actor()==ACTOR && fc_get_u32(ACTOR+PC_ACTOR_ID)==first);
     puts("Full point -> script clears the paid order, no new attempt or refund");
 
     /* Force retirement and reuse the exact same slot and low ID bits. */
     fc_set_u32(ACTOR+PC_ACTOR_ID,0);
     update(1);
-    assert(released==1 && !fc_get_u16(LIVE) && fc_get_u32(PC_ACTOR_TAIL)!=ACTOR);
-    fc_set_u32(PC_ACTOR_SERIAL,0x10000);
+    assert(released==1 && !fc_get_u16(LIVE) && fc_test_last_actor()!=ACTOR);
+    fc_test_seed_actor_serial(0x10000);
     fc_set_u16(LEFT,1);
     fc_set_u32(ORDER+PC_ORDER_ACTION,0);
     fc_set_u32(ORDER+PC_ORDER_REQUEST+4,0);
@@ -253,7 +255,7 @@ static void paid_order(void) {
     assert(!fc_get_u32(PAID) && requests==3 && !fc_get_u16(LIVE));
     update(1);
     uint32_t next=fc_get_u32(ACTOR+PC_ACTOR_ID);
-    assert(next==0x10001 && fc_get_u32(PC_ACTOR_TAIL)==ACTOR && fc_get_u16(LIVE)==1 && !fc_get_u16(LEFT));
+    assert(next==0x10001 && fc_test_last_actor()==ACTOR && fc_get_u16(LIVE)==1 && !fc_get_u16(LEFT));
     assert(counter(PC_ORDER_CREATED)==2 && counter(PC_ORDER_RELEASED)==1);
     assert(actions==2 && attempts==2 && created==2 && announcements==3);
     printf("Reused slot -> actor %u, two creations, one release, no uses left\n",next);
@@ -269,6 +271,7 @@ uint32_t fc_read_actor_attribute(uint32_t number,uint32_t field) { (void)number;
 uint32_t fc_random_primary(void) { assert(0); return 0; }
 
 int main(void) {
+    fc_test_flight(&(FcFlightQueries){.draw=fc_random_primary});
     paid_order();
     return 0;
 }

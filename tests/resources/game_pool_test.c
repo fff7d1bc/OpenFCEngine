@@ -1,6 +1,6 @@
 /* Exercise a mission and its descriptors with actual world storage.
    The arena and the three fixed pools have distinct reuse policies. */
-#include "resources/game_pool.h"
+#include "mission_pool.h"
 #include "resources/descriptor_list.h"
 #include "platform/records.h"
 #include <assert.h>
@@ -98,6 +98,13 @@ static void chunks(void) {
     assert(fc_chunk_header(base,32,0x4567,1)==base+16);
     assert(fc_chunk_body(base,32,0x4567,1)==base+44);
     assert(!fc_chunk_body(base,32,0x1234,0));
+    assert(!fc_chunk_header(base,27,0x1234,2));
+    assert(!fc_chunk_body(base,31,0x1234,2));
+    fc_set_u32(base+4,0);
+    assert(!fc_chunk_header(base,32,0x1234,1));
+    assert(!fc_chunk_body(base,32,0x1234,2));
+    fc_set_u32(base+4,UINT32_MAX);
+    assert(!fc_chunk_header(base,32,0x1234,2));
     fc_pool_free(storage);
 }
 

@@ -12,17 +12,17 @@
 #endif
 
 static void levels(unsigned effects,unsigned music,unsigned movie) {
-    const FcInstallLevels value=fc_install_settings()->levels;
+    const FcInstallLevels value=fc_install_settings().levels;
     assert(value.effects==effects && value.music==music && value.movie==movie);
 }
 
 static void launch(const fc_profile_store *store,fc_profile_status expected) {
     fc_install_reset();
-    const FcInstallSettings *settings=fc_install_settings();
-    assert(settings->preferences.resolution==4 && !settings->preferences.software);
-    assert(!settings->preferences.coloring_off && !settings->preferences.fullscreen);
-    assert(!settings->preferences.debug_text && !settings->preferences.processor);
-    assert(!settings->recovering && !settings->player_saved);
+
+    assert(fc_install_settings().preferences.resolution==4 && !fc_install_settings().preferences.software);
+    assert(!fc_install_settings().preferences.coloring_off && !fc_install_settings().preferences.fullscreen);
+    assert(!fc_install_settings().preferences.debug_text && !fc_install_settings().preferences.processor);
+    assert(!fc_install_settings().recovering && !fc_install_settings().player_saved);
     levels(63,63,63);
     int effects=-1,music=-1;
     fc_profile_status status=fc_profile_read_audio(store,&effects,&music);
@@ -32,9 +32,9 @@ static void launch(const fc_profile_store *store,fc_profile_status expected) {
 }
 
 static void menu(void) {
-    const FcInstallSettings *settings=fc_install_settings();
+
     fc_install_set_recovery(1);
-    assert(settings->recovering);
+    assert(fc_install_settings().recovering);
     for (unsigned i=0;i<256;i++) {
         FcInstallLevels next={(uint8_t)i,(uint8_t)(255-i),(uint8_t)(i^0x55)};
         fc_install_save_levels(next);
@@ -49,13 +49,13 @@ static void menu(void) {
     for (unsigned i=0;i<sizeof prefs.player;i++) prefs.player[i]=(uint8_t)(0x80+i);
     fc_install_save_preferences(prefs);
     memset(&prefs,0,sizeof prefs);
-    assert(settings->player_saved && settings->preferences.software==0xffaa5517);
-    assert(settings->preferences.resolution==0x12345678);
-    assert(settings->preferences.coloring_off==1 && settings->preferences.fullscreen==2);
-    assert(settings->preferences.debug_text==3 && settings->preferences.processor==4);
-    for (unsigned i=0;i<sizeof prefs.player;i++) assert(settings->preferences.player[i]==0x80+i);
+    assert(fc_install_settings().player_saved && fc_install_settings().preferences.software==0xffaa5517);
+    assert(fc_install_settings().preferences.resolution==0x12345678);
+    assert(fc_install_settings().preferences.coloring_off==1 && fc_install_settings().preferences.fullscreen==2);
+    assert(fc_install_settings().preferences.debug_text==3 && fc_install_settings().preferences.processor==4);
+    for (unsigned i=0;i<sizeof prefs.player;i++) assert(fc_install_settings().preferences.player[i]==0x80+i);
     fc_install_set_recovery(0);
-    assert(!settings->recovering);
+    assert(!fc_install_settings().recovering);
 }
 
 static void open_profile(fc_profile_store *store,const char *folder) {

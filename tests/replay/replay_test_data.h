@@ -3,7 +3,36 @@
 #ifndef FC_REPLAY_TEST_DATA_H
 #define FC_REPLAY_TEST_DATA_H
 
+int fc_replay_decode_bookmark(const char *fields,unsigned tick,char text[FC_REPLAY_NOTE_MAX+1]);
+
 _Static_assert((int)REPLAY_LINE==(int)TAPE_LINE && (int)REPLAY_BYTES==(int)TAPE_LIMIT,"v1 bounds");
+
+/* Independent v1 writer for synthetic inputs, including deliberately
+   invalid fields. Production annotation must reject those inputs. */
+static inline char *record_fields(char row[REPLAY_LINE]){
+    size_t len=strlen(row);
+    if(len<16 || row[len-1]!='\n')return NULL;
+    row[len-1]=0;
+    char *fields=strchr(row+11,' ');
+    return fields?fields+1:NULL;
+}
+
+typedef struct {
+    FILE *file;
+    unsigned rows,bytes;
+} replay_output;
+
+static int put_record(replay_output *out,char kind,const char *fields){
+    char row[REPLAY_LINE];
+    int n=snprintf(row+9,sizeof row-9,"%c n=%u %s",kind,out->rows,fields);
+    if(n<=0 || n+10>=REPLAY_LINE || out->bytes+(unsigned)n+10>REPLAY_BYTES)return 0;
+    snprintf(row,10,"%08x",fc_file_crc32(row+9,n));
+    row[8]=' ';
+    row[n+9]='\n';
+    out->bytes+=(unsigned)n+10;
+    ++out->rows;
+    return fwrite(row,1,n+10,out->file)==(size_t)n+10;
+}
 
 static void fixture(FILE *f,unsigned extra,int finish){
     uint8_t p[FC_SAVE_BYTES]={0};

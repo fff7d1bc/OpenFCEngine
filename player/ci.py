@@ -4,6 +4,9 @@ from argparse import ArgumentParser
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+
+from check import host_cargo
 
 
 def main():
@@ -12,6 +15,12 @@ def main():
     parser.add_argument('--jobs', '-j', type=int, default=4, choices=range(1, 17))
     args = parser.parse_args()
     tools = Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory(prefix='openfc-rust-') as tmp:
+        try:
+            host_cargo(Path(tmp).resolve(), 'test')
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
     for script, extra in [('test_build.py', []),
                           ('check.py', ['--cc', args.cc, '-j', str(args.jobs)])]:
         result = subprocess.run([sys.executable, '-B', tools/script, *extra], cwd=tools.parent)

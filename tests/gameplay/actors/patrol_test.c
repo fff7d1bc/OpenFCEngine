@@ -2,15 +2,17 @@
    target record. A delayed hit may already name a new generation. */
 #include <assert.h>
 #include "gameplay/actors/actor_callbacks.h"
+#include "wreckage_queries.h"
 #include "gameplay/actors/force_release.h"
 #include "gameplay/actors/rewrite_patrol_layout.h"
 #include "gameplay/combat/rewrite_cadence_layout.h"
 #include "gameplay/actors/actor_lifecycle.h"
-#include "gameplay/actors/interactions.h"
-#include "gameplay/ai/rewrite_travel.h"
+#include "gameplay/player/vitals.h"
+#include "gameplay/scripts/rewrite_expression.h"
+#include "rendering/effects/actor_effects.h"
+#include "route_queries.h"
 #include "gameplay/combat/cadence.h"
-#include "gameplay/physics/vehicle_pose.h"
-#include "gameplay/weapons/actor_fire.h"
+#include "actor_fire.h"
 #include "gameplay/weapons/impact.h"
 #include "math/native_rng.h"
 #include "math/normal_table.h"
@@ -20,40 +22,48 @@
 
 enum { ACTOR=0x10000,OTHER=0x10200,PREVIOUS=0x10400,REQUEST=0x10600,DEF=0x10700,
        GRAPH=0x10800,CONFIG=0x10a00,ROOTS=0x11000 };
-static uint8_t arena[65536],world[65536],angles[65536];
+static uint8_t arena[65536],world[65536],angles[65536],roster[65536];
 FcRecordPage fc_record_pages[FC_RECORD_PAGES]={
-    [1]={arena,sizeof arena},[0x4a]={world,sizeof world},[0x48]={angles,sizeof angles}
+    [1]={arena,sizeof arena},[0x50]={roster,sizeof roster},
+    [0x4a]={world,sizeof world},[0x48]={angles,sizeof angles}
 };
-static unsigned draws,events,probes,commits,fired,bounds,moves,ended,effects;
-uint32_t fc_random_primary(void) { ++draws; return 13; }
-uint32_t fc_animated_actor_method(FcActorMessage m) {
+static unsigned events,probes,commits,fired,bounds,moves,ended,effects;
+static FcFieldRelease *active_release;
+uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage m) {
+    assert(target==FC_ACTOR_ANIMATED);
     assert(m.method==2 && m.actor==ACTOR);
     fc_set_u32(m.argument+8,DEF);
     return 0;
 }
 uint32_t fc_common_actor_method(FcActorMessage m) { assert(m.actor==ACTOR); return 12; }
 uint8_t fc_draw_actor(uint32_t actor,uint8_t groups) { assert(actor==ACTOR); return groups; }
-void fc_follow_contact(uint32_t actor) { assert(actor==ACTOR); }
-void fc_vehicle_pose(uint32_t actor) { assert(actor==ACTOR); }
-void fc_vehicle_encounter(FcActorMessage message) { assert(message.actor==ACTOR); }
-uint32_t fc_move_vehicle(uint32_t actor,uint32_t elapsed) {
+static void unexpected_impact(uint32_t part,uint32_t code) { (void)part; (void)code; assert(0); }
+void fc_start_impact_effect(uint32_t actor) { (void)actor; assert(0); }
+void fc_refresh_injury(uint32_t actor,int32_t health) { (void)actor; (void)health; assert(0); }
+uint32_t fc_run_expression(uint32_t program,uint32_t phase,uint32_t value,uint32_t actor) {
+    (void)program; (void)phase; (void)value; (void)actor;
+    assert(0);
+    return 0;
+}
+void fc_stop_actor_sound(int sound) { (void)sound; assert(0); }
+static uint32_t update_route(uint32_t route,uint32_t elapsed,uint32_t actor) {
+    assert(route==ACTOR+220);
     assert(actor==ACTOR && elapsed==11 && bounds>moves);
     ++moves;
-    return FC_ROUTE_MOVED;
+    return 0;
 }
-void fc_request_patrol_clip(uint32_t actor,uint32_t clip) { fc_set_u8(actor+350,clip); }
-void fc_turn_patrol(uint32_t actor,uint32_t heading,uint32_t elapsed) {
-    assert(actor==ACTOR && elapsed==11);
-    fc_set_u16(actor+348,heading);
-}
+
 uint32_t fc_clip_select(uint32_t state,uint32_t index,uint32_t request,uint8_t flags) {
     assert(state==ACTOR+200 && request==1);
-    if (flags) assert(index==256 && fc_get_u8(ACTOR+354)==2);
+    if (flags && index==3) assert(fc_get_u8(ACTOR+350)==3);
+    else if (flags) assert(index==256 && fc_get_u8(ACTOR+354)==2);
     else assert(!index);
     return 0;
 }
 uint32_t fc_clip_step(uint32_t actor,uint32_t state,uint32_t elapsed,uint32_t selector) {
     assert(actor==ACTOR && state==ACTOR+200 && !selector);
+    /* A nested update can change Z before patrol publishes X. */
+    if (active_release) active_release->z=FC_RELEASE_STEP;
     if (fc_get_u8(actor+350)==fc_get_u8(actor+359)) assert(elapsed==231);
     return events;
 }
@@ -75,12 +85,7 @@ uint8_t fc_fire_actor_weapon(uint32_t weapon,uint32_t actor,uint32_t parent,uint
     ++fired;
     return 1;
 }
-uint32_t fc_find_actor_by_id(uint32_t id) { assert(id==7); return OTHER; }
-uint8_t fc_actor_effect_code(uint32_t actor) { assert(actor==ACTOR); return 0; }
-void fc_emit_impact(uint8_t selector,uint32_t actor,const void *overrides,uint16_t mask,uint32_t mode) {
-    (void)mask;
-    assert(actor==ACTOR && !overrides && !mode && selector==42);
-}
+
 uint32_t fc_request_effect(uint32_t actor,uint32_t code,const void *placement,uint32_t bank,uint32_t handler) {
     assert(actor==ACTOR && code==91 && !bank && !handler);
     if (placement) {
@@ -98,6 +103,7 @@ uint32_t fc_end_actor(uint32_t actor,uint8_t retire,uint8_t emit) {
 }
 static void reset(void) {
     memset(arena,0,sizeof arena);
+    fc_set_u32(PC_ACTOR_HEAD,0);
     fc_set_u32(PC_NORM_TABLE,ROOTS);
     fc_set_u32(ACTOR+160,CONFIG);
     fc_set_u16(ACTOR+192,7);
@@ -120,8 +126,14 @@ static void initialize(void) {
     fc_set_u16(ACTOR+268,45);
     fc_set_u16(ACTOR+270,36);
     fc_set_u8(DEF+73,4);
+    fc_random_seed(17);
+    uint32_t draw=fc_random_primary();
+    FcRandomState expected=fc_random_snapshot();
+    fc_random_seed(17);
     send(2);
-    assert(draws==1 && fc_get_u16(ACTOR+346)==17);
+    FcRandomState actual=fc_random_snapshot();
+    assert(!memcmp(&actual,&expected,sizeof actual));
+    assert(fc_get_u16(ACTOR+346)==20-draw%10);
     assert(fc_get_u16(ACTOR+344)==45 && fc_get_u16(ACTOR+268)==11 && fc_get_u16(ACTOR+270)==11);
     assert(send(3)==5 && send(16)==5);
 }
@@ -162,6 +174,8 @@ static void animation(void) {
 }
 static void death(void) {
     reset();
+    fc_set_u32(PC_ACTOR_HEAD,OTHER);
+    fc_set_u32(OTHER+8,7);
     fc_set_u32(ACTOR+140,7);
     fc_set_u8(OTHER+22,18);
     send(4);
@@ -185,13 +199,18 @@ static void patrol_order(int has_target,int new_clip,enum FcReleaseLimit limit) 
     fc_set_u8(ACTOR+PC_PATROL_SLOW_CLIP,new_clip?3:0);
     FcFieldRelease pass={0};
     FcActorMessage message=fc_actor_message(FC_ACTOR_TICK_METHOD,ACTOR,11,0);
-    fc_field_before_actor(&pass,FC_ACTOR_RIG,&message);
+    pass.z=FC_RELEASE_STOP;
+    message.field_release=&pass;
+    active_release=&pass;
     assert(!fc_patrol_actor_method(message));
     assert(fc_get_u8(ACTOR+PC_PATROL_MODE)==has_target);
     assert(fc_get_u8(ACTOR+PC_PATROL_REQUESTED_CLIP)==(new_clip?3:0));
-    assert(pass.x==limit && pass.z==FC_RELEASE_STOP);
+    active_release=NULL;
+    assert(pass.x==limit && pass.z==FC_RELEASE_STEP);
 }
 int main(void) {
+    fc_test_routes((FcRouteHooks){ .update=update_route });
+    fc_trace_wreckage(NULL,unexpected_impact);
     initialize();
     retreat();
     animation();

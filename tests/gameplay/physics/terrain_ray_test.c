@@ -1,12 +1,14 @@
 /* A wall on the next tile blocks sight but not range. Exercise both
    directions, a missed edge, the priority tie and the random rescan. */
+#include "active_slots.h"
 #include "record_setup.h"
+#include "terrain_queries.h"
 #include "gameplay/physics/terrain_ray.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
 #include "gameplay/combat/actor_search.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
-#include "core/startup/native_initial_geometry.h"
-#include "math/native_rng.h"
+#include "initial_world.h"
+#include "random_check.h"
 #include "platform/records.h"
 #include <assert.h>
 
@@ -49,7 +51,7 @@ static void beam_corner(void) {
 }
 
 static void actor(unsigned index,uint32_t key,uint32_t x,unsigned rank) {
-    fc_set_u32(PC_ACTIVE_SLOTS+4*index,key);
+    fc_test_set_active_slot(index,key);
     fc_set_u32(key+PC_ACTOR_ID,index+1);
     fc_set_u8(key+PC_ACTOR_TEAM,1);
     fc_set_u8(key+PC_ACTOR_DAMAGE_KIND,rank);
@@ -73,7 +75,7 @@ int main(void) {
     to[0]=UINT32_MAX;
     assert(!fc_cast_ray(from,to,NULL,NULL,1));
 
-    fc_set_u32(PC_ACTIVE_COUNT,3);
+    fc_test_set_active_count(3);
     actor(0,SHOOTER,100,0);
     actor(1,NEARBY,4000,1);
     actor(2,OTHER,20000,2);
@@ -89,13 +91,13 @@ int main(void) {
     search.mode=FC_SEARCH_RANDOM;
     fc_random_seed(134);
     fc_random_primary();
-    FcRandomState expected=*fc_random_state();
+    FcRandomState expected=fc_random_snapshot();
     fc_random_seed(134);
     assert(fc_find_target(SHOOTER,search)==NEARBY);
-    assert(!memcmp(&expected,fc_random_state(),sizeof expected));
+    assert(random_matches(&expected));
     fc_set_u32(OTHER+PC_ACTOR_FLAGS,1);
     assert(!fc_find_target(SHOOTER,search));
-    assert(!memcmp(&expected,fc_random_state(),sizeof expected));
+    assert(random_matches(&expected));
     beam_corner();
     fc_game_storage_end();
     return 0;

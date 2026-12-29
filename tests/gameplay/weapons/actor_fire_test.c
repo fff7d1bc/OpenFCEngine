@@ -1,33 +1,33 @@
 /* Exercise actor probes and commits, player point shots and live chain
    damage. Positions deliberately differ from model contact centers. */
+#include "active_slots.h"
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include "audio/game_audio.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/combat/damage.h"
 #include "gameplay/physics/terrain_ray.h"
-#include "gameplay/weapons/actor_fire.h"
+#include "actor_fire.h"
 #include "gameplay/weapons/ammunition.h"
 #include "gameplay/weapons/player_fire.h"
-#include "gameplay/weapons/projectile_launch.h"
+void fc_test_fire_special(uint32_t actor,unsigned slot,uint8_t effect);
+#include "projectile_requests.h"
 #include "gameplay/weapons/rewrite_dispatch_layout.h"
-#include "gameplay/weapons/weapon_effects.h"
 #include "math/native_rng.h"
 #include "math/normal_table.h"
 #include "platform/records.h"
-#include "rendering/effects/bolt.h"
 #include "rendering/effects/effect_request.h"
-#include "rendering/effects/strand.h"
-#include "rendering/models/model_draw.h"
+#include "strand_queries.h"
 
 enum {
     ACTOR=0x10000,TARGET=0x10200,WEAPON=0x10400,CONFIG=0x10500,STATE=0x10600,
-    EXTRA=0x10a00,SECOND=0x10c00,THIRD=0x10e00,DEFINITION=0x11000,BOOST=DEFINITION+36,
+    EXTRA=0x10a00,SECOND=0x10c00,THIRD=0x10e00,DEFINITION=PC_WEAPON_TABLE,BOOST=DEFINITION+36,
     ROOTS=0x12000,CUSTOM=0x13000
 };
-static uint8_t arena[65536],world[65536],active[65536],effects[65536],angles[65536];
+static uint8_t arena[65536],weapons[65536],world[65536],active[65536],effects[65536],angles[65536];
 FcRecordPage fc_record_pages[FC_RECORD_PAGES]={
-    [1]={arena,sizeof arena},[0x4a]={world,sizeof world},[0x50]={active,sizeof active},
+    [1]={arena,sizeof arena},[0x4c]={weapons,sizeof weapons},[0x4a]={world,sizeof world},[0x50]={active,sizeof active},
     [0x51]={effects,sizeof effects},[0x48]={angles,sizeof angles}
 };
 static unsigned draws,sounds,launches,rays,blocked,hits,strands,points,requests,actor_links;
@@ -83,7 +83,6 @@ void fc_lead_point(const volatile uint32_t origin[3],volatile uint32_t out[3],ui
                    const volatile uint32_t target[3],const volatile uint32_t direction[3],uint32_t motion) {
     (void)origin; (void)out; (void)speed; (void)reach; (void)target; (void)direction; (void)motion; abort();
 }
-uint32_t fc_weapon_definition(uint8_t id) { assert(id==7); return DEFINITION; }
 void fc_repeat_sound(uint32_t actor,uint32_t event) {
     assert(actor==ACTOR && event==13);
     fc_set_u16(STATE+138,0);
@@ -108,9 +107,6 @@ void fc_shot_chain(uint32_t actor,uint32_t target,uint32_t instance,uint8_t sock
 int fc_area_effect(uint32_t actor,uint32_t amount,uint32_t variant) {
     (void)actor; (void)amount; (void)variant; abort();
 }
-void fc_area_damage(const volatile uint32_t p[3],uint32_t power,uint32_t radius,uint32_t source) {
-    (void)p; (void)power; (void)radius; (void)source; abort();
-}
 void fc_emit_bolt(uint32_t span,int16_t width,uint32_t speed,uint32_t colour,
                   const volatile uint32_t start[3],const volatile uint32_t end[3]) {
     (void)span; (void)width; (void)speed; (void)colour; (void)start; (void)end; abort();
@@ -130,10 +126,6 @@ uint32_t fc_actor_endpoint(uint32_t actor,uint32_t instance,uint8_t selector,uin
     assert(actor==(actor_links%2?(actor_links==1?EXTRA:SECOND):TARGET));
     ++actor_links;
     return actor;
-}
-FcStrandStyle fc_strand_style(uint32_t definition) {
-    assert(definition==CUSTOM);
-    return (FcStrandStyle){.segments=25};
 }
 uint32_t fc_build_strand(uint32_t head,uint32_t tail,FcStrandStyle style) {
     if (head==TARGET) {
@@ -179,6 +171,23 @@ static void actor_fire(void) {
     assert(!fc_fire_actor_weapon(WEAPON,ACTOR,0,1));
     assert(draws==2 && fc_get_u16(WEAPON+32)==65535);
 }
+/* The two forward vectors produce exactly 61999 and 62000 after the
+   per-axis fixed products. Probe a forward shot without spending it. */
+static void angles_at_limit(void) {
+    fc_set_u8(CONFIG+1,7);
+    fc_set_u32(ACTOR+68,63742);
+    for (unsigned strict=0;strict<=1;strict++) {
+        fc_set_u16(WEAPON+4,1|(strict?0x800:0));
+        for (int dot=61999;dot<=62000;dot++) {
+            fc_set_u32(ACTOR+72,dot==61999?363:444);
+            int pass=fc_fire_actor_weapon(WEAPON,ACTOR,0,0);
+            assert(pass==(strict && dot==62000));
+            printf("Front excluded, strict aim %s, alignment %d -> %s\n",
+                   strict?"on":"off",dot,pass?"pass the angle check":"reject");
+        }
+    }
+    assert(draws==2 && launches==2 && sounds==4);
+}
 static void special(unsigned kind) {
     fc_set_u32(ACTOR+172,STATE);
     fc_set_u32(STATE+108,TARGET);
@@ -191,22 +200,26 @@ static void special(unsigned kind) {
     fc_set_u8(BOOST+26,77);
     fc_set_u8(BOOST+27,81);
     unsigned before=beam_casts;
-    fc_fire_special(ACTOR,0,8);
+    fc_test_fire_special(ACTOR,0,8);
     assert(beam_casts==before+1);
 }
 int main(void) {
     actor_fire();
+    angles_at_limit();
+    fc_set_u32(PC_WEAPON_COUNT,1);
+    fc_set_u8(DEFINITION,7);
     special(14);
     assert(model==STATE+376+76 && points==1 && !requests && !hits);
     fc_set_u32(pc_shot_effect(1,81),CUSTOM);
     fc_set_u8(CUSTOM+4,0x58);
     fc_set_u8(CUSTOM+21,82);
     fc_set_u8(CUSTOM+30,255);
+    fc_set_u16(CUSTOM+54,25);
     fc_set_u16(CUSTOM+72,22);
-    fc_set_u32(PC_ACTIVE_COUNT,3);
+    fc_test_set_active_count(3);
     for (unsigned i=0;i<3;i++) {
         uint32_t extra=EXTRA+512*i;
-        fc_set_u32(PC_ACTIVE_SLOTS+4*i,extra);
+        fc_test_set_active_slot(i,extra);
         fc_set_u32(extra+8,1+i);
         fc_set_u8(extra+24,1);
     }

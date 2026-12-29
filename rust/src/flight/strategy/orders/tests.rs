@@ -1,0 +1,154 @@
+use super::super::tests::captain;
+use super::*;
+
+#[test]
+fn post_priority_payment_and_stopping_balance() {
+    captain(|plane| {
+        let r = plane.r;
+        for policy in [0, 1] {
+            r.set_u8(plane.state() + POLICY, policy);
+            for occupied in 0u32..16 {
+                for initial in -1i32..=200 {
+                    r.set_u32(plane.session() + POINTS, initial as u32);
+                    for i in 0..4 {
+                        r.set_u32(plane.session() + OUTPOSTS + 4 * i, occupied >> i & 1);
+                    }
+                    let missed = plane.claim_posts();
+                    let free = 4 - occupied.count_ones() as i32;
+                    let bought = (initial / 30).min(free);
+                    assert_eq!(plane.amount(POINTS), initial - 30 * bought);
+                    assert_eq!(missed, initial < 30 && free != 0);
+                    if occupied == 0 && initial == 100 {
+                        let acquired =
+                            (0..4).fold(0, |mask, i| mask | (u32::from(plane.post_owned(i)) << i));
+                        assert_eq!(acquired, if policy == 0 { 0x0e } else { 0x0b });
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn patrol_pays_before_testing_ground_capacity_and_accepts_exact_funds() {
+    captain(|plane| {
+        let r = plane.r;
+        r.set_u32(plane.session() + GROUND, 20);
+        r.set_u32(plane.session() + AIR, 1);
+        for balance in [49, 50, 51, 0x80000000, u32::MAX] {
+            r.set_u32(plane.session() + POINTS, balance);
+            r.set_u32(plane.session() + SPECIAL, 0);
+            plane.patrol_orders(&Survey::default(), &|| panic!(), false);
+            let paid = u32::from((balance as i32) >= 50);
+            assert_eq!(plane.field(POINTS), balance - paid * 50);
+            assert_eq!(plane.field(SPECIAL), paid);
+            assert_eq!(plane.field(GROUND), 20);
+        }
+    });
+}
+
+#[test]
+fn all_levels_and_both_patrol_policies_respect_live_category_counts() {
+    captain(|plane| {
+        let r = plane.r;
+        for level in 0..10 {
+            r.set_u32(plane.session() + LEVEL, level);
+            for policy in 0..3 {
+                r.set_u8(plane.state() + POLICY, policy);
+                for count in 0..=21 {
+                    r.set_u32(plane.session() + GROUND, count);
+                    let bypass = (policy == 0 && level < 6) || (policy == 1 && level < 8);
+                    let enough_room = count + level <= 14;
+                    r.set_u16(plane.state() + ADMITTED, 1);
+                    r.set_u16(plane.state() + RELEASED, 1);
+                    assert_eq!(plane.patrol_permitted(false), bypass && enough_room);
+                    r.set_u16(plane.state() + ADMITTED, 2);
+                    assert_eq!(plane.patrol_permitted(true), bypass && enough_room);
+                    assert_eq!(plane.patrol_permitted(false), enough_room);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn batch_limits_costs_and_event_bonus() {
+    let orders = [
+        Order::EscortGround,
+        Order::EscortAir,
+        Order::PatrolGround,
+        Order::PatrolHome,
+    ];
+    for d in 0..10 {
+        for count in 0..=21 {
+            for word in 0..16 {
+                for event in [3, 4] {
+                    let random = word as i32;
+                    let requests = [
+                        5 + d / 4 + random % 8,
+                        2 + d / 4 + random % 4,
+                        d + 4 + d / 4 + random % 8,
+                        d + 6 + random % 4 + if event == 4 { 6 } else { 0 },
+                    ];
+                    for (i, order) in orders.iter().enumerate() {
+                        let (request, minimum) = order.request(d, word, event);
+                        let units = request.min(capacity(count));
+                        assert_eq!(units, requests[i].min(20 - count));
+                        assert_eq!(minimum, [7, 4, d + 6, d + 6][i]);
+                        let queue = if i == 3 { HOME_QUEUE } else { POST_QUEUE };
+                        assert_eq!(
+                            price(queue, units) as i32,
+                            if i == 3 { units } else { units * 2 }
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn air_defense_adjusts_after_capping_and_posts_keep_five_points() {
+    for word in 0..16 {
+        let proposed = (word % 4) as i32;
+        for air in 0..=21 {
+            for funds in -4..75 {
+                let n = proposed.min(20 - air);
+                let remaining = funds - 5;
+                let affordable = if 2 * n > remaining { remaining / 2 } else { n };
+                assert_eq!(post_defense(word, air, funds), affordable);
+                for quarter in 0..3 {
+                    let capped = (proposed + 4 + quarter).min(20 - air).min(funds);
+                    assert_eq!(
+                        air_defense(quarter, word, air, funds),
+                        capped - 4 + 2 * quarter
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sky_fortress_uses_strict_unsigned_funds_and_always_spends_the_draw() {
+    captain(|plane| {
+        let r = plane.r;
+        r.set_u32(plane.session() + AIR, 10);
+        for word in 0..16 {
+            let limit = 65 + word % 8;
+            for balance in [0, limit, limit + 1, u32::MAX] {
+                r.set_u32(plane.session() + POINTS, balance);
+                r.set_u32(plane.session() + SPECIAL + 4, 0);
+                let draws = core::cell::Cell::new(0);
+                plane.defense_orders(&Survey::default(), &|| {
+                    draws.set(draws.get() + 1);
+                    word
+                });
+                assert_eq!(draws.get(), 1);
+                let paid = u32::from(balance > limit);
+                assert_eq!(plane.field(SPECIAL + 4), paid);
+                assert_eq!(plane.field(POINTS), balance - paid * 50);
+            }
+        }
+    });
+}

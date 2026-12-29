@@ -1,6 +1,6 @@
 #include "record_setup.h"
 #include <assert.h>
-#include "gameplay/actors/native_props.h"
+#include "prop_queries.h"
 #include "gameplay/actors/rewrite_prop_layout.h"
 #include "gameplay/rewrite_session_layout.h"
 #include "gameplay/scripts/rewrite_expression.h"

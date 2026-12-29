@@ -4,8 +4,6 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "game_files.h"
-#include "gameplay/missions/mission_slots.h"
-#include "maps/custom.h"
 #include <string.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -19,34 +17,7 @@
 #include <unistd.h>
 #endif
 
-static int separator(char ch) {
-    return ch=='/' || ch=='\\';
-}
-
-/* The saved PC roots are C:\ and .\. Composed paths may contain a
-   doubled separator. Never pass a drive or parent directory to the OS. */
-static int relative_path(const char *file,char out[FC_GAME_PATH_CAPACITY]) {
-    if (!file || separator(*file)) return 0;
-    if ((*file=='C' || *file=='c') && file[1]==':' && separator(file[2])) file+=3;
-    size_t at=0;
-    while (*file) {
-        while (separator(*file)) ++file;
-        if (!*file) return 0;
-        size_t len=strcspn(file,"/\\:");
-        if (file[len]==':' || (len==2 && !memcmp(file,"..",2))) return 0;
-        if (len!=1 || *file!='.') {
-            if (at+len+2>FC_GAME_PATH_CAPACITY) return 0;
-            if (at) out[at++]='/';
-            memcpy(out+at,file,len);
-            at+=len;
-        }
-        file+=len;
-    }
-    out[at]=0;
-    return at!=0;
-}
-
-static int resolve(const char *file,char *path,size_t capacity) {
+int fc_resolve_game_path(const char *file,char *path,size_t capacity) {
     if (!capacity) return 0;
     path[0]=0;
     for (const char *part=file;;) {
@@ -100,24 +71,8 @@ static int resolve(const char *file,char *path,size_t capacity) {
     }
 }
 
-int fc_game_file_path(const char *requested,char *path,size_t capacity) {
-    char file[FC_GAME_PATH_CAPACITY];
-    if (!relative_path(requested,file)) return 0;
-    return resolve(file,path,capacity);
-}
-
-int fc_game_movie_path(const char *requested,char *path,size_t capacity) {
-    if (fc_game_file_path(requested,path,capacity)!=1) return 0;
-    FILE *file=fopen(path,"rb");
-    if (!file) return 0;
-    fclose(file);
-    return 1;
-}
-
-/* fc_custom_open returns a new descriptor only after checking the pinned
-   map's identity. A failed check must never fall back to the stock map. */
-static FILE *open_custom(void) {
-    int fd=fc_custom_open();
+/* The picker lends a fresh descriptor for each pinned map open. */
+FILE *fc_game_fdopen(int fd) {
     if (fd<0) return NULL;
 #ifdef _WIN32
     FILE *file=_fdopen(fd,"rb");
@@ -127,48 +82,4 @@ static FILE *open_custom(void) {
     if (!file) close(fd);
 #endif
     return file;
-}
-
-/* The main thread owns opens and closes, including the archive read by
-   the worker. Report live streams at the same mission checkpoints. */
-static unsigned open_files;
-
-FILE *fc_game_open(const char *requested) {
-    char file[FC_GAME_PATH_CAPACITY];
-    if (!relative_path(requested,file)) return NULL;
-    const char *last=strrchr(file,'/');
-    const char *archive=last?fc_archive_name(last+1):NULL;
-    FILE *stream;
-    if (archive && last-file>=8 && !strncasecmp(last-8,"missions",8) &&
-        (last-file==8 || last[-9]=='/') && fc_custom_digest(archive)) {
-        stream=open_custom();
-        fprintf(stderr,"custom open archive=%s ok=%d\n",archive,stream!=NULL);
-    } else {
-        char path[FC_GAME_PATH_CAPACITY];
-        if (resolve(file,path,sizeof path)!=1) return NULL;
-        stream=fopen(path,"rb");
-        if (stream) fprintf(stderr,"game file=./%s ok\n",file);
-    }
-    if (stream) {
-        ++open_files;
-        if (archive) fc_visit_archive(archive);
-    }
-    return stream;
-}
-
-void fc_game_close(FILE *file) {
-    if (!file) return;
-    fclose(file);
-    --open_files;
-}
-
-int fc_game_exists(const char *requested) {
-    FILE *file=fc_game_open(requested);
-    if (!file) return 0;
-    fc_game_close(file);
-    return 1;
-}
-
-unsigned fc_game_files_open(void) {
-    return open_files;
 }

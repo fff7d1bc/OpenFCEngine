@@ -1,12 +1,11 @@
 /* A complete solo or split update with real timers, scheduled programs
    and mission variables. The actor and drawing doubles check the boundary
    between a shared world update and one or two camera submissions. */
-#include "gameplay/missions/rewrite_spawns.h"
+#include "player_slots.h"
 #include "gameplay/scripts/rewrite_messages.h"
-#include "rendering/software/submit.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/actor_lifecycle.h"
-#include "math/native_rng.h"
+#include "random_check.h"
 #include <assert.h>
 #include <string.h>
 #include <stdlib.h>
@@ -15,15 +14,11 @@
 #include "rendering/view/rewrite_view_layout.h"
 #include "ui/local_play.h"
 #include "gameplay/actors/active_roster.h"
-#include "gameplay/missions/regions.h"
-#include "rendering/view/scene_view.h"
 #include "rendering/view/camera.h"
-#include "rendering/hud/hud.h"
-#include "rendering/effects/effect_pass.h"
 #include "resources/game_stream.h"
 #include "audio/game_audio.h"
 #include "gameplay/rewrite_session_layout.h"
-#include "gameplay/scripts/native_expression.h"
+#include "script_program.h"
 #include "gameplay/scripts/rewrite_expression.h"
 #include "gameplay/scripts/rewrite_schedule.h"
 #include "gameplay/scripts/rewrite_schedule_layout.h"
@@ -48,17 +43,15 @@ static void draw_primary(void) {
 }
 #define RULE(row,field) WORD(pc_rule_field(RULES,row,field))
 
-void fc_select_roster(enum FcSelectionView view) {
+/* Run the real timer and rule passes at the two actor boundaries. */
+void fc_begin_actor_update(enum FcSelectionView view) {
+    fc_update_script_timers(WORD(PC_MISSION_DELTA));
     unsigned two=view==FC_TWO_CENTERS;
     assert(two==split && !stage);
     assert(WORD(BANK)==5 && !WORD(BANK+4) && WORD(BANK+8)==UINT32_MAX);
     assert(WORD(BANK+124)==9 && WORD(PC_SCRIPT_TIMERS)==BANK);
-    ++stage;
-}
-void fc_process_actor_commands(void) { assert(stage==1); WORD(PC_MISSION_DELTA)=7; }
-void fc_broadcast_active(uint32_t method,uint32_t delta,uint32_t extra) {
-    assert(stage==1 && method==6 && delta==7 && !extra);
-    ++stage;
+    WORD(PC_MISSION_DELTA)=7;
+    stage=2;
 }
 void fc_process_active(void) { assert(stage==2); }
 void fc_notify_nearest(void) {
@@ -91,7 +84,8 @@ uint32_t fc_stream_first(uint32_t key) {
     ++stage;
     return 1;
 }
-void fc_sweep_actors(void) {
+void fc_finish_actor_update(void) {
+    fc_update_mission_schedule(WORD(PC_MISSION_DELTA));
     assert(stage==6 && WORD(PC_RULE_COUNT)==2 && RULE(0,FC_USES)==3);
     assert(RULE(1,FC_USES)==1 && !RULE(1,FC_COUNTDOWN));
     assert(WORD(USERS)==13 && WORD(USERS+4)==22);
@@ -100,7 +94,6 @@ void fc_sweep_actors(void) {
 }
 
 #include "platform/mission_clock.h"
-FcMissionClock fc_mission_clock;
 uint64_t fc_monotonic_us(void) { return 0; }
 void fc_clock_pause(FcMissionClock *c,uint64_t us) { (void)c; (void)us; }
 void fc_clock_resume(FcMissionClock *c,uint64_t us) { (void)c; (void)us; }
@@ -146,7 +139,7 @@ void fc_draw_tactical(uint32_t actor,uint32_t center) {
     assert(map_mask&(1u<<submitted));
     drawn|=1u<<submitted;
 }
-void fc_view_fade(unsigned slot,int full) { assert(slot<=split && full==!split); }
+void fc_tick_fade(unsigned slot,int full) { assert(slot<=split && full==!split); }
 void fc_draw_radio(uint32_t slot) { assert(split && slot<=1); }
 void fc_update_radio(int draw) { assert(split && draw); }
 void fc_draw_hud(uint32_t actor) { assert(actor==PLAYER || (split && actor==PLAYER+1024)); }
@@ -192,16 +185,19 @@ void fc_visit_spawns(FcSpawnSelection which,uint32_t selector,uint32_t method,ui
     abort();
 }
 
+void fc_test_world_tick(void (*begin)(enum FcSelectionView),void (*health)(void),
+                        void (*nearest)(void),void (*finish)(void));
+
 static void update(unsigned maps,int held) {
     map_mask=maps;
     view_mask=(split?3u:1u)^maps;
     for (unsigned slot=0;slot<=split;++slot) BYTE(STATE+1024*slot+0x310)=(maps>>slot)&1;
     prepared=contacts=submitted=drawn=dividers=0;
-    fc_run_world_tick();
+    fc_test_world_tick(fc_begin_actor_update,fc_process_active,fc_notify_nearest,fc_finish_actor_update);
     assert(submitted==1+split && prepared==view_mask && contacts==!held);
     assert(dividers==(split && (maps&1)));
     assert(BYTE(PC_MISSION_FROZEN)==held && WORD(PC_MISSION_PAUSED)==(unsigned)held);
-    assert(!memcmp(fc_random_state(),&expected,sizeof expected));
+    assert(random_matches(&expected));
 }
 
 static void mission(unsigned two,unsigned mode,unsigned maps,int held) {
@@ -216,7 +212,7 @@ static void mission(unsigned two,unsigned mode,unsigned maps,int held) {
     WORD(WORLD+PC_SESSION_MODE)=mode;
     WORD(FC_LOCAL_ROLE)=UINT32_MAX;
     for (unsigned i=0;i<2;++i) {
-        WORD(PC_PLAYER_ACTORS+4*i)=PLAYER+1024*i;
+        fc_test_set_player(i,PLAYER+1024*i);
         WORD(PLAYER+1024*i+0xac)=STATE+1024*i;
     }
     WORD(PC_MISSION_DELTA)=8;

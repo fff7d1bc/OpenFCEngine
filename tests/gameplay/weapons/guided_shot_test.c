@@ -1,11 +1,12 @@
 /* Guided shots read the live source before checking its generation,
    keep a per-tick travel step, and permit callback changes during a split. */
+#include "player_slots.h"
 #include "record_setup.h"
 #include <assert.h>
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/actors/actor_class.h"
 #include "gameplay/rewrite_session_layout.h"
-#include "gameplay/actors/native_actorsvc.h"
+#include "gameplay/actors/actor_class.h"
 #include "gameplay/combat/actor_search.h"
 #include "gameplay/combat/damage.h"
 #include "gameplay/combat/rewrite_impact_layout.h"
@@ -14,14 +15,15 @@
 #include "gameplay/physics/model_contact.h"
 #include "gameplay/physics/terrain_ray.h"
 #include "gameplay/weapons/impact.h"
-#include "gameplay/weapons/projectile_launch.h"
+#include "terrain_queries.h"
+#include "projectile_events.h"
+#include "projectile_traps.h"
 #include "math/normal_table.h"
 #include "math/native_math.h"
 #include "platform/records.h"
-#include "gameplay/actors/native_linkstate.h"
+#include "wreckage_queries.h"
 #include "rendering/effects/effect_request.h"
 #include "rendering/models/animation.h"
-#include "rendering/models/native_packed.h"
 #include "rendering/models/rewrite_anim_layout.h"
 
 enum {
@@ -42,7 +44,7 @@ static void record(unsigned event) {
     assert(seen.count<sizeof seen.events/sizeof *seen.events);
     seen.events[seen.count++]=event;
 }
-uint32_t fc_find_target(uint32_t source,FcTargetQuery query) {
+static uint32_t find_target(uint32_t source,FcTargetQuery query) {
     record(SEARCH);
     unsigned i=seen.searches++;
     assert(i<4 && query.mode==1 && query.cutoff==0xffff0000u && !query.prefer_priority);
@@ -52,7 +54,7 @@ uint32_t fc_find_target(uint32_t source,FcTargetQuery query) {
     seen.operands[i]=query.value;
     return seen.found[i];
 }
-uint32_t fc_nearest_target(uint32_t source,uint32_t exclude,uint32_t range,uint32_t cutoff) {
+static uint32_t nearest_target(uint32_t source,uint32_t exclude,uint32_t range,uint32_t cutoff) {
     record(NEAREST);
     unsigned i=seen.searches++;
     assert(i<4);
@@ -62,7 +64,7 @@ uint32_t fc_nearest_target(uint32_t source,uint32_t exclude,uint32_t range,uint3
     seen.limits[i]=cutoff;
     return seen.found[i];
 }
-uint32_t fc_launch_shot(const FcShotLaunch *launch) {
+static uint32_t launch_shot(const FcShotLaunch *launch) {
     record(LAUNCH);
     unsigned i=seen.launches++;
     assert(i<3 && launch->subtype==FC_PROJECTILE_CHILD && launch->model==MODEL);
@@ -97,7 +99,7 @@ uint32_t fc_request_effect(uint32_t owner,uint32_t code,const void *overrides,
     }
     return 0;
 }
-void fc_emit_impact(uint8_t selector,uint32_t actor,const void *overrides,uint16_t mask,uint32_t mode) {
+static void impact(uint8_t selector,uint32_t actor,const void *overrides,uint16_t mask,uint32_t mode) {
     record(IMPACT);
     assert(actor==SHOT && !overrides && mode==FC_IMPACT_VARIANT_MODE);
     seen.impact=selector*256u+mask;
@@ -113,20 +115,13 @@ void fc_frame_bounds(uint32_t instance,uint32_t frame) {
     assert(instance==SHOT+PC_ACTOR_MODEL && frame==UINT32_MAX);
     seen.frames++;
 }
-void fc_model_point(const void *pose,const void *point,void *out) {
-    record(CENTER);
-    assert(pose==fc_game_pointer(SHOT+PC_ACTOR_BASIS));
-    assert(point==fc_game_pointer(BOXES+8));
-    assert(out==fc_game_pointer(SHOT+PC_ACTOR_BOUND_CENTER));
-    seen.centers++;
-}
-uint32_t fc_flight_height(uint32_t position) {
+static uint32_t flight_height(uint32_t position) {
     record(FIELD);
     assert(position==SHOT+PC_ACTOR_X);
     seen.heights++;
     return seen.field;
 }
-uint32_t fc_cast_ray(const void *start,const void *end,void *hit,void *height,uint32_t mode) {
+static uint32_t cast_ray(const void *start,const void *end,void *hit,void *height,uint32_t mode) {
     record(RAY);
     assert(!height && !mode && hit);
     memcpy(seen.start,start,sizeof seen.start);
@@ -135,19 +130,16 @@ uint32_t fc_cast_ray(const void *start,const void *end,void *hit,void *height,ui
     seen.rays++;
     return seen.hit;
 }
-uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t normal[3],
+static uint32_t floor_height(const volatile uint32_t point[3],volatile uint32_t normal[3],
                          volatile uint32_t *material,volatile uint32_t *support) {
     record(FLOOR);
-    assert(point==fc_game_pointer(SHOT+PC_ACTOR_X) && !normal && !material && !support);
+    assert(!memcmp((const void *)point,fc_game_pointer(SHOT+PC_ACTOR_X),12) && !normal && !material && !support);
     seen.floors++;
     return seen.floor;
 }
-void fc_initialize_shot(uint32_t actor,const struct FcActorRequest *request) {
-    assert(actor==SHOT && !request);
-}
-void fc_area_damage(const volatile uint32_t point[3],uint32_t amount,uint32_t radius,uint32_t owner) {
+static void area_damage(uint32_t actor,uint32_t amount,uint32_t radius,uint32_t owner) {
     record(BLAST);
-    assert(point==fc_game_pointer(SHOT+PC_ACTOR_X));
+    assert(actor==SHOT);
     seen.damage=amount;
     seen.radius=radius;
     seen.owner=owner;
@@ -159,6 +151,8 @@ uint32_t fc_common_actor_method(FcActorMessage message) {
     return 53;
 }
 
+void fc_start_actor_effect(uint32_t actor) { (void)actor; abort(); }
+
 static void setup(void) {
     memset(&seen,0,sizeof seen);
     memset(fc_game_pointer(SHOT),0,0x10000);
@@ -169,6 +163,9 @@ static void setup(void) {
     fc_set_u16(SHOT+PC_ACTOR_CONTACT_DAMAGE,10);
     fc_set_u32(SHOT+PC_ACTOR_MODEL,MODEL);
     fc_set_u32(MODEL+PC_FLIGHT_MODEL_BOUNDS,BOXES);
+    fc_set_u16(BOXES+8,177);
+    fc_set_u16(BOXES+10,65533);
+    fc_set_u16(BOXES+12,122);
     fc_set_u32(SHOT+PC_FLIGHT_CLIP,CLIP);
     fc_set_u16(SHOT+PC_FLIGHT_ANIM_FRAME,UINT16_MAX);
     fc_set_u16(SHOT+PC_FLIGHT_RANGE,0x280);
@@ -192,7 +189,13 @@ static void setup(void) {
     fc_set_u8(SHOT+PC_ACTOR_DAMAGE_KIND,0xb0);
 }
 static uint32_t send(uint32_t method,uint32_t value) {
-    return fc_shot_method(fc_actor_message(method,SHOT,value,0));
+    uint32_t result=fc_projectile_method(FC_ACTOR_SHOT,fc_actor_message(method,SHOT,value,0));
+    if (method==FC_ACTOR_TICK_METHOD) {
+        record(CENTER);
+        check_projectile_center(SHOT,BOXES+8);
+        ++seen.centers;
+    }
+    return result;
 }
 static void guidance(void) {
     setup();
@@ -242,8 +245,8 @@ static void blinking_target(void) {
     for (int timer=-1;timer<=1;timer++)
     for (unsigned near_target=0;near_target<=1;near_target++) {
         setup();
-        fc_set_u32(PC_PLAYER_ACTORS,NEXT_TARGET);
-        fc_set_u32(PC_PLAYER_ACTORS+4,TARGET);
+        fc_test_set_player(0,NEXT_TARGET);
+        fc_test_set_player(1,TARGET);
         fc_set_u8(NEXT_TARGET+PC_ACTOR_CLASS,FC_CLASS_PLAYER);
         fc_set_u8(TARGET+PC_ACTOR_CLASS,FC_CLASS_PLAYER);
         fc_set_u32(NEXT_TARGET+PC_ACTOR_PLAYER,OTHER_PLAYER);
@@ -270,8 +273,8 @@ static void blinking_target(void) {
         assert(fc_get_u32(SHOT+PC_FLIGHT_MODE)==(release?FC_GUIDANCE_STRAIGHT:FC_GUIDANCE_TRACK));
         assert((int32_t)fc_get_u32(SHOT+PC_FLIGHT_DIRECTION)>0 && (int32_t)seen.end[0]>0);
     }
-    fc_set_u32(PC_PLAYER_ACTORS,0);
-    fc_set_u32(PC_PLAYER_ACTORS+4,0);
+    fc_test_set_player(0,0);
+    fc_test_set_player(1,0);
 }
 static void companions(void) {
     setup();
@@ -317,6 +320,11 @@ static void contacts(void) {
 }
 int main(void) {
     assert(fc_test_world_begin());
+    fc_test_terrain(floor_height,NULL,cast_ray,NULL);
+    fc_test_projectile_events((FcProjectileEvents){
+        .find=find_target,.nearest=nearest_target,.launch=launch_shot,
+        .height=flight_height,.impact=impact,.area=area_damage
+    });
     guidance();
     blinking_target();
     companions();

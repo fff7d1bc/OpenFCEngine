@@ -1,6 +1,8 @@
 /* Synthetic 5 x 5 view with a shared section, one visible tile group,
    a missing height and a folded light grid. */
-#include "rendering/view/terrain.h"
+#include <stdint.h>
+void fc_prepare_terrain(uint32_t z,uint32_t x,uint32_t table,uint32_t basis[9]);
+void fc_draw_terrain(uint32_t z,uint32_t x,uint32_t table,const uint32_t basis[9]);
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/view/rewrite_terrain_packet.h"
 #include "rendering/opengl/wide.h"
@@ -21,7 +23,6 @@ FcRecordPage fc_record_pages[FC_RECORD_PAGES]={
 };
 
 static unsigned views,sections,faces,attempts,limit;
-uint32_t fc_wide_horizontal(uint32_t side) { return side; }
 int fc_wide_margin(void) { return 0; }
 int fc_wide_packet_room(void) { return attempts++<limit; }
 

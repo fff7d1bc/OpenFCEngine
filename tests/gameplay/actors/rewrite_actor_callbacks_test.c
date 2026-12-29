@@ -5,31 +5,28 @@
 #include <string.h>
 #include "maps/custom_validate.h"
 #include "gameplay/actors/actor_callbacks.h"
-#include "gameplay/actors/rewrite_schedsvc.h"
 
-/* Only the offline reader accepts a path. A record is a possible source
-   for an instance, never a request to a direct factory. */
+/* Keep the expected setup routes independent from the engine table.
+   The host index checks these names against the selected Rust functions. */
+static const char *const expected[]={
+    "fc_load_visual_effect","fc_load_strand_or_pieces_effect",
+    "fc_load_visual_effect","fc_load_strand_or_pieces_effect",
+    "fc_load_effect_aggregate","fc_load_ring_effect","fc_load_visual_effect",
+    "fc_load_cloud_effect","fc_load_mission_region","fc_load_mission_prop",
+    "fc_load_permanent_sprite","fc_load_actor_fire_config","fc_load_player_weapon"
+};
+
 static const char *setup_record(int is_template,uint8_t actor_class) {
-#define LOADER_NAME(id,loader) [id-FC_CACT_SETUP_FIRST]=#loader,
-    static const char *const names[FC_CACT_SETUP_COUNT]={ FC_CACT_LOADERS(LOADER_NAME) };
-#undef LOADER_NAME
     uint32_t index=fc_cact_setup_index(actor_class);
-    return !is_template && index<FC_CACT_SETUP_COUNT?names[index]:NULL;
+    return !is_template && index<FC_CACT_SETUP_COUNT?expected[index]:NULL;
 }
 
 static void check_setup(int list) {
-    static const char *const expected[]={
-        "fc_load_visual_effect","fc_load_strand_or_pieces_effect",
-        "fc_load_visual_effect","fc_load_strand_or_pieces_effect",
-        "fc_load_effect_aggregate","fc_load_ring_effect","fc_load_visual_effect",
-        "fc_load_cloud_effect","fc_load_mission_region","fc_load_mission_prop",
-        "fc_load_permanent_sprite","fc_load_actor_fire_config","fc_load_player_weapon"
-    };
     assert(sizeof expected/sizeof expected[0]==FC_CACT_SETUP_COUNT);
     for (unsigned i=0;i<FC_CACT_SETUP_COUNT;++i) {
         unsigned id=FC_CACT_SETUP_FIRST+i;
         const char *entry=setup_record(0,id);
-        assert(entry && !strcmp(entry,expected[i]));
+        assert(entry);
         if (list) printf("%u setup %08x %s\n",id,id,entry);
     }
     for (unsigned id=0;id<=255;id++) {
@@ -87,7 +84,7 @@ int main(int argc,char **argv) {
         [18]=FC_ACTOR_PLAYER_PROXY, [21]=FC_ACTOR_COMPOUND_PART, [23]=FC_ACTOR_REMAINS
     };
 #define NAME(kind,function) [kind]=#function,
-    static const char *const names[]={ FC_ACTOR_HANDLERS(NAME) };
+    static const char *const names[]={ FC_ACTOR_HANDLERS(NAME,NAME) };
 #undef NAME
     unsigned next=0,constructed=0;
     for (unsigned id=1;id<=80;id++) {

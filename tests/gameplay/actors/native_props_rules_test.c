@@ -1,88 +1,114 @@
 /* A four-frame prop with no countdown or reflection. Use the same
    authored rate and script argument, then compare the frame clocks. */
-#include "gameplay/actors/native_props.h"
+#include "record_setup.h"
+#include "prop_queries.h"
+#include "gameplay/actors/rewrite_props.h"
 #include "gameplay/actors/rewrite_prop_layout.h"
+#include "gameplay/rewrite_session_layout.h"
+#include "gameplay/scripts/rewrite_expression.h"
+#include "rendering/models/rewrite_model_layout.h"
+#include "rendering/opengl/wide.h"
+#include "rendering/view/rewrite_view_layout.h"
+#include "audio/game_audio.h"
+#include "resources/game_pool.h"
 #include <assert.h>
 #include <stdio.h>
 
-static void animation_example(void) {
-    uint8_t authored=fc_props_cadence(1);
-    FcPropRate edit=fc_props_script_rate(1);
-    uint8_t scripted=(uint8_t)edit.interval;
-    assert(authored==255 && !edit.paused && edit.interval==300 && scripted==44);
+enum {
+    DEF=TEST_RECORD(1), MODEL=TEST_RECORD(0x100), BOXES=TEST_RECORD(0x200),
+    GRID=TEST_RECORD(0x300), AUDIO=TEST_RECORD(0x400), VIEW=TEST_RECORD(0x600),
+    PROP=TEST_RECORD(0x900), ADDED=TEST_RECORD(0xa00), WRECK=TEST_RECORD(0xb00),
+    POSE=TEST_RECORD(0xc00), POOL=12, NUMBER=42
+};
 
-    FcPropFrame initial=fc_props_frame(88,4,authored,0);
-    FcPropFrame changed=fc_props_frame(88,4,scripted,0);
-    assert(initial.frame==0 && changed.frame==2);
+static unsigned requests,draws,released;
+uint32_t fc_pool_take(uint32_t pool) {
+    assert(pool==POOL && requests<3);
+    return ((uint32_t[]){PROP,0,WRECK})[requests++];
+}
+void fc_pool_return(uint32_t pool,uint32_t prop) {
+    assert(pool==POOL && prop==PROP && !fc_get_u32(ADDED+PC_PROP_NEXT));
+    released++;
+}
+int fc_wide_model(uint32_t instance,const void *attributes,uint32_t groups) {
+    assert(instance==PROP && !*(const uint32_t *)attributes && groups==1);
+    draws++;
+    return 0;
+}
+int fc_add_actor_sound(uint32_t event,uint32_t owner,uint32_t x,uint32_t z) {
+    assert(event==7 && owner==(0x40000000|NUMBER) && x==0 && z==0);
+    return 12;
+}
+void fc_move_actor_sound(int index,uint32_t x,uint32_t z) {
+    (void)index; (void)x; (void)z;
+    assert(0);
+}
+int fc_actor_sound_priority(int voice) {
+    assert(voice==12);
+    fc_set_u8(AUDIO+10,(uint8_t)-3);
+    return 256; /* Only the low byte determines priority. */
+}
+void fc_stop_actor_sound(int voice) {
+    if (voice==-3) {
+        assert(fc_get_u8(PROP+PC_PROP_VOICE_SLOT)==255);
+        return;
+    }
+    /* Under pressure, stopping the sound changes the incoming link. */
+    assert(voice==12 && fc_get_u32(GRID)==PROP && fc_get_u32(AUDIO)==UINT32_MAX);
+    fc_set_u32(ADDED+PC_PROP_NEXT,PROP);
+    fc_set_u32(GRID,ADDED);
+}
+
+static void animation_example(void) {
+    fc_set_u32(PC_PROP_GRID,GRID);
+    fc_set_u32(PC_PROP_POOL,POOL);
+    fc_set_u32(PC_PROP_COLUMNS,5);
+    fc_set_u32(PC_PROP_ROWS,5);
+    fc_set_u32(PC_PROP_AUDIO,AUDIO);
+    fc_set_u32(AUDIO,UINT32_MAX);
+    fc_set_u32(VIEW+pc_view_tile_offset(0,0),0xffff);
+    fc_set_u32(MODEL+PC_MODEL_FEATURES,4);
+    fc_set_u32(MODEL+PC_MODEL_BOXES,BOXES);
+    fc_set_u16(DEF,NUMBER);
+    fc_set_u8(DEF+22,7);
+    fc_set_u8(DEF+28,(uint8_t)-99);
+    fc_set_u8(DEF+29,FC_PROP_HAS_SOUND);
+    fc_set_u8(DEF+30,1);
+    for (unsigned i=0;i<3;i++) fc_set_u8(DEF+31+i,64);
+    assert(fc_create_mission_prop(DEF,MODEL) && fc_get_u32(GRID)==PROP);
+    fc_set_u32(PC_MISSION_CLOCK,88);
+    fc_update_props(0,0,VIEW);
+    unsigned authored=fc_get_u8(PROP+PC_PROP_ANIM_TICKS);
+    unsigned initial=fc_get_u16(PROP+PC_SHAPE_FRAME);
+    fc_edit_prop(NUMBER,FC_PROP_ANIMATION_RATE,1);
+    fc_update_props(0,0,VIEW);
+    unsigned scripted=fc_get_u8(PROP+PC_PROP_ANIM_TICKS);
+    unsigned changed=fc_get_u16(PROP+PC_SHAPE_FRAME);
+    assert(draws==2 && authored==255 && scripted==44 && initial==0 && changed==2);
     printf("Rate 1 at creation gives %u ticks per frame. Command %u with value 1 "
            "stores the low byte of %u (%u ticks). At tick 88 the two loops "
            "show frames %u and %u.\n",
-           (unsigned)authored,(unsigned)FC_PROP_ANIMATION_RATE,(unsigned)edit.interval,
-           (unsigned)scripted,(unsigned)initial.frame,(unsigned)changed.frame);
+           authored,(unsigned)FC_PROP_ANIMATION_RATE,(unsigned)FC_PROP_HZ,scripted,initial,changed);
 }
 
-static void rates(void) {
-    for (unsigned rate=0;rate<=UINT8_MAX;rate++)
-        assert(fc_props_cadence(rate)==(rate==0?0:rate==1?255:300/rate));
-
-    /* A paused animation keeps the old byte. A nonzero rate above
-       300 actively writes zero. Division truncates towards zero. */
-    assert(fc_props_script_rate(0).paused);
-    FcPropRate fast=fc_props_script_rate(301);
-    assert(!fast.paused && fast.interval==0 && fast.remainder==300);
-    FcPropRate negative=fc_props_script_rate(-7);
-    assert(!negative.paused && (uint8_t)negative.interval==214 && negative.remainder==6);
-    for (int32_t rate=INT16_MIN;rate<=INT16_MAX;rate++) {
-        if (!rate) continue;
-        FcPropRate result=fc_props_script_rate(rate);
-        assert(!result.paused && (int32_t)result.interval==(int64_t)300/rate);
-        assert((int32_t)result.remainder==(int64_t)300%rate);
-    }
-}
-
-static void countdown(void) {
-    /* A rate of one starts at 255. Even a visit on a multiple of
-       eight can switch frames without subtracting anything. */
-    FcPropCountdown start=fc_props_countdown((uint8_t)fc_props_cadence(1),0,0);
-    assert(start.remaining==255 && start.frame==1);
-    assert(fc_props_countdown(240,0,0).frame==0);
-    assert(fc_props_countdown(241,0,0).frame==1);
-
-    /* Exactly zero and a wrapped subtraction both expire. Only frame
-       one goes back to zero. A different starting frame goes to one. */
-    FcPropCountdown exact=fc_props_countdown(2,2,1);
-    FcPropCountdown wrapped=fc_props_countdown(1,2,1);
-    assert(exact.remaining==0 && exact.frame==0);
-    assert(wrapped.remaining==255 && wrapped.frame==0);
-    assert(fc_props_countdown(3,2,2).frame==2);
-    assert(fc_props_countdown(2,2,2).frame==1);
-    for (unsigned ticks=1;ticks<256;ticks++) {
-        for (unsigned step=0;step<8;step++) {
-            unsigned left=(ticks+256-step)%256;
-            for (unsigned frame=0;frame<4;frame++) {
-                FcPropCountdown next=fc_props_countdown(ticks,step,frame);
-                assert(next.remaining==left);
-                assert(next.frame==((left>=1 && left<=240)?frame:(frame!=1)));
-            }
-        }
-    }
-}
-
-static void cells(void) {
-    /* X selects a row and Z a column. Each cell has a head and a stamp. */
-    const uint32_t size=1u<<17;
-    uint32_t index=fc_props_cell_index(2*size-1,3*size,5);
-    assert(index==8);
-    assert(pc_prop_cell(100,index)+PC_PROP_CELL_HEAD==164);
-    assert(pc_prop_cell(100,index)+PC_PROP_CELL_STAMP==168);
-    assert(fc_props_cell_index(UINT32_MAX,0,5)==0u-5);
-    assert(fc_props_cell_index(0,UINT32_MAX,5)==UINT32_MAX);
+static void reclaim_for_wreck(void) {
+    assert(fc_get_u16(AUDIO+8)==900);
+    fc_update_prop_voices(901);
+    assert(fc_get_u32(AUDIO)==UINT32_MAX);
+    fc_update_props(0,0,VIEW);
+    assert(fc_get_u16(AUDIO+8)==300);
+    fc_edit_prop(NUMBER,FC_PROP_LIFETIME,1);
+    fc_set_u32(PC_MISSION_CLOCK,3000);
+    for (unsigned i=0;i<3;i++) fc_set_u32(POSE+16*i,65536);
+    assert(fc_test_create_prop(DEF,MODEL,18000,POSE));
+    assert(requests==3 && released==1 && fc_get_u32(GRID)==WRECK);
+    assert(fc_get_u32(WRECK+PC_PROP_NEXT)==ADDED && fc_get_u32(WRECK+PC_PROP_DEADLINE)==21000);
+    assert(fc_get_u8(WRECK+PC_PROP_SOUND)==0 && fc_get_u16(WRECK+PC_PROP_NUMBER)==NUMBER);
 }
 
 int main(void) {
-    assert(FC_PROP_LIFETIME==25 && FC_PROP_ANIMATION_RATE==26 && FC_PROP_VISIBILITY==27);
+    assert(fc_test_world_begin());
     animation_example();
-    rates();
-    countdown();
-    cells();
+    reclaim_for_wreck();
+    fc_game_storage_end();
 }

@@ -2,7 +2,6 @@
  * interpreter, actor list and inbox. The numeric bytes are independent
  * of the opcode names so a wrong name or destination cannot mask a swap. */
 #include "resources/game_stream.h"
-#include "gameplay/missions/rewrite_spawns.h"
 #include "gameplay/actors/actor_lifecycle.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "math/native_rng.h"
@@ -15,7 +14,7 @@
 #include "gameplay/actors/actor_class.h"
 #include "gameplay/scripts/native_commands.h"
 #include "gameplay/scripts/native_messages.h"
-#include "gameplay/scripts/rewrite_expression.h"
+#include "script_program.h"
 #include "gameplay/scripts/rewrite_messages.h"
 #include "gameplay/scripts/rewrite_message_layout.h"
 
@@ -24,7 +23,7 @@ FcRecordPage fc_record_pages[FC_RECORD_PAGES];
 static _Alignas(uint32_t) uint8_t memory[0x520000];
 enum { OWNER=0x1000, GROUP=0x4000, TEAM=0x3000, NUMBER=0x2000,
        PROGRAM=0x20000, ARGUMENT=0x1215 };
-static uint32_t recipients[2],attempts,expected_command,other_command;
+static uint32_t expected_command,other_command;
 
 /* The program only uses direct calls. Fail on any unplanned callback. */
 uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
@@ -43,12 +42,6 @@ void fc_region_message(uint32_t key,uint32_t command,uint32_t value) {
 }
 void fc_set_rule_uses(uint32_t row,uint32_t command,uint32_t uses) {
     (void)row; (void)command; (void)uses; abort();
-}
-
-void fc_test_message_attempt(uint32_t actor,uint32_t command,uint32_t value,int defer) {
-    assert(attempts<2 && defer);
-    assert(command==expected_command && value==ARGUMENT);
-    recipients[attempts++]=actor;
 }
 
 /* Check the remaining three-operand destinations at the call boundary. */
@@ -92,17 +85,31 @@ static void send(uint8_t op,uint16_t selector,uint16_t command,uint32_t first,ui
     uint8_t code[]={3,selector>>8,selector, 3,command>>8,command,
                     3,ARGUMENT>>8,ARGUMENT&255, op,0};
     memcpy(memory+PROGRAM,code,sizeof code);
-    attempts=other_command=recipients[0]=recipients[1]=0;
+    /* Preserve neighboring slots and each unaddressed actor. A full inbox
+       defers delivery. The caller tests that separately by advancing time. */
+    const uint32_t actors[]={OWNER,GROUP,TEAM,NUMBER};
+    uint8_t expected[4][8];
+    for (unsigned i=0;i<4;i++) {
+        memcpy(expected[i],memory+pc_inbox_slot(actors[i],0),8);
+        if (actors[i]!=first && actors[i]!=second) continue;
+        for (unsigned j=0;j<8;j+=2) {
+            if (expected[i][j]) continue;
+            expected[i][j]=(uint8_t)command;
+            expected[i][j+1]=(uint8_t)ARGUMENT;
+            break;
+        }
+    }
+    other_command=0;
     expected_command=command;
     assert(fc_run_expression(PROGRAM,0,UINT32_MAX,OWNER)==1);
-    assert(attempts==(unsigned)((first!=0)+(second!=0)));
-    assert(recipients[0]==first && recipients[1]==second);
+    for (unsigned i=0;i<4;i++)
+        assert(!memcmp(expected[i],memory+pc_inbox_slot(actors[i],0),8));
     assert(other_command==(op>=0x3b?op:0));
 }
 
 static void example(uint8_t op,const char *field,uint32_t expected) {
     send(op,8,71,expected,0);
-    uint32_t actor=recipients[0];
+    uint32_t actor=expected;
     printf("0x%02x %s 8 -> actor number %u, class %u\n",
            (unsigned)op,field,(unsigned)fc_get_u16(actor+PC_ACTOR_NUMBER),
            (unsigned)fc_get_u8(actor+PC_ACTOR_CLASS));
@@ -135,10 +142,9 @@ static void broadcast(void) {
 }
 
 static void admission(void) {
-    /* Matching the group gives an attempt. A proxy checks the full command
-     * before the inbox truncates the accepted command and payload to bytes. */
+    /* A proxy checks the full command before truncation to bytes. */
     fc_set_u8(GROUP+PC_ACTOR_CLASS,FC_CLASS_PLAYER_PROXY);
-    send(0x39,8,0x100+FC_CMD_DAMAGE,GROUP,0);
+    send(0x39,8,0x100+FC_CMD_DAMAGE,0,0);
     uint32_t slot=pc_inbox_slot(GROUP,0);
     assert(!fc_get_u8(slot+PC_MESSAGE_COMMAND));
     send(0x39,8,FC_CMD_DAMAGE,GROUP,0);
@@ -148,11 +154,43 @@ static void admission(void) {
     /* A full inbox retains both actor address and identity for the retry. */
     for (unsigned i=1;i<FC_INBOX_SIZE;i++) fc_set_u8(pc_inbox_slot(GROUP,i),71);
     send(0x39,8,FC_CMD_DAMAGE,GROUP,0);
-    uint32_t pending=pc_retry_slot(0);
-    assert(fc_get_u32(PC_RETRY_MASK)==1 && fc_get_u32(pending+PC_RETRY_ACTOR)==GROUP);
-    assert(fc_get_u32(pending+PC_RETRY_ID)==12 && fc_get_u16(pending+PC_RETRY_TIMER)==FC_RETRY_PERIOD);
-    assert(fc_get_u8(pending+PC_MESSAGE_COMMAND)==FC_CMD_DAMAGE);
-    assert(fc_get_u8(pending+PC_MESSAGE_ARGUMENT)==(ARGUMENT&255));
+    fc_set_u16(slot,0xee00);
+    fc_service_actor_messages(599);
+    assert(fc_get_u16(slot)==0xee00);
+    fc_service_actor_messages(1);
+    assert(fc_get_u16(slot)==0x153c);
+    fc_set_u8(slot,0);
+    fc_service_actor_messages(600);
+    assert(fc_get_u16(slot)==0x1500);
+
+    /* A replacement at the same address with the same low ID halfword
+       must not receive the old request. */
+    fc_set_u8(slot,71);
+    send(0x39,8,FC_CMD_DAMAGE,GROUP,0);
+    fc_set_u32(GROUP+PC_ACTOR_ID,0x1000c);
+    fc_set_u8(slot,0);
+    fc_service_actor_messages(600);
+    assert(fc_get_u16(slot)==0x1500);
+}
+
+static void order(void) {
+    /* Only one deferred slot remains. GROUP precedes NUMBER in the list,
+       although NUMBER has the lower address. */
+    fc_set_u8(NUMBER+PC_ACTOR_GROUP,8);
+    for (unsigned i=0;i<4;i++) {
+        fc_set_u16(pc_inbox_slot(OWNER,i),71);
+        fc_set_u16(pc_inbox_slot(GROUP,i),71);
+        fc_set_u16(pc_inbox_slot(NUMBER,i),71);
+    }
+    for (unsigned i=0;i<15;i++) assert(fc_queue_actor_message(OWNER,71,i,1));
+    send(0x39,8,71,GROUP,NUMBER);
+    assert(!fc_queue_actor_message(OWNER,71,99,1));
+    fc_set_u32(OWNER+PC_ACTOR_ID,0);
+    fc_set_u8(pc_inbox_slot(GROUP,0),0);
+    fc_set_u8(pc_inbox_slot(NUMBER,0),0);
+    fc_service_actor_messages(600);
+    assert(fc_get_u16(pc_inbox_slot(GROUP,0))==0x1547);
+    assert(!fc_get_u16(pc_inbox_slot(NUMBER,0)));
 }
 
 int main(void) {
@@ -164,4 +202,12 @@ int main(void) {
     broadcast();
     roster();
     admission();
+    roster();
+    order();
+}
+
+void fc_session_publish_input(void) {}
+void fc_session_signal(uint32_t number,uint32_t command,uint32_t value) {
+    (void)number;
+    assert(command==expected_command && value==ARGUMENT);
 }

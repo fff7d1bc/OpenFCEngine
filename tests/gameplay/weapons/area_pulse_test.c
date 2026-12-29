@@ -1,15 +1,16 @@
 /* One roster and a live pulse. Actor hits can change the remaining
    targets, enable the forward projection or disable further links. */
+#include "active_slots.h"
 #include "record_setup.h"
 #include "gameplay/weapons/area_pulse.h"
-#include "gameplay/weapons/loadout.h"
+#include "dome_queries.h"
+#include "resources/game_pool.h"
 #include "gameplay/weapons/rewrite_area_layout.h"
 #include "gameplay/weapons/rewrite_pulse_layout.h"
 #include "gameplay/weapons/rewrite_weapon_layout.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "rendering/effects/rewrite_dome_layout.h"
-#include "rendering/effects/strand.h"
-#include "rendering/models/model_draw.h"
+#include "strand_queries.h"
 #include "audio/game_audio.h"
 #include "math/native_rng.h"
 #include "platform/records.h"
@@ -49,7 +50,7 @@ static const Contact cases[]={
     {4096,0,4096,0,BOTH,1,ENABLE_PROJECTION,0,"LALA"}
 };
 static struct {
-    unsigned hits,links,turns,received,cues,sweeps,releases,used;
+    unsigned hits,links,turns,received,cues,releases,used;
     uint32_t values[512];
     char order[128];
     enum Change change;
@@ -58,14 +59,12 @@ static void record(uint32_t value) {
     assert(seen.used<512);
     seen.values[seen.used++]=value;
 }
-void fc_model_socket(uint32_t model,uint32_t slot,void *out) {
-    assert(model==OWNER+PC_ACTOR_MODEL && !slot);
-    uint32_t point[3]={X,Y,Z};
-    memcpy(out,point,sizeof point);
+void fc_release_dome(uint32_t dome) {
+    assert(dome==DOME && !seen.releases);
+    ++seen.releases;
 }
-void fc_sweep_area_weapons(void) { ++seen.sweeps; }
-void fc_release_pulse(uint32_t state) {
-    assert(state==PULSE);
+void fc_pool_free(uint32_t state) {
+    assert(state==PULSE && seen.releases==1);
     ++seen.releases;
 }
 void fc_repeat_sound(uint32_t actor,uint32_t event) {
@@ -108,8 +107,8 @@ uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
     seen.order[seen.hits+seen.links]=message.actor==A?'A':'B';
     if (!seen.hits++) switch (seen.change) {
     case KEEP: break;
-    case SHRINK: fc_set_u32(PC_ACTIVE_COUNT,1); break;
-    case GROW: fc_set_u32(PC_ACTIVE_COUNT,2); break;
+    case SHRINK: fc_test_set_active_count(1); break;
+    case GROW: fc_test_set_active_count(2); break;
     case DISABLE_LINKS: fc_set_u16(PULSE+PC_PULSE_FLAGS,PC_PULSE_ACTIVE); break;
     case ENABLE_PROJECTION: fc_set_u8(DOME+PC_DOME_FLAGS,FC_DOME_FORWARD); break;
     }
@@ -130,6 +129,7 @@ static void actor(uint32_t key,int bx,int bz,int tx) {
 }
 static void setup(Contact c) {
     fc_test_world_clear();
+    fc_test_reset_active();
     memset(&seen,0,sizeof seen);
     seen.change=c.change;
     fc_set_u16(PC_AREA_LAST,UINT16_MAX);
@@ -159,9 +159,9 @@ static void setup(Contact c) {
         fc_set_u8(point+PC_ENDPOINT_FLAGS,0xa0|((c.pending>>i)&1));
         fc_set_u32(point+PC_ENDPOINT_DY,i==2?0u-65536:65536);
     }
-    fc_set_u32(PC_ACTIVE_COUNT,c.count);
-    fc_set_u32(PC_ACTIVE_SLOTS,A);
-    fc_set_u32(PC_ACTIVE_SLOTS+4,B);
+    fc_test_set_active_count(c.count);
+    fc_test_set_active_slot(0,A);
+    fc_test_set_active_slot(1,B);
     actor(A,c.bound_x,c.bound_z,c.target_x);
     actor(B,2048,1024,4096);
 }
@@ -177,9 +177,16 @@ int main(void) {
     assert(fc_test_world_begin());
     for (unsigned i=0;i<sizeof cases/sizeof *cases;i++) {
         setup(cases[i]);
+        /* The sweep drops the stale reference but keeps its saved identity. */
+        const uint32_t node=TEST_RECORD(0x7000);
+        fc_set_u32(PC_AREA_POINTS+PC_AREA_LIST_FIRST,node);
+        fc_set_u32(node+PC_AREA_SOURCE,OWNER);
+        fc_set_u32(node+PC_AREA_SOURCE_ID,0x10000+123);
         fc_tick_area_weapons(0);
         assert(!strcmp(seen.order,cases[i].order));
-        assert(pending()==cases[i].remaining && seen.sweeps==1);
+        assert(pending()==cases[i].remaining);
+        assert(!fc_get_u32(node+PC_AREA_SOURCE));
+        assert(fc_get_u32(node+PC_AREA_SOURCE_ID)==0x10000+123);
         assert(!seen.turns && !seen.cues && !seen.releases);
     }
     setup(cases[5]);
@@ -197,7 +204,7 @@ int main(void) {
     assert(!fc_get_u16(PULSE+PC_PULSE_RADIUS));
     fc_set_u32(OWNER+PC_ACTOR_ID,124);
     fc_tick_area_weapons(8);
-    assert(seen.releases==1 && !fc_get_u32(PC_PULSE_SLOTS));
+    assert(seen.releases==2 && !fc_get_u32(PC_PULSE_SLOTS));
     fc_game_storage_end();
     return 0;
 }

@@ -1,14 +1,22 @@
 #ifndef FC_MOVIE_H
 #define FC_MOVIE_H
 
-/* Playback returns after the clip, a skip, an error or a close request.
-   The presenter handles Help and missing briefings before repainting. */
-void fc_movie_request(const char *name,unsigned x,unsigned y,unsigned w,unsigned h);
-int fc_movie_play(const char *file,const char *path,int x,int y,int w,int h,
-                  int volume,int (*drive)(void),const char *captures);
-int fc_movie_audio_open(int hz);
+/* The decoder borrows the window's renderer through close. Sample and
+   frame callbacks are synchronous and never retain the caller's buffers. */
+struct SDL_Window;
+struct SDL_Rect;
+struct SDL_Renderer;
+typedef struct FcMovie FcMovie;
+typedef struct { struct SDL_Renderer *renderer; int width,height,rate; } FcMovieSource;
+typedef struct { unsigned frames; int ended,error; } FcMovieFrame;
+typedef int (*FcMovieSamples)(float *stereo,unsigned frames,float gain);
+FcMovie *fc_movie_open(struct SDL_Window *window,const char *path,FcMovieSource *source);
+FcMovieFrame fc_movie_start(FcMovie *movie,float gain,double lead_seconds,FcMovieSamples samples);
+FcMovieFrame fc_movie_advance(FcMovie *movie,double seconds);
+int fc_movie_paint(FcMovie *movie,const struct SDL_Rect *box,int standalone,const char *capture);
+void fc_movie_close(FcMovie *movie);
+
 /* Queue the first device period before handing the stream to the mixer. */
-double fc_movie_audio_period_seconds(void);
 int fc_movie_audio_put(const float *stereo,int frames);
 int fc_movie_audio_start(void);
 int fc_movie_audio_pending(void);

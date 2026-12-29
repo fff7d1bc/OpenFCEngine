@@ -1,0 +1,13 @@
+#ifndef FC_NATIVE_EFFECTSVC_H
+#define FC_NATIVE_EFFECTSVC_H
+#include <stdint.h>
+#include "native_effect_bank.h"
+
+enum {
+    FC_FX_REMOVE=1, FC_FX_DELAY_DONE=2, FC_FX_RENEW=4, FC_FX_DEFER=8,
+    FC_FX_MODE_BANK=2, FC_FX_MODE_STOP=4,
+    FC_FX_AT_LAST_REPEAT=8, FC_FX_STOP_WITH_OWNER=16,
+    FC_FX_NO_REPEAT=255, FC_FX_NO_DELAY=65535
+};
+
+#endif

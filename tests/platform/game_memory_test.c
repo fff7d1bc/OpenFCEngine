@@ -2,6 +2,11 @@
 #include <assert.h>
 #include <stdio.h>
 
+uint32_t fc_game_block_size(uint32_t bytes);
+uint32_t fc_game_buffer_size(uint32_t bytes);
+uint32_t fc_game_allocate_buffer(uint32_t bytes);
+void fc_game_release_buffer(uint32_t address);
+
 /* Check both ends of the 32-bit range using independent wide arithmetic. */
 static void check_size(uint32_t bytes) {
     uint64_t expected=bytes?((uint64_t)bytes+15)/16*16:16;

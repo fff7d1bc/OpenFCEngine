@@ -1,13 +1,11 @@
 /* Run a sequence on a flat floor. Character movement owns its state
    across steps, including steps with no directional input. */
-#include "gameplay/player/player_motion.h"
-#include "gameplay/player/native_locomotion.h"
+#include "terrain_queries.h"
+#include "gameplay/rewrite_session_layout.h"
 #include "gameplay/player/rewrite_form_layout.h"
 #include "gameplay/physics/rewrite_motion_layout.h"
-#include "gameplay/physics/player_contact.h"
-#include "gameplay/physics/player_surface.h"
+#include "player_movement.h"
 #include "gameplay/physics/floor.h"
-#include "gameplay/physics/model_contact.h"
 #include "gameplay/physics/terrain_ray.h"
 #include "gameplay/combat/damage.h"
 #include "gameplay/actors/actor_callbacks.h"
@@ -21,8 +19,8 @@
 
 enum { HEIGHT=42000 };
 static uint32_t actor,player;
-static unsigned queries,sweeps,landings,sounds,last_sound;
-uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t normal[3],
+static unsigned queries,sweeps,sounds,last_sound;
+static uint32_t ground(const volatile uint32_t point[3],volatile uint32_t normal[3],
                          volatile uint32_t *material,volatile uint32_t *support) {
     (void)point;
     if (normal) {
@@ -35,45 +33,29 @@ uint32_t fc_floor_height(const volatile uint32_t point[3],volatile uint32_t norm
     return HEIGHT;
 }
 
-void fc_turn_from_contact(uint32_t body) {
-    assert(body==actor);
-    fc_set_u16(actor+PC_ACTOR_HEADING,128);
+static uint32_t walls(FcWallSelection *wall,const void *a,const void *b,void *hit) {
+    (void)a; (void)b; (void)hit;
+    if (++wall->limit==8) ++sweeps;
+    return 0;
 }
-uint32_t fc_landing_damage(uint32_t body,uint32_t speed) {
-    assert(body==actor && speed>0x50000);
-    ++landings;
-    return 17;
+static void observe_hit(uint32_t body,uint32_t amount,uint32_t id) {
+    (void)body; (void)amount; (void)id;
+    assert(0);
 }
-void fc_sweep_player(uint32_t body,uint32_t count) {
-    assert(body==actor && !count);
-    ++sweeps;
+uint32_t fc_surface_player_hit(FcActorMessage message) {
+    (void)message;
+    assert(0); return 0;
 }
 void fc_follow_sound(uint32_t command,uint32_t body) {
     assert(body==actor);
     last_sound=command;
     ++sounds;
 }
-void fc_step_on_surface(uint32_t body,uint32_t material) {
-    (void)body; (void)material;
-    assert(0);
-}
-uint32_t fc_model_overlap(uint32_t a,uint32_t b) {
-    (void)a; (void)b;
-    assert(0); return 0;
-}
-void fc_queue_contact(uint32_t body,uint32_t other,uint32_t hits,uint32_t flags) {
-    (void)body; (void)other; (void)hits; (void)flags;
-    assert(0);
-}
-void fc_player_hit(uint32_t body,uint32_t amount,uint32_t id) {
-    (void)body; (void)amount; (void)id;
-    assert(0);
-}
 uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
     (void)target; (void)message;
     assert(0); return 0;
 }
-uint32_t fc_cast_ray(const void *start,const void *end,void *hit,void *top,uint32_t mode) {
+static uint32_t ceiling(const void *start,const void *end,void *hit,void *top,uint32_t mode) {
     (void)start; (void)end; (void)hit; (void)top; (void)mode;
     assert(0); return 0;
 }
@@ -90,7 +72,8 @@ static void reset(void) {
     fc_set_u32(player+PC_PLAYER_BOX,fc_game_allocate(512));
     fc_set_u32(player+PC_PLAYER_NORMAL_Y,65536);
     fc_set_u8(player+PC_PLAYER_FORM,1);
-    sounds=queries=sweeps=landings=0;
+    fc_set_u16(actor+PC_ACTOR_MAX_HEALTH,400);
+    sounds=queries=sweeps=0;
 }
 
 static void check_hover(void) {
@@ -112,13 +95,14 @@ static void check_hover(void) {
     fc_set_u8(actor+PC_MOTION_TURN_QUEUED,16);
     assert(!fc_hover_player(actor,8,1,FC_INPUT_TURN_RIGHT));
     assert(!fc_get_u8(actor+PC_MOTION_TURN_QUEUED));
-    assert(fc_get_u16(actor+PC_ACTOR_HEADING)==128);
+    /* Turn by one and deflect eight units toward the X wall. */
+    assert(fc_get_u16(actor+PC_ACTOR_HEADING)==13);
 
     reset();
     fc_set_u8(actor+PC_MOTION_FLAGS,FC_WALK_AIRBORNE);
-    fc_set_u32(player+PC_PLAYER_VELOCITY_Y,0u-0x60000);
-    assert(fc_hover_player(actor,8,2,0)==17);
-    assert(landings==1 && sweeps==2 && queries==2);
+    fc_set_u32(player+PC_PLAYER_VELOCITY_Y,0u-0xb0000);
+    assert(fc_hover_player(actor,8,2,0)==291);
+    assert(sweeps==2 && queries==2);
     assert(fc_get_u32(actor+PC_ACTOR_Y)==HEIGHT);
     assert(!(fc_get_u8(actor+PC_MOTION_FLAGS)&FC_WALK_AIRBORNE));
 }
@@ -165,15 +149,19 @@ static void check_walk(void) {
     reset();
     fc_set_u8(player+PC_PLAYER_FORM,0);
     fc_set_u8(actor+PC_MOTION_FLAGS,FC_WALK_AIRBORNE);
-    fc_set_u32(player+PC_PLAYER_VELOCITY_Y,0u-0x60000);
-    assert(fc_walk_player(actor,1,0)==17);
-    assert(landings==1 && sweeps==1 && queries==1);
+    fc_set_u32(player+PC_PLAYER_VELOCITY_Y,0u-0xb0000);
+    assert(fc_walk_player(actor,1,0)==291);
+    assert(sweeps==1 && queries==1);
     assert(fc_get_u32(actor+PC_ACTOR_Y)==HEIGHT);
     assert(fc_get_u8(actor+PC_MOTION_MODE)==FC_WALK_HARD_LANDING);
     assert(fc_get_u8(actor+PC_MOTION_FLAGS)&FC_WALK_LANDED);
 }
 int main(void) {
+    fc_test_motion_hit(observe_hit);
+    fc_test_terrain(ground,NULL,ceiling,walls);
     assert(fc_game_storage_begin());
+    fc_set_u32(PC_PLAYER_COUNT,1);
+    fc_set_u32(PC_SESSION,fc_game_allocate(256));
     fc_set_u32(0x4a3aec,500000);
     fc_set_u32(0x4a3af4,500000);
     uint32_t table=fc_game_allocate(FC_ROOT_COUNT*2);

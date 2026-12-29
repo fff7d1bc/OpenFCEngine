@@ -1,5 +1,4 @@
-/* gcc -std=c17 -Isrc src/maps/custom_validate.c tests/maps/custom_validate_test.c -o <test>
-   <test> [--pa paths...] [--cw paths...] [--invalid paths...] */
+/* Check both picker and actor index paths using synthetic resources. */
 #include "maps/custom_validate.h"
 #include <assert.h>
 #include <stdint.h>

@@ -1,12 +1,13 @@
 /* Run the real weapon loader, loadout, pickup, trigger and shot request
    against synthetic records. Change targets and timers during delivery. */
+#include "active_slots.h"
+#include "camera_queries.h"
 #include "gameplay/weapons/ammunition.h"
 #include "gameplay/weapons/loadout.h"
 #include "gameplay/weapons/player_fire.h"
-#include "gameplay/weapons/projectile_launch.h"
+#include "projectile_requests.h"
 #include "gameplay/weapons/rewrite_dispatch_layout.h"
 #include "gameplay/weapons/rewrite_field_layout.h"
-#include "gameplay/weapons/weapon_effects.h"
 #include "gameplay/actors/actor_class.h"
 #include "gameplay/actors/rewrite_actor_layout.h"
 #include "gameplay/player/rewrite_form_layout.h"
@@ -15,12 +16,11 @@
 #include "input/native_action.h"
 #include "math/native_vector.h"
 #include "platform/records.h"
-#include "rendering/models/model_draw.h"
-#include "rendering/effects/record_pool.h"
+#include "record_pool_queries.h"
 #include "rendering/effects/effect_request.h"
-#include "rendering/effects/dome.h"
+#include "dome_queries.h"
 #include "rendering/view/camera.h"
-#include "resources/actor_data.h"
+#include "actor_setup.h"
 #include "resources/game_pool.h"
 #include "resources/descriptor_list.h"
 #include "resources/effect_catalogue.h"
@@ -95,7 +95,7 @@ void fc_lead_point(const volatile uint32_t origin[3],volatile uint32_t out[3],
        pointer when the moving request finally publishes its target. */
     assert(origin[0]==10 && origin[1]==20 && origin[2]==30 && !speed && !reach);
     assert(replace_target && target[0]==100 && target[1]==200 && target[2]==300);
-    assert(direction==fc_game_pointer(REPLACEMENT+PC_MOTION_DIRECTION) && motion==77);
+    assert(direction[0]==71 && direction[1]==72 && direction[2]==73 && motion==77);
     ++predictions;
     out[0]=1;
     out[1]=2;
@@ -120,7 +120,7 @@ uint32_t fc_launch_shot(const FcShotLaunch *shot) {
     return 0;
 }
 
-void fc_sample_latch(uint32_t buttons,uint32_t latch) {
+static void observe_latch(uint32_t buttons,uint32_t latch) {
     static const unsigned offsets[]={0x3c,0x34,0x4c};
     assert(latches<3 && latch==STATE+offsets[latches]);
     assert(buttons==(latches?latches:FC_PLAYER_GUN|FC_PLAYER_HEAVY));
@@ -178,15 +178,10 @@ uint32_t fc_pool_alloc(uint32_t n,uint32_t k) { (void)n;(void)k;abort(); }
 int fc_create_record_pool(uint32_t p,uint32_t s,unsigned n) { (void)p;(void)s;(void)n;abort(); }
 void fc_release_record_pool(uint32_t p) { (void)p;abort(); }
 void fc_return_record(uint32_t p,uint32_t a,uint32_t b) { (void)p;(void)a;(void)b;abort(); }
-uint32_t fc_create_dome(int16_t size,uint8_t mode) { (void)size;(void)mode;abort(); }
 void fc_release_dome(uint32_t dome) { (void)dome;abort(); }
-int fc_reject_actor_resource(uint32_t item,const char *reason) { (void)item;(void)reason;abort(); }
 uint32_t fc_random_primary(void) { abort(); }
 void fc_insert_permanent_sprite(uint32_t row) { (void)row;abort(); }
-int fc_register_effect(uint32_t item,unsigned size,uint32_t bank) { (void)item;(void)size;(void)bank;abort(); }
-int fc_register_aggregate(uint32_t item) { (void)item;abort(); }
-uint32_t fc_region_layer(int8_t selector) { (void)selector;abort(); }
-int fc_create_prop(const void *d,uint32_t m,uint32_t t,uint32_t p) { (void)d;(void)m;(void)t;(void)p;abort(); }
+int fc_create_mission_prop(uint32_t d,uint32_t m) { (void)d;(void)m;abort(); }
 uint32_t fc_ranked_floor(const volatile uint32_t p[3],int32_t rank) { (void)p;(void)rank;abort(); }
 uint32_t fc_request_effect(uint32_t a,uint32_t b,const void *p,uint32_t c,uint32_t d) {
     (void)a;(void)b;(void)p;(void)c;(void)d;abort();
@@ -204,7 +199,6 @@ uint32_t fc_launch_split(const FcFieldLaunch *l,uint32_t t,const volatile uint32
     (void)l;(void)t;(void)p;(void)s;(void)e;abort();
 }
 uint32_t fc_launch_burst(const FcFieldLaunch *l) { (void)l;abort(); }
-void fc_shot_flash(uint32_t a,uint32_t b) { (void)a;(void)b;abort(); }
 void fc_shot_chain(uint32_t a,uint32_t t,uint32_t m,uint8_t s,uint32_t b) {
     (void)a;(void)t;(void)m;(void)s;(void)b;abort();
 }
@@ -249,10 +243,11 @@ static void load(void) {
     fc_set_u32(TARGET+PC_ACTOR_BOUND_CENTER+4,200);
     fc_set_u32(TARGET+PC_ACTOR_BOUND_CENTER+8,300);
     fc_set_u32(REPLACEMENT+PC_MOTION_SPEED,77);
+    for (unsigned i=0;i<3;i++) fc_set_u32(REPLACEMENT+PC_MOTION_DIRECTION+4*i,71+i);
     fc_set_u8(pc_weapon_id(STATE,GUN),42);
     fc_set_u8(pc_weapon_id(STATE,FC_WEAPON_HEAVY),8);
     fc_set_u8(pc_weapon_id(STATE,FC_WEAPON_SPECIAL),6);
-    assert(fc_load_player_ammo(ACTOR));
+    assert(fc_load_player_ammo(ACTOR).ok);
 }
 static void check(unsigned primary,unsigned boost,unsigned burst,unsigned delay) {
     assert(fc_get_u16(pc_ammo(STATE,GUN,FC_AMMO_PRIMARY))==primary);
@@ -337,6 +332,7 @@ static void actor_fire(void) {
 }
 
 int main(void) {
+    fc_test_camera(NULL,NULL,NULL,observe_latch);
     for (unsigned i=0;i<sizeof ram/65536;i++)
         fc_record_pages[i]=(FcRecordPage){(uint8_t*)ram+65536*i,sizeof ram-65536*i};
     load();
@@ -345,12 +341,12 @@ int main(void) {
     check(9,2,2,0);
     /* The live roster changes between attempts. Nine free slots block a
        shot even when the total capacity is well above the reserve. */
-    fc_set_u32(PC_ACTIVE_COUNT,191);
-    fc_set_u32(0x50e424,200);
+    fc_test_set_active_count(191);
+    fc_test_set_active_limit(200);
     fire(0);
     check(9,2,2,0);
     assert(origins==0 && !sounds);
-    fc_set_u32(PC_ACTIVE_COUNT,190);
+    fc_test_set_active_count(190);
     fc_set_u8(ENTRY+36,13);
     fire(0);
     check(9,2,2,0);
@@ -362,11 +358,11 @@ int main(void) {
     fc_trigger_weapon(ACTOR,GUN);
     check(9,1,1,56);
     assert(origins==2 && shots==1 && directions==1);
-    fc_set_u32(PC_ACTIVE_LIMIT,199);
+    fc_test_set_active_limit(199);
     fire(1);
     check(9,1,1,0); /* Rejected with the final round ready. */
     assert(origins==2 && shots==1 && !predictions);
-    fc_set_u32(PC_ACTIVE_LIMIT,200);
+    fc_test_set_active_limit(200);
     fire(1);
     check(9,0,3,75); /* Boosted reload paid, primary burst restored. */
     assert(predictions==1 && shots==2);
