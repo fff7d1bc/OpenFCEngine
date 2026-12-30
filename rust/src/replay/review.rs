@@ -233,7 +233,9 @@ mod tests {
             marks: [empty; MARKS],
         };
         let label = |tick, letter| {
-            let mut m = Mark { tick, ..empty };
+            // Copy the whole mark. Using `..empty` here crashes rustc 1.93.1.
+            let mut m = empty;
+            m.tick = tick;
             m.text[0] = letter;
             m
         };
