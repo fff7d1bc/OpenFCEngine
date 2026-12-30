@@ -30,15 +30,13 @@ def notes(current, url):
     commits = log.rstrip("\0").split("\0") if log else []
     count = len(commits)
     since = f" since {previous}" if previous else ""
-    print("<details>")
-    print(f"<summary>{count} {'commit' if count == 1 else 'commits'}{since}</summary>\n")
+    print(f"## {count} {'commit' if count == 1 else 'commits'}{since}\n")
     for row in commits:
         sha, subject = row.split("\t", 1)
         # A commit title is plain text, even if it contains Markdown or HTML.
         text = re.sub(r"([\\`*_\[\]~])", r"\\\1", html.escape(subject, quote=False))
         text = text.replace("@", "&#64;")
         print(f"- {text} ([`{sha[:7]}`]({url}/commit/{sha}))")
-    print("\n</details>")
     if previous:
         print(f"\n[Compare {previous} and {current}]({url}/compare/{previous}...{current})")
 
