@@ -32,12 +32,20 @@ game, shared their replays and helped get the controls and timing right.
 
 ## Getting started
 
+The [prebuilt executable](https://github.com/fff7d1bc/OpenFCEngine/releases/latest)
+is for Windows x64. On Linux and macOS you can
+[build the engine natively](#build-from-source).
+
 Put `OpenFCEngine.exe` next to `FCopLAPD.exe` and run `OpenFCEngine.exe`.
 Keep the original EXE around for its nine menu sounds. To upgrade from
 v0.3.0, replace only `OpenFCEngine.exe`. Keep `OpenFCEngine-profile` for
 saves and settings, `OpenFCEngine-replays` for recordings and `controls.txt`
 for keyboard bindings. Older builds may reject new recordings that include
 LAN play or in-game keyboard shortcuts.
+
+For **custom maps** in single-player or split-screen, copy compiled PC
+Precinct Assault maps to `mods/custom_missions` in the game folder.
+Select **Map** until **Custom** appears. **Refresh** rescans the folder.
 
 **Experimental LAN play** supports two players on the six original
 Precinct Assault maps. Use the same build on both computers and a trusted
@@ -68,12 +76,23 @@ It's back in 480p Original, Classic and Enhanced. Both HD presets also
 fix cases where walls showed through moving lifts or parts of a target
 obscured its own explosion. In local play with HD available, open
 **Pause > Compare Appearance** to see the same frame in Original and HD.
+Press **P** to save the current view or **Shift+P** to save both to
+`OpenFCEngine-screenshots`.
 
 Keeping the original activation range means some distant objects can
 still pop into view. Burning debris can still sink into the ground, too.
 In one replay, moving the debris back to ground level changed the
 sequence of random numbers and left the player with less health later
 in the fight, even with identical inputs.
+
+## Reporting a problem
+
+Include the window title, operating system and steps to reproduce the
+problem. Attach `OpenFCEngine-logs/<session>/session.log` from the affected
+run, or both logs for LAN play. If you recorded the match, include the
+replay from `OpenFCEngine-replays`. For visual glitches, press **F8** during
+play to save a frame report beside the log. Use **F9** if you've assigned
+**F8** to a game action.
 
 ## Build from source
 
