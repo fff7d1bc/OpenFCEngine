@@ -224,8 +224,11 @@ mod world;
 #[cfg(not(test))]
 #[panic_handler]
 fn abort_on_panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    let cause = info.message();
     if let Some(at) = info.location() {
-        log!("Engine panic at {}:{}", at.file(), at.line());
+        log!("Engine panic at {}:{}: {cause}", at.file(), at.line());
+    } else {
+        log!("Engine panic: {cause}");
     }
     unsafe extern "C" {
         fn abort() -> !;
