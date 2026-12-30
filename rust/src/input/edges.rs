@@ -85,6 +85,9 @@ impl Desktop {
     /// Capture the side of each modifier before the display sends the
     /// generic key. Ctrl+GUI is reserved by the presenter.
     pub fn bind(&mut self, key: Key, live: bool) {
+        if let Some(results) = &mut self.results {
+            results.key(key);
+        }
         if key.scan == Scan::ESCAPE && key.down && live && !self.held(0x1b) {
             self.edges.pause = true;
         }
@@ -135,6 +138,9 @@ impl Desktop {
     }
 
     pub fn lose_focus(&mut self) -> (usize, usize) {
+        if let Some(results) = &mut self.results {
+            results.blur();
+        }
         self.edges.pause = false;
         self.edges.temporary = false;
         let mut held = 0;

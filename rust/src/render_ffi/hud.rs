@@ -120,7 +120,10 @@ pub(crate) fn board(r: Records<'_>, input: &mut hud::results::AgreedInput) {
     let ballot = false;
     #[cfg(not(feature = "module-tests"))]
     let ballot = crate::lan_ffi::reserved() || crate::replay_ffi::reader::visit::recorded_ballot();
-    hud::results::board(r, ballot.then_some(input), |bytes| {
+    let won = hud::results::board(r, ballot.then_some(input), |bytes| {
         crate::pool_ffi::storage::allocate(bytes, crate::pool::Route::Actor)
     });
+    if !ballot {
+        crate::frontend_ffi::show_results(r, won);
+    }
 }

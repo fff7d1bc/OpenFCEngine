@@ -285,6 +285,7 @@ pub(crate) fn visit(r: Records<'_>, archive: u32) {
         if crate::menu_ffi::close(r) {
             crate::hud::font::select_mode(r);
             play(r, &mut time);
+            crate::input_ffi::with(|d| d.results = None);
         } else {
             r.set_u32(PHASE, LEAVE);
         }

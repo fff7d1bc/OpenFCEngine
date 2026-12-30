@@ -185,6 +185,20 @@ pub(crate) extern "C" fn fc_assisted_progress() -> i32 {
     ui(|u| u.setup.assisted.into())
 }
 
+/// Wait for the first drawn board. A mission can enter the results phase
+/// one presentation before its statistics and winner are available.
+pub(crate) fn show_results(r: Records<'_>, won: bool) {
+    use crate::input_ffi::{session, with};
+    use frontend::{controls::Keyboard, results::Buttons};
+
+    if !session::current().read(r).results(r) || with(|d| d.results.is_some()) {
+        return;
+    }
+    let keys = Keyboard::read(r, r.u32(crate::actors::PLAYER_COUNT) == 2);
+    let custom = slots::chooser::fc_custom_active() != 0;
+    with(|d| d.results = Buttons::new(&keys, won, custom));
+}
+
 pub(crate) fn network(host: bool) {
     crate::log!("frontend dialog={}", if host { 168 } else { 167 });
     #[cfg(not(feature = "module-tests"))]

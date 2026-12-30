@@ -13,6 +13,7 @@ use crate::{
 pub mod controls;
 pub mod display;
 pub mod preferences;
+pub(crate) mod results;
 #[cfg(test)]
 mod tests;
 

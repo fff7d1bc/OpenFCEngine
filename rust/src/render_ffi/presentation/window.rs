@@ -153,6 +153,9 @@ pub(super) unsafe extern "C" fn overlay(
     // a live renderer and a temporary menu texture. The UI supplies a
     // terminated mission title and owns no reference to the returned ribbon.
     unsafe {
+        if phase == BOARD && crate::panel_ffi::draw::local_results(renderer, *dst) {
+            return 1;
+        }
         if ((s.timeline.map && phase == PLAY) || phase == BOARD) && !title.as_c_str().is_empty() {
             let dst = &*dst;
             let surface =

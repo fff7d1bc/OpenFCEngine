@@ -9,6 +9,8 @@ pub(crate) const TABLE: u32 = 0x511c20;
 const ESCAPE: u32 = 0x48afa0;
 pub(crate) const ROW_BYTES: u32 = 8;
 pub(crate) const ROWS: u32 = 16;
+pub(crate) const MAP_SLOT: u32 = 8;
+pub(crate) const CAMERA_SLOT: u32 = 9;
 const POLLS: [(u32, u32); 14] = [
     (0, Actions::FORWARD),
     (1, Actions::BACKWARD),
@@ -19,11 +21,11 @@ const POLLS: [(u32, u32); 14] = [
     (6, published::SPECIAL),
     (7, published::JUMP),
     (5, published::USE),
-    (8, Actions::MAP),
+    (MAP_SLOT, Actions::MAP),
     (10, Actions::LEFT),
     (11, Actions::RIGHT),
     (13, Actions::TARGET),
-    (9, Actions::CAMERA),
+    (CAMERA_SLOT, Actions::CAMERA),
 ];
 
 pub(crate) fn word(r: Records<'_>, player: u32, mut down: impl FnMut(u8) -> bool) -> u32 {

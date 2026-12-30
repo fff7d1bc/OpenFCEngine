@@ -7,12 +7,9 @@ impl<C: Canvas> Paint<'_, C> {
         self.rect(0, 822, 1280, 138, INK);
         self.rect(0, 822, 1280, 2, LINE);
         for row in 0..d.rows {
-            self.button(
-                d.rect(row),
-                d.label(row),
-                f.cursor.focus == row,
-                !d.enabled(row),
-            );
+            let b = d.rect(row);
+            self.button(b, d.label(row), f.cursor.focus == row, !d.enabled(row));
+            self.caption(2 * b.x + b.w, 930, 2 * b.w - 8, d.hint(row), 3, WATER);
         }
         self.caption(640, 930, 1216, d.body, 3, WATER);
     }

@@ -268,7 +268,10 @@ impl Dialog<'_> {
             Page::Join(_) => Rect::new(154, 233 + 50 * row, 332, 36),
             Page::Keypad(_) => Rect::new(82 + 120 * (row % 4), 211 + 49 * (row / 4), 114, 39),
             Page::Lobby(v) => v.rect(self.rows, row),
-            Page::Results => Rect::new(17 + row * 204, 417, 198, 34),
+            Page::Results => {
+                let start = 320 - (self.rows * 204 - 6) / 2;
+                Rect::new(start + row * 204, 417, 198, 34)
+            }
             Page::Home(_) => match row {
                 0..5 => Rect::new(66, 84 + 46 * row, 508, 40),
                 5 => Rect::new(182, 314, 276, 28),

@@ -1,5 +1,7 @@
 /* Synthetic PC font, radio, radar and Assault score table. No mission files. */
 #include "player_slots.h"
+#include "core/play_session.h"
+#include "maps/custom.h"
 #include "gameplay/physics/rewrite_terrain_layout.h"
 #include <string.h>
 #include "platform/records.h"
@@ -35,7 +37,7 @@ enum {
     BRIEF=0x500c00, CACHE=0x500f00, LABELS=0x501000, TITLE=0x501100,
     PACKETS=0x502000, RESULTS=0x4996d4
 };
-static unsigned requests,allocations,visits,tag_count;
+static unsigned requests,allocations,visits,tag_count,footer_setups;
 static int tags[8];
 void fc_wide_hud_next(int side) {
     assert(tag_count<8);
@@ -54,6 +56,16 @@ uint32_t fc_pool_alloc(uint32_t bytes,uint32_t kind) {
     return CACHE;
 }
 void fc_session_pa_result(void) { visits++; }
+
+/* A live local match on a stock map. Only the first board frame needs
+   to choose a label for the primary action. */
+FcInputVisit fc_current_input(void) {
+    return (FcInputVisit){.active=true,.live=true,.started=true};
+}
+int fc_custom_active(void) {
+    footer_setups++;
+    return 0;
+}
 
 /* Same bounds as the 14 by 16 synthetic grid in mission_data_test.
    All cells refer to one section. Trace each selected tile and corner. */
@@ -227,6 +239,7 @@ static void results(void) {
     fc_set_u16(BRIEF+40,19);
     fc_results_board();
     assert(visits==1 && allocations==1 && fc_get_u32(RESULTS)==CACHE);
+    assert(footer_setups==1);
     assert(fc_get_u32(CACHE)==1 && fc_get_u32(CACHE+4)==5 && !fc_get_u32(CACHE+8));
     assert(fc_get_u32(CACHE+12)==42 && fc_get_u32(CACHE+16)==19);
     assert(fc_get_u32(SESSION+PC_SESSION_LEVEL)==3 && !strcmp(fc_game_pointer(TITLE),"LEVEL 03"));
@@ -235,6 +248,7 @@ static void results(void) {
     fc_set_u32(PLAYER+PC_PLAYER_MAP_STATE,0);
     fc_results_board();
     assert(visits==2 && allocations==1 && fc_get_u32(SESSION+PC_SESSION_LEVEL)==3);
+    assert(footer_setups==1);
     assert(fc_get_u32(CACHE+12)==42 && fc_get_u32(PC_PHASE)==FC_PHASE_RELOAD);
 }
 

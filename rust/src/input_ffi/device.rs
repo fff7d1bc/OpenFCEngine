@@ -64,7 +64,8 @@ impl Target for Host<'_> {
             .or_else(|| self.0.mouse_button().map(|(_, x, y)| (x, y)))
             .expect("pointer event");
         let (mut x, mut y) = screen::pointer(x, y);
-        let handled = player().mouse(&mut x, &mut y, code);
+        let handled = player().mouse(&mut x, &mut y, code)
+            || with(|d| d.results.as_mut().is_some_and(|b| b.pointer(action, x, y)));
         (x, y, handled)
     }
     fn request_close(&self) -> bool {

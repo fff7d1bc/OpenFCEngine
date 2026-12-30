@@ -223,6 +223,35 @@ pub(super) fn canvas(renderer: Handle, fit: Rect, paint: impl FnOnce(&mut Brush<
         })
         .unwrap_or(false)
 }
+
+/// The live scoreboard keeps its own clock and shortcut bindings. Paint
+/// over the old prompt in the same viewport that maps pointer events.
+#[cfg(not(feature = "module-tests"))]
+pub(crate) fn local_results(renderer: Handle, fit: Rect) -> bool {
+    use crate::input_ffi::pad;
+
+    let Some(buttons) = crate::input_ffi::with(|d| d.results) else {
+        return false;
+    };
+    let footer = if pad::connected() && pad::direct() {
+        buttons.footer.with_pad(pad::layout())
+    } else {
+        buttons.footer
+    };
+    let painted = canvas(renderer, fit, |brush| {
+        Paint(brush).draw(&Frame {
+            dialog: &footer.view(),
+            cursor: &buttons.cursor,
+            connected: false,
+            build: &[],
+        });
+    });
+    if !painted {
+        crate::input_ffi::with(|d| d.results = None);
+    }
+    painted
+}
+
 fn capture(renderer: Handle, fit: Rect) {
     let path = host::capture_path();
     // SAFETY: read back this renderer and own both new surfaces until

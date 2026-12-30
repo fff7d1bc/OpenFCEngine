@@ -177,7 +177,7 @@ fn key_name([device, code]: Binding) -> Text<16> {
 
 pub const UNUSED: u8 = u8::MAX;
 const ACTIONS: u8 = 10;
-const BUTTONS: [&str; 12] = [
+pub(super) const BUTTON_NAMES: [&str; 12] = [
     "A",
     "B",
     "X",
@@ -197,7 +197,7 @@ impl Pad {
     }
     pub fn label(&self, action: u8) -> &'static str {
         self.button(action)
-            .map_or("UNMAPPED", |index| BUTTONS[index])
+            .map_or("UNMAPPED", |index| BUTTON_NAMES[index])
     }
     pub fn unbind(&mut self, action: u8) -> bool {
         if self.unbound().is_none() || action >= ACTIONS {

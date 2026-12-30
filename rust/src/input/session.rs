@@ -36,7 +36,7 @@ impl Visit {
         !self.playback && self.active && !self.leaving && (r.u32(ROLE) as i32) < 0
     }
 
-    fn results(self, r: Records<'_>) -> bool {
+    pub(crate) fn results(self, r: Records<'_>) -> bool {
         self.live && self.local(r) && r.u32(PHASE) == BOARD && r.u8(SAVE_MODE) == ASSAULT
     }
 

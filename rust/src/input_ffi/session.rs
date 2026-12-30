@@ -171,6 +171,9 @@ impl Session for Host {
 pub(crate) fn collect(r: Records<'_>, visit: Visit) {
     if !wide::running() {
         session::collect(r, visit, &Host);
+        if visit.results(r) && super::with(|d| d.results.as_mut().is_some_and(|b| b.merge(r))) {
+            crate::panel_ffi::click();
+        }
     }
 }
 

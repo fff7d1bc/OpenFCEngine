@@ -3,7 +3,7 @@
 //! drains older messages and suppresses further posts.
 use super::edges::Edges;
 use super::keyboard::{self, Shortcuts};
-use crate::records::Records;
+use crate::{frontend::results::Buttons, records::Records};
 
 const PRESSED: u8 = 0x80;
 const TOGGLED: u8 = 1;
@@ -32,6 +32,7 @@ pub struct Desktop {
     width: i32,
     height: i32,
     pointer: (i32, i32),
+    pub(crate) results: Option<Buttons>,
     queue: [Option<Event>; CAPACITY],
     head: usize,
     count: usize,
@@ -48,6 +49,7 @@ impl Desktop {
             width: 0,
             height: 0,
             pointer: (0, 0),
+            results: None,
             queue: [None; CAPACITY],
             head: 0,
             count: 0,
@@ -56,6 +58,7 @@ impl Desktop {
         }
     }
     pub fn begin(&mut self, width: i32, height: i32) {
+        self.results = None;
         self.width = width;
         self.height = height;
         self.head = 0;

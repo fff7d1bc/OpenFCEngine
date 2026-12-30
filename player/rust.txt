@@ -261,6 +261,7 @@ rust/src/frontend.rs
 rust/src/frontend/controls.rs
 rust/src/frontend/display.rs
 rust/src/frontend/preferences.rs
+rust/src/frontend/results.rs
 rust/src/frontend/tests.rs
 rust/src/frontend_ffi.rs
 rust/src/frontend_ffi/address.rs

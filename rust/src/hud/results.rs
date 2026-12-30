@@ -204,11 +204,12 @@ impl AgreedInput {
     }
 }
 
+/// Draw the board and report whether the first pilot won.
 pub(crate) fn board(
     r: Records<'_>,
     ballot: Option<&mut AgreedInput>,
     allocate: impl FnOnce(u32) -> u32,
-) {
+) -> bool {
     begin(r, allocate);
     let first = player(r, r.player_key(0));
     let second = if r.u32(CAPTAIN) != 0 {
@@ -250,6 +251,7 @@ pub(crate) fn board(
         r.set_u32(PHASE, phase);
     }
     r.set_u32(cache, 1);
+    r.u32(cache + 8) == 0
 }
 
 #[cfg(test)]
@@ -350,10 +352,11 @@ mod tests {
             empty_board_scripts(r);
             r.write_bytes(0x487200, &[64, 27]);
             r.set_u16(pilot, 42);
-            board(r, None, |count| {
+            let won = board(r, None, |count| {
                 assert_eq!(count, 200);
                 cache
             });
+            assert!(won);
             assert_eq!((r.u32(cache), r.u32(cache + 12)), (1, 42));
             assert_eq!(r.u32(session + 76), 3);
             assert_eq!(r.u16(0x505100 + 6), u16::from_le_bytes(*b"03"));
