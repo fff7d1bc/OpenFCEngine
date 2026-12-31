@@ -30,8 +30,9 @@ impl Storage for Pool {
         self.calls.borrow_mut().push(2);
         self.mesh
     }
-    fn release_dome(&self, _: Records<'_>, key: u32) {
+    fn release_dome(&self, r: Records<'_>, key: u32) {
         assert_eq!(key, DOME);
+        assert_eq!(r.u32(SLOTS), PULSE);
         self.calls.borrow_mut().push(3);
     }
     fn create_pool(&self, _: Records<'_>, key: u32, stride: u32, count: u32) {
@@ -71,6 +72,30 @@ fn failed_dome_frees_its_state_without_publishing_a_slot() {
             &*pool.calls.borrow(),
             &[POINTS, CHAINS, 1, 1, 2, 4, 1, 2, POINTS, CHAINS, 3, 4]
         );
+    });
+}
+
+#[test]
+fn ended_pulses_cannot_be_drawn_or_released_again() {
+    equipped(|r, actor| {
+        let pool = Pool {
+            state: PULSE,
+            mesh: DOME,
+            ..Pool::default()
+        };
+        begin(r, &pool);
+        assert_eq!(reserve(r, &pool, actor, 1), Some(PULSE));
+        r.set_u16(PULSE + FLAGS, u16::from(ACTIVE));
+        let mut drawn = Vec::new();
+        visible(r, |dome, _, _, _| drawn.push(dome));
+        end(r, &pool);
+        visible(r, |dome, _, _, _| drawn.push(dome));
+        assert_eq!(drawn, [DOME]);
+        assert_eq!(r.u32(SLOTS), 0);
+
+        pool.calls.borrow_mut().clear();
+        end(r, &pool);
+        assert_eq!(&*pool.calls.borrow(), &[POINTS, CHAINS]);
     });
 }
 

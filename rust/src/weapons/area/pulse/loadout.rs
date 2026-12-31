@@ -43,6 +43,7 @@ pub fn end(r: Records<'_>, host: &impl Storage) {
         let key = r.u32(slot);
         if key != 0 {
             release(r, host, key);
+            r.set_u32(slot, 0);
         }
     }
 }

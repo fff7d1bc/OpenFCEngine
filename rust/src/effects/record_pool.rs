@@ -44,6 +44,9 @@ impl RecordPool {
         if first != 0 {
             free(first);
             r.set_u32(self.0, 0);
+            // A failed allocation on the next visit leaves both heads untouched.
+            r.set_u32(self.0 + ACTIVE, 0);
+            r.set_u32(self.0 + FREE, 0);
         }
     }
 
@@ -98,6 +101,29 @@ mod tests {
                 0
             }));
             assert_eq!([0, 4, 8].map(|i| r.u32(POOL.0 + i)), [0, 123, 123]);
+        });
+    }
+
+    #[test]
+    fn failed_recreation_cannot_reuse_records_from_the_previous_visit() {
+        fixture(POOL.0, 256, |r| {
+            assert!(POOL.create(r, 48, 2, |_| FIRST));
+            assert_eq!(POOL.take(r), FIRST);
+            POOL.release(r, |key| {
+                assert_eq!(key, FIRST);
+                assert_eq!(r.u32(POOL.0 + ACTIVE), FIRST);
+                assert_eq!(r.u32(POOL.0 + FREE), FIRST + 48);
+            });
+
+            assert!(!POOL.create(r, 48, 2, |_| 0));
+            assert_eq!(POOL.take(r), 0);
+            assert_eq!(r.u32(POOL.0 + ACTIVE), 0);
+
+            let next = FIRST + 96;
+            assert!(POOL.create(r, 48, 2, |_| next));
+            assert_eq!(POOL.take(r), next);
+            assert_eq!(POOL.take(r), next + 48);
+            assert_eq!(POOL.take(r), 0);
         });
     }
 
