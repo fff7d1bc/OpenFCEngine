@@ -10,7 +10,6 @@ tests/component_queries.h
 tests/contact_boxes.h
 tests/core/play_session.h
 tests/dome_queries.h
-tests/effect_pose_queries.h
 tests/flight_queries.h
 tests/fragment_queries.h
 tests/gameplay/actors/active_roster.h

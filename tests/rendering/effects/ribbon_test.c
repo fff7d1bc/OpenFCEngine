@@ -11,7 +11,6 @@ void fc_draw_ribbons(uint32_t first,const void *eye);
 #include "record_pool_queries.h"
 #include "sprite_queries.h"
 #include "rendering/effects/effect_callbacks.h"
-#include "effect_pose_queries.h"
 #include "rendering/effects/native_effectsvc.h"
 #include "rendering/view/rewrite_view_layout.h"
 #include "rendering/opengl/local_lights.h"
@@ -68,11 +67,8 @@ void fc_light_trail(uint32_t owner,struct fc_light_position position,uint32_t co
 static void start(void) {
     fc_set_u32(OWNER+PC_FX_DEFINITION,IMAGE);
     assert(fc_create_record_pool(OWNER+PC_RIBBON_POOL,PC_LEAF_BYTES,PC_RIBBON_LEAVES));
-    assert(fc_effect_source_pose(OWNER)==OWNER+PC_FX_POSE);
     fc_set_u32(OWNER+PC_FX_ATTACHMENT,LINK);
-    assert(fc_effect_source_pose(OWNER)==LINK+4);
     fc_set_u32(LINK+PC_FX_LINK_SOURCE,SOURCE);
-    assert(fc_effect_source_pose(OWNER)==SOURCE+4);
     fc_set_u32(LINK+PC_FX_LINK_HANDLER,HANDLER);
     fc_set_u32(HANDLER+4,FC_FX_POINT);
     fc_set_u32(SOURCE+48,65536);

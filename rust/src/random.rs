@@ -45,10 +45,23 @@ const _: () = {
 
 // Only borrow the live rings for one operation. In particular, a target
 // search can resume its walk immediately after a draw.
+#[cfg(not(test))]
 static GAME: State<Streams> = State::new(Streams::INITIAL);
 
+// Each concurrent Rust fixture owns a game. Its callers still share
+// both streams and the same check for reentrant draws.
+#[cfg(test)]
+std::thread_local! {
+    static GAME: State<Streams> = const { State::new(Streams::INITIAL) };
+}
+
 fn access<T>(f: impl FnOnce(&mut Streams) -> T) -> T {
-    GAME.try_with(f).expect("nested access to game randomness")
+    let borrow = |game: &State<Streams>| game.try_with(f);
+    #[cfg(not(test))]
+    let result = borrow(&GAME);
+    #[cfg(test)]
+    let result = GAME.with(borrow);
+    result.expect("nested access to game randomness")
 }
 
 pub fn seed(seed: u32) {

@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod camera;
 pub mod clips;
+pub mod clock;
 pub mod contacts;
 pub mod effects;
 pub mod factory;
@@ -16,7 +17,6 @@ pub mod mainmenu;
 pub mod messages;
 pub mod mounts;
 pub mod player;
-pub mod pose;
 pub mod projectile;
 pub mod props;
 pub mod random;

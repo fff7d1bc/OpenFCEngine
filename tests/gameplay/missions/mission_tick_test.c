@@ -176,9 +176,6 @@ void fc_finish_actor_update(void) {
 
 #include "platform/mission_clock.h"
 uint64_t fc_monotonic_us(void) { return 0; }
-void fc_clock_pause(FcMissionClock *c,uint64_t us) { (void)c; (void)us; }
-void fc_clock_resume(FcMissionClock *c,uint64_t us) { (void)c; (void)us; }
-uint32_t fc_play_ticks(const FcMissionClock *c,uint64_t us) { (void)c; (void)us; return 0; }
 unsigned fc_replay_map_clock(unsigned live) { return live; }
 void fc_enable_sound(int enabled) { assert(enabled); }
 void fc_clear_sound(void) {}

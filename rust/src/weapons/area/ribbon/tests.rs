@@ -1,5 +1,5 @@
 use super::*;
-use crate::records::fixture;
+use crate::{actors::fields, records::fixture};
 
 const NODE: u32 = 0x4b0000;
 const GUN: u32 = NODE + 0x100;
@@ -18,8 +18,9 @@ struct Log {
 }
 
 impl Effects for Log {
-    fn impact(&mut self, _: Records<'_>, _: u32, actor: Actor, impact: Impact) {
+    fn impact(&mut self, r: Records<'_>, _: u32, actor: Actor, impact: Impact) {
         assert_eq!(impact.source, GUN);
+        assert_eq!(impact.id, u32::from(r.u16(GUN + fields::NUMBER)));
         self.hits.push(actor.key());
     }
 }
@@ -70,10 +71,11 @@ fn the_named_recipient_can_receive_a_second_hit_before_stop() {
     fixture(0x4a0000, 0x80000, |r| {
         let mut log = Log::default();
         r.set_u32(PLAYER_COUNT, 1);
-        r.set_u8(GUN + 22, PLAYER);
-        r.set_u32(GUN + 8, 0x11010);
-        r.set_u32(ENEMY + 8, 0x31010);
-        r.set_u8(ENEMY + 22, 25);
+        r.set_u8(GUN + fields::CLASS, PLAYER);
+        r.set_u16(GUN + fields::NUMBER, 0x9005);
+        r.set_u32(GUN + fields::ID, 0x11010);
+        r.set_u32(ENEMY + fields::ID, 0x31010);
+        r.set_u8(ENEMY + fields::CLASS, 25);
         r.active().set_count(1);
         r.active().set(0, Actor::at(ENEMY));
         Shot {

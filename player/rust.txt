@@ -212,6 +212,7 @@ rust/src/effects/particles/glow.rs
 rust/src/effects/particles/tests.rs
 rust/src/effects/particles/tint.rs
 rust/src/effects/pose.rs
+rust/src/effects/pose/tests.rs
 rust/src/effects/proximity.rs
 rust/src/effects/record_pool.rs
 rust/src/effects/request.rs
@@ -416,6 +417,7 @@ rust/src/module_tests.rs
 rust/src/module_tests/audio.rs
 rust/src/module_tests/camera.rs
 rust/src/module_tests/clips.rs
+rust/src/module_tests/clock.rs
 rust/src/module_tests/contacts.rs
 rust/src/module_tests/effects.rs
 rust/src/module_tests/factory.rs
@@ -433,7 +435,6 @@ rust/src/module_tests/mounts.rs
 rust/src/module_tests/panel.rs
 rust/src/module_tests/panel_input.rs
 rust/src/module_tests/player.rs
-rust/src/module_tests/pose.rs
 rust/src/module_tests/preferences.rs
 rust/src/module_tests/profile.rs
 rust/src/module_tests/projectile.rs

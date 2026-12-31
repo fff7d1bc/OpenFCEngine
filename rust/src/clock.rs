@@ -118,12 +118,48 @@ mod tests {
 
     #[test]
     fn resume_excludes_only_the_paused_interval() {
-        let (mut clock, seed) = Clock::start(0x80000001);
-        assert_eq!(seed, 1);
-        clock.pause(0x80000001 + 80000);
-        clock.resume(0x80000001 + 180000);
-        assert_eq!(clock.play(0x80000001 + 180000), 24);
-        assert_eq!(clock.real(0x80000001 + 180000), 54);
+        for (base, expected_seed) in [(0x8000_0001, 1), (0x1_8765_4321, 0x0765_4321)] {
+            let (mut clock, seed) = Clock::start(base);
+            assert_eq!(seed, expected_seed);
+            assert_eq!(clock.play(base), 0);
+            assert_eq!(clock.real(base + 26_666), 7);
+            assert_eq!(clock.play(base + 26_667), 8);
+            assert_eq!(clock.play(base + 80_000), 24);
+            clock.pause(base + 80_000);
+            clock.resume(base + 180_000);
+            assert_eq!(clock.play(base + 180_000), 24);
+            assert_eq!(clock.real(base + 180_000), 54);
+        }
+    }
+
+    #[test]
+    fn seeking_after_a_pause_changes_only_this_visits_play_time() {
+        let base = 0x1_8765_4321;
+        let (mut clock, _) = Clock::start(base);
+        let (other, seed) = Clock::start(0x8000_0000);
+        assert_eq!(seed, 0);
+        clock.pause(base + 80_000);
+        clock.resume(base + 180_000);
+        clock.seek(base + 200_000, 0);
+        assert_eq!(clock.play(base + 200_000), 0);
+        assert_eq!(clock.play(base + 226_667), 8);
+        clock.seek(base + 230_000, -3);
+        assert_eq!(clock.play(base + 230_000), (-3i32) as u32);
+        assert_eq!(clock.play(base + 240_000), 0);
+        assert_eq!(clock.real(base + 240_000), 72);
+        assert_eq!(other.play(0x8000_0000 + 1_000_000), 300);
+    }
+
+    #[test]
+    fn every_eight_tick_frame_starts_on_its_first_whole_microsecond() {
+        let base = 0x8000_0000;
+        let (clock, _) = Clock::start(base);
+        // Three frames take 80 ms. Check both sides of each boundary for 100 seconds.
+        for frame in 1..=3750u32 {
+            let due = base + (u64::from(frame) * 80_000).div_ceil(3);
+            assert_eq!(clock.play(due - 1), 8 * frame - 1, "before frame {frame}");
+            assert_eq!(clock.play(due), 8 * frame, "at frame {frame}");
+        }
     }
 
     #[test]

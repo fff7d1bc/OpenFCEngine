@@ -8,7 +8,7 @@ tests/gameplay/player/camera_options_test.c
 tests/gameplay/actors/native_actor_selection_rules_test.c
 tests/gameplay/actors/vehicle_contact_test.c rust/src/actors/vehicle.rs rust/src/damage.rs rust/src/random.rs
 tests/gameplay/actors/native_actorsvc_rules_test.c
-tests/platform/native_clocksvc_rules_test.c rust/src/clock.rs
+tests/platform/native_clocksvc_rules_test.c rust/src/clock.rs rust/src/module_tests/clock.rs
 tests/gameplay/scripts/native_commands_rules_test.c rust/src/actors/commands.rs
 tests/gameplay/physics/native_contact_rules_test.c
 tests/input/native_controls_rules_test.c rust/src/input/buttons.rs rust/src/input_ffi/pad/exports.rs
@@ -21,7 +21,6 @@ tests/math/native_integer_rules_test.c
 tests/rendering/effects/native_lighting_rules_test.c rust/src/terrain/lighting.rs
 tests/resources/native_loadsvc_rules_test.c
 tests/gameplay/combat/native_lock_rules_test.c rust/src/targeting.rs
-tests/platform/mission_clock_test.c rust/src/clock.rs
 tests/resources/native_mediaops_rules_test.c
 tests/gameplay/scripts/rewrite_selector_test.c rust/src/scripts.rs rust/src/actors/messages.rs
 tests/gameplay/missions/native_missionlife_rules_test.c
@@ -97,7 +96,6 @@ tests/gameplay/actors/actor_factory_test.c rust/src/actors/factory.rs rust/src/a
 tests/resources/level_sections_test.c rust/src/catalogue/channels.rs rust/src/terrain/lighting.rs rust/src/terrain/sections.rs rust/src/catalogue/materials.rs rust/src/catalogue_ffi/definitions.rs rust/src/pool.rs rust/src/catalogue/descriptors.rs tests/game_memory.c rust/src/records/storage.rs rust/src/random.rs
 tests/gameplay/player/player_ground_test.c rust/src/movement/drive.rs tests/game_memory.c rust/src/records/storage.rs
 tests/gameplay/player/player_camera_test.c rust/src/player/setup.rs tests/game_memory.c rust/src/records/storage.rs rust/src/camera.rs rust/src/recovery.rs rust/src/defaults.rs
-tests/rendering/effects/effect_pose_test.c rust/src/effects/pose.rs rust/src/random.rs tests/game_memory.c rust/src/records/storage.rs
 tests/gameplay/weapons/projectile_launch_test.c rust/src/weapons/launch.rs
 tests/gameplay/physics/player_surface_test.c rust/src/movement/drive.rs tests/game_memory.c rust/src/records/storage.rs
 tests/rendering/effects/sprite_grid_test.c rust/src/sprites.rs rust/src/sprites/grid.rs rust/src/sprites/placement.rs rust/src/sprites/palette.rs rust/src/sprites/draw.rs rust/src/sprites/image.rs rust/src/render/projection.rs rust/src/actors/props/placement.rs rust/src/pool.rs tests/game_memory.c rust/src/records/storage.rs rust/src/random.rs rust/src/defaults.rs

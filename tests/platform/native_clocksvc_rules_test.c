@@ -1,10 +1,31 @@
-/* Compare the public clock to independent binary64 steps using synthetic
+/* Compare the mission clock to independent binary64 steps using synthetic
    timestamps only. Exercise signed inputs and both sides of a seek. */
-#include "platform/mission_clock.h"
 #include <assert.h>
 #include <fenv.h>
 #include <math.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
+
+typedef struct {
+    double real_origin;
+    double play_origin;
+    double paused_at;
+} FcMissionClock;
+typedef struct {
+    FcMissionClock clock;
+    uint32_t seed;
+} FcClockStart;
+_Static_assert(sizeof(FcMissionClock)==24 && _Alignof(FcMissionClock)==8 &&
+               offsetof(FcMissionClock,play_origin)==8 && offsetof(FcMissionClock,paused_at)==16,
+               "binary64 mission clock layout");
+_Static_assert(sizeof(FcClockStart)==32 && offsetof(FcClockStart,seed)==24,
+               "mission clock and initial seed layout");
+
+FcClockStart fc_clock_start(uint64_t us);
+FcMissionClock fc_clock_seek(FcMissionClock clock,uint64_t us,int32_t ticks);
+uint32_t fc_play_ticks(FcMissionClock clock,uint64_t us);
+uint32_t fc_real_ticks(FcMissionClock clock,uint64_t us);
 
 static int64_t signed64(uint64_t u) {
     if (u<=INT64_MAX) return (int64_t)u;
@@ -17,18 +38,18 @@ static uint32_t expected(double elapsed) {
 }
 
 static void check_raw(uint64_t bits) {
-    FcMissionClock clock;
     volatile double now=(double)signed64(bits);
-    uint32_t seed=fc_clock_start(&clock,bits);
+    FcClockStart start=fc_clock_start(bits);
+    FcMissionClock clock=start.clock;
     assert(clock.real_origin==now && clock.play_origin==now && !clock.paused_at);
-    assert(seed==(uint32_t)(now-floor(now*0x1p-31)*0x1p31));
+    assert(start.seed==(uint32_t)(now-floor(now*0x1p-31)*0x1p31));
     int32_t seek=(int32_t)(bits>>32);
     volatile double first=(double)seek*10000.;
     volatile double offset=first*(1./3.);
-    fc_clock_seek(&clock,bits,seek);
-    assert(clock.play_origin==now-offset);
-    assert(fc_play_ticks(&clock,bits)==expected(now-clock.play_origin));
-    assert(fc_real_ticks(&clock,0)==expected(-now));
+    clock=fc_clock_seek(clock,bits,seek);
+    assert(clock.play_origin==now-offset && clock.real_origin==now && !clock.paused_at);
+    assert(fc_play_ticks(clock,bits)==expected(now-clock.play_origin));
+    assert(fc_real_ticks(clock,0)==expected(-now));
 }
 
 int main(void) {
@@ -49,15 +70,15 @@ int main(void) {
         int64_t value=signed64(bits)/INT64_C(65536);
         double x=(double)value+0.625;
         FcMissionClock clock={-x,x,0.};
-        assert(fc_play_ticks(&clock,0)==expected(-x));
-        assert(fc_real_ticks(&clock,0)==expected(x));
+        assert(fc_play_ticks(clock,0)==expected(-x));
+        assert(fc_real_ticks(clock,0)==expected(x));
         volatile double first=x*3.;
         volatile double result=first*0.0001;
         if (result!=x*0.0003) ++split;
     }
     assert(split>10000);
     FcMissionClock invalid={NAN,INFINITY,0.};
-    assert(!fc_real_ticks(&invalid,0) && !fc_play_ticks(&invalid,0));
+    assert(!fc_real_ticks(invalid,0) && !fc_play_ticks(invalid,0));
     assert(fegetround()==mode);
     puts("262144 signed raw counters and seeks, 524288 fractional samples");
     return 0;

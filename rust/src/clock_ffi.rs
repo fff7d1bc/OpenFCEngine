@@ -1,7 +1,5 @@
 //! The game thread samples the host clock by value. Wait calibration
 //! survives menu transitions, while each visit owns its own timeline.
-#[cfg(feature = "module-tests")]
-use crate::clock::Clock;
 use crate::mission::flow::frame;
 
 #[cfg(not(feature = "module-tests"))]
@@ -117,49 +115,4 @@ impl frame::Source for Host {
         #[cfg(not(feature = "module-tests"))]
         crate::lan_ffi::between_turns();
     }
-}
-
-#[cfg(feature = "module-tests")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fc_clock_start(clock: *mut Clock, us: u64) -> u32 {
-    let (fresh, seed) = Clock::start(us);
-    // SAFETY: the caller supplies exclusive, aligned storage. This is
-    // the only operation that may receive an uninitialized clock.
-    unsafe { clock.write(fresh) };
-    seed
-}
-
-#[cfg(feature = "module-tests")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fc_clock_pause(clock: *mut Clock, us: u64) {
-    // SAFETY: the caller owns this initialized clock for the duration.
-    unsafe { (*clock).pause(us) }
-}
-
-#[cfg(feature = "module-tests")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fc_clock_resume(clock: *mut Clock, us: u64) {
-    // SAFETY: the caller owns this initialized clock for the duration.
-    unsafe { (*clock).resume(us) }
-}
-
-#[cfg(feature = "module-tests")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fc_clock_seek(clock: *mut Clock, us: u64, position: i32) {
-    // SAFETY: the caller owns this initialized clock for the duration.
-    unsafe { (*clock).seek(us, position) }
-}
-
-#[cfg(feature = "module-tests")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fc_play_ticks(clock: *const Clock, us: u64) -> u32 {
-    // SAFETY: the initialized clock remains readable throughout the call.
-    unsafe { (*clock).play(us) }
-}
-
-#[cfg(feature = "module-tests")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fc_real_ticks(clock: *const Clock, us: u64) -> u32 {
-    // SAFETY: the initialized clock remains readable throughout the call.
-    unsafe { (*clock).real(us) }
 }
