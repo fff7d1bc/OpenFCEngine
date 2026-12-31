@@ -2,7 +2,7 @@
 //! shared data and optional maps after those nine ranges pass validation.
 use crate::{
     game_files::Path,
-    game_files_ffi::paths,
+    game_files_ffi::paths::{OpenError, ReadFile},
     sound_bank::Status as Audio,
     sound_bank_ffi,
     stock::{self, Kind, Status},
@@ -13,7 +13,6 @@ unsafe extern "C" {
     fn fc_stream_digest(stream: *mut c_void, actual: *mut u8) -> i32;
     fn fc_open_desktop(probe: i32, identity: *mut u8) -> i32;
     fn fc_startup_notice(probe: i32, detail: *const c_char, advice: *const c_char);
-
 }
 
 #[cfg(windows)]
@@ -38,32 +37,29 @@ const MISSING:&CStr=c"Place the original FCopLAPD.exe from the English PC instal
 
 fn read_menu() -> Result<(), &'static CStr> {
     let file = Path::new(c"FCopLAPD.exe").unwrap();
-    let path = match paths::lookup(&file) {
-        Ok(name) => name,
-        Err(-1) => {
-            return Err(
-                c"Several names match FCopLAPD.exe. Keep one original file in this folder.",
-            );
+    let input = ReadFile::open(&file).map_err(|error| match error {
+        OpenError::Ambiguous => {
+            c"Several names match FCopLAPD.exe. Keep one original file in this folder."
         }
-        Err(_) => return Err(MISSING),
-    };
-    // SAFETY: lookup terminated the native spelling. The sound reader has
-    // exclusive access until it returns, then the desktop closes this file.
-    let stream = unsafe { paths::fopen(path.as_ptr().cast(), c"rb".as_ptr()) };
-    if stream.is_null() {
-        return Err(UNREADABLE);
-    }
+        OpenError::Missing => MISSING,
+        OpenError::Unreadable => UNREADABLE,
+    })?;
+    // SAFETY: the sound reader needs a fresh stream to disable buffering
+    // before its first read. The nine ranges are the only data it keeps.
+    let stream = input.as_ptr();
     let status = unsafe { sound_bank_ffi::read(stream) };
     // A close error takes precedence over an apparent edition mismatch.
-    if unsafe { paths::fclose(stream) } != 0 {
+    if !input.finish() {
         return Err(UNREADABLE);
     }
-    match status{
-        Audio::Unreadable=>Err(UNREADABLE),
-        Audio::Mismatch=>Err(c"This file does not match the supported English PC or CD version. Restore the unmodified FCopLAPD.exe."),
-        Audio::CheckFailed=>Err(c"Could not verify the menu sounds. Restart the engine and try again."),
-        Audio::Ready=>{
-            let digest=crate::sound_bank::layout::DIGEST.to_str().unwrap();
+    match status {
+        Audio::Unreadable => Err(UNREADABLE),
+        Audio::Mismatch => Err(
+            c"This file does not match the supported English PC or CD version. Restore the unmodified FCopLAPD.exe.",
+        ),
+        Audio::CheckFailed => Err(c"Could not verify the menu sounds. Restart the engine and try again."),
+        Audio::Ready => {
+            let digest = crate::sound_bank::layout::DIGEST.to_str().unwrap();
             crate::log!("installed startup data sha256={digest}");
             Ok(())
         }
@@ -113,21 +109,13 @@ fn digest(name: &CStr, out: &mut [u8; 65]) -> i32 {
     let Some(file) = Path::new(name) else {
         return 0;
     };
-    let path = match paths::lookup(&file) {
-        Ok(path) => path,
-        Err(status) => return status,
+    let input = match ReadFile::open(&file) {
+        Ok(input) => input,
+        Err(OpenError::Ambiguous) => return -1,
+        Err(_) => return 0,
     };
-    // SAFETY: the resolved native spelling is terminated. The stream
-    // remains ours until fclose and the output includes room for NUL.
-    unsafe {
-        let stream = paths::fopen(path.as_ptr().cast(), c"rb".as_ptr());
-        if stream.is_null() {
-            return 0;
-        }
-        let status = fc_stream_digest(stream, out.as_mut_ptr());
-        paths::fclose(stream);
-        status
-    }
+    // SAFETY: the digest borrows this stream and writes 64 digits plus NUL.
+    unsafe { fc_stream_digest(input.as_ptr(), out.as_mut_ptr()) }
 }
 
 pub(crate) fn identity(path: &CStr, out: &mut [u8; 65]) -> bool {

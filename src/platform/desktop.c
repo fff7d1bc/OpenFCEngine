@@ -122,20 +122,6 @@ int fc_report_digest(const char *file,char hex[65]){
     return hash_and_close(fopen(file,"rb"),hex);
 }
 #endif
-/* Read and measure the same file, even if its name changes mid-probe. */
-int fc_mission_header(const char *path,uint8_t header[24],int64_t *size){
-    FILE *f=fopen(path,"rb");
-    if(!f)return 0;
-    if(fread(header,1,24,f)!=24)header[0]=0;
-#ifdef _WIN32
-    *size=_filelengthi64(_fileno(f));
-#else
-    struct stat status;
-    *size=fstat(fileno(f),&status)?-1:status.st_size;
-#endif
-    fclose(f);
-    return 1;
-}
 #ifdef _WIN32
 void fc_process_snapshot(void) {
     PROCESS_MEMORY_COUNTERS_EX info={0};

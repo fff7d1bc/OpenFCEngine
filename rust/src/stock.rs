@@ -122,13 +122,16 @@ impl Entry {
     }
 }
 
+#[cfg(any(test, not(feature = "module-tests")))]
+pub const INVALID_HEADER: &CStr = c"INVALID PC MISSION HEADER.";
+
 /// A selected file may have changed since startup. Recheck its PC control
 /// record, allowing trailing bytes from editors that count the header
 /// separately. The resource loaders validate the nested contents.
 #[cfg(any(test, not(feature = "module-tests")))]
 pub fn mission_problem(header: &[u8; 24], size: i64) -> Option<&'static CStr> {
     if &header[..4] != b"LRTC" || header[4..8] != 24u32.to_le_bytes() {
-        return Some(c"INVALID PC MISSION HEADER.");
+        return Some(INVALID_HEADER);
     }
     let declared: i64 = header[12..]
         .as_chunks::<4>()

@@ -1,5 +1,7 @@
-//! Bridge for the remaining C replay and startup callers.
-use core::ffi::{CStr, c_char};
+//! Probe the installed game independently of active missions and custom maps.
+use core::ffi::CStr;
+#[cfg(feature = "module-tests")]
+use core::ffi::c_char;
 
 use crate::stock;
 
@@ -33,10 +35,10 @@ pub(crate) mod launch;
 
 #[cfg(not(feature = "module-tests"))]
 pub(crate) fn mission_problem(name: &CStr) -> Option<&'static CStr> {
-    unsafe extern "C" {
-        fn fc_mission_header(name: *const c_char, header: *mut u8, size: *mut i64) -> i32;
-    }
-    use crate::{game_files::Path, game_files_ffi::paths};
+    use crate::{
+        game_files::Path,
+        game_files_ffi::paths::{OpenError, ReadFile},
+    };
     const MISSING: &CStr = c"FILE MISSING OR UNREADABLE.";
     let mut request = [0; 64];
     request[..9].copy_from_slice(b"missions/");
@@ -45,17 +47,13 @@ pub(crate) fn mission_problem(name: &CStr) -> Option<&'static CStr> {
     let Some(path) = Path::new(CStr::from_bytes_until_nul(&request).unwrap()) else {
         return Some(MISSING);
     };
-    let path = match paths::lookup(&path) {
-        Ok(path) => path,
-        Err(-1) => return Some(c"DUPLICATE FILENAMES. KEEP ONLY ONE COPY."),
+    let mut input = match ReadFile::open(&path) {
+        Ok(input) => input,
+        Err(OpenError::Ambiguous) => return Some(c"DUPLICATE FILENAMES. KEEP ONLY ONE COPY."),
         Err(_) => return Some(MISSING),
     };
-    let mut header = [0; 24];
-    let mut size = 0;
-    // SAFETY: the resolved path is terminated. The host writes at
-    // most one 24-byte header and the size of that same open file.
-    match unsafe { fc_mission_header(path.as_ptr().cast(), header.as_mut_ptr(), &mut size) } {
-        0 => Some(MISSING),
-        _ => stock::mission_problem(&header, size),
+    match input.prefix_and_length() {
+        Some((header, length)) => stock::mission_problem(&header, length),
+        None => Some(stock::INVALID_HEADER),
     }
 }

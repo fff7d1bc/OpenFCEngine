@@ -8,7 +8,6 @@ use crate::game_files::Path;
 use crate::maps_ffi::chooser::{fc_custom_digest, fc_custom_open};
 use core::{
     ffi::{CStr, c_void},
-    ptr::NonNull,
     sync::atomic::{AtomicU32, Ordering},
 };
 
@@ -23,16 +22,15 @@ unsafe extern "C" {
     fn fc_custom_open() -> i32;
 }
 
-pub struct File(NonNull<c_void>);
+pub struct File(paths::ReadFile);
 // SAFETY: the owner transfers exclusive read access to a worker under
 // the archive protocol. Open, close and visit callbacks stay on the main thread.
 unsafe impl Send for File {}
 
 impl Drop for File {
     fn drop(&mut self) {
-        // SAFETY: one owner per successful open. The archive closes only
-        // after any outstanding request finishes.
-        unsafe { paths::fclose(self.0.as_ptr()) };
+        // The archive collects the final outstanding request before closing.
+        self.0.close();
         OPEN.fetch_sub(1, Ordering::Relaxed);
     }
 }
@@ -44,9 +42,9 @@ pub fn open_count() -> u32 {
 pub fn open(name: &CStr) -> Option<File> {
     let path = Path::new(name)?;
     let selection = path.archive();
-    let raw = if let Some((archive,true))=selection
+    let input = if let Some((archive, true)) = selection
         // SAFETY: the picker consumes a static, terminated archive name.
-        && !unsafe {fc_custom_digest(archive.as_ptr())}.is_null()
+        && !unsafe { fc_custom_digest(archive.as_ptr()) }.is_null()
     {
         // An identity mismatch while reopening a pinned map must never
         // fall back to the original archive. The native adapter owns the
@@ -57,18 +55,15 @@ pub fn open(name: &CStr) -> Option<File> {
             archive.to_str().unwrap(),
             i32::from(!file.is_null())
         );
-        file
+        // SAFETY: fdopen returned a new binary stream or consumed the
+        // descriptor on failure. There is no second owner on either path.
+        unsafe { paths::ReadFile::adopt(file)? }
     } else {
-        let physical = paths::resolve(&path)?;
-        // SAFETY: resolution returned one terminated physical name. Both
-        // paths and streams use the same C runtime as the directory adapter.
-        let file = unsafe { paths::fopen(physical.as_ptr().cast(), c"rb".as_ptr()) };
-        if !file.is_null() {
-            crate::log!("game file=./{} ok", path.name().to_string_lossy());
-        }
-        file
+        let input = paths::ReadFile::open(&path).ok()?;
+        crate::log!("game file=./{} ok", path.name().to_string_lossy());
+        input
     };
-    let file = File(NonNull::new(raw)?);
+    let file = File(input);
     OPEN.fetch_add(1, Ordering::Relaxed);
     if let Some((archive, _)) = selection {
         // SAFETY: the canonical name is static, including across nested
