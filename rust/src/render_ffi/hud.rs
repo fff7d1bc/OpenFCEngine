@@ -28,6 +28,9 @@ impl hud::Anchors for Display {
 }
 
 impl hud::radio::Speech for Display {
+    fn destination(&self) -> crate::stream::portrait::Destination {
+        crate::stream_ffi::STREAM.with(|s| s.published_destination())
+    }
     fn event(&self, key: u32) {
         crate::sound::event(key, 0)
     }

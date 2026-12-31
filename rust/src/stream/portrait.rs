@@ -2,7 +2,7 @@
 //! frame origin until a newly playable line actually starts its device.
 use super::speech::{FINISHED, IMAGE, PLAYING, PORTRAIT, READY};
 use super::{Device, PAUSED, Records, Session, Stream, VOICE};
-use crate::actors::CLOCK;
+use crate::actors::{Actor, ActorIdentity, CLOCK};
 
 pub(crate) const RADIO_FRAME: u32 = 0x50e8ec;
 pub(crate) const RADIO_STREAM: u32 = 0x50e8f0;
@@ -11,6 +11,33 @@ pub(crate) const HEADER: u32 = 4 + 256 * 2;
 pub(crate) const FRAME: u32 = 64 * 48;
 use crate::render::{INKS, RENDERER, RGB565};
 const INTERVAL: u32 = 30;
+
+/// Keep the recipient with the published picture. A camera may still
+/// draw it after the mixer has bound the next line, even for the same key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Destination {
+    /// A frame supplied directly, without a request in the stream queue.
+    Unassigned,
+    Hud,
+    Screen(ActorIdentity),
+}
+
+impl Destination {
+    pub(crate) fn on_hud(self, r: Records<'_>) -> bool {
+        // A screen can close before a repeated clip reaches the player.
+        self == Self::Hud || r.u32(super::SCREENS) == 0
+    }
+
+    pub(crate) fn on_screen(self, r: Records<'_>, body: Actor) -> bool {
+        match self {
+            Self::Unassigned => true,
+            Self::Hud => false,
+            // Compare against the live drawing actor. The original slot
+            // can already be gone by the time the second camera draws.
+            Self::Screen(owner) => body.identity(r) == owner,
+        }
+    }
+}
 
 pub fn radio_index(elapsed: u32) -> i32 {
     elapsed as i32 / INTERVAL as i32 - 1
@@ -33,6 +60,10 @@ fn convert(r: Records<'_>, resource: u32) {
 }
 
 impl Stream {
+    pub(crate) fn published_destination(&self) -> Destination {
+        self.speech.published_destination
+    }
+
     pub fn colours(&mut self, r: Records<'_>) {
         if core::mem::replace(&mut self.converted, true) {
             return;
@@ -103,7 +134,11 @@ impl Session {
                 }
             });
         }
-        self.with(|s| s.frame(r))
+        self.with(|s| {
+            let frame = s.frame(r);
+            s.speech.published_destination = s.speech.playing_destination;
+            frame
+        })
     }
 }
 

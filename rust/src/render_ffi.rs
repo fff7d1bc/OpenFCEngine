@@ -121,7 +121,9 @@ unsafe extern "C" fn fc_project_points(vertices: *mut u8, masks: *mut u8, count:
 
 pub(crate) fn video(r: crate::records::Records<'_>, actor: crate::actors::Actor) {
     use crate::hud::radio::Speech;
-    crate::render::video::draw(r, actor, || Display.palette(r));
+    if Display.destination().on_screen(r, actor) {
+        crate::render::video::draw(r, actor, || Display.palette(r));
+    }
 }
 
 // Stack effects carry their own points and masks. Only meshes in the

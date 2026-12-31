@@ -394,45 +394,4 @@ fn deadline_is_inclusive_and_signed() {
     })
 }
 
-#[test]
-fn two_requests_for_one_video_screen_leave_no_hud_suppression() {
-    use crate::actors::{Actor, fields, interactions::screen};
-    use crate::stream::portrait::{RADIO_FRAME, RADIO_STREAM};
-
-    visit(|r, s, host| {
-        let body = Actor::at(OWNER).unwrap();
-        r.set_u8(OWNER + fields::CLASS, 34);
-        r.set_u32(OWNER + fields::ID, 17);
-        assert!(s.request(r, host, 2, OWNER, false));
-        assert_eq!(r.u32(SCREENS), 1);
-        assert!(s.request(r, host, 2, OWNER, true));
-        assert!(screen::visible(r, body));
-
-        // Both requests play. The second uses the resident portrait and voice.
-        for turn in 0..2 {
-            s.service(r, host);
-            if turn == 0 {
-                s.with(|s| s.media(6));
-                s.with(|s| s.media(VOICE));
-                s.finish_media(r, host, PORTRAIT_BUFFER, 6);
-                s.finish_media(r, host, VOICE_BUFFER, VOICE);
-            }
-            r.set_u32(RADIO_STREAM, s.with(|s| s.key()));
-            r.set_u32(RADIO_FRAME, s.radio_frame(r, host));
-            assert_ne!(r.u32(RADIO_FRAME), 0);
-            screen::tick_video(r, body);
-            s.with(Stream::release_speech);
-            r.set_u32(CLOCK, 1060);
-            r.set_u32(RADIO_FRAME, s.radio_frame(r, host));
-            assert_eq!(r.u32(RADIO_FRAME), 0);
-            screen::tick_video(r, body);
-        }
-        assert_eq!(host.starts.get(), 2);
-        assert!(!screen::visible(r, body));
-        assert_eq!(
-            r.u32(SCREENS),
-            0,
-            "inactive screen still hides HUD portraits"
-        );
-    });
-}
+mod screens;

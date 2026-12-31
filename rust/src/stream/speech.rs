@@ -1,6 +1,6 @@
 //! An eight-request radio queue. A finished line may still be resident,
 //! so bind the speaker before deciding whether to reuse the current bytes.
-use super::{Device, PAUSED, Records, Session, Stream, VOICE, music::Phase};
+use super::{Device, PAUSED, Records, Session, Stream, VOICE, music::Phase, portrait::Destination};
 use crate::{
     actors::{Actor, ActorIdentity, class, interactions::screen},
     mission::phase::{PHASE, PLAY},
@@ -23,6 +23,7 @@ const MUSIC_READY: u32 = 550;
 enum Speaker {
     Radio,
     Positional(Option<ActorIdentity>),
+    Screen(ActorIdentity),
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +36,8 @@ pub(super) struct Speech {
     pub key: u32,
     pub flags: u8,
     pub origin: u32,
+    pub(super) playing_destination: Destination,
+    pub(super) published_destination: Destination,
     stopped: bool,
     replace: bool,
     deadline: u32,
@@ -49,6 +52,8 @@ impl Speech {
             key: 0,
             flags: 0,
             origin: 0,
+            playing_destination: Destination::Unassigned,
+            published_destination: Destination::Unassigned,
             stopped: false,
             replace: false,
             deadline: 0,
@@ -130,11 +135,16 @@ impl Stream {
         }
     }
 
-    fn consume(&mut self, r: Records<'_>, key: u32) {
+    fn consume(&mut self, r: Records<'_>, request: Request) {
+        self.speech.playing_destination = match request.speaker {
+            Speaker::Screen(owner) => Destination::Screen(owner),
+            _ => Destination::Hud,
+        };
         self.speech.stopped = false;
         self.speech.count = self.speech.count.wrapping_sub(1);
         self.speech.first = (self.speech.first + 1) % CAPACITY;
         if self.speech.flags == LOADING {
+            let key = request.key as u32;
             self.reader.seen = false;
             self.reader.stopped = false;
             self.reader.resource = key;
@@ -225,11 +235,13 @@ impl Session {
         if queued {
             self.interrupt(host);
         }
-        let owner = Actor::at(actor);
-        if let Some(actor) = owner.filter(|a| a.class(r) == class::VIDEO) {
-            screen::request_video(r, actor, key);
-        }
-        let speaker = Speaker::Positional(owner.map(|actor| actor.identity(r)));
+        let speaker = match Actor::at(actor) {
+            Some(body) if body.class(r) == class::VIDEO => {
+                screen::request_video(r, body, key);
+                Speaker::Screen(body.identity(r))
+            }
+            other => Speaker::Positional(other.map(|body| body.identity(r))),
+        };
         self.with(|s| s.speech.put(key, speaker, queued));
         true
     }
@@ -243,8 +255,9 @@ impl Session {
         // Check the original occupant again on every attempt.
         match request.speaker {
             Speaker::Radio => host.bind(u32::MAX, 0),
-            Speaker::Positional(owner) => {
-                let actor = owner.and_then(|owner| owner.resolve(r));
+            Speaker::Positional(None) => host.bind(key, 0),
+            Speaker::Positional(Some(owner)) | Speaker::Screen(owner) => {
+                let actor = owner.resolve(r);
                 host.bind(key, actor.map_or(0, Actor::key));
             }
         }
@@ -274,7 +287,7 @@ impl Session {
                 s.speech.replace = false;
             });
         }
-        self.with(|s| s.consume(r, key));
+        self.with(|s| s.consume(r, request));
     }
 }
 

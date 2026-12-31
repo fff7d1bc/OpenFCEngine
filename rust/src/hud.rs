@@ -97,6 +97,9 @@ mod tests {
         }
     }
     impl radio::Speech for Screen {
+        fn destination(&self) -> crate::stream::portrait::Destination {
+            crate::stream::portrait::Destination::Unassigned
+        }
         fn event(&self, key: u32) {
             assert_eq!(key, 129);
         }

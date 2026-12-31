@@ -6,17 +6,18 @@ use super::{
 };
 use crate::render::RENDERER;
 use crate::render::packet::BYTES;
-use crate::stream::{SCREENS, portrait::RADIO_STREAM};
+use crate::stream::portrait::{Destination, RADIO_STREAM};
 
 pub trait Speech: Anchors {
     fn event(&self, key: u32);
     fn key(&self) -> u32;
     fn frame(&self, r: Records<'_>) -> u32;
     fn palette(&self, r: Records<'_>) -> u32;
+    fn destination(&self) -> Destination;
 }
 
 fn image(r: Records<'_>, screen: &impl Speech, camera: u32) {
-    if r.u32(RADIO_FRAME) == 0 || r.u32(SCREENS) != 0 {
+    if r.u32(RADIO_FRAME) == 0 || !screen.destination().on_hud(r) {
         return;
     }
     let split = super::half_screen(r);

@@ -764,6 +764,7 @@ rust/src/stream/portrait.rs
 rust/src/stream/reader.rs
 rust/src/stream/speech.rs
 rust/src/stream/tests.rs
+rust/src/stream/tests/screens.rs
 rust/src/stream_ffi.rs
 rust/src/stream_ffi/loading.rs
 rust/src/stream_ffi/reader.rs
