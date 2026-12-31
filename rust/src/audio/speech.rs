@@ -1,7 +1,7 @@
 //! Radio playback is issued separately from loading. A delayed line must
 //! still identify the same actor generation when it reaches the mixer.
 use super::{Audio, CENTER, Kind, Mix, Mixer, Pool, REAL_CLOCK, Records, Slot, voices::Handle};
-use crate::actors::Actor;
+use crate::actors::{Actor, ActorIdentity};
 
 const UNBOUND: u32 = u32::MAX;
 
@@ -14,10 +14,11 @@ fn duration(bytes: u32) -> u32 {
 }
 
 pub(super) struct Speech {
-    key: u32,
-    actor: Option<Actor>,
-    generation: u32,
-    speaker: u32,
+    bound_key: u32,
+    speaker: Option<ActorIdentity>,
+    /// A positional line keeps its own key across loading and playback.
+    /// A missing speaker cancels the line. Only radio uses the global mix.
+    spatial_key: Option<u32>,
     end: u32,
     duration: u32,
     handle: Option<Handle>,
@@ -26,10 +27,9 @@ pub(super) struct Speech {
 impl Speech {
     pub const fn new() -> Self {
         Self {
-            key: UNBOUND,
-            actor: None,
-            generation: 0,
-            speaker: UNBOUND,
+            bound_key: UNBOUND,
+            speaker: None,
+            spatial_key: None,
             end: 0,
             duration: 0,
             handle: None,
@@ -37,14 +37,13 @@ impl Speech {
         }
     }
     pub fn bind(&mut self, r: Records<'_>, key: u32, actor: u32) {
-        self.key = key;
-        if key != UNBOUND {
-            self.actor = Actor::at(actor);
-            self.generation = self.actor.map_or(0, |a| a.id(r));
-        }
+        self.bound_key = key;
+        self.speaker = Actor::at(actor)
+            .filter(|_| key != UNBOUND)
+            .map(|actor| actor.identity(r));
     }
     pub fn matches(&self, key: u32) -> bool {
-        key != UNBOUND && key == self.key
+        key != UNBOUND && key == self.bound_key
     }
     pub fn slot(&self, pool: &Pool) -> Option<Slot> {
         pool.resolve(self.handle)
@@ -64,7 +63,7 @@ impl Audio {
     pub(super) fn stop_speech(&mut self, cx: &Mix<'_, impl Mixer>) {
         if self.speech.active {
             self.speech.active = false;
-            if self.speech.speaker == UNBOUND {
+            if self.speech.spatial_key.is_none() {
                 self.pool.duck(cx.mixer, false);
             }
         }
@@ -74,12 +73,12 @@ impl Audio {
     }
     fn place_speaker(&self, cx: &Mix<'_, impl Mixer>, slot: Slot) -> bool {
         let speech = &self.speech;
-        let Some(actor) = speech.actor else {
-            return false;
-        };
-        if !speech.matches(speech.speaker) || actor.id(cx.r) != speech.generation {
+        if speech.spatial_key != Some(speech.bound_key) {
             return false;
         }
+        let Some(actor) = speech.speaker.and_then(|id| id.resolve(cx.r)) else {
+            return false;
+        };
         self.listeners.speech(cx, actor.key(), self.pool.duck).send(
             cx.mixer,
             self.pool.buffer(slot),
@@ -99,7 +98,7 @@ impl Audio {
         }
         if self.running
             && self.speech.active
-            && self.speech.speaker != UNBOUND
+            && self.speech.spatial_key.is_some()
             && !self
                 .speech
                 .slot(&self.pool)
@@ -126,11 +125,7 @@ impl Audio {
             return false;
         };
         self.speech.handle = Some(self.pool.hold(slot));
-        self.speech.speaker = if self.speech.matches(key) {
-            key
-        } else {
-            UNBOUND
-        };
+        self.speech.spatial_key = self.speech.matches(key).then_some(key);
         let buffer = cx.mixer.create(bytes, 1, 8, 22050);
         self.pool.attach(slot, buffer);
         if buffer != 0 {
@@ -149,7 +144,7 @@ impl Audio {
         };
         let buffer = self.pool.buffer(slot);
         cx.mixer.rewind(buffer);
-        if self.speech.speaker != UNBOUND {
+        if self.speech.spatial_key.is_some() {
             if !self.place_speaker(cx, slot) {
                 self.stop_speech(cx);
                 return false;

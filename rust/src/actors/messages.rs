@@ -1,7 +1,7 @@
 //! Mission commands have one common four-slot inbox per actor. Sixteen
 //! additional deliveries can wait for room. A dead recipient still occupies
 //! its retry slot until the next due time, even if its key has been reused.
-use super::{Actor, Records, roster};
+use super::{Actor, ActorIdentity, Records, roster};
 use crate::actors::fields;
 
 pub(crate) mod method;
@@ -20,14 +20,8 @@ pub struct Message {
 }
 
 #[derive(Clone, Copy)]
-struct Recipient {
-    actor: Actor,
-    id: u32,
-}
-
-#[derive(Clone, Copy)]
 struct Deferred {
-    recipient: Option<Recipient>,
+    recipient: Option<ActorIdentity>,
     message: Message,
     remaining: u16,
 }
@@ -144,10 +138,7 @@ impl Queue {
             return false;
         };
         *place = Some(Deferred {
-            recipient: Some(Recipient {
-                actor,
-                id: actor.id(r),
-            }),
+            recipient: Some(actor.identity(r)),
             message: Message {
                 command: command as u8,
                 value: value as u8,
@@ -169,9 +160,9 @@ impl Queue {
                 continue;
             }
             entry.remaining = entry.remaining.wrapping_add(PERIOD);
-            if let Some(Recipient { actor, id }) = entry.recipient
-                && r.readable(actor.key(), 25)
-                && actor.id(r) == id
+            if let Some(recipient) = entry.recipient
+                && r.readable(recipient.actor.key(), fields::TEAM as usize + 1)
+                && let Some(actor) = recipient.resolve(r)
                 && !deliver(
                     r,
                     actor,

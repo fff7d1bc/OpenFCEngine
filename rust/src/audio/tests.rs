@@ -528,6 +528,25 @@ fn a_new_occupant_cannot_start_the_old_speakers_line() {
 }
 
 #[test]
+fn a_recycled_voice_is_neither_started_nor_released_by_the_old_line() {
+    visit(|_, bus| {
+        bus.bind(7, PILOT);
+        bus.with(|a, cx| {
+            assert!(a.load_speech(cx, 7, 22050, DATA));
+            let slot = a.speech.slot(&a.pool).unwrap();
+            a.pool.stop(cx.mixer, slot);
+            let replacement = a.pool.reserve(cx.mixer).unwrap();
+            assert_eq!(replacement, slot);
+            let handle = a.pool.hold(replacement);
+            assert!(!a.start_speech(cx));
+            a.stop_speech(cx);
+            assert!(cx.mixer.plays.borrow().is_empty());
+            assert_eq!(a.pool.resolve(Some(handle)), Some(replacement));
+        });
+    });
+}
+
+#[test]
 fn a_changed_radio_key_cancels_the_waiting_spatial_line() {
     visit(|_, bus| {
         bus.bind(7, PILOT);

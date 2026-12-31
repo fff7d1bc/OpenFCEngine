@@ -157,6 +157,20 @@ pub const CLOCK: u32 = 0x511ee4;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Actor(NonZeroU32);
 
+/// Who occupied a slot when work was scheduled. The full runtime ID can
+/// change while the key stays put. Each queue owns its cancellation rules.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ActorIdentity {
+    actor: Actor,
+    id: u32,
+}
+
+impl ActorIdentity {
+    pub(crate) fn resolve(self, r: Records<'_>) -> Option<Actor> {
+        (self.actor.id(r) == self.id).then_some(self.actor)
+    }
+}
+
 impl Actor {
     pub fn at(key: u32) -> Option<Self> {
         NonZeroU32::new(key).map(Self)
@@ -191,6 +205,12 @@ impl Actor {
     }
     pub fn id(self, r: Records<'_>) -> u32 {
         r.u32(self.key() + fields::ID)
+    }
+    pub(crate) fn identity(self, r: Records<'_>) -> ActorIdentity {
+        ActorIdentity {
+            actor: self,
+            id: self.id(r),
+        }
     }
     pub fn number(self, r: Records<'_>) -> u16 {
         r.u16(self.key() + fields::NUMBER)
