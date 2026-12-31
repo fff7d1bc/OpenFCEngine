@@ -12,10 +12,10 @@ You'll need **your own copy of the English Windows release** to
 ## Project status
 
 **Single-player and local split-screen are feature-complete.** Play all
-eight Crime War missions solo or in split-screen co-op, and all six
-Precinct Assault maps against Sky Captain or a second player. Two-player
-LAN play is experimental. Work continues on bug fixes, quality-of-life
-improvements and optional enhancements.
+eight Crime War missions solo or in split-screen co-op. Precinct Assault
+supports solo play against Sky Captain, local split-screen and two-player
+LAN matches on all six original maps and custom maps. Work continues on
+bug fixes, quality-of-life improvements and optional enhancements.
 
 Longtime players and speedrunners have finished Crime War and found they
 could still play from muscle memory. Thanks to everyone who tested the
@@ -80,15 +80,15 @@ HUD. You can adjust each setting individually.
 You can create **custom Precinct Assault maps** with
 [FC3DEditor](https://github.com/BahKooJ/FC3DEditor). Copy compiled PC maps
 to `mods/custom_missions` in the game folder and select **Map** until
-**Custom** appears. **Refresh** rescans the folder. Custom maps support
-solo and split-screen play, with recording available in solo play only.
+**Custom** appears. **Refresh** rescans the folder. You can record and
+replay custom matches in all three modes.
 
-**Experimental LAN play** supports two players on the six original
-Precinct Assault maps. Use the same build on both computers and a trusted
-local network. Open **Network** on both computers. Choose **Host Lobby**
-on one and **Join Lobby** on the other. Enter the host's displayed IP
-address without a port. Pick your weapons and select **Ready** on both.
-The game uses UDP port 32998. Internet play isn't available yet.
+**LAN play** requires the same build on both computers and a trusted
+local network. Open **Network** and choose **Host Lobby** on one computer.
+On the other, choose **Join Lobby** and enter the host's name or local IP
+address without a port. The host picks the map and team. For custom maps,
+install the same file on both computers. The filenames can differ. Pick
+your weapons and select **Ready** on both. The game uses UDP port 32998.
 
 ## Modernization
 
