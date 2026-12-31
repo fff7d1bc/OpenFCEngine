@@ -1,6 +1,7 @@
 //! Only one auxiliary producer runs at a time. Its table, basis,
 //! projected points, masks, copied instance and packets are private.
 //! Restore everything else it could have changed, even on a refusal.
+use super::Display;
 #[cfg(feature = "module-tests")]
 use super::{WORLD_END, WORLD_START};
 use crate::{
@@ -82,6 +83,36 @@ pub(super) struct Snapshot {
     #[cfg(feature = "module-tests")]
     audit: Audit,
 }
+
+/// Keep the selected fields and their record view together until the
+/// private draw ends. Scratch setup runs before observers see the pass.
+#[must_use]
+pub(super) struct Saved<'a, 'r> {
+    snapshot: &'a mut Snapshot,
+    records: Records<'r>,
+    pass: Pass,
+}
+impl Drop for Saved<'_, '_> {
+    fn drop(&mut self) {
+        self.snapshot.restore(self.records, self.pass);
+    }
+}
+impl Saved<'_, '_> {
+    pub fn draw<T>(
+        self,
+        display: &impl Display,
+        margin: u32,
+        draw: impl FnOnce() -> T,
+    ) -> Option<T> {
+        display.begin(margin);
+        let output = draw();
+        // Even a refused or empty draw restores the camera before the
+        // observer checks the pass. A late refusal discards the output.
+        drop(self);
+        display.finish().then_some(output)
+    }
+}
+
 #[cfg(feature = "module-tests")]
 struct Audit {
     before: [u8; WORLD_BYTES],
@@ -111,7 +142,7 @@ impl Snapshot {
         self.audit.enabled = true;
         self.audit.full = full;
     }
-    pub fn save(&mut self, r: Records<'_>, pass: Pass) -> Pass {
+    pub fn save<'r>(&mut self, r: Records<'r>, pass: Pass) -> Saved<'_, 'r> {
         #[cfg(feature = "module-tests")]
         let pass = {
             if self.audit.enabled {
@@ -128,9 +159,13 @@ impl Snapshot {
             r.read_bytes(key, &mut self.data[offset..offset + len]);
             offset += len;
         });
-        pass
+        Saved {
+            snapshot: self,
+            records: r,
+            pass,
+        }
     }
-    pub fn restore(&mut self, r: Records<'_>, pass: Pass) {
+    fn restore(&mut self, r: Records<'_>, pass: Pass) {
         let mut offset = 0;
         pass.fields(|key, len| {
             r.write_bytes(key, &self.data[offset..offset + len]);
@@ -162,11 +197,11 @@ impl Snapshot {
         }
     }
     #[cfg(feature = "module-tests")]
-    pub fn model(&mut self, accepted: bool, count: u32) {
-        if !accepted {
-            self.audit.rejected += 1
-        } else if count == 0 {
-            self.audit.empty += 1
+    pub fn model(&mut self, packets: Option<&core::ops::Range<u32>>) {
+        match packets {
+            None => self.audit.rejected += 1,
+            Some(span) if span.is_empty() => self.audit.empty += 1,
+            Some(_) => {}
         }
     }
     #[cfg(feature = "module-tests")]

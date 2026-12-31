@@ -57,6 +57,7 @@ enum { CAMERA=0x500000, GRID=0x500100, DIRECTORY=0x500300, SECTION=0x500400,
        MATERIAL=0x504100, UV=0x504200, PACKETS=0x505000 };
 static unsigned begin,sections,faces;
 static uint32_t decal_cells;
+enum { ACCEPT, REFUSE_FACE, REFUSE_DECAL };
 static int margin,reject,emit_decal,focused_margin,original;
 int fc_scene_wide(void) { return margin; }
 int fc_scene_capturing(void) { return !original; }
@@ -82,6 +83,9 @@ void fc_draw_margin_decals(uint32_t column,uint32_t row,uint32_t mask,uint32_t w
         fc_set_u32(packet,1000);
         fc_set_u8(packet+FC_DRAW_COMMAND,0x55);
         fc_set_u32(FC_DRAW_CURSOR,packet+FC_DRAW_PACKET_BYTES);
+        /* Fail after the last terrain window. Only finish sees this
+           refusal, even though the cursor still describes valid packets. */
+        if (reject==REFUSE_DECAL) assert(!fc_wide_fan_room(3));
     }
     decal_cells|=bit;
 }
@@ -94,7 +98,7 @@ void fc_shadow_section(uint32_t samples,uint32_t points,uint32_t origin) {
 
 void fc_shadow_face(uint32_t packet,uint32_t a,uint32_t b,uint32_t c,uint32_t d) {
     if (fc_wide_running()) {
-        if (reject) assert(!fc_wide_fan_room(3));
+        if (reject==REFUSE_FACE) assert(!fc_wide_fan_room(3));
         return;
     }
     assert(packet==fc_get_u32(FC_DRAW_RECORDS)+faces*FC_DRAW_PACKET_BYTES);
@@ -193,11 +197,16 @@ static void terrain_changes(void) {
     fc_set_u32(PC_MISSION_CLOCK,64);
     fc_set_u32(PC_LIGHT_GRIDS,0x10001100);
     fc_set_u32(PC_LIGHT_GRIDS+4,0x10004400);
-    for (reject=0;reject<2;reject++) {
-        /* A refusal in the first window must suppress all decals. */
-        emit_decal=reject;
+    /* A refusal must neither publish the private list nor carry into
+       the next successful draw. Reject before and after the decals. */
+    const int attempts[]={ACCEPT,REFUSE_FACE,REFUSE_DECAL,ACCEPT};
+    for (unsigned i=0;i<sizeof attempts/sizeof *attempts;i++) {
+        reject=attempts[i];
+        emit_decal=reject!=ACCEPT;
         uint32_t end=terrain();
-        if (reject) assert(!decal_cells);
+        assert(!!decal_cells==(reject!=REFUSE_FACE));
+        assert(!fc_wide_margin() && fc_get_u32(PC_TERRAIN_POINTS)==POINTS);
+        assert(end==PACKETS+faces*FC_DRAW_PACKET_BYTES);
         emit_decal=0;
         assert(fc_get_u8(PC_LIGHT_GRID_CURRENT)==0 && !fc_get_u16(FC_TERRAIN_SCROLL));
         for (unsigned i=0;i<256;i++) assert(fc_get_u8(FC_TERRAIN_LIGHTS+i)==0x11);

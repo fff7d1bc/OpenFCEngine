@@ -227,7 +227,7 @@ impl Camera {
         info: Mesh,
         projected: bool,
     ) -> Option<Range<u32>> {
-        let pass = self.snapshot.save(r, draw.pass(r, info, projected));
+        let saved = self.snapshot.save(r, draw.pass(r, info, projected));
         r.copy(draw.shape.key(), INSTANCE, INSTANCE_BYTES as usize);
         let copy = Draw {
             shape: Shape::at(INSTANCE),
@@ -235,49 +235,50 @@ impl Camera {
             ..draw
         };
         let first = BASE + self.used * STRIDE;
-        display.begin(self.margin);
-        if info.reflected {
-            r.clear(first, (STRIDE * info.capacity) as usize);
-        }
-        r.set_u32(CURSOR, first);
-        r.set_u32(MODEL_CLIP, MASKS);
-        let mut output = Output {
-            records: r,
-            tags: &mut self.tags,
-            id: draw.id,
-            unit: draw.unit,
-            private: true,
-            failed: false,
-        };
-        if projected {
-            for i in 0..info.vertices {
-                r.set_u8(MASKS + i, self.columns.clip[i as usize].get());
-            }
-            copy.submit(r, &mut output);
-        } else {
-            r.set_u32(MODEL_POINTS, VERTICES);
-            let view = Projection {
-                display,
-                target: Target {
-                    first: BASE,
-                    margin: self.margin,
-                    ..Target::default()
-                },
-                columns: None,
-                failed: Cell::new(false),
-            };
-            copy.project(r, &view, &mut output);
-        }
-        let end = r.u32(CURSOR);
-        let valid = !output.failed
-            && (first..=BASE + BYTES).contains(&end)
-            && (end - first).is_multiple_of(STRIDE);
-        self.snapshot.restore(r, pass);
-        let accepted = display.finish() && valid;
+        let packets = saved
+            .draw(display, self.margin, || {
+                if info.reflected {
+                    r.clear(first, (STRIDE * info.capacity) as usize);
+                }
+                r.set_u32(CURSOR, first);
+                r.set_u32(MODEL_CLIP, MASKS);
+                let mut output = Output {
+                    records: r,
+                    tags: &mut self.tags,
+                    id: draw.id,
+                    unit: draw.unit,
+                    private: true,
+                    failed: false,
+                };
+                if projected {
+                    for i in 0..info.vertices {
+                        r.set_u8(MASKS + i, self.columns.clip[i as usize].get());
+                    }
+                    copy.submit(r, &mut output);
+                } else {
+                    r.set_u32(MODEL_POINTS, VERTICES);
+                    let view = Projection {
+                        display,
+                        target: Target {
+                            first: BASE,
+                            margin: self.margin,
+                            ..Target::default()
+                        },
+                        columns: None,
+                        failed: Cell::new(false),
+                    };
+                    copy.project(r, &view, &mut output);
+                }
+                let end = r.u32(CURSOR);
+                let valid = !output.failed
+                    && (first..=BASE + BYTES).contains(&end)
+                    && (end - first).is_multiple_of(STRIDE);
+                valid.then_some(first..end)
+            })
+            .flatten();
         #[cfg(feature = "module-tests")]
-        self.snapshot
-            .model(accepted, end.wrapping_sub(first) / STRIDE);
-        accepted.then_some(first..end)
+        self.snapshot.model(packets.as_ref());
+        packets
     }
 
     fn replace(

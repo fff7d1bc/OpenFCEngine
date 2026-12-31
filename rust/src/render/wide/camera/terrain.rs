@@ -202,19 +202,17 @@ impl Camera {
             self.allocated = true;
         }
         self.tags.expand();
-        let pass = self.snapshot.save(r, Pass::Terrain);
+        let saved = self.snapshot.save(r, Pass::Terrain);
         r.copy(r.u32(level::POINTS), POINTS, POINT_BYTES as usize);
         store_basis(r, BASIS, scaled);
         r.clear(BASE, super::BYTES as usize);
-        display.begin(margin);
-        r.set_u32(CURSOR, BASE);
-        r.set_u32(level::POINTS, POINTS);
-        let output = self.check.ground(r, display, window, margin);
-        self.snapshot.restore(r, pass);
-        if !display.finish() {
-            return Err("private packet capacity or cursor");
-        }
-        output
+        saved
+            .draw(display, margin, || {
+                r.set_u32(CURSOR, BASE);
+                r.set_u32(level::POINTS, POINTS);
+                self.check.ground(r, display, window, margin)
+            })
+            .ok_or("private packet capacity or cursor")?
     }
     pub fn terrain(
         &mut self,

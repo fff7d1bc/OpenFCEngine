@@ -262,29 +262,28 @@ impl Camera {
             return 0;
         }
         let first = BASE + self.used * STRIDE;
-        let pass = self.snapshot.save(r, Pass::Glow);
-        display.begin(self.margin);
-        r.set_u32(CURSOR, first);
-        projection::project_slice(r, core::slice::from_mut(&mut point), &mut [0], self.margin);
-        let [x, y, _] = point.map(i32::from);
-        let reach = radius * 4096 / depth;
-        let extent = 2 * projection::center(r);
-        let margin = self.margin as i32;
-        if reach > 0
-            && (x + reach <= 0 || x - reach >= extent)
-            && x + reach > -margin
-            && x - reach < extent + margin
-            && y + reach > 0
-            && y - reach < projection::HEIGHT
-        {
-            glow.draw(r, point);
-        }
-        let end = r.u32(CURSOR);
-        self.snapshot.restore(r, pass);
-        if !display.finish()
-            || end <= first
-            || end > first + glow.cap * STRIDE
-            || !(end - first).is_multiple_of(STRIDE)
+        let saved = self.snapshot.save(r, Pass::Glow);
+        let Some(end) = saved.draw(display, self.margin, || {
+            r.set_u32(CURSOR, first);
+            projection::project_slice(r, core::slice::from_mut(&mut point), &mut [0], self.margin);
+            let [x, y, _] = point.map(i32::from);
+            let reach = radius * 4096 / depth;
+            let extent = 2 * projection::center(r);
+            let margin = self.margin as i32;
+            if reach > 0
+                && (x + reach <= 0 || x - reach >= extent)
+                && x + reach > -margin
+                && x - reach < extent + margin
+                && y + reach > 0
+                && y - reach < projection::HEIGHT
+            {
+                glow.draw(r, point);
+            }
+            r.u32(CURSOR)
+        }) else {
+            return 0;
+        };
+        if end <= first || end > first + glow.cap * STRIDE || !(end - first).is_multiple_of(STRIDE)
         {
             return 0;
         }
