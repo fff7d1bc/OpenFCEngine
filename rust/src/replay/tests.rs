@@ -11,7 +11,19 @@ fn tape_for(players: u8, rows: &[&str]) -> String {
 }
 
 fn tape_with(players: u8, mode: u8, extension: &str, rows: &[&str]) -> String {
+    tape_on(players, mode, "Slim", 0, extension, rows)
+}
+
+fn tape_on(
+    players: u8,
+    mode: u8,
+    archive: &str,
+    slot: u8,
+    extension: &str,
+    rows: &[&str],
+) -> String {
     let mut progress = [0u8; progress::BYTES];
+    progress[progress::PA] = slot;
     progress[progress::PLAYERS] = players;
     progress[progress::MODE] = mode;
     progress[24..26].fill(16);
@@ -21,7 +33,7 @@ fn tape_with(players: u8, mode: u8, extension: &str, rows: &[&str]) -> String {
         s
     });
     let head = format!(
-        "H version=1 exe={:064x} archive=Slim sha={:064x} progress={hex}{extension}",
+        "H version=1 exe={:064x} archive={archive} sha={:064x} progress={hex}{extension}",
         1, 2
     );
     let mut text = String::new();
@@ -70,6 +82,62 @@ fn shared_results_are_opt_in_and_only_for_two_player_assault() {
     }
     assert!(plan(1, 0, " ballot=1").is_none());
     assert!(plan(2, 1, " ballot=1").is_none());
+}
+
+#[test]
+fn custom_records_both_pilots_locally_and_over_lan() {
+    let rows = [SEED, INPUT, "P tick=1", JUMP, HEAL, END];
+    for (ext, ballot) in [(" custom=1", 0), (" custom=1 ballot=1", 1)] {
+        let r = read(&tape_on(2, 0, "Mp", 4, ext, &rows)).unwrap();
+        let mut entry = catalogue::Entry::from(catalogue::ReplayFile::identity(1, 2));
+        entry.identify(&r);
+        assert_eq!((entry.players, entry.slot, entry.custom), (2, 4, 1));
+        assert_eq!(r.ballot, ballot);
+    }
+    let plan = |n, mode, name, slot| {
+        read(&tape_on(
+            n,
+            mode,
+            name,
+            slot,
+            " custom=1",
+            &[SEED, INPUT, END],
+        ))
+    };
+    assert!(plan(1, 0, "Mp", 4).is_some());
+    for n in [0, 3] {
+        assert!(plan(n, 0, "Mp", 4).is_none());
+    }
+    assert!(plan(2, 1, "Mp", 4).is_none());
+    assert!(plan(2, 0, "Mp", 0).is_none());
+    assert!(plan(2, 0, "Slim", 4).is_none());
+}
+
+#[test]
+fn unknown_header_options_cannot_silently_change_a_recording() {
+    let rows = [SEED, INPUT, END];
+    assert!(read(&tape_with(1, 0, " unknown=1.5", &rows)).is_none());
+    assert!(read(&tape_on(2, 0, "Mp", 4, " custom=1 unknown=1.5", &rows)).is_none());
+}
+
+#[test]
+fn opening_point_requests_are_distinct_from_legacy_grants() {
+    for id in [5, 6, 11, 12] {
+        let fields = format!("tick=1 action={id}");
+        assert_eq!(v1::assist(&fields, 1), Some(id));
+        assert!(
+            read(&tape(&[
+                SEED,
+                INPUT,
+                &format!("A {fields}"),
+                "D tick=1 action=resume",
+                END
+            ]))
+            .is_some()
+        );
+    }
+    assert_eq!(v1::assist("tick=1 action=13", 1), None);
+    assert_eq!(v1::assist("tick=1 action=011", 1), None);
 }
 
 #[test]
@@ -479,24 +547,4 @@ fn catalog_limits_probes_and_reuses_space_across_refreshes() {
     assert!(catalog.entries().is_empty());
     assert_eq!((catalog.omitted, catalog.errors), (0, 0));
     assert_eq!(catalog.entries().as_ptr(), storage);
-}
-
-#[test]
-fn opening_point_requests_are_distinct_from_legacy_grants() {
-    for id in [5, 6, 11, 12] {
-        let fields = format!("tick=1 action={id}");
-        assert_eq!(v1::assist(&fields, 1), Some(id));
-        assert!(
-            read(&tape(&[
-                SEED,
-                INPUT,
-                &format!("A {fields}"),
-                "D tick=1 action=resume",
-                END
-            ]))
-            .is_some()
-        );
-    }
-    assert_eq!(v1::assist("tick=1 action=13", 1), None);
-    assert_eq!(v1::assist("tick=1 action=011", 1), None);
 }

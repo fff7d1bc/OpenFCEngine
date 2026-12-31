@@ -174,6 +174,7 @@ pub(crate) fn tick() -> u32 {
 pub(crate) fn replaying() -> bool {
     with(|v| v.replay())
 }
+
 pub(crate) fn recorded_ballot() -> bool {
     with(|v| v.reader.playing() && v.reader.record.ballot != 0)
 }
@@ -187,17 +188,12 @@ pub(crate) fn posted() -> bool {
     with(|v| v.reader.close_posted != 0)
 }
 
-fn players() -> u8 {
-    world(|r| r.u8(start::PROGRESS + progress::PLAYERS as u32))
-}
-
 pub(crate) fn begin() {
     with(|v| {
         if v.opening.is_none()
             && !v.running()
             && v.reader.finished == 0
             && (v.replay() || capture::enabled())
-            && (chooser::fc_custom_active() == 0 || players() == 1)
         {
             v.begin();
         }
@@ -223,11 +219,6 @@ pub(crate) fn open(
             // Preserve a disk failure for the rest of the affected visit.
             capture::clear_error();
             if !capture::enabled() {
-                return;
-            }
-            if custom && players() != 1 {
-                crate::log!("custom recording skipped players={}", players());
-                v.discard_pending();
                 return;
             }
         } else if v.reader.started != 0

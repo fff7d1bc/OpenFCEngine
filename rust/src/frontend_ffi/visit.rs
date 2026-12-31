@@ -112,14 +112,7 @@ pub(crate) fn visit(r: Records<'_>, difficulty: u32) {
         } else {
             name
         };
-        if players == 1 {
-            Text::new(format_args!(
-                "CUSTOM  {:.22}  SKY CAPTAIN LEVEL {}",
-                name, level
-            ))
-        } else {
-            Text::new(format_args!("CUSTOM  {:.32}  2 PLAYER", name))
-        }
+        frontend::custom_title(name, (players == 1).then_some(level))
     } else {
         let name = if (pa as usize) < progress::ASSAULT.len() {
             text(district::label(false, pa as usize))

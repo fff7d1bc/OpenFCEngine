@@ -47,9 +47,13 @@ pub fn selection(p: &Progress) -> Selection {
     }
 }
 
-/// Custom missions occupy the same solo PA slot in saves and recordings.
+/// A picker recording uses the Mp slot and captures either one or both pilots.
+/// Ordinary saves still use the progress from before entering Custom.
 pub fn custom_source(p: &Progress, name: &str) -> bool {
-    p[PLAYERS] == 1 && p[MODE] == 0 && p[PA] as usize == CUSTOM && name == ASSAULT[CUSTOM]
+    matches!(p[PLAYERS], 1 | 2)
+        && p[MODE] == 0
+        && p[PA] as usize == CUSTOM
+        && name == ASSAULT[CUSTOM]
 }
 
 /// Saves and replay headers store both guns, both heavies, then both specials.

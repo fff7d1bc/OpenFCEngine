@@ -17,6 +17,17 @@ pub(crate) mod results;
 #[cfg(test)]
 mod tests;
 
+/// Keep the level or seat count visible even with a long UTF-8 map name.
+pub(crate) fn custom_title(name: &str, level: Option<u32>) -> crate::panel::Text<56> {
+    use crate::panel::Text;
+    let limit = if level.is_some() { 22 } else { 32 };
+    let short = &name[..name.floor_char_boundary(limit.min(name.len()))];
+    match level {
+        Some(n) => Text::new(format_args!("CUSTOM  {short}  SKY CAPTAIN LEVEL {n}")),
+        None => Text::new(format_args!("CUSTOM  {short}  2 PLAYER")),
+    }
+}
+
 /// Automated visits may quit, but may never replace the current progress.
 pub fn accepted(quit: bool, automatic: bool, choose: impl FnOnce() -> bool) -> bool {
     if automatic { quit } else { choose() }

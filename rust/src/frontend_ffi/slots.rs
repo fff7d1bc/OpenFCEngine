@@ -80,13 +80,14 @@ pub(crate) extern "C" fn fc_custom_result() {
     }
 }
 
-fn record(r: Records<'_>, continuation: bool) -> bool {
+fn record(continuation: bool) -> bool {
     // Continuations and automatic retries keep the answer from their manual start.
     if continuation || automatic() || policy() != 2 {
         return true;
     }
-    if chooser::fc_custom_active() != 0 && r.u32(PLAYER_COUNT) != 1 {
-        recording::answer(0);
+    // Both stock and Custom network matches use the lobby's answer.
+    #[cfg(not(feature = "module-tests"))]
+    if crate::lan_ffi::reserved() {
         return true;
     }
     ask_to_record(Panel::new(
@@ -135,7 +136,7 @@ pub(crate) fn start_ok(r: Records<'_>, continuation: bool) -> bool {
             chooser::fc_custom_prepare()
         };
         if reason.is_null() {
-            if !record(r, continuation) {
+            if !record(continuation) {
                 chooser::fc_custom_release();
                 return false;
             }
@@ -150,6 +151,10 @@ pub(crate) fn start_ok(r: Records<'_>, continuation: bool) -> bool {
         // SAFETY: the chooser returns a static error message.
         let reason = text(unsafe { CStr::from_ptr(reason) });
         crate::log!("custom unavailable reason={}", reason);
+        #[cfg(not(feature = "module-tests"))]
+        if crate::lan_ffi::reserved() {
+            return false;
+        }
         if !automatic() {
             let body = Text::<160>::new(format_args!(
                 "{}\nCHOOSE REFRESH AND SELECT A PA MAP.",
@@ -164,11 +169,7 @@ pub(crate) fn start_ok(r: Records<'_>, continuation: bool) -> bool {
         None => Some(c"INVALID MISSION SELECTION."),
     };
     let Some(problem) = problem else {
-        #[cfg(not(feature = "module-tests"))]
-        if crate::lan_ffi::reserved() {
-            return true;
-        }
-        return record(r, continuation);
+        return record(continuation);
     };
     #[cfg(not(feature = "module-tests"))]
     if crate::lan_ffi::reserved() {

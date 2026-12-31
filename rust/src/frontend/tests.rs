@@ -2,6 +2,24 @@ use super::*;
 use crate::records::fixture;
 
 #[test]
+fn long_custom_names_leave_room_for_the_level_or_both_seats() {
+    for name in [
+        "LONG NAME ON A COMMUNITY MAP WITH A VERSION",
+        "ÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉ",
+    ] {
+        for (level, end) in [(Some(10), "  SKY CAPTAIN LEVEL 10"), (None, "  2 PLAYER")] {
+            let title = custom_title(name, level);
+            let label = title.as_c_str().to_str().unwrap();
+            assert!(label.starts_with("CUSTOM  ") && label.ends_with(end));
+        }
+    }
+    assert_eq!(
+        custom_title("DEMO", Some(3)).as_c_str(),
+        c"CUSTOM  DEMO  SKY CAPTAIN LEVEL 3"
+    );
+}
+
+#[test]
 fn confirmation_only_replaces_progress_after_manual_acceptance() {
     for quit in [true, false] {
         assert_eq!(accepted(quit, true, || panic!("no automated dialog")), quit);

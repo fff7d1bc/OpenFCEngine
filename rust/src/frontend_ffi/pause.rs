@@ -10,7 +10,7 @@ use crate::{
     dialogs::picture::texture_name,
     input::scan::Scan,
     input_ffi::pad,
-    menu::{MODE, PLAYERS},
+    menu::MODE,
     pause_ffi,
 };
 use Command::*;
@@ -202,9 +202,7 @@ fn tools() {
 
 fn caption() -> Text<304> {
     let status = recording::status();
-    let body = if custom() && records(|r| r.u8(PLAYERS) != 1) {
-        "RECORDING REQUIRES ONE PLAYER."
-    } else if status < 0 {
+    let body = if status < 0 {
         "RECORDING STOPPED. CHECK FREE SPACE AND PERMISSIONS."
     } else if status != 0 {
         "RECORDING THIS MATCH. BOOKMARK IN DEVELOPER TOOLS."

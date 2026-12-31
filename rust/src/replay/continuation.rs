@@ -3,7 +3,7 @@
 //! Neither case loads a second save into the running game.
 #![forbid(unsafe_code)]
 use super::Recording;
-use crate::profile::progress::{AIRPORT, CAMPAIGN, MISSION, MODE};
+use crate::profile::progress::{AIRPORT, CAMPAIGN, MISSION, MODE, PLAYERS};
 
 const ASSAULT: u8 = 0;
 const CRIME_WAR: u8 = 1;
@@ -113,7 +113,13 @@ impl Link {
                     && next.has_carry != 0
             }
             // A new PA round may promote Sky Captain to another difficulty.
-            Self::Assault => same() && next.progress[MODE] == ASSAULT,
+            Self::Assault => {
+                same()
+                    && first.progress[MODE] == ASSAULT
+                    && next.progress[MODE] == ASSAULT
+                    && first.progress[PLAYERS] == next.progress[PLAYERS]
+                    && first.ballot == next.ballot
+            }
             Self::Airport => name(next) == b"Lax2" && airport(next),
         };
         if matched {
@@ -191,6 +197,30 @@ mod tests {
             r.restart(1, RETRY, true, false, false),
             Ok(Decision::Stop(Link::Campaign))
         );
+    }
+
+    #[test]
+    fn custom_rematch_requires_the_same_pilots_ballot_and_map_bytes() {
+        let custom = || {
+            let mut r = record("Mp", 0);
+            r.custom = 1;
+            r.progress[MODE] = ASSAULT;
+            r.progress[PLAYERS] = 2;
+            r.progress[crate::profile::progress::PA] = 4;
+            r
+        };
+        let first = custom();
+        let check = |next: &Recording| Link::Assault.accept(&first, next);
+        let mut next = custom();
+        assert_eq!(check(&next), Ok(()));
+        next.progress[PLAYERS] = 1;
+        assert_eq!(check(&next), Err(Error::Destination));
+        next.progress[PLAYERS] = 2;
+        next.ballot = 1;
+        assert_eq!(check(&next), Err(Error::Destination));
+        next.ballot = 0;
+        next.sha[0] = b'f';
+        assert_eq!(check(&next), Err(Error::Destination));
     }
 
     #[test]
