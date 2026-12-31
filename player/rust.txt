@@ -344,6 +344,7 @@ rust/src/lan/lobby.rs
 rust/src/lan/lobby/quality.rs
 rust/src/lan/lobby/tests.rs
 rust/src/lan/pacing.rs
+rust/src/lan/pause.rs
 rust/src/lan/queue.rs
 rust/src/lan/queue/timing.rs
 rust/src/lan/results.rs

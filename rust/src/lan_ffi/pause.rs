@@ -1,29 +1,7 @@
-//! Either player can end a match. Both must agree before it resumes.
+//! Keep the link alive throughout the time spent in a pause panel.
 //! Player thinking time is unbounded while both panels are servicing the link.
 use super::*;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Pause {
-    Waiting,
-    PartnerReady,
-    Decided(bool),
-}
-
-#[derive(Default)]
-pub(super) struct Votes {
-    sent: Option<bool>,
-    received: Option<bool>,
-}
-
-impl Votes {
-    pub(super) fn status(&self) -> Pause {
-        match (self.sent, self.received) {
-            (Some(a), Some(b)) => Pause::Decided(a || b),
-            (_, Some(false)) => Pause::PartnerReady,
-            _ => Pause::Waiting,
-        }
-    }
-}
+pub(crate) use crate::lan::pause::{Pause, Votes};
 
 pub(crate) fn prepare_pause(r: crate::records::Records<'_>) {
     if !active() {
@@ -47,45 +25,10 @@ fn update(s: &mut Link, action: Option<bool>) -> Result<Pause> {
     let now = sdl_ffi::ticks();
     s.poll(now)?;
     let v = &mut s.visit;
-    if v.votes.received.is_none()
-        && let Some(message) = s.peer.queue.pop()
+    if v.votes
+        .exchange(&mut s.peer.queue, v.number, v.sample, action)?
     {
-        if message.kind == Kind::Cancel {
-            return Err(Failure::Disconnected);
-        }
-        let [answer] = message.read(Kind::Decision, v.number, v.sample)?;
-        if answer > 1 {
-            return Err(Failure::Invalid);
-        }
-        v.votes.received = Some(answer == 1);
-    }
-    if v.votes.sent.is_none()
-        && v.votes.received == Some(false)
-        && let Some(next) = s.peer.queue.pop()
-    {
-        return Err(if next.kind == Kind::Cancel {
-            Failure::Disconnected
-        } else {
-            Failure::Unexpected
-        });
-    }
-    if v.votes.sent.is_none() {
-        // Reply even if a note editor is still open when the other side leaves.
-        let response = if v.votes.received == Some(true) {
-            Some(true)
-        } else {
-            action
-        };
-        if let Some(leave) = response {
-            s.peer.queue.push(Item::new(
-                Kind::Decision,
-                v.number,
-                v.sample,
-                &[u32::from(leave)],
-            )?)?;
-            v.votes.sent = Some(leave);
-            s.flush(now, &mut [0; MAX_PACKET])?;
-        }
+        s.flush(now, &mut [0; MAX_PACKET])?;
     }
     if now.saturating_sub(s.heard) >= TIMEOUT_MS {
         return Err(Failure::Timeout);

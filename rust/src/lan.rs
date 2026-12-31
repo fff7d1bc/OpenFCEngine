@@ -9,6 +9,7 @@ pub mod commands;
 pub mod greeting;
 pub mod lobby;
 pub mod pacing;
+pub mod pause;
 pub mod queue;
 pub mod results;
 pub mod setup;
