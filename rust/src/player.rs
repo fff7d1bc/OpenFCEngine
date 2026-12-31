@@ -2,10 +2,9 @@
 //! Only values cross callbacks. The next operation resolves the live pair.
 #![forbid(unsafe_code)]
 use crate::actors::fields::{HEALTH, ID, MAX_HEALTH as LIMIT};
-use crate::actors::pilots::{BLOCK as PROFILE, OWNER, PROXY};
 use crate::actors::{
-    Actor, CLOCK, PLAYER_COUNT, SESSION, SESSION_MODE as MODE,
-    pilots::{BLINK, IMPACT_TIME, INDEX, RESPAWN, SHIELD},
+    Actor, CLOCK, PLAYER_COUNT, SESSION, SESSION_MODE as MODE, class,
+    pilots::{self, BLINK, BLOCK as PROFILE, IMPACT_TIME, INDEX, PROXY, RESPAWN, SHIELD},
 };
 use crate::flight::STATE as CAPTAIN_STATE;
 use crate::lifetime::{Error, Pilot, Turn};
@@ -78,7 +77,9 @@ impl<'call> Player<'call> {
         let r = self.records;
         let key = self.key(r.u32(self.body.key() + PROXY), 184)?;
         Actor::at(key)
-            .filter(|actor| actor.class(r) == 18 && r.u32(key + OWNER) == self.body.key())
+            .filter(|&actor| {
+                actor.class(r) == class::PLAYER_PROXY && pilots::owner(r, actor) == self.body.key()
+            })
             .ok_or(Error::Stale)
     }
 

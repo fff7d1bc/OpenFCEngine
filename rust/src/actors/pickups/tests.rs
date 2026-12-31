@@ -81,12 +81,12 @@ fn actors(f: impl FnOnce(Records<'_>, Observe<'_>, Actor, Actor)) {
         r.set_u32(SESSION, 0x20000);
         r.set_u32(PLAYER_COUNT, 2);
         for (i, player) in [FIRST, SECOND, REPLACEMENT].into_iter().enumerate() {
-            r.set_u8(player + 22, PLAYER);
+            r.set_u8(player + 22, class::PLAYER);
             r.set_u16(player + 28, 40);
             r.set_u16(player + 30, 100);
             r.set_u32(player + 172, BLOCK + i as u32 * 1000);
         }
-        r.set_u8(BODY + 22, PROXY);
+        r.set_u8(BODY + 22, class::PLAYER_PROXY);
         r.set_u32(BODY + 180, FIRST);
         r.set_u32(ITEM + 8, u32::MAX);
         r.set_u8(DEF + 36, 255);
@@ -267,7 +267,7 @@ fn primary_fourth_slot_is_filled_before_boost_zero_reads_it() {
 #[test]
 fn captain_handles_all_nonnegative_pickup_health_including_zero() {
     actors(|r, events, item, _| {
-        r.set_u8(SECOND + 22, CAPTAIN);
+        r.set_u8(SECOND + 22, class::CAPTAIN);
         let captain = Actor::at(SECOND).unwrap();
         r.set_u32(ITEM + 92, 0x3000);
         for health in 0..=u16::MAX {

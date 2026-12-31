@@ -1,11 +1,12 @@
 //! A pulse has two clocks. Expiry gates ammo use. A separate deadline on
 //! each endpoint gates its turn, including four draws from the primary ring.
-use super::{Effects, Impact, MINE, PLAYER, SHOT, SPLIT, delta, half, radius, store};
+use super::{Effects, Impact, delta, half, radius, store};
 use crate::weapons::ammo::{Bank, Slot};
 use crate::{
     actors::{
         Actor, CLOCK,
         active::{self, Extent},
+        class::{MINE, PLAYER, SHOT, SPLIT},
     },
     contacts::vector,
     geometry::{self, Vec3},

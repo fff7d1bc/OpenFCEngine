@@ -2,28 +2,25 @@
 //! the actor class or cause another impact before the next channel runs.
 #![forbid(unsafe_code)]
 use super::projectile::layout;
-use crate::{actors::Actor, records::Records};
-
-pub(super) const PLAYER: u8 = 1;
-pub(super) const SHOT: u8 = 2;
-pub(super) const SPLIT: u8 = 7;
-use super::MINE;
-pub(super) const PROXY: u8 = 18;
-const COMPOUND_PART: u8 = 21;
-
+use crate::actors::{
+    Actor,
+    class::{COMPOUND_PART, MINE, PLAYER, PLAYER_PROXY, SHOT, SPLIT},
+};
 use crate::effects::groups::{self, Column, EXPLICIT_ID, Group};
+use crate::records::Records;
+
 const VARIANT: u32 = 2;
 
 /// The split's saved center overlaps the source field on a shot or mine.
 /// Follow exactly one class-specific link. Only a proxy counts on that link.
 pub fn player_bank(r: Records<'_>, actor: Actor) -> bool {
     let owner = match actor.class(r) {
-        PLAYER | PROXY => return true,
+        PLAYER | PLAYER_PROXY => return true,
         SPLIT => layout::shell::SOURCE.key,
         SHOT | MINE => layout::SOURCE.key,
         _ => return false,
     };
-    Actor::at(r.u32(actor.key() + owner)).is_some_and(|source| source.class(r) == PROXY)
+    Actor::at(r.u32(actor.key() + owner)).is_some_and(|source| source.class(r) == PLAYER_PROXY)
 }
 
 /// Only flash generators receive the amount. Creation may update either
@@ -106,7 +103,7 @@ mod tests {
             r.set_u32(actor.key() + 192, 0x10040);
             for class in 0..=u8::MAX {
                 r.set_u8(0x10040 + 22, class);
-                assert_eq!(player_bank(r, actor), class == PROXY);
+                assert_eq!(player_bank(r, actor), class == PLAYER_PROXY);
             }
             r.set_u32(actor.key() + 192, 0);
             assert!(!player_bank(r, actor));

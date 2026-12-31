@@ -5,9 +5,8 @@
 use super::{
     Actor, Records, SESSION,
     active::{Extent, participants},
-    pairs,
+    class, fields, pairs, pilots,
 };
-use crate::actors::fields;
 use crate::contacts::contact_ring;
 use crate::mission::phase::ASSAULT;
 
@@ -26,7 +25,6 @@ const TILES: u32 = 5;
 const SIDE: u32 = TILES * 4;
 const SKIP_GRID: u32 = 4;
 const INCLUDE_HIDDEN: u32 = 0x100;
-const PROXY: u8 = 18;
 const LIST_LIMIT: i32 = 256;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -131,7 +129,7 @@ impl Camera {
         radius: i32,
         split: bool,
     ) -> Visibility {
-        if actor.class(r) == PROXY && (!split || actor.proxy_slot(r) == self.view) {
+        if actor.class(r) == class::PLAYER_PROXY && (!split || actor.proxy_slot(r) == self.view) {
             return Visibility::Exact;
         }
         let x = edge(x, self.x, radius);
@@ -176,8 +174,8 @@ impl Camera {
 
 impl Actor {
     fn proxy_slot(self, r: Records<'_>) -> u32 {
-        let body = r.u32(self.key() + crate::actors::pilots::OWNER);
-        u32::from(r.u8(r.u32(body + 172) + 193))
+        let body = pilots::owner(r, self);
+        u32::from(r.u8(r.u32(body + pilots::BLOCK) + pilots::INDEX))
     }
 }
 

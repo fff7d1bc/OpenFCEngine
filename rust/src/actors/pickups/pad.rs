@@ -1,7 +1,7 @@
 //! A supply pad opens on approach. Its clip makes the item available,
 //! contact starts a countdown, and the next tick delivers the item.
 use super::{
-    Actor, Amount, Events, IMMEDIATE, PLAYER, Records, can_use, distance2, highlight, pilots,
+    Actor, Amount, Events, IMMEDIATE, Records, can_use, class, distance2, highlight, pilots,
     resolve, surface, world_axes,
 };
 #[cfg(test)]
@@ -134,9 +134,9 @@ fn grant(r: Records<'_>, events: &impl Events, pad: Actor) {
         events.script(program, number, pad);
     }
     // A script may replace the recipient's class, private data or proxy.
-    if let Some(player) = recipient.filter(|p| p.class(r) == PLAYER) {
+    if let Some(player) = recipient.filter(|p| p.class(r) == class::PLAYER) {
         r.set_u16(r.u32(player.key() + pilots::BLOCK) + LATCH, 1);
-        if let Some(proxy) = Actor::at(r.u32(player.key() + crate::actors::pilots::PROXY)) {
+        if let Some(proxy) = Actor::at(r.u32(player.key() + pilots::PROXY)) {
             events.effect(player, proxy);
         }
     }
@@ -153,7 +153,7 @@ fn countdown(r: Records<'_>, events: &impl Events, pad: Actor, elapsed: u32) {
     if remaining as i16 > 0 {
         return;
     }
-    if let Some(player) = Actor::at(r.u32(a + RECIPIENT)).filter(|p| p.class(r) == PLAYER) {
+    if let Some(player) = Actor::at(r.u32(a + RECIPIENT)).filter(|p| p.class(r) == class::PLAYER) {
         r.set_u16(r.u32(player.key() + pilots::BLOCK) + LATCH, 0);
         Playback(a + CLIP).start(r, 3, Start::Forward, 1);
         r.set_u8(a + MODE, CLOSING);

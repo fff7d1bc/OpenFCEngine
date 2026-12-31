@@ -5,6 +5,7 @@ use super::{
     layout::{SOURCE, mine, shell, shot},
     spawn, vector,
 };
+use crate::actors::class;
 use crate::damage::{
     Packet,
     area::{Blast, Pattern},
@@ -23,21 +24,21 @@ pub fn accepts(r: Records<'_>, handler: u32, actor: Actor, other: Actor) -> bool
         }
         handler::MINE => {
             let owner = Actor::at(r.u32(a + SOURCE.key));
-            owner.is_none_or(|o| o.number(r) != other.number(r)) && other.class(r) != 15
+            owner.is_none_or(|o| o.number(r) != other.number(r)) && other.class(r) != class::MINE
         }
         handler::SHOT => {
             let source = Actor::at(r.u32(a + SOURCE.key));
             if let Some(owner) = source {
                 let parent = match owner.class(r) {
                     PROXY => r.u32(owner.key() + PROXY_OWNER),
-                    21 => r.u32(owner.key() + 236),
+                    class::COMPOUND_PART => r.u32(owner.key() + 236),
                     _ => 0,
                 };
                 if parent == other.key() {
                     return false;
                 }
             }
-            if other.class(r) == 2 && r.u8(other.key() + TEAM) == r.u8(a + TEAM) {
+            if other.class(r) == class::SHOT && r.u8(other.key() + TEAM) == r.u8(a + TEAM) {
                 return false;
             }
             // The final comparison is against the original source, not its parent.

@@ -125,7 +125,7 @@ fn entrance_and_destination_use_different_layer_signs_and_late_offsets() {
         r.set_u8(DEF + 47, 0xfe);
         r.set_u8(DEF + 49, 1);
         r.set_u16(DEF + 50, 1);
-        r.set_u8(B + 22, PROXY);
+        r.set_u8(B + 22, class::PLAYER_PROXY);
         teleport::initialize(r, body, DEF, |_, rank| {
             match rank {
                 -130 => r.set_u16(DEF + 44, 2),
@@ -258,18 +258,24 @@ mod manual_use {
                 r.set_u8(A + 22, code);
                 r.set_u8(A + 24, code);
                 assert!(can_use(r, 1, code.into(), actor, 0));
-                assert_eq!(can_use(r, 2, 0x7fff, actor, 0), code != PART);
+                assert_eq!(
+                    can_use(r, 2, 0x7fff, actor, 0),
+                    code != class::COMPOUND_PART
+                );
                 assert!(can_use(r, 4, code.into(), actor, 0));
                 assert_eq!(can_use(r, 5, 0xfffe, actor, 0), code == 0);
                 assert!(!can_use(r, 5, 0xffff, actor, 0));
-                assert_eq!(can_use(r, 8, 1, actor, 0), matches!(code, PLAYER | PROXY));
+                assert_eq!(
+                    can_use(r, 8, 1, actor, 0),
+                    matches!(code, class::PLAYER | class::PLAYER_PROXY)
+                );
             }
-            r.set_u8(A + 22, SHOT);
+            r.set_u8(A + 22, class::SHOT);
             assert!(!can_use(r, 7, 0, actor, 0));
             r.set_u32(A + 200, B);
-            r.set_u8(B + 22, PLAYER);
+            r.set_u8(B + 22, class::PLAYER);
             assert!(!can_use(r, 7, 0, actor, 0));
-            r.set_u8(B + 22, PROXY);
+            r.set_u8(B + 22, class::PLAYER_PROXY);
             assert!(can_use(r, 7, u16::MAX, actor, 1));
         });
     }
@@ -283,14 +289,14 @@ mod manual_use {
             r.set_u32(B + 256 + 64, 3);
             r.set_player(0, A);
             r.set_player(1, B);
-            r.set_u8(A + 22, PLAYER);
+            r.set_u8(A + 22, class::PLAYER);
             assert!(can_use(r, 8, 1, actor, 1));
             let slot = Cell::new(A);
             assert!(!ready(r, actor, |index| {
                 assert_eq!(index, 0);
                 slot.replace(B)
             }));
-            r.set_u8(A + 22, PROXY);
+            r.set_u8(A + 22, class::PLAYER_PROXY);
             assert!(!can_use(r, 8, 1, actor, 1));
             r.set_player(1, 0);
             assert!(can_use(r, 8, 1, actor, 1));

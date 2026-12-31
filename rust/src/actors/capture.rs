@@ -36,7 +36,7 @@ fn player(r: Records<'_>, slot: u32) -> u32 {
 fn award_player(r: Records<'_>, slot: u32) {
     for bank in [POINTS, TOTALS] {
         let control = player(r, slot);
-        add_point(r, bank, r.u8(control + 193) as i8);
+        add_point(r, bank, r.u8(control + pilots::INDEX) as i8);
     }
 }
 

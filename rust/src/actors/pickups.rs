@@ -1,7 +1,6 @@
 //! Loose pickups grant on contact. A supply pad remembers the recipient
 //! and grants on the next active update. Only health can reach a partner.
-use super::{Actor, CLOCK, DELTA, interactions::can_use, pilots};
-use crate::actors::fields;
+use super::{Actor, CLOCK, DELTA, class, fields, interactions::can_use, pilots};
 use crate::{
     contacts::vector,
     geometry::{Vec3, distance2, world_axes},
@@ -12,9 +11,6 @@ use crate::{
 
 pub mod pad;
 
-const PLAYER: u8 = 1;
-const PROXY: u8 = 18;
-const CAPTAIN: u8 = 37;
 pub(crate) const HEALTH: u32 = 0x20000;
 const IMMEDIATE: u32 = 0x1000000;
 pub(crate) const ONCE: u32 = 0x2000000;
@@ -126,7 +122,7 @@ impl Amount {
 }
 
 fn resolve(r: Records<'_>, entrant: Actor) -> Option<Actor> {
-    if entrant.class(r) == PROXY {
+    if entrant.class(r) == class::PLAYER_PROXY {
         Actor::at(pilots::owner(r, entrant))
     } else {
         Some(entrant)
@@ -205,7 +201,7 @@ pub fn initialize(r: Records<'_>, events: &impl Events, item: Actor, definition:
         r.set_u16(a + HEADING, 0);
         r.set_u32(a + ROTATION, ((rate / 218) >> 4) as u32);
     }
-    if r.u32(a + FILTER) == 1 && r.u16(a + VALUE) == PLAYER.into() {
+    if r.u32(a + FILTER) == 1 && r.u16(a + VALUE) == class::PLAYER.into() {
         r.set_u32(a + FILTER, 8); // compare player proxies as players
     }
 }
@@ -237,7 +233,7 @@ fn consume(r: Records<'_>, events: &impl Events, item: Actor) {
 
 pub fn query(r: Records<'_>, events: &impl Events, item: Actor, other: Actor) -> bool {
     let a = item.key();
-    if other.class(r) == CAPTAIN && item.health(r) >= 0 {
+    if other.class(r) == class::CAPTAIN && item.health(r) >= 0 {
         let [x, _, z] = item.shape().center(r);
         let [ox, _, oz] = other.shape().center(r);
         if distance2(x.wrapping_sub(ox), z.wrapping_sub(oz)) < 0x3000 {
@@ -255,7 +251,7 @@ pub fn collect(r: Records<'_>, events: &impl Events, item: Actor, entrant: Actor
     if item.id(r) == 0 {
         return;
     }
-    let Some(player) = resolve(r, entrant).filter(|p| p.class(r) == PLAYER) else {
+    let Some(player) = resolve(r, entrant).filter(|p| p.class(r) == class::PLAYER) else {
         return;
     };
     let a = item.key();

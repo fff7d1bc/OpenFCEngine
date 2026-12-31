@@ -1,7 +1,7 @@
 //! Contact pairs visit each actor's live handler. A failed detailed test
 //! is still a near miss, which can drive a nearest-actor response.
 #![forbid(unsafe_code)]
-use super::{Actor, Records};
+use super::{Actor, Records, class};
 use crate::contacts::{bounds_overlap, contact_ring, model_overlap};
 use crate::geometry::distance2;
 
@@ -9,7 +9,6 @@ const SHAPES: u32 = 0x200;
 const NEIGHBOR: u32 = 0x2000;
 const QUERY: u32 = 0x800000;
 const PLAYER_CONTACT: u32 = 0x40000040;
-const PLAYER: u8 = 1;
 const RANGE: i32 = 0x4000;
 const PUSH_RANGE: i32 = 0x1800;
 use crate::actors::fields::{NEAREST, NEAREST_GAP};
@@ -92,7 +91,11 @@ pub trait Events {
 }
 
 fn remember(r: Records<'_>, a: Actor, b: Actor) {
-    let (player, other) = if a.class(r) == PLAYER { (a, b) } else { (b, a) };
+    let (player, other) = if a.class(r) == class::PLAYER {
+        (a, b)
+    } else {
+        (b, a)
+    };
     let ring = contact_ring(player.player_slot(r) as i8 as u32);
     let cursor = r.u8(ring);
     let slot = ring + 4 + 8 * u32::from(cursor % 8);

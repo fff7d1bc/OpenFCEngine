@@ -1,6 +1,6 @@
 //! Animated vehicles can exchange speed and forward a contact to the
 //! leading vehicle. The original recipient still owns the fall decision.
-use super::Actor;
+use super::{Actor, class};
 use crate::actors::fields::{DIRECTION, HEALTH, SPEED};
 use crate::{
     contacts::{HEIGHT, vector},
@@ -115,7 +115,7 @@ fn roll_rate(bank: i16, draw: u32) -> i16 {
 pub fn hit(r: Records<'_>, actor: Actor, deliver: impl FnOnce(), mut draw: impl FnMut() -> u32) {
     // Carriers and squads keep a part pointer at the terminal state offset.
     let key = actor.key();
-    if actor.class(r) == 5 && r.u8(key + TERMINAL) == 1 {
+    if actor.class(r) == class::ANIMATED && r.u8(key + TERMINAL) == 1 {
         return;
     }
     deliver();

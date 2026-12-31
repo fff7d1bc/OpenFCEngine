@@ -2,9 +2,11 @@
 //! Only a delivered request pays its sampled cost.
 use super::{
     ammo::{self, Bank, Slot},
+    projectile::layout::mine,
     *,
 };
 use crate::actors::{
+    class::MINE,
     fields,
     pilots::{ACTIONS, MAP_OPEN, buttons},
 };
@@ -14,7 +16,6 @@ const SPECIAL: u32 = 2;
 const HEAVY_TIMER: u32 = 372;
 pub(super) const PLAYER_MODEL: u32 = 376;
 pub(super) const MODEL_BYTES: u32 = 76;
-const MINE_TIME: u32 = 196;
 
 pub trait Controls: Shots {
     fn latch(&self, r: Records<'_>, actions: u32, key: u32);
@@ -212,7 +213,7 @@ fn detonate(r: Records<'_>, player: u32) -> bool {
     for peer in actors::roster(r) {
         if peer.id(r) != 0 && peer.number(r) == number && peer.class(r) == kind {
             if kind == MINE {
-                r.set_u32(peer.key() + MINE_TIME, 0);
+                r.set_u32(peer.key() + mine::REMAINING, 0);
             } else {
                 r.set_u16(peer.key() + fields::HEALTH, u16::MAX);
             }

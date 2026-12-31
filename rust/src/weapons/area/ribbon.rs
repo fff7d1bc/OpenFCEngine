@@ -1,21 +1,19 @@
 //! Point shots test each leaf. Chains clip the entire segment, then keep
 //! the first ten distinct actor keys for the lifetime of the request.
 use super::{
-    CHAIN_FLAGS, CHAINS, Effects, Impact, MINE, PLAYER, POINT_FLAGS, POINTS, RELEASE, SHOT, SOURCE,
-    SPLIT, TARGET, delta, half, radius, store,
+    CHAIN_FLAGS, CHAINS, Effects, Impact, POINT_FLAGS, POINTS, RELEASE, SOURCE, TARGET, delta,
+    half, radius, store,
 };
 use crate::{
     actors::{
         Actor,
         active::{self, Extent},
+        class::{MINE, PLAYER, PLAYER_PROXY, SHOT, SPLIT},
     },
     contacts::vector,
     geometry::{self, Vec3, dot, folded_length, product, root_q16},
     records::Records,
-    weapons::{
-        MOTION, PLAYER_DATA, PLAYER_INDEX, SPEED,
-        impact::{self, PROXY},
-    },
+    weapons::{MOTION, PLAYER_DATA, PLAYER_INDEX, SPEED, impact},
 };
 use core::array::from_fn;
 
@@ -343,7 +341,7 @@ impl Request<'_> {
         {
             let owner = match source.class(r) {
                 PLAYER => Some(source),
-                PROXY => Actor::at(r.u32(source.key() + crate::actors::pilots::OWNER)),
+                PLAYER_PROXY => Actor::at(r.u32(source.key() + crate::actors::pilots::OWNER)),
                 _ => None,
             };
             if let Some(owner) = owner {

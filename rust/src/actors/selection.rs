@@ -1,7 +1,6 @@
 //! Choose who simulates, independently of the visible screen. Both
 //! players share one ordered list. Crossing a camera edge changes nothing.
-use super::{Actor, CLOCK, Records, SESSION, roster};
-use crate::actors::fields;
+use super::{Actor, CLOCK, Records, SESSION, class, fields, roster};
 
 use crate::camera::GUIDE;
 const NEAR: i32 = 0x22000;
@@ -10,7 +9,6 @@ const HIT: u32 = 0x02000000;
 const SELECTED: u32 = 0x20000000;
 const PERIODIC: u32 = 0x00100000;
 use crate::actors::storage::CHANNEL_ACTIVE;
-const CAPTURE: u8 = 36;
 
 #[derive(Clone, Copy)]
 pub struct Center {
@@ -152,7 +150,7 @@ pub fn select(
             if nearby
                 && periodic
                 && flags & PERIODIC != 0
-                && actor.class(r) != CAPTURE
+                && actor.class(r) != class::CAPTURE
                 && distance < closest
             {
                 best = Some(actor);

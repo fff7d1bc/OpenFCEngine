@@ -36,7 +36,7 @@ pub fn initialize(r: Records<'_>, body: Actor, def: u32, ranked: impl Fn(Vec3, i
     body.set_flags(r, flags | 0x00a0_0011);
     let filter = r.u8(a + FILTER);
     r.set_u8(a + 172, extra);
-    if filter == 1 && r.u16(a + VALUE) == u16::from(PLAYER) {
+    if filter == 1 && r.u16(a + VALUE) == u16::from(class::PLAYER) {
         r.set_u8(a + FILTER, 8);
     }
 }
@@ -52,8 +52,8 @@ pub fn accepts(r: Records<'_>, body: Actor, other: Actor) -> bool {
 }
 
 pub fn enter(r: Records<'_>, body: Actor, other: Actor, run: impl FnOnce(u32, u32)) {
-    let subject = if other.class(r) == PROXY {
-        Actor::at(r.u32(other.key() + crate::actors::pilots::OWNER)).expect("teleport proxy owner")
+    let subject = if other.class(r) == class::PLAYER_PROXY {
+        Actor::at(pilots::owner(r, other)).expect("teleport proxy owner")
     } else {
         other
     };
@@ -63,7 +63,7 @@ pub fn enter(r: Records<'_>, body: Actor, other: Actor, run: impl FnOnce(u32, u3
         r.set_u32(key + 80 + axis, r.u32(a + DEST + axis));
     }
     subject.shape().refresh_center(r);
-    if subject.class(r) == PLAYER {
+    if subject.class(r) == class::PLAYER {
         let index = i32::from(subject.player_slot(r) as i8);
         r.set_u16(FLASH.wrapping_add_signed(2 * index), 300);
     }

@@ -36,7 +36,6 @@ const SOURCE_EFFECT: u32 = 27;
 const SOUND: u32 = 28;
 const MOTION: u32 = 120;
 const FACING: u32 = 160;
-const MINE: u8 = 15;
 
 fn separation(a: Vec3, b: Vec3) -> i32 {
     let [x, y, z]: Vec3 = core::array::from_fn(|i| a[i].wrapping_sub(b[i]).wrapping_abs());

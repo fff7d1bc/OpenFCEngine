@@ -1,8 +1,7 @@
 //! Mission commands have one common four-slot inbox per actor. Sixteen
 //! additional deliveries can wait for room. A dead recipient still occupies
 //! its retry slot until the next due time, even if its key has been reused.
-use super::{Actor, ActorIdentity, Records, roster};
-use crate::actors::fields;
+use super::{Actor, ActorIdentity, Records, class, fields, roster};
 
 pub(crate) mod method;
 pub(crate) use method::Method;
@@ -10,8 +9,6 @@ pub(crate) use method::Method;
 const PERIOD: u16 = 600;
 const RETRIES: usize = 16;
 pub const INBOX: u32 = 4;
-const PLAYER_PROXY: u8 = 18;
-const COMPOUND_PART: u8 = 21;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Message {
@@ -80,10 +77,10 @@ fn remove(r: Records<'_>, actor: Actor, index: u32) {
     r.set_u8(slot(actor, INBOX - 1), 0);
 }
 
-fn accepts(class: u8, command: u32) -> bool {
-    match class {
-        2 | 3 | 4 | 7 | 15 | 23 => false,
-        PLAYER_PROXY | COMPOUND_PART => matches!(command, 60..=69 | 100 | 101),
+fn accepts(kind: u8, command: u32) -> bool {
+    match kind {
+        class::SHOT | 3 | class::BREAKUP | class::SPLIT | class::MINE | class::REMAINS => false,
+        class::PLAYER_PROXY | class::COMPOUND_PART => matches!(command, 60..=69 | 100 | 101),
         _ => true,
     }
 }

@@ -3,7 +3,6 @@
 use super::*;
 use crate::{actors::messages, weapons::cadence};
 
-const CLASS: u8 = 5;
 pub const SIZE: u32 = 348;
 pub const WEAPON: u32 = 160;
 pub const CLOCK: u32 = 200;
@@ -33,12 +32,12 @@ pub struct Body<'a, H> {
     pub host: H,
 }
 
-fn finished(class: u8, events: u32) -> bool {
-    class == CLASS && matches!(events, 6 | 7)
+fn finished(kind: u8, events: u32) -> bool {
+    kind == class::ANIMATED && matches!(events, 6 | 7)
 }
 
 pub(crate) fn draw_groups(r: Records<'_>, actor: Actor) -> Option<u8> {
-    (actor.class(r) == CLASS && r.u32(r.u32(actor.shape().key()) + 16) != 0)
+    (actor.class(r) == class::ANIMATED && r.u32(r.u32(actor.shape().key()) + 16) != 0)
         .then(|| r.u8(actor.key() + COLOR))
 }
 
@@ -60,7 +59,7 @@ impl<H: Events> Body<'_, H> {
         // Even a derived body clears this byte before installing its first part.
         r.set_u8(a + TERMINAL, 0);
         if r.u32(model + 16) != 0 {
-            let clip = if self.actor.class(r) == CLASS {
+            let clip = if self.actor.class(r) == class::ANIMATED {
                 r.set_u8(a + LAST_CLIP, r.u8(definition + 74));
                 r.set_u8(a + COLOR, r.u8(definition + 73) | 1);
                 r.u8(definition + 72)
@@ -91,7 +90,7 @@ impl<H: Events> Body<'_, H> {
     /// terminal animation. A missing clip delegates before reading state.
     pub fn terminal(&self) -> bool {
         let (r, a) = (self.r, self.actor.key());
-        if self.actor.class(r) != CLASS || self.table() == 0 {
+        if self.actor.class(r) != class::ANIMATED || self.table() == 0 {
             return false;
         }
         let clip = r.u8(a + LAST_CLIP);
@@ -118,7 +117,7 @@ impl<H: Events> Body<'_, H> {
 
     fn commands(&self) {
         let (r, actor) = (self.r, self.actor);
-        if actor.class(r) != CLASS || r.u8(actor.key() + TERMINAL) != PLAYING {
+        if actor.class(r) != class::ANIMATED || r.u8(actor.key() + TERMINAL) != PLAYING {
             return;
         }
         messages::consume(r, actor, |message| matches!(message.command, 50..=52));
@@ -187,14 +186,14 @@ mod tests {
 
     #[test]
     fn only_a_single_terminal_event_on_class_five_can_end_playback() {
-        for class in 0..=u8::MAX {
-            assert_eq!(finished(class, 6), class == CLASS);
-            assert_eq!(finished(class, 7), class == CLASS);
+        for kind in 0..=u8::MAX {
+            assert_eq!(finished(kind, 6), kind == class::ANIMATED);
+            assert_eq!(finished(kind, 7), kind == class::ANIMATED);
         }
         for word in 0..=255 {
-            assert_eq!(finished(CLASS, word), matches!(word, 6 | 7));
-            assert!(!finished(CLASS, 0x100 | word));
-            assert!(!finished(CLASS, 0x8000_0000 | word));
+            assert_eq!(finished(class::ANIMATED, word), matches!(word, 6 | 7));
+            assert!(!finished(class::ANIMATED, 0x100 | word));
+            assert!(!finished(class::ANIMATED, 0x8000_0000 | word));
         }
         assert_eq!(Limits::vehicle(0).horizontal(17), [None, Some(17)]);
         assert_eq!(Limits::vehicle(2).horizontal(17), [None, None]);
@@ -262,7 +261,7 @@ mod tests {
             r.set_u16(A + ROUTE + YAW, 0xfffe);
             r.set_u16(definition + 36, 0xffff);
             r.set_u8(definition + 73, 4);
-            for (class, groups) in [(CLASS, Some(5)), (20, None), (28, None)] {
+            for (class, groups) in [(class::ANIMATED, Some(5)), (20, None), (28, None)] {
                 r.set_u8(A + 22, class);
                 r.set_u8(A + COLOR, 7);
                 r.set_u8(A + TERMINAL, PLAYING);
@@ -289,7 +288,7 @@ mod tests {
                     selects: Cell::new(0),
                 },
             };
-            r.set_u8(A + 22, CLASS);
+            r.set_u8(A + 22, class::ANIMATED);
             r.set_u32(A + 40, MODEL);
             r.set_u32(MODEL + 16, MODEL);
             r.set_u32(A + CLOCK + 4, MODEL + 64);

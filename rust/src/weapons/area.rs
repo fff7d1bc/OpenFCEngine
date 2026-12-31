@@ -1,11 +1,5 @@
 //! Pulses, point shots and chains share live actor links and method 14 delivery.
-use super::{
-    MINE,
-    impact::{PLAYER, SHOT, SPLIT},
-};
-use crate::{actors::Actor, records::Records};
-
-use crate::geometry::Vec3;
+use crate::{actors::Actor, geometry::Vec3, records::Records};
 use core::array::from_fn;
 
 pub mod pulse;
