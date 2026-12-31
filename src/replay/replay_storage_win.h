@@ -19,6 +19,7 @@ typedef struct {
 typedef struct {
     replay_root root;
     HANDLE handle;
+    int fresh;
     retention_data data;
 } retention;
 
@@ -33,12 +34,20 @@ _Static_assert(sizeof(owned_match)==224 && sizeof(retention_data)==22448 &&
 int fc_store_retention(void *lock,const retention_data *d){
     retention *s=lock;
     DWORD written=0;
-    return SetFilePointer(s->handle,0,NULL,FILE_BEGIN)==0 &&
-           WriteFile(s->handle,d,sizeof *d,&written,NULL) && written==sizeof *d &&
-           FlushFileBuffers(s->handle);
+    if(SetFilePointer(s->handle,0,NULL,FILE_BEGIN)!=0 ||
+       !WriteFile(s->handle,d,sizeof *d,&written,NULL) || written!=sizeof *d ||
+       !FlushFileBuffers(s->handle))return 0;
+    s->fresh=0;
+    return 1;
 }
 void fc_unlock_retention(void *lock){
     retention *s=lock;
+    /* Only the exclusive creator can discard an unfinished ledger. If
+       disposition fails, leave it for the normal damaged-file checks. */
+    if(s->fresh){
+        FILE_DISPOSITION_INFO remove={TRUE};
+        SetFileInformationByHandle(s->handle,FileDispositionInfo,&remove,sizeof remove);
+    }
     if(s->handle!=INVALID_HANDLE_VALUE)CloseHandle(s->handle);
     if(s->root.handle)CloseHandle(s->root.handle);
     free(s);
@@ -55,7 +64,6 @@ void *fc_lock_retention(const char *folder,int create,retention_identity *observ
         goto fail;
     }
     wcscpy(s->root.path+s->root.base,L"OpenFCEngine-retention.bin");
-    int fresh=0;
     DWORD access=GENERIC_READ|GENERIC_WRITE;
     s->handle=CreateFileW(s->root.path,access,0,NULL,OPEN_EXISTING,
                           FILE_FLAG_OPEN_REPARSE_POINT,NULL);
@@ -64,8 +72,11 @@ void *fc_lock_retention(const char *folder,int create,retention_identity *observ
             observed->missing=1;
             goto fail;
         }
-        s->handle=CreateFileW(s->root.path,access,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
-        fresh=1;
+        s->handle=CreateFileW(s->root.path,access|DELETE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+        /* A folder may allow writing a ledger without granting deletion. */
+        if(s->handle==INVALID_HANDLE_VALUE && GetLastError()==ERROR_ACCESS_DENIED)
+            s->handle=CreateFileW(s->root.path,access,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+        s->fresh=s->handle!=INVALID_HANDLE_VALUE;
     }
     BY_HANDLE_FILE_INFORMATION info;
     if(s->handle==INVALID_HANDLE_VALUE || GetFileType(s->handle)!=FILE_TYPE_DISK ||
@@ -73,12 +84,12 @@ void *fc_lock_retention(const char *folder,int create,retention_identity *observ
        (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_READONLY)) ||
        !file_index(&info) || info.dwVolumeSerialNumber!=s->root.volume)goto fail;
     retention_data *d=&s->data;
-    if(!fresh){
+    if(!s->fresh){
         DWORD bytes=0;
         if(join_words(info.nFileSizeHigh,info.nFileSizeLow)!=sizeof *d ||
            !ReadFile(s->handle,d,sizeof *d,&bytes,NULL) || bytes!=sizeof *d)goto fail;
     }
-    observed->fresh=fresh;
+    observed->fresh=s->fresh;
     observed->directory=s->root.id;
     observed->volume=s->root.volume;
     observed->id=file_index(&info);
