@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    actors::{PLAYER_COUNT, pilots},
+    actors::{PLAYER_COUNT, fields, pilots},
     mission::{level::ROLE, phase::SPLIT},
     records::fixture,
 };
@@ -99,7 +99,7 @@ pub(super) fn visit(f: impl FnOnce(Records<'_>, &Bus<'_, Sink>)) {
         };
         r.set_player(0, PILOT);
         r.set_u32(PILOT + 172, BLOCK);
-        r.set_u32(PILOT + 8, 177);
+        r.set_u32(PILOT + fields::ID, 177);
         r.set_u16(0x48b8c8 + 2048, 32768);
         bus.with(|a, cx| a.begin(cx.mixer));
         f(r, &bus);
@@ -502,13 +502,53 @@ fn focused_mix_keeps_hidden_prop_priority_and_voice_competition() {
 }
 
 #[test]
+fn a_new_occupant_cannot_start_the_old_speakers_line() {
+    visit(|r, bus| {
+        bus.bind(7, PILOT);
+        bus.with(|a, cx| {
+            assert!(a.load_speech(cx, 7, 22050, DATA));
+            let slot = a.speech.slot(&a.pool).unwrap();
+            let voice = a.pool.buffer(slot);
+            // The replacement shares the low 16 bits of the original ID.
+            r.set_u32(PILOT + fields::ID, 177 + 0x10000);
+            assert!(!a.start_speech(cx));
+            assert!(!a.speech_active() && !a.pool.duck);
+            assert!(a.speech.slot(&a.pool).is_none());
+            assert!(cx.mixer.plays.borrow().is_empty());
+            assert!(cx.mixer.levels.borrow().is_empty());
+            assert_eq!(cx.mixer.stops.take(), [voice]);
+            assert_eq!(cx.mixer.released.take(), [voice]);
+        });
+        // A fresh binding to that slot is valid, including for the same line.
+        bus.bind(7, PILOT);
+        bus.play(7, 22050, DATA);
+        assert!(bus.with(|a, _| a.speech_active()));
+        assert_eq!(bus.mix.mixer.plays.borrow().len(), 1);
+    });
+}
+
+#[test]
+fn a_changed_radio_key_cancels_the_waiting_spatial_line() {
+    visit(|_, bus| {
+        bus.bind(7, PILOT);
+        bus.with(|a, cx| assert!(a.load_speech(cx, 7, 22050, DATA)));
+        bus.bind(8, PILOT);
+        bus.with(|a, cx| {
+            assert!(!a.start_speech(cx));
+            assert!(a.speech.slot(&a.pool).is_none());
+            assert!(cx.mixer.plays.borrow().is_empty());
+        });
+    });
+}
+
+#[test]
 fn speech_checks_generation_and_signed_inclusive_expiry() {
     visit(|r, bus| {
         bus.bind(7, PILOT);
         r.set_u32(REAL_CLOCK, 123);
         bus.play(7, 22050, DATA);
         assert!(bus.with(|a, _| a.speech_active()));
-        r.set_u32(PILOT + 8, 178);
+        r.set_u32(PILOT + fields::ID, 178);
         bus.tick(1);
         assert!(!bus.with(|a, _| a.speech_active()));
         bus.play(8, 22050, DATA);

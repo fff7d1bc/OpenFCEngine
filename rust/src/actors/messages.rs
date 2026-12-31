@@ -269,7 +269,7 @@ mod tests {
 
     fn blocked(r: Records<'_>, key: u32, id: u32) -> Actor {
         let a = Actor::at(key).unwrap();
-        r.set_u32(key + 8, id);
+        r.set_u32(key + fields::ID, id);
         for i in 0..INBOX {
             r.set_u16(slot(a, i), 0x0711);
         }
@@ -331,6 +331,21 @@ mod tests {
     }
 
     #[test]
+    fn retries_require_the_actor_header_through_the_team_byte() {
+        for (size, expected) in [(24, 0), (25, 60)] {
+            fixture(0x10000, size, |r| {
+                let actor = blocked(r, 0x10000, 7);
+                let mut queue = Queue::new();
+                assert!(queue.send(r, actor, 60, 2, true));
+                r.set_u8(slot(actor, 0), 0);
+                queue.advance(r, PERIOD);
+                assert_eq!(r.u8(slot(actor, 0)), expected);
+                assert!(queue.0[0].is_none());
+            });
+        }
+    }
+
+    #[test]
     fn preserve_full_ids_and_wrapped_periods() {
         fixture(0x10000, 0x1000, |r| {
             let a = blocked(r, 0x10000, 2);
@@ -338,7 +353,7 @@ mod tests {
             q.send(r, a, 60, 2, true);
             q.advance(r, 1250);
             assert_eq!(q.0[0].unwrap().remaining as i16, -50);
-            r.set_u32(a.key() + 8, 65538);
+            r.set_u32(a.key() + fields::ID, 65538);
             r.set_u8(slot(a, 0), 0);
             q.advance(r, 0);
             assert_eq!(r.u8(slot(a, 0)), 0);
