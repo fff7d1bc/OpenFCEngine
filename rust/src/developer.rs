@@ -9,6 +9,7 @@ use crate::{
     },
     damage::Recipient,
     menu::MODE,
+    mission::assault::Account,
     mission::phase::{ASSAULT, PAUSE, PHASE, PLAY},
     observation::start::PROGRESS,
     profile::progress,
@@ -236,7 +237,7 @@ impl Tools {
                 }
                 if matches!(command, Points | EnemyPoints) {
                     let side = u32::from(command == EnemyPoints);
-                    let at = session + 100 + 4 * side;
+                    let at = session + Account::Funds.offset(side);
                     let before = r.u32(at);
                     // Negative point totals also compare above the cap unsigned.
                     if before >= 9999 {

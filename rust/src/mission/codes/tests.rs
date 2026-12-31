@@ -6,6 +6,7 @@ use core::cell::Cell;
 const BODY: u32 = 0x491000;
 const DATA: u32 = 0x492000;
 const MATCH: u32 = 0x493000;
+const POINTS: u32 = 100;
 
 struct Meter {
     count: Cell<u32>,

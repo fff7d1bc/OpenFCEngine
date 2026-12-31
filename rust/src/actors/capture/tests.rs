@@ -8,6 +8,7 @@ const SECOND: u32 = 0x510900;
 const PILOT_A: u32 = 0x510b00;
 const PILOT_B: u32 = 0x510d00;
 const MATCH: u32 = 0x511100;
+const POINTS: u32 = 100;
 const CPU: u32 = 0x511300;
 const STATS: u32 = 0x511500;
 
@@ -141,6 +142,31 @@ fn a_proxy_can_resolve_to_a_team_outside_the_admission_pair() {
             assert_eq!(r.u8(actor + UV + 1), 253);
         }
         assert_eq!(r.u16(PILOT_A + 18), 1);
+    });
+}
+
+#[test]
+fn each_point_award_resolves_the_pilot_and_session_again() {
+    scenario(|r, _, _| {
+        // The spendable point lands on the player link. The earned point
+        // must use the slot stored in the new block one byte farther on.
+        let session = FIRST + pilots::BLOCK - 100;
+        r.set_u32(SESSION, session);
+        r.set_u8(PILOT_A + 1 + pilots::INDEX, 1);
+        award_player(r, 0);
+        assert_eq!(r.u32(FIRST + pilots::BLOCK), PILOT_A + 1);
+        assert_eq!(r.u32(session + 124), 0);
+        assert_eq!(r.u32(session + 128), 1);
+
+        // Repeat with the spendable point landing on the session link.
+        let session = SESSION - 100;
+        r.set_u32(SESSION, session);
+        r.set_u32(FIRST + pilots::BLOCK, PILOT_A);
+        r.set_u32(session + 124, 0);
+        r.set_u32(session + 125, 0);
+        award_player(r, 0);
+        assert_eq!(r.u32(SESSION), session + 1);
+        assert_eq!(r.u32(session + 125), 1);
     });
 }
 

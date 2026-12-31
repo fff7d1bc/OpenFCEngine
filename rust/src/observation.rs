@@ -11,6 +11,7 @@ use crate::{
     actors::{self, Actor, class, handler},
     camera::VIEW,
     contacts::vector,
+    mission::assault::{Account, Force, POST_OWNERS},
     mission::phase::PHASE,
     random::Streams,
     records::Records,
@@ -51,11 +52,11 @@ impl Position {
             phase: r.u32(PHASE),
             xyz: player.map_or([0; 3], |p| p.position(r)),
             hp: player.map_or(0, |p| p.health(r)),
-            funds: r.u32(session + 100) as i32,
-            enemy: r.u32(session + 104) as i32,
-            ground: r.u32(session + 108) as i32,
-            air: r.u32(session + 112) as i32,
-            owners: core::array::from_fn(|i| r.u32(session + 160 + 4 * i as u32)),
+            funds: r.u32(session + Account::Funds.offset(0)) as i32,
+            enemy: r.u32(session + Account::Funds.offset(1)) as i32,
+            ground: r.u32(session + Force::Ground.reserved(0)) as i32,
+            air: r.u32(session + Force::Air.reserved(0)) as i32,
+            owners: core::array::from_fn(|i| r.u32(session + POST_OWNERS + 4 * i as u32)),
         }
     }
 }

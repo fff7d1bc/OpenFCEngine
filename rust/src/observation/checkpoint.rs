@@ -10,6 +10,7 @@ use crate::{
     },
     input::keyboard::BUTTONS,
     menu,
+    mission::assault::{Account, Force, POST_OWNERS},
     mission::{flow, flow::frame, level, loadout, phase},
     schedule, scripts,
     weapons::ammo::{Bank, Slot},
@@ -99,8 +100,8 @@ fn pilot(r: Records<'_>, session: u32, seat: u32) -> Digest {
     let mut d = Digest::EMPTY;
     d.add([r.u32(BUTTONS + 4 * seat)]);
     d.add([r.u32(session + loadout::VISIT_OPTIONS[seat as usize])]);
-    // Points, total earnings and score feed the PA results board.
-    d.add([100, 124, 132].map(|offset| r.u32(session + offset + 4 * seat)));
+    let accounts = [Account::Funds, Account::Earned, Account::Outposts];
+    d.add(accounts.map(|account| r.u32(session + account.offset(seat))));
     let key = r.player_key(seat);
     let Some(body) = actors::roster(r).find(|a| a.key() == key) else {
         return d;
@@ -189,8 +190,8 @@ fn rules(r: Records<'_>, session: u32) -> Digest {
     // Opening draws, both teams' reservations, ownership and purchase queues.
     for (start, count) in [
         (session + 24, 4),
-        (session + 108, 4),
-        (session + 160, 17),
+        (session + Force::Ground.reserved(0), 4),
+        (session + POST_OWNERS, 17),
         (r.u32(scripts::SAMPLES), 32),
         (r.u32(scripts::USERS), 100),
         (r.u32(schedule::TIMERS), 32),

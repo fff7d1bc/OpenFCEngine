@@ -393,6 +393,7 @@ rust/src/menu/selection.rs
 rust/src/menu/tests.rs
 rust/src/menu_ffi.rs
 rust/src/mission.rs
+rust/src/mission/assault.rs
 rust/src/mission/codes.rs
 rust/src/mission/codes/action.rs
 rust/src/mission/codes/tests.rs

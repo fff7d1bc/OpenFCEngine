@@ -10,9 +10,8 @@ use crate::movement::drive::Motion;
 use crate::records::Records;
 use crate::{actors_ffi, contacts, movement_ffi, targeting, terrain_ffi, weapons_ffi, world};
 
-use crate::mission::phase::PLAY;
-const FIRST_SCORE: u32 = 36;
-const SCORE: u32 = 132;
+use crate::mission::{assault::Account, phase::PLAY};
+const FIRST_OUTPOST: u32 = 36;
 const FORM_TIME: u32 = 40;
 const LOSS_MARKER: u32 = 222;
 
@@ -96,16 +95,16 @@ impl Player<'_> {
         self.lose(effects)
     }
 
-    fn record_time(self, slot: u32, elapsed: u32) {
+    fn record_time(self, slot: i8, elapsed: u32) {
         let r = self.records;
         let player = self.pilot.block();
         let form = r.u8(player + FORM) as i8 as u32;
         let field = (player + FORM_TIME).wrapping_add(form << 2);
         r.set_u32(field, r.u32(field).wrapping_add(elapsed));
-        if r.u32(player + FIRST_SCORE) == 0
-            && r.u32((r.u32(SESSION) + SCORE).wrapping_add(slot << 2)) as i32 > 0
+        if r.u32(player + FIRST_OUTPOST) == 0
+            && r.u32(Account::Outposts.at(r.u32(SESSION), slot)) as i32 > 0
         {
-            r.set_u32(player + FIRST_SCORE, r.u32(CLOCK));
+            r.set_u32(player + FIRST_OUTPOST, r.u32(CLOCK));
         }
     }
 
@@ -152,7 +151,7 @@ impl Player<'_> {
         let poses = substeps(r, actor.key() + POSE_REMAINDER, elapsed, 1);
         let slot = actor.player_slot(r) as i8;
         if self.in_assault()? {
-            self.record_time(slot as u32, elapsed);
+            self.record_time(slot, elapsed);
         }
         if slot < 2 {
             if r.u32(PHASE) == PLAY {

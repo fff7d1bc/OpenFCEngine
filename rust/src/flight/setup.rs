@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{
     geometry::{facing, sincos},
+    mission::assault::{Account, Force, POST_OWNERS},
     weapons::cadence,
 };
 
@@ -23,7 +24,6 @@ const HIGH: u8 = 2;
 const GROUNDED: u8 = 4;
 const OVERRIDE_XZ: u8 = 8;
 const CPU_MODE: u32 = 156;
-const OUTPOSTS: u32 = 160;
 const QUEUE: u32 = 176;
 
 fn reciprocal(span: i32) -> u32 {
@@ -197,7 +197,7 @@ impl Aircraft<'_> {
 
     fn forces(self, world: &impl Airspace) {
         let r = self.r;
-        r.clear(self.session() + OUTPOSTS, (EVENT - OUTPOSTS) as usize);
+        r.clear(self.session() + POST_OWNERS, (EVENT - POST_OWNERS) as usize);
         let draw = if self.amount(LEVEL) > 0 {
             world.draw()
         } else {
@@ -206,13 +206,13 @@ impl Aircraft<'_> {
         let session = self.session();
         let (ground, air) = home_forces(self.field(LEVEL), draw);
         r.set_u32(session + QUEUE, ground);
-        r.set_u32(session + 116, ground);
+        r.set_u32(session + Force::Ground.reserved(1), ground);
         // Saturating the ground queue preserves the previous air budget.
         if let Some(air) = air {
             r.set_u32(session + QUEUE + 4, air);
-            r.set_u32(session + 120, air);
+            r.set_u32(session + Force::Air.reserved(1), air);
         }
-        r.set_u32(session + 104, 0);
+        r.set_u32(session + Account::Funds.offset(1), 0);
     }
 
     pub fn initialize_captain(

@@ -5,6 +5,7 @@ use super::{
     SLOT_INDEX, SPLIT, font::Label, half, marks, meters, panel, player, radar, slot,
 };
 use crate::{
+    mission::assault::{Account, Force},
     mission::{codes::OVERRIDE, level::ROLE, loadout},
     render::effects::Projection,
     weapons::ammo::{Bank, Slot},
@@ -82,7 +83,8 @@ fn notice(r: Records<'_>, actor: u32) {
 fn ink(r: Records<'_>, second: bool, points: i32) -> u16 {
     if points >= 30 && r.u8(CLOCK) & 128 != 0 {
         let session = r.u32(SESSION);
-        if (r.u32(session + 132).wrapping_add(r.u32(session + 136)) as i32) < 4 {
+        let claimed = |side| r.u32(session + Account::Outposts.offset(side));
+        if (claimed(0).wrapping_add(claimed(1)) as i32) < 4 {
             return 9;
         }
     }
@@ -108,17 +110,18 @@ fn line(r: Records<'_>, row: i32, left: bool, margin: i32, extra: i32, label: La
 }
 
 fn totals(r: Records<'_>, second: bool) -> Label {
-    let pair = r.u32(SESSION) + if second { 116 } else { 108 };
+    let session = r.u32(SESSION);
+    let side = u32::from(second);
     Label::format(format_args!(
         "{:02}/{:02}",
-        r.u32(pair) as i32,
-        r.u32(pair + 4) as i32
+        r.u32(session + Force::Ground.reserved(side)) as i32,
+        r.u32(session + Force::Air.reserved(side)) as i32
     ))
 }
 
 fn primary(r: Records<'_>, actor: u32, session: u32) -> i32 {
-    let side = i32::from(slot(r, actor) as i8);
-    let points = r.u32((session + 100).wrapping_add_signed(4 * side)) as i32;
+    let side = slot(r, actor) as i8;
+    let points = r.u32(Account::Funds.at(session, side)) as i32;
     let split = super::half_screen(r);
     let margin = if r.u32(PLAYER_COUNT) == 2 && split {
         0
@@ -171,7 +174,7 @@ fn opposing(r: Records<'_>, actor: u32, margin: i32) {
         return;
     }
     let other_second = || r.u32(PLAYER_COUNT) == 1 || slot(r, actor) == 0;
-    let points = r.u32(session + if other_second() { 104 } else { 100 }) as i32;
+    let points = r.u32(session + Account::Funds.offset(u32::from(other_second()))) as i32;
     let second = other_second();
     line(
         r,

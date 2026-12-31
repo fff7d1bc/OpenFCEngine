@@ -2,6 +2,95 @@ use super::super::tests::captain;
 use super::*;
 
 #[test]
+fn regular_purchases_touch_only_the_destination_balance_and_reserved_force() {
+    captain(|plane| {
+        let r = plane.r;
+        // Literal offsets are the mission scripts' view. The actor counts,
+        // other pilot and other queues must remain untouched.
+        for (queue, reserved, cost) in [
+            (176, 116, 1),
+            (180, 120, 1),
+            (192, 116, 2),
+            (196, 120, 2),
+            (200, 116, 2),
+            (204, 120, 2),
+            (212, 120, 2),
+            (220, 120, 2),
+        ] {
+            for field in (100..224).step_by(4) {
+                r.set_u32(plane.session() + field, 1000 + field);
+            }
+            plane.reserve(queue, 3);
+            for field in (100..224).step_by(4) {
+                let expected = 1000 + field + 3 * u32::from(field == queue || field == reserved)
+                    - 3 * cost * u32::from(field == 104);
+                assert_eq!(plane.field(field), expected, "queue {queue} field {field}");
+            }
+        }
+    });
+}
+
+#[test]
+fn each_step_of_a_purchase_reads_the_current_session() {
+    use crate::actors::SESSION;
+    captain(|plane| {
+        let r = plane.r;
+        // Make a single write move the session by one word. Observe the
+        // order of writes without instrumenting the production path.
+        let original = SESSION - 176;
+        r.set_u32(SESSION, original);
+        r.set_u32(original + 108, 12);
+        plane.reserve(176, 4);
+        assert_eq!(plane.session(), original + 4);
+        assert_eq!(r.u32(original + 108), 8);
+        assert_eq!(r.u32(original + 120), 4);
+
+        let original = SESSION - 104;
+        r.set_u32(SESSION, original);
+        plane.reserve(176, 4);
+        assert_eq!(r.u32(original + 176), 4);
+        assert_eq!(plane.session(), original - 4);
+        assert_eq!(r.u32(original + 112), 4);
+    });
+}
+
+#[test]
+fn escort_uses_the_difficulty_after_the_draw_and_accepts_exact_funds_and_room() {
+    captain(|plane| {
+        let r = plane.r;
+        r.set_u32(plane.session() + 164, 2);
+        for (air, selected, untouched, queue, needed) in
+            [(false, 116, 120, 200, 7), (true, 120, 116, 204, 4)]
+        {
+            for (extra, short, bought) in [(0, 0, true), (1, 0, false), (0, 1, false)] {
+                let start = 20 - needed + extra;
+                let funds = 2 * needed - short;
+                r.set_u32(plane.session() + LEVEL, 0);
+                r.set_u32(plane.session() + 104, funds);
+                r.set_u32(plane.session() + selected, start);
+                r.set_u32(plane.session() + untouched, 21);
+                r.set_u32(plane.session() + queue, 1);
+                let draws = core::cell::Cell::new(0);
+                plane.escort_orders(
+                    &|| {
+                        draws.set(draws.get() + 1);
+                        r.set_u32(plane.session() + LEVEL, 8);
+                        0
+                    },
+                    air,
+                );
+                assert_eq!(draws.get(), 1);
+                let units = if bought { needed } else { 0 };
+                assert_eq!(plane.field(queue), 1 + units);
+                assert_eq!(plane.field(selected), start + units);
+                assert_eq!(plane.field(untouched), 21);
+                assert_eq!(plane.field(104), funds - units * 2);
+            }
+        }
+    });
+}
+
+#[test]
 fn post_priority_payment_and_stopping_balance() {
     captain(|plane| {
         let r = plane.r;

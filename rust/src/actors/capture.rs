@@ -5,6 +5,7 @@ use crate::actors::fields;
 use crate::actors::fields::{EVENT_SCRIPT as SCRIPT, TEAM, U_SHIFT as UV};
 use crate::flight::STATE;
 use crate::geometry::distance2;
+use crate::mission::assault::Account;
 #[cfg(test)]
 mod tests;
 use super::{Actor, Records, SESSION, by_id, class, pilots};
@@ -14,12 +15,10 @@ pub const TRIGGER: u32 = 252;
 pub const SIDE: u32 = 254;
 use crate::actors::CAPTAIN;
 use crate::actors::PLAYER_COUNT;
-const POINTS: u32 = 100;
-const TOTALS: u32 = 124;
 const EVENT: u32 = 224;
 
-fn add_point(r: Records<'_>, bank: u32, index: i8) {
-    let key = (r.u32(SESSION) + bank).wrapping_add_signed(4 * i32::from(index));
+fn add_point(r: Records<'_>, account: Account, index: i8) {
+    let key = account.at(r.u32(SESSION), index);
     r.set_u32(key, r.u32(key).wrapping_add(1));
 }
 
@@ -34,15 +33,15 @@ fn player(r: Records<'_>, slot: u32) -> u32 {
 /// Re-read the player block and session pointer between awards. The
 /// packed records can alias a just-updated counter in session data.
 fn award_player(r: Records<'_>, slot: u32) {
-    for bank in [POINTS, TOTALS] {
+    for bank in [Account::Funds, Account::Earned] {
         let control = player(r, slot);
         add_point(r, bank, r.u8(control + pilots::INDEX) as i8);
     }
 }
 
 fn award_captain(r: Records<'_>) {
-    add_point(r, POINTS, 1);
-    add_point(r, TOTALS, 1);
+    add_point(r, Account::Funds, 1);
+    add_point(r, Account::Earned, 1);
 }
 
 const PAIR: u32 = 260;

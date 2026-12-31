@@ -114,7 +114,7 @@ impl Settings {
 // the event latch includes both teams' earnings, rewards and all carry.
 // The four script references at the end are rebound by scripts::initialize.
 const SESSION_BYTES: usize = 244;
-const POINTS: u32 = 100;
+const POINTS: u32 = crate::mission::assault::Account::Funds.offset(0);
 const REFERENCES: u32 = 228;
 
 #[must_use]

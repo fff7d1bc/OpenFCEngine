@@ -5,6 +5,7 @@ mod action;
 use crate::actors::SESSION_MODE as MODE;
 use crate::actors::fields::{HEALTH, MAX_HEALTH as LIMIT, U_SHIFT};
 use crate::actors::pilots::JUMP_FLAGS;
+use crate::mission::assault::Account;
 use crate::mission::phase::{ASSAULT, RESULT_A, RESULT_B};
 use crate::{
     actors::{Actor, SESSION, pilots},
@@ -18,7 +19,6 @@ use crate::actors::PLAYER_COUNT;
 pub(crate) const OVERRIDE: u32 = 0x511f60;
 use crate::mission::phase::{COUNTDOWN, PHASE, RESULT};
 
-const POINTS: u32 = 100;
 const METERS: u32 = 84;
 
 pub trait Health {
@@ -63,8 +63,8 @@ impl Action {
                 ammo::refill(r, Slot::of(r, actor, index), -1);
             }
             (Points, Some(actor)) => {
-                let side = actor.player_slot(r) as i8 as i32;
-                let key = (r.u32(SESSION) + POINTS).wrapping_add_signed(4 * side);
+                let side = actor.player_slot(r) as i8;
+                let key = Account::Funds.at(r.u32(SESSION), side);
                 r.set_u32(key, r.u32(key).wrapping_add(200));
             }
             (ChangeTexture, _) => {

@@ -4,14 +4,14 @@ use super::{Aircraft, Choice::*, DEFEND, ESCORT, HOME, LEVEL, OTHER_TEAM, PATROL
 use crate::{
     actors::CLOCK,
     flight::{CAPTAIN_ACTOR, POLICY, STATE},
+    mission::assault::{Account, Force, POST_OWNERS as OUTPOSTS},
 };
 
-const POINTS: u32 = 104;
-const GROUND: u32 = 116;
-const AIR: u32 = 120;
-const STATUS: u32 = 0x84;
-const STARTED: u32 = 0x88;
-const OUTPOSTS: u32 = 160;
+const POINTS: u32 = Account::Funds.offset(1);
+const GROUND: u32 = Force::Ground.reserved(1);
+const AIR: u32 = Force::Air.reserved(1);
+const PLAYER_POSTS: u32 = Account::Outposts.offset(0);
+const CAPTAIN_POSTS: u32 = Account::Outposts.offset(1);
 const HOME_QUEUE: u32 = 176;
 const SPECIAL: u32 = 184;
 const POST_QUEUE: u32 = 192;
@@ -129,7 +129,7 @@ impl Aircraft<'_> {
                 missed = true;
                 continue;
             }
-            if self.field(STARTED) == 0 {
+            if self.field(CAPTAIN_POSTS) == 0 {
                 let controller = r.u32(CAPTAIN_ACTOR);
                 let now = r.u32(CLOCK);
                 r.set_u32(r.u32(controller + STATE) + CLAIM_CLOCK, now);
@@ -185,7 +185,7 @@ impl Aircraft<'_> {
                 self.batch(Order::PatrolGround, POST_QUEUE + 8 * i, level, draw(), 0);
             }
         }
-        if self.field(STARTED) != 0 || self.amount(LEVEL) >= 5 {
+        if self.field(CAPTAIN_POSTS) != 0 || self.amount(LEVEL) >= 5 {
             let other = u32::from(self.r.u8(self.state() + OTHER_TEAM));
             if self.field(OUTPOSTS) != other || self.field(OUTPOSTS + 4) != other {
                 return;
@@ -199,7 +199,7 @@ impl Aircraft<'_> {
                 HOME_QUEUE,
                 level,
                 word,
-                self.field(STATUS),
+                self.field(PLAYER_POSTS),
             );
         }
     }

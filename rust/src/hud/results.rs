@@ -8,6 +8,7 @@ use crate::{
     input::Latch,
     mission::phase::LEAVE,
     mission::{
+        assault::Account,
         level::{RESULTS, ROLE},
         phase::{BOARD, RELOAD},
     },
@@ -37,16 +38,16 @@ fn value(r: Records<'_>, pilot: u32, key: u32) -> u32 {
         }
         12..=14 => {
             let side = if pilot != 0 {
-                i32::from(r.u8(pilot + SLOT_INDEX) as i8)
+                r.u8(pilot + SLOT_INDEX) as i8
             } else {
                 1
             };
-            let offset = match key {
-                12 => 132,
-                13 => 100,
-                _ => 124,
+            let account = match key {
+                12 => Account::Outposts,
+                13 => Account::Funds,
+                _ => Account::Earned,
             };
-            r.u32((r.u32(SESSION) + offset).wrapping_add_signed(4 * side))
+            r.u32(account.at(r.u32(SESSION), side))
         }
         15..=18 if pilot != 0 => r.u32(pilot + 4 * key - 28),
         15 | 16 => r.u32(captain() + 4 * key + 12),
@@ -332,6 +333,75 @@ mod tests {
             buttons::MAP.sample(r, second, Actions::MAP);
             assert_eq!(step(None, 0, 0), RELOAD);
         });
+    }
+
+    #[test]
+    fn both_columns_freeze_the_first_frame_in_the_stock_script_order() {
+        use crate::{actors::pilots::BLOCK, defaults, flight::STATE, records::storage::WORLD};
+
+        for solo in [true, false] {
+            fixture(WORLD, 0xa0000, |r| {
+                let mut page = [0; defaults::PAGE];
+                defaults::World::new(&mut page).initialize();
+                r.write_bytes(WORLD, &page);
+                let (session, first, second) = (0x502000, 0x501000, 0x504000);
+                r.set_u32(SESSION, session);
+                r.set_u32(PLAYER_COUNT, if solo { 1 } else { 2 });
+                r.set_player(0, 0x500000);
+                r.set_u32(0x500000 + BLOCK, first);
+                if solo {
+                    r.set_u32(CAPTAIN, 0x503000);
+                    r.set_u32(0x503000 + STATE, second - 40);
+                } else {
+                    r.set_player(1, 0x503000);
+                    r.set_u32(0x503000 + BLOCK, second);
+                    r.set_u8(second + SLOT_INDEX, 1);
+                }
+                // Independent record values, including nonzero unused words.
+                // A captain shares the first two times but not the form clocks.
+                for (side, base) in [(0, first), (1, second)] {
+                    for i in 0..12 {
+                        r.set_u16(base + 2 * i, (100 * (side + 1) + i) as u16);
+                    }
+                    for i in 0..4 {
+                        r.set_u32(base + 32 + 4 * i, 300 + 100 * side + i);
+                    }
+                    r.set_u32(session + 100 + 4 * side, 500 + side);
+                    r.set_u32(session + 124 + 4 * side, 600 + side);
+                    r.set_u32(session + 132 + 4 * side, 700 + side);
+                }
+                // Per side, the board draws created units and kills, then
+                // points and times, then released units and deaths.
+                let expected = [
+                    &[101, 103, 105, 107, 109, 110][..],
+                    &[700, 500, 600, 605, 300, 301, 302, 303],
+                    &[100, 102, 104, 106, 108, 111],
+                    &[201, 203, 205, 207, 209, 210],
+                    if solo {
+                        &[701, 501, 601, 605, 400, 401, 0, 0]
+                    } else {
+                        &[701, 501, 601, 805, 400, 401, 402, 403]
+                    },
+                    &[200, 202, 204, 206, 208, 211],
+                ]
+                .concat();
+                for frame in 0..2 {
+                    r.set_u32(CURSOR, 0x506000);
+                    board(r, None, |_| {
+                        assert_eq!(frame, 0);
+                        0x505000
+                    });
+                    assert_eq!(
+                        statistics(r).collect::<Vec<_>>(),
+                        expected,
+                        "solo={solo} frame={frame}"
+                    );
+                    r.clear(first, 48);
+                    r.clear(second, 48);
+                    r.clear(session + 100, 40);
+                }
+            });
+        }
     }
 
     #[test]

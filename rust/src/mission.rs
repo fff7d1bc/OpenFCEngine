@@ -3,6 +3,7 @@
 pub(crate) use crate::exclusive::State;
 use crate::lifetime::{Error, Pilot, Roster};
 
+pub(crate) mod assault;
 pub mod codes;
 pub mod flow;
 pub mod level;
