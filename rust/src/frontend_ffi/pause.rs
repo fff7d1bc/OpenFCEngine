@@ -18,8 +18,10 @@ use Command::*;
 #[cfg(not(feature = "module-tests"))]
 mod lan;
 
-fn assist(command: Command) -> bool {
-    crate::lifecycle::assist(command as u32)
+fn assist(command: Command) -> Option<Command> {
+    let id = records(|r| developer::live_id(r, command as u32));
+    let live = Command::from_id(id)?;
+    crate::lifecycle::assist(id).then_some(live)
 }
 fn custom() -> bool {
     slots::chooser::fc_custom_active() != 0
@@ -117,12 +119,16 @@ fn assists(pa: bool) {
         let Some(&(_, command)) = items.get(focus as usize) else {
             return;
         };
-        if !ui(|u| u.developer.is_some()) || !assist(command) {
+        let Some(command) = ui(|u| u.developer.is_some())
+            .then(|| assist(command))
+            .flatten()
+        else {
             message = "UNAVAILABLE FOR THIS PLAYER OR MISSION.";
             continue;
-        }
+        };
         ui(|u| u.setup.assisted = true);
         message = match command {
+            OpeningPoints | OpeningEnemyPoints => "100 POINTS QUEUED FOR THE START.",
             Points | EnemyPoints => "100 POINTS ADDED.",
             Boost => "WEAPONS BOOSTED UNTIL BOOST AMMO RUNS OUT.",
             Ammo => "NORMAL AMMO REFILLED.",
@@ -186,7 +192,7 @@ fn tools() {
                 }
             }
             3 => {
-                assist(Clear);
+                let _ = assist(Clear);
                 message = c"TOGGLES OFF. GRANTED POINTS AND SUPPLIES REMAIN.";
             }
             _ => return,

@@ -2,6 +2,7 @@
 //! views and the spawn pass. Their countdowns have different expiry rules.
 #![forbid(unsafe_code)]
 use crate::records::Records;
+pub(crate) mod opening;
 pub mod start;
 
 pub(crate) const TIMERS: u32 = 0x511f88;
@@ -20,6 +21,7 @@ const ACTION: u32 = 16;
 pub trait Words {
     fn read(&self, key: u32) -> u32;
     fn write(&self, key: u32, value: u32);
+    fn completed(&self, _row: u32, _action: u32) {}
 }
 
 impl Words for Records<'_> {
@@ -28,6 +30,9 @@ impl Words for Records<'_> {
     }
     fn write(&self, key: u32, value: u32) {
         self.set_u32(key, value);
+    }
+    fn completed(&self, row: u32, action: u32) {
+        crate::mission::assault::complete(*self, row, action)
     }
 }
 
@@ -68,7 +73,10 @@ fn service(words: &impl Words, row: u32, elapsed: u32, run: &mut impl FnMut(u32)
         return;
     }
     // A predicate may replace the action, which can change its own uses.
-    run(words.read(row + ACTION));
+    let action = words.read(row + ACTION);
+    if run(action) != 0 {
+        words.completed(row, action);
+    }
     let uses = words.read(row + USES);
     if uses as i32 > 0 {
         words.write(row + USES, uses - 1);

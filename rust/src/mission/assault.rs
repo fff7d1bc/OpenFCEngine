@@ -4,6 +4,14 @@
 #![forbid(unsafe_code)]
 use crate::records::Records;
 
+mod grants;
+pub(super) use grants::Grants;
+#[cfg(any(test, not(feature = "module-tests")))]
+pub(crate) use grants::checkpoint;
+#[cfg(all(not(test), not(feature = "module-tests")))]
+pub(crate) use grants::clear;
+pub(crate) use grants::{complete, grant, pending, prepare, queue};
+
 /// Each account has adjacent words for the two sides. Purchases spend
 /// the current balance. Captures add to both the balance and earnings.
 #[derive(Clone, Copy)]

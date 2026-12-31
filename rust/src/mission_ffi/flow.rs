@@ -31,6 +31,7 @@ fn load(r: Records<'_>) -> bool {
             return false;
         }
     }
+    crate::mission::assault::prepare(r);
     #[cfg(not(feature = "module-tests"))]
     if r.u32(PLAYER_COUNT) != 2 {
         let playback = crate::lifecycle::current().playback;

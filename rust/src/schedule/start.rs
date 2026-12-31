@@ -34,10 +34,13 @@ pub fn load(r: Records<'_>, item: u32, mut draw: impl FnMut() -> u32) {
     }
 }
 
+// Authored periods use 60 Hz units. The live clock has 300 units per second.
+pub(super) const PERIOD_UNIT: u32 = 5;
+
 fn start(r: Records<'_>, row: u32, draw: &mut impl FnMut() -> u32) {
     // Scale before testing the sign. Negative periods wait the entire
     // interval. Every nonnegative value, including zero, takes a draw.
-    let scaled = r.u32(row + PERIOD).wrapping_mul(5) as i32;
+    let scaled = r.u32(row + PERIOD).wrapping_mul(PERIOD_UNIT) as i32;
     let period = scaled.unsigned_abs();
     r.set_u32(row + PERIOD, period);
     let delay = if scaled < 0 {

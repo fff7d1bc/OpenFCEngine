@@ -3,6 +3,7 @@
 //! playback. Observations must never advance the input clock.
 use super::{Details, LINE, MAX_FILE, NOTE, Recording, Timeline};
 use crate::{
+    developer::Command,
     file_crc::crc32,
     profile::{progress, settings::Camera},
 };
@@ -341,7 +342,7 @@ pub fn seed(fields: &str) -> Option<u32> {
 pub fn assist(fields: &str, tick: u32) -> Option<u32> {
     let (n, digits) = fields.strip_prefix("tick=")?.split_once(" action=")?;
     let id = canonical(digits)?;
-    (decimal(n)? == tick && (1..=10).contains(&id)).then_some(id)
+    (decimal(n)? == tick && Command::from_id(id).is_some()).then_some(id)
 }
 
 /// K always runs just after this pilot's listener update. The original

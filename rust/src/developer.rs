@@ -9,7 +9,7 @@ use crate::{
     },
     damage::Recipient,
     menu::MODE,
-    mission::assault::Account,
+    mission::assault,
     mission::phase::{ASSAULT, PAUSE, PHASE, PLAY},
     observation::start::PROGRESS,
     profile::progress,
@@ -20,41 +20,23 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
-// IDs are part of recorded command streams. Append new actions.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u32)]
-pub enum Command {
-    Protect = 1,
-    Heal,
-    Ammo,
-    Unlimited,
-    Points,
-    EnemyPoints,
-    Friendly,
-    Enemy,
-    Clear,
-    Boost,
-}
+mod command;
+pub use command::Command;
 
 impl Command {
-    pub fn from_id(id: u32) -> Option<Self> {
-        use Command::*;
-        const ALL: [Command; 10] = [
-            Protect,
-            Heal,
-            Ammo,
-            Unlimited,
-            Points,
-            EnemyPoints,
-            Friendly,
-            Enemy,
-            Clear,
-            Boost,
-        ];
-        ALL.get(id.wrapping_sub(1) as usize).copied()
-    }
     fn bit(self) -> u32 {
         1 << (self as u32)
+    }
+}
+
+/// Record the decision at the pause where it was made. Existing replays
+/// keep immediate delivery, including a grant overwritten by the opener.
+pub(crate) fn live_id(r: Records<'_>, id: u32) -> u32 {
+    use Command::*;
+    match Command::from_id(id) {
+        Some(Points) if assault::pending(r, 0) => OpeningPoints as u32,
+        Some(EnemyPoints) if assault::pending(r, 1) => OpeningEnemyPoints as u32,
+        _ => id,
     }
 }
 
@@ -71,6 +53,10 @@ pub enum Change {
         side: u32,
         before: u32,
         after: u32,
+    },
+    Queued {
+        side: u32,
+        amount: u32,
     },
     Boost([u32; 3]),
 }
@@ -229,22 +215,20 @@ impl Tools {
                     amount,
                 });
             }
-            Points | EnemyPoints | Friendly | Enemy => {
-                let session = assault(r)?;
+            Points | EnemyPoints | OpeningPoints | OpeningEnemyPoints | Friendly | Enemy => {
+                assault(r)?;
                 let team = p.actor.team(r);
                 if !matches!(team, 1 | 2) {
                     return None;
                 }
+                if matches!(command, OpeningPoints | OpeningEnemyPoints) {
+                    let side = u32::from(command == OpeningEnemyPoints);
+                    let amount = assault::queue(r, side)?;
+                    return Some(Change::Queued { side, amount });
+                }
                 if matches!(command, Points | EnemyPoints) {
                     let side = u32::from(command == EnemyPoints);
-                    let at = session + Account::Funds.offset(side);
-                    let before = r.u32(at);
-                    // Negative point totals also compare above the cap unsigned.
-                    if before >= 9999 {
-                        return None;
-                    }
-                    let after = (before + 100).min(9999);
-                    r.set_u32(at, after);
+                    let (before, after) = assault::grant(r, side)?;
                     return Some(Change::Score {
                         side,
                         before,

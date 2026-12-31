@@ -187,6 +187,8 @@ fn roster(r: Records<'_>, last_issued: u32) -> Digest {
 
 fn rules(r: Records<'_>, session: u32) -> Digest {
     let mut d = Digest::EMPTY;
+    #[cfg(any(test, not(feature = "module-tests")))]
+    d.add(crate::mission::assault::checkpoint(r));
     // Opening draws, both teams' reservations, ownership and purchase queues.
     for (start, count) in [
         (session + 24, 4),

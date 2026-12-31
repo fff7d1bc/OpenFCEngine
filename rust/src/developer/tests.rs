@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
     actors::fields::{BANDS, CLASS, FLAGS, ID, MAX_HEALTH, NUMBER, TEAM},
+    menu::VISIT_PLAYERS,
+    mission::assault::{Account, Force},
     records::fixture_regions,
+    schedule::opening::fixture as opening,
 };
 use Command::*;
 const PILOT: u32 = 0x10001000;
@@ -43,6 +46,85 @@ fn fixture(f: impl FnOnce(Records<'_>, &mut Tools)) {
 }
 
 #[test]
+fn live_grants_wait_for_the_real_opener_while_old_tapes_remain_immediate() {
+    for recorded in [true, false] {
+        fixture(|r, tools| {
+            r.set_u32(WORLD + VISIT_PLAYERS, 1);
+            opening::install(r, 10, 23);
+            assault::prepare(r);
+            let id = if recorded { 5 } else { live_id(r, 5) };
+            assert_eq!(id, if recorded { 5 } else { 11 });
+            assert_eq!(live_id(r, 6), 6); // Sky Captain's funds are already final.
+            for n in 1..=6 {
+                let change = tools.apply(r, Command::from_id(id).unwrap()).unwrap();
+                if !recorded {
+                    let Change::Queued { side, amount } = change else {
+                        panic!()
+                    };
+                    assert_eq!((side, amount), (0, n * 100));
+                }
+            }
+            let prior = if recorded { 600 } else { 0 };
+            let funds = WORLD + Account::Funds.offset(0);
+            assert_eq!(r.u32(funds), prior);
+            r.set_u32(opening::GATE, 10);
+            opening::step(r, 14); // Different row, no grant.
+            opening::step(r, 1); // Predicate failed.
+            assert_eq!(r.u32(funds), prior);
+            assert_eq!(assault::checkpoint(r), [2, 600 - prior, 0]);
+            r.set_u32(opening::GATE, 0);
+            opening::step(r, 15);
+            assert_eq!(r.u32(funds), if recorded { 10 } else { 610 });
+            assert_eq!(r.u32(WORLD + Account::Earned.offset(0)), 0);
+            assert_eq!(assault::checkpoint(r), [0; 3]);
+            assert_eq!(live_id(r, 5), 5);
+            assert!(tools.apply(r, OpeningPoints).is_none());
+            assert!(tools.apply(r, Points).is_some());
+            opening::step(r, 1000);
+            assert_eq!(r.u32(funds), if recorded { 110 } else { 710 });
+        });
+    }
+}
+
+#[test]
+fn both_seats_and_captain_receive_exact_opening_balances_without_modifying_forces() {
+    for players in [1, 2] {
+        fixture(|r, tools| {
+            r.set_u32(WORLD + VISIT_PLAYERS, players);
+            let reserved = WORLD + Force::Ground.reserved(1);
+            r.set_u32(reserved, 7);
+            opening::install(r, 21, 12);
+            assault::prepare(r);
+            let id = live_id(r, 6);
+            assert_eq!(id == 12, players == 2);
+            assert!(tools.apply(r, Command::from_id(id).unwrap()).is_some());
+            opening::step(r, 15);
+            let red = r.u32(WORLD + Account::Funds.offset(0));
+            let blue = r.u32(WORLD + Account::Funds.offset(1));
+            assert_eq!(red, 21);
+            assert_eq!(blue, if players == 2 { 112 } else { 100 });
+            assert_eq!(r.u32(reserved), 7);
+            assert_eq!(r.u32(WORLD + Account::Earned.offset(1)), 0);
+            assert_eq!(live_id(r, 6), 6);
+        });
+    }
+}
+
+#[test]
+fn a_new_visit_drops_any_undelivered_grants() {
+    fixture(|r, tools| {
+        opening::install(r, 10, 23);
+        assault::prepare(r);
+        assert!(tools.apply(r, OpeningPoints).is_some());
+        assert_eq!(assault::checkpoint(r), [2, 100, 0]);
+        assault::prepare(r);
+        assert_eq!(assault::checkpoint(r), [2, 0, 0]);
+        opening::step(r, 15);
+        assert_eq!(r.u32(WORLD + Account::Funds.offset(0)), 10);
+    });
+}
+
+#[test]
 fn command_ids_and_local_actor_guards() {
     for (i, c) in [
         Protect,
@@ -55,6 +137,8 @@ fn command_ids_and_local_actor_guards() {
         Enemy,
         Clear,
         Boost,
+        OpeningPoints,
+        OpeningEnemyPoints,
     ]
     .into_iter()
     .enumerate()
@@ -62,7 +146,7 @@ fn command_ids_and_local_actor_guards() {
         assert_eq!(Command::from_id(i as u32 + 1), Some(c));
         assert_eq!(c as usize, i + 1);
     }
-    for id in [0, 11, 99, u32::MAX] {
+    for id in [0, 13, 99, u32::MAX] {
         assert_eq!(Command::from_id(id), None);
     }
     fixture(|r, t| {
@@ -236,5 +320,32 @@ fn points_and_both_tank_sides_keep_team_over_a_respawn() {
         assert!(t.apply(r, Friendly).is_none());
         t.reset();
         assert!(!t.protected(r, tank, Recipient::Ordinary));
+    });
+}
+
+#[test]
+fn a_dormant_timer_cannot_strand_grants_or_clear_a_custom_balance() {
+    fixture(|r, _| {
+        opening::install(r, 10, 10);
+        r.set_u32(opening::GATE, (-10i32) as u32);
+        let key = WORLD + Account::Funds.offset(0);
+        r.set_u32(key, 35);
+        assault::prepare(r);
+        assert_eq!(live_id(r, 5), 5);
+        assert_eq!(r.u32(key), 35);
+    })
+}
+
+#[test]
+fn a_later_scripted_reset_is_not_an_opening_deposit() {
+    fixture(|r, tools| {
+        opening::install(r, 10, 10);
+        // Frequent polling of a one-minute timer still means a late reset.
+        r.set_u32(opening::GATE, 18_000);
+        assault::prepare(r);
+        assert_eq!(live_id(r, 5), 5);
+        assert!(tools.apply(r, Points).is_some());
+        assert_eq!(r.u32(WORLD + Account::Funds.offset(0)), 100);
+        assert_eq!(assault::checkpoint(r), [0; 3]);
     });
 }

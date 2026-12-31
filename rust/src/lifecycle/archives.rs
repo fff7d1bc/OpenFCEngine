@@ -12,6 +12,7 @@ use crate::{
     input_ffi::pad,
     lan::results::RoundEnd,
     maps_ffi::chooser,
+    mission::assault,
     mixer_ffi,
     render_ffi::presentation as scene,
     report_ffi as reports,
@@ -93,6 +94,7 @@ pub(super) fn close(end: End) -> RoundEnd {
         crate::capture_ffi::fc_capture_fail();
     }
     tape::close(reason, v.outcome == Some(c"success"));
+    world(assault::clear);
     if !temporary && !tape::replaying() {
         frontend::preferences::flush_camera();
     }

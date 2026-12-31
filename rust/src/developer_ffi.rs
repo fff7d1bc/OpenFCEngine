@@ -73,6 +73,9 @@ pub(crate) fn apply(r: Records<'_>, command: Command) -> bool {
             before,
             after
         ),
+        Change::Queued { side, amount } => {
+            crate::log!("developer points side={} pending={}", side, amount)
+        }
         Change::Boost([gun, heavy, special]) => crate::log!(
             "developer boost gun={} heavy={} special={}",
             gun,

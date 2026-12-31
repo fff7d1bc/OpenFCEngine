@@ -21,6 +21,7 @@ struct Local {
 pub struct Store {
     roster: State<Roster>,
     local: State<Local>,
+    grants: State<assault::Grants>,
 }
 pub type Result<T> = core::result::Result<T, Error>;
 
@@ -28,6 +29,7 @@ impl Store {
     pub const fn new() -> Self {
         Self {
             roster: State::new(Roster::new()),
+            grants: State::new(assault::Grants::EMPTY),
             local: State::new(Local {
                 focus: None,
                 owner: None,

@@ -175,6 +175,7 @@ rust/src/defaults/terrain.rs
 rust/src/defaults/tests.rs
 rust/src/defaults_ffi.rs
 rust/src/developer.rs
+rust/src/developer/command.rs
 rust/src/developer/tests.rs
 rust/src/developer_ffi.rs
 rust/src/dialogs.rs
@@ -394,6 +395,7 @@ rust/src/menu/tests.rs
 rust/src/menu_ffi.rs
 rust/src/mission.rs
 rust/src/mission/assault.rs
+rust/src/mission/assault/grants.rs
 rust/src/mission/codes.rs
 rust/src/mission/codes/action.rs
 rust/src/mission/codes/tests.rs
@@ -708,6 +710,8 @@ rust/src/retention.rs
 rust/src/retention/tests.rs
 rust/src/retention_ffi.rs
 rust/src/schedule.rs
+rust/src/schedule/opening.rs
+rust/src/schedule/opening/fixture.rs
 rust/src/schedule/start.rs
 rust/src/scripts.rs
 rust/src/scripts/banks.rs

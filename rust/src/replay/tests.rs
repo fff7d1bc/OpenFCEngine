@@ -480,3 +480,23 @@ fn catalog_limits_probes_and_reuses_space_across_refreshes() {
     assert_eq!((catalog.omitted, catalog.errors), (0, 0));
     assert_eq!(catalog.entries().as_ptr(), storage);
 }
+
+#[test]
+fn opening_point_requests_are_distinct_from_legacy_grants() {
+    for id in [5, 6, 11, 12] {
+        let fields = format!("tick=1 action={id}");
+        assert_eq!(v1::assist(&fields, 1), Some(id));
+        assert!(
+            read(&tape(&[
+                SEED,
+                INPUT,
+                &format!("A {fields}"),
+                "D tick=1 action=resume",
+                END
+            ]))
+            .is_some()
+        );
+    }
+    assert_eq!(v1::assist("tick=1 action=13", 1), None);
+    assert_eq!(v1::assist("tick=1 action=011", 1), None);
+}
