@@ -107,24 +107,25 @@ class SourceInputs(unittest.TestCase):
         # A shared callback can have many classes but only one implementation.
         rows = '1 0 00000015 fc_sky_captain_method\n2 direct 00000015 fc_sky_captain_method\n3 1 00000015 fc_sky_captain_method\nchecked 2 1 0\n'
         rust = 'rust/src/actors_ffi/aircraft.rs'
-        doubles = ('rust/src/module_tests/receivers.rs', 'rust/src/actors_ffi/module_tests.rs',
-                   'rust/src/flight/tests.rs')
+        doubles = ('rust/src/actors_ffi/vehicle.rs', 'rust/src/actors_ffi/delivery/module_tests.rs')
         inputs = ('rust/Cargo.toml', 'rust/Cargo.lock', rust, *doubles)
         with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'ROOT', Path(tmp)), \
                 patch.object(sources, 'RUST', inputs):
-            body = 'pub(super) extern "C" fn fc_sky_captain_method(m: Call) -> u32 {}\n'
-            comments = ('unsafe extern "C" { fn fc_sky_captain_method(m: Call) -> u32; }\n'
+            body = "pub(super) fn captain(r: Records<'_>, m: Call) -> u32 {}\n"
+            comments = ('unsafe extern "C" { fn captain(m: Call) -> u32; }\n'
                         '/*\n' + body + '*/\n//' + body
-                        + 'const TEXT: &str = "fn fc_sky_captain_method(m: Call) -> u32 {";\n')
+                        + 'const TEXT: &str = "fn captain(m: Call) -> u32 {";\n')
             for name in doubles:
                 path = Path(tmp)/name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(body)
             file = Path(tmp)/rust
+            file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(comments + body)
             index = check.actor_index(rows)
             definition = rust + ':7'
             self.assertEqual(index.count(definition), 3)
+            self.assertEqual(index.count('aircraft::captain'), 3)
             lines = index.splitlines()
             self.assertEqual(lines[0].index('Definition'), lines[1].index(definition))
             for bad in ('', rows.split('\n', 1)[1], rows.replace('3 1', '1 1'),
@@ -138,6 +139,21 @@ class SourceInputs(unittest.TestCase):
                 file.write_text(wrong)
                 with self.assertRaisesRegex(ValueError, 'one definition'):
                     check.actor_index(rows)
+
+    def test_actor_routes(self):
+        catalog = [('P', 'FC_ACTOR_SHOT', 'fc_projectile_method'),
+                   ('P', 'FC_ACTOR_MINE', 'fc_projectile_method'),
+                   ('X', 'FC_ACTOR_ANIMATED', 'fc_animated_actor_method')]
+        shots = 'handler::SHOT | handler::MINE => projectile::handle(r, target, message),\n'
+        tank = 'handler::ANIMATED => vehicle::handle(r, message),\n'
+        self.assertEqual(check.actor_receivers(tank + shots, catalog),
+                         ['projectile::handle', 'projectile::handle', 'vehicle::handle'])
+        split = ('handler::SHOT => projectile::handle(r, target, message),\n'
+                 'handler::MINE => mine::handle(r, target, message),\n')
+        for wrong in (shots, tank, shots + tank * 2, shots + tank.replace('vehicle', 'projectile'),
+                      shots + tank + tank.replace('ANIMATED', 'PLAYER'), split + tank):
+            with self.assertRaises(ValueError):
+                check.actor_receivers(wrong, catalog)
 
     def test_view_calls(self):
         scene = (sources.ROOT/'rust/src/render_ffi/scene.rs').read_text()
@@ -153,11 +169,17 @@ class SourceInputs(unittest.TestCase):
                    '98 setup 00000062 fc_load_actor_fire_config\nchecked 1 1 1\n')
         records = ('mission\nCact 4 98 fc_load_actor_fire_config\nCsac 4 98 catalog\n'
                    'Cact 6 100 catalog\nCact 7 18 catalog\nCact 6 37 catalog\nscanned 5')
+        aircraft = 'rust/src/actors_ffi/aircraft.rs'
+        doubles = ('rust/src/module_tests/flight.rs', 'rust/src/actors_ffi/delivery/module_tests.rs',
+                   'rust/src/flight/tests.rs')
         with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'ROOT', Path(tmp)), \
-                patch.object(sources, 'RUST', ('manifest', 'lock', 'src/rules.rs')):
-            (Path(tmp)/'src').mkdir()
-            (Path(tmp)/'src/rules.rs').write_text('fn fc_load_actor_fire_config(r: Records, item: &ActorResource) -> bool {}\n'
-                                                'fn fc_sky_captain_method(message: Call) -> u32 {}\n')
+                patch.object(sources, 'RUST', ('manifest', 'lock', 'src/rules.rs', aircraft, *doubles)):
+            for name in ('src/rules.rs', *doubles):
+                path = Path(tmp)/name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('fn fc_load_actor_fire_config(r: Records, item: &ActorResource) -> bool {}\n')
+            (Path(tmp)/aircraft).parent.mkdir(parents=True, exist_ok=True)
+            (Path(tmp)/aircraft).write_text("// Receiver\nfn captain(r: Records<'_>, message: Call) -> u32 {}\n")
             lines = check.actor_index(catalog + records, mission=True).splitlines()
             self.assertEqual(lines[1].split(), ['Cact', '4', '98', 'setup', '00000062',
                                                  'fc_load_actor_fire_config', 'src/rules.rs:1'])
@@ -166,11 +188,12 @@ class SourceInputs(unittest.TestCase):
                 self.assertIn('no catalog callback', line)
             self.assertEqual(lines[3].split()[1], '6*')
             self.assertEqual(lines[5].split(), ['Cact', '6*', '37', '0', '00000015',
-                                                 'fc_sky_captain_method', 'src/rules.rs:2'])
-            for row in (1, 5):
+                                                 'aircraft::captain', aircraft+':2'])
+            for row, name, path in ((1, 'fc_load_actor_fire_config', 'src/rules.rs'),
+                                    (5, 'aircraft::captain', aircraft)):
                 self.assertEqual(lines[0].index('Callback'), lines[row].index('00'))
-                self.assertEqual(lines[0].index('Entry'), lines[row].index('fc_'))
-                self.assertEqual(lines[0].index('Definition'), lines[row].index('src/rules.rs:'))
+                self.assertEqual(lines[0].index('Entry'), lines[row].index(name))
+                self.assertEqual(lines[0].index('Definition'), lines[row].index(path))
             self.assertIn('Repeated', lines[6])
             self.assertIn('00000062  fc_load_actor_fire_config', check.actor_index(catalog))
             for wrong in ('fc_load_player_weapon', 'fc_load_visual_effect', ''):

@@ -83,13 +83,14 @@ const NEAREST: u32 = 13;
 /// A player leaving hover in a force field inherits the limiting axes
 /// from the last vehicle and flight updates in the *same* broadcast.
 /// The field and patrol handlers can also adjust the limits in place.
-#[repr(C)]
+#[cfg_attr(feature = "module-tests", repr(C))]
 #[derive(Default, Debug, Eq, PartialEq, Clone, Copy)]
 pub struct Limits {
     x: u32,
     z: u32,
 }
 
+#[cfg(feature = "module-tests")]
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
     assert!(size_of::<Limits>() == 8 && align_of::<Limits>() == 4);
@@ -166,7 +167,14 @@ impl Event {
 }
 
 pub trait Dispatch {
-    fn send(&mut self, actor: Actor, handler: u32, event: Event, limits: Option<&mut Limits>);
+    fn send(
+        &mut self,
+        r: Records<'_>,
+        actor: Actor,
+        handler: u32,
+        event: Event,
+        limits: Option<&mut Limits>,
+    );
     fn injury(&mut self, r: Records<'_>, actor: Actor, channels: u16);
 }
 
@@ -208,14 +216,14 @@ pub fn broadcast(r: Records<'_>, host: &mut impl Dispatch, event: Event) {
         } else {
             None
         };
-        host.send(actor, handler, event, release);
+        host.send(r, actor, handler, event, release);
     }
 }
 
 pub fn health(r: Records<'_>, host: &mut impl Dispatch) {
     for actor in participants(r, Extent::Live) {
         if actor.health(r) < 0 {
-            host.send(actor, actor.handler(r), Event::notice(DEATH), None);
+            host.send(r, actor, actor.handler(r), Event::notice(DEATH), None);
         } else if actor.flags(r) & INJURY_PENDING != 0 {
             // Clear first. A synchronous effect may add another notice.
             actor.set_flags(r, actor.flags(r) & !INJURY_PENDING);
@@ -230,7 +238,7 @@ pub fn notify_nearest(r: Records<'_>, host: &mut impl Dispatch) {
         if r.u32(nearest) == 0 {
             continue;
         }
-        host.send(actor, actor.handler(r), Event::notice(NEAREST), None);
+        host.send(r, actor, actor.handler(r), Event::notice(NEAREST), None);
         r.set_u32(nearest, 0);
         r.set_u16(actor.key() + fields::NEAREST_GAP, 0x7f00);
     }
@@ -289,15 +297,21 @@ mod tests {
         });
     }
 
-    struct Observer<'a> {
-        r: Records<'a>,
+    struct Observer {
         last: u32,
         calls: usize,
         notices: usize,
         mutate: bool,
     }
-    impl Dispatch for Observer<'_> {
-        fn send(&mut self, a: Actor, handler: u32, event: Event, limits: Option<&mut Limits>) {
+    impl Dispatch for Observer {
+        fn send(
+            &mut self,
+            r: Records<'_>,
+            a: Actor,
+            handler: u32,
+            event: Event,
+            limits: Option<&mut Limits>,
+        ) {
             self.calls += 1;
             self.last = a.key();
             match event.method {
@@ -308,36 +322,36 @@ mod tests {
                         let limits = limits.unwrap();
                         assert_eq!(*limits, Limits { x: 0, z: 1 });
                         limits.x = 2;
-                        self.r.set_u32(super::super::DELTA, 11);
-                        self.r.active().set_count(3);
-                        self.r.active().set(1, Actor::at(C));
-                        self.r.set_u32(C + 4, FIELD);
+                        r.set_u32(super::super::DELTA, 11);
+                        r.active().set_count(3);
+                        r.active().set(1, Actor::at(C));
+                        r.set_u32(C + 4, FIELD);
                     } else {
                         assert_eq!((a.key(), handler), (C, FIELD));
                         assert_eq!(limits.copied(), Some(Limits { x: 2, z: 1 }));
                     }
                 }
-                DEATH => assert!(a.health(self.r) < 0),
+                DEATH => assert!(a.health(r) < 0),
                 NEAREST => {
                     assert!(limits.is_none());
-                    self.r.active().set_count(0);
-                    self.r.set_u32(a.key() + 136, 42);
+                    r.active().set_count(0);
+                    r.set_u32(a.key() + 136, 42);
                 }
                 _ => unreachable!(),
             }
         }
-        fn injury(&mut self, _: Records<'_>, a: Actor, channels: u16) {
+        fn injury(&mut self, r: Records<'_>, a: Actor, channels: u16) {
             self.notices += 1;
-            assert_eq!(a.flags(self.r) & INJURY_PENDING, 0);
-            assert_eq!(channels, u16::from(self.r.u8(a.key() + 25) >> 4) * 2);
+            assert_eq!(a.flags(r) & INJURY_PENDING, 0);
+            assert_eq!(channels, u16::from(r.u8(a.key() + 25) >> 4) * 2);
             if self.mutate {
-                a.set_flags(self.r, a.flags(self.r) | INJURY_PENDING);
-                self.r.active().set_count(2);
+                a.set_flags(r, a.flags(r) | INJURY_PENDING);
+                r.active().set_count(2);
             }
         }
     }
 
-    fn setup(r: Records<'_>) -> Observer<'_> {
+    fn setup(r: Records<'_>) -> Observer {
         r.active().set_count(2);
         for (i, key) in [A, B, C].into_iter().enumerate() {
             r.active().set(i as u32, Actor::at(key));
@@ -346,7 +360,6 @@ mod tests {
         }
         r.set_u32(A + 4, PATROL);
         Observer {
-            r,
             last: 0,
             calls: 0,
             notices: 0,

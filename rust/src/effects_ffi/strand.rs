@@ -17,7 +17,7 @@ impl strand::Events for Host<'_> {
             amount,
             kind: 8,
         };
-        send_impact(actor.handler(self.0), actor, hit);
+        send_impact(self.0, actor.handler(self.0), actor, hit);
     }
     fn ranked(&self, point: Vec3, rank: i32) -> i32 {
         terrain_ffi::ranked(self.0, point, rank)

@@ -1,5 +1,7 @@
 //! The game thread holds the message and all synchronous payloads until
 //! delivery returns. A sweep can run after either actor has lost its ID.
+#[cfg(feature = "module-tests")]
+use super::enter;
 use super::{Call, damage, player};
 use crate::{
     actors::{
@@ -10,7 +12,7 @@ use crate::{
     bindings,
     damage::Recipient,
     player::{Player, turn::Live},
-    records::{Records, enter},
+    records::Records,
 };
 
 #[cfg(feature = "module-tests")]
@@ -55,7 +57,7 @@ fn pilot<const FULL: bool>(r: Records<'_>, call: Call) -> u32 {
     0
 }
 
-fn proxy(r: Records<'_>, call: Call) -> u32 {
+pub(super) fn proxy(r: Records<'_>, call: Call) -> u32 {
     let body = || Actor::at(call.actor).expect("player proxy");
     let owner = || pilots::owner(r, body());
     match pilots::proxy(call.kind()) {
@@ -91,29 +93,20 @@ fn proxy(r: Records<'_>, call: Call) -> u32 {
     0
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_player_mech_method(call: Call) -> u32 {
-    // SAFETY: the dispatcher enters with the live world for this callback.
-    unsafe { enter(|r| pilot::<true>(r, call)) }
+pub(super) fn mech(r: Records<'_>, call: Call) -> u32 {
+    pilot::<true>(r, call)
 }
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_player_proxy_method(call: Call) -> u32 {
-    // SAFETY: the dispatcher enters with the live world for this callback.
-    unsafe { enter(|r| proxy(r, call)) }
-}
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_lost_player_method(call: Call) -> u32 {
+
+pub(super) fn lost_player(r: Records<'_>, call: Call) -> u32 {
     if call.kind() == Method::Release {
-        // SAFETY: the actor is still resident for its final callback.
-        unsafe { enter(|r| release(r, call.actor)) }
+        release(r, call.actor);
     }
     0
 }
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_lost_proxy_method(call: Call) -> u32 {
+
+pub(super) fn lost_proxy(r: Records<'_>, call: Call) -> u32 {
     if call.kind() == Method::Release {
-        // SAFETY: common release runs before the sweep frees the proxy.
-        unsafe { enter(|r| call.common(r)) }
+        call.common(r)
     } else {
         0
     }
@@ -127,14 +120,14 @@ extern "C" fn fc_test_player_hit_method(call: Call) -> u32 {
 }
 
 #[cfg(feature = "module-tests")]
-pub(crate) fn deliver(target: u32, call: Call) -> Option<u32> {
+pub(crate) fn deliver(r: Records<'_>, target: u32, call: Call) -> Option<u32> {
     use crate::actors::handler;
     let method = match target {
-        handler::PLAYER => fc_player_mech_method,
-        handler::PLAYER_PROXY => fc_player_proxy_method,
-        handler::LOST_PLAYER => fc_lost_player_method,
-        handler::LOST_PROXY => fc_lost_proxy_method,
+        handler::PLAYER => mech,
+        handler::PLAYER_PROXY => proxy,
+        handler::LOST_PLAYER => lost_player,
+        handler::LOST_PROXY => lost_proxy,
         _ => return None,
     };
-    Some(call.local(target, || method(call)))
+    Some(call.local(target, || method(r, call)))
 }

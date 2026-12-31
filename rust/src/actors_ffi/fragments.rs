@@ -1,6 +1,8 @@
 //! Effect placements live only for a synchronous request. The actor
 //! scheduler owns a breakup's identity and publishes it after assembly.
-use super::{Actor, Call, Construction, Records, construct, drawing, enter, retire};
+#[cfg(feature = "module-tests")]
+use super::enter;
+use super::{Actor, Call, Construction, Records, construct, drawing, retire};
 use crate::{
     actors::{handler, messages::Method},
     effects::request::{Placement, overrides},
@@ -25,21 +27,18 @@ unsafe extern "C" {
     fn trap_random_primary() -> u32;
 }
 
-struct Assembly<'a> {
-    r: Records<'a>,
-    start: Start,
-}
+struct Assembly(Start);
 
-impl Construction for Assembly<'_> {
+impl Construction for Assembly {
     fn handler(&self, _: Records<'_>) -> u32 {
         handler::BREAKUP
     }
-    fn size(&self, target: u32) -> u32 {
-        Call::new(1, 0, 0, 0).local(target, || components::BYTES)
+    fn size(&self, _: Records<'_>, target: u32) -> u32 {
+        Call::size().local(target, || components::BYTES)
     }
-    fn initialize(&self, target: u32, actor: Actor) {
-        Call::new(2, actor.key(), 0, 0).local(target, || {
-            world(self.r).assemble(actor, self.start);
+    fn initialize(&self, r: Records<'_>, target: u32, actor: Actor) {
+        Call::init(0).for_actor(actor.key()).local(target, || {
+            world(r).assemble(actor, self.0);
             0
         });
     }
@@ -94,7 +93,7 @@ impl Events for Effects<'_> {
         emit_effect(0, code, Some(&Placement::point(position, radius)), bank);
     }
     fn split(&self, start: Start) {
-        construct(self.0, &Assembly { r: self.0, start });
+        construct(self.0, &Assembly(start));
     }
 }
 
@@ -164,34 +163,29 @@ extern "C" fn fc_remove_fragments(first: u32) {
 
 // Initial construction uses the typed Assembly above. Later dispatch
 // needs only the new actor and its owned motion records.
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_model_breakup_method(call: Call) -> u32 {
-    // SAFETY: the scheduler holds storage until the release callback.
-    unsafe {
-        enter(|r| {
-            let actor = || Actor::at(call.actor).expect("breakup actor");
-            match call.kind() {
-                Method::Size => return components::BYTES,
-                Method::Color => return 1,
-                Method::Draw => drawing::with_shifts(r, actor(), || {
-                    let (groups, motion, selection) = components::draw(r, call.actor);
-                    #[cfg(feature = "module-tests")]
-                    fc_draw_model_pieces(call.actor + 40, groups, motion, selection);
-                    #[cfg(not(feature = "module-tests"))]
-                    crate::render_ffi::pieces(r, call.actor + 40, groups, motion, selection);
-                }),
-                Method::Tick if components::finished(r, actor(), call.argument) => {
-                    retire(r, actor())
-                }
-                Method::Release => {
-                    let motion = components::motion(r, call.actor);
-                    if motion != 0 {
-                        storage::release(motion);
-                    }
-                }
-                _ => {}
+pub(super) fn handle(r: Records<'_>, call: Call) -> u32 {
+    let actor = || Actor::at(call.actor).expect("breakup actor");
+    match call.kind() {
+        Method::Size => return components::BYTES,
+        Method::Color => return 1,
+        Method::Draw => drawing::with_shifts(r, actor(), || {
+            let (groups, motion, selection) = components::draw(r, call.actor);
+            #[cfg(feature = "module-tests")]
+            // SAFETY: the fixture reads the live model during this draw.
+            unsafe {
+                fc_draw_model_pieces(call.actor + 40, groups, motion, selection)
+            };
+            #[cfg(not(feature = "module-tests"))]
+            crate::render_ffi::pieces(r, call.actor + 40, groups, motion, selection);
+        }),
+        Method::Tick if components::finished(r, actor(), call.argument) => retire(r, actor()),
+        Method::Release => {
+            let motion = components::motion(r, call.actor);
+            if motion != 0 {
+                storage::release(motion);
             }
-            0
-        })
+        }
+        _ => {}
     }
+    0
 }

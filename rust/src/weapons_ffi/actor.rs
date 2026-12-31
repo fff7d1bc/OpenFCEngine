@@ -110,8 +110,8 @@ impl<const PROBE: bool> beam::Host for Services<PROBE> {
         }
         terrain_ffi::intersection(r, start, end)
     }
-    fn impact(&self, handler: u32, target: Actor, hit: Impact) {
-        crate::actors_ffi::send_impact(handler, target, hit)
+    fn impact(&self, r: Records<'_>, handler: u32, target: Actor, hit: Impact) {
+        crate::actors_ffi::send_impact(r, handler, target, hit)
     }
     fn fixed(&self, _r: Records<'_>, point: Vec3, width: u16) -> u32 {
         #[cfg(not(feature = "module-tests"))]

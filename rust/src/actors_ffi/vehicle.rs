@@ -1,11 +1,13 @@
 //! Mission splits and the pair pass can deliver the same vehicle hit.
 //! Only packets and explicit impacts borrow a message payload.
+#[cfg(feature = "module-tests")]
+use super::enter;
 use super::{Call, Host, damage::receive};
 use crate::{
     actors::{Actor, vehicle},
     damage::{self, Contact, Recipient},
     random,
-    records::{Records, enter},
+    records::Records,
 };
 
 pub(super) fn encounter(r: Records<'_>, actor: Actor, other: Actor) {
@@ -171,12 +173,6 @@ pub(super) fn handle(r: Records<'_>, message: Call) -> u32 {
         _ => return message.common(r),
     }
     0
-}
-
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_animated_actor_method(message: Call) -> u32 {
-    // SAFETY: the caller holds the matching synchronous message payload.
-    unsafe { enter(|r| handle(r, message)) }
 }
 
 #[cfg(feature = "module-tests")]

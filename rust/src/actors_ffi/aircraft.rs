@@ -1,6 +1,6 @@
 //! The delivery scope owns every borrowed packet and actor record.
 //! Sky Captain delegates individual messages to the shared flight handler.
-use super::{Actor, Call, Records, enter};
+use super::{Actor, Call, Records};
 #[cfg(feature = "module-tests")]
 use crate::module_tests::flight as probe;
 use crate::{
@@ -121,7 +121,7 @@ fn initialize(r: Records<'_>, message: Call) {
     plane(r, message).initialize(&Sky(r), message.definition(r));
 }
 
-fn flight(r: Records<'_>, message: Call) -> u32 {
+pub(super) fn flight(r: Records<'_>, message: Call) -> u32 {
     match message.kind() {
         Method::Size => return 308,
         Method::Init => initialize(r, message),
@@ -132,7 +132,7 @@ fn flight(r: Records<'_>, message: Call) -> u32 {
     0
 }
 
-fn captain(r: Records<'_>, message: Call) -> u32 {
+pub(super) fn captain(r: Records<'_>, message: Call) -> u32 {
     if message.kind() == Method::Size {
         return 312;
     }
@@ -182,16 +182,4 @@ fn captain(r: Records<'_>, message: Call) -> u32 {
         _ => (),
     }
     flight(r, message)
-}
-
-// SAFETY: the synchronous dispatcher supplies the actor and payload for
-// the whole delivery. Size queries carry no actor.
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_aircraft_method(message: Call) -> u32 {
-    unsafe { enter(|r| flight(r, message)) }
-}
-
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_sky_captain_method(message: Call) -> u32 {
-    unsafe { enter(|r| captain(r, message)) }
 }

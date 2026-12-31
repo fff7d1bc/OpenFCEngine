@@ -14,7 +14,7 @@ const HIDDEN: u32 = 32;
 use super::storage::{CHANNEL_ACTIVE, RETIRING, SILENT};
 
 pub trait Events {
-    fn impact(&mut self, handler: u32, actor: Actor, amount: u16);
+    fn impact(&mut self, r: Records<'_>, handler: u32, actor: Actor, amount: u16);
     fn retire(&mut self, r: Records<'_>, actor: Actor);
     fn stop(&mut self, voice: i8);
     fn effect(&mut self, r: Records<'_>, actor: Actor, id: u8, start: bool);
@@ -87,7 +87,7 @@ fn damage(r: Records<'_>, actor: Actor, events: &mut impl Events, value: u8) {
         actor.health(r).wrapping_add(1)
     };
     if amount > 0 {
-        events.impact(actor.handler(r), actor, amount as u16);
+        events.impact(r, actor.handler(r), actor, amount as u16);
     }
 }
 
@@ -151,9 +151,9 @@ mod tests {
         voice: i8,
     }
     impl Events for Probe<'_> {
-        fn impact(&mut self, kind: u32, actor: Actor, amount: u16) {
+        fn impact(&mut self, r: Records<'_>, kind: u32, actor: Actor, amount: u16) {
             assert_eq!(kind, 77);
-            assert_eq!(actor.flags(self.r) & GUARD, 0);
+            assert_eq!(actor.flags(r) & GUARD, 0);
             self.hit = amount;
         }
         fn retire(&mut self, _: Records<'_>, actor: Actor) {

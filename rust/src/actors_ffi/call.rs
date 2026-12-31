@@ -2,6 +2,7 @@
 //! its payload nor the current release pass. A queued command stores keys only.
 use crate::{
     actors::{
+        Actor,
         active::{Event, Limits},
         factory::{Child, Seed, Setup},
         handler,
@@ -10,7 +11,7 @@ use crate::{
     damage::Packet,
     weapons::area::Impact,
 };
-use core::{cell::Cell, mem};
+use core::cell::Cell;
 
 #[cfg(feature = "module-tests")]
 mod module_tests;
@@ -55,7 +56,6 @@ type Storage<'a> = Payload<'a>;
 /// A loaded definition and a runtime child are two distinct forms of
 /// initialization. A scheduled order uses just its key in argument.
 #[derive(Clone, Copy)]
-#[repr(C)]
 enum Payload<'a> {
     Empty,
     Setup(&'a Setup),
@@ -66,7 +66,7 @@ enum Payload<'a> {
 }
 
 #[derive(Clone, Copy)]
-#[repr(C)]
+#[cfg_attr(feature = "module-tests", repr(C))]
 pub(crate) struct Call<'a> {
     method: u32,
     pub(super) actor: u32,
@@ -75,15 +75,8 @@ pub(crate) struct Call<'a> {
     data: Storage<'a>,
 }
 
-const _: () = {
-    assert!(mem::size_of::<Call>() == 32 && mem::align_of::<Call>() == 8);
-    assert!(mem::offset_of!(Call, method) == 0 && mem::offset_of!(Call, actor) == 4);
-    assert!(mem::offset_of!(Call, argument) == 8 && mem::offset_of!(Call, extra) == 12);
-    assert!(mem::offset_of!(Call, data) == 16);
-};
-
 impl<'a> Call<'a> {
-    pub(super) fn new(method: u32, actor: u32, argument: u32, extra: u32) -> Self {
+    fn new(method: u32, actor: u32, argument: u32, extra: u32) -> Self {
         Self::borrow(method, actor, argument, extra, Payload::Empty)
     }
 
@@ -99,30 +92,70 @@ impl<'a> Call<'a> {
         }
     }
 
+    // Size and order requests can be built before allocation. The scheduler
+    // binds the actor when it delivers the initialization message.
+    pub(super) fn size() -> Self {
+        Self::new(1, 0, 0, 0)
+    }
+
+    pub(super) fn init(order: u32) -> Self {
+        Self::new(2, 0, order, 0)
+    }
+
+    pub(super) fn draw(actor: Actor) -> Self {
+        Self::new(3, actor.key(), 0, 0)
+    }
+
+    pub(super) fn release(actor: Actor) -> Self {
+        Self::new(5, actor.key(), 0, 0)
+    }
+
+    pub(super) fn query(actor: Actor, other: Actor, extra: u32) -> Self {
+        Self::new(10, actor.key(), other.key(), extra)
+    }
+
+    pub(super) fn contact(actor: Actor, other: Actor, extra: u32) -> Self {
+        Self::new(11, actor.key(), other.key(), extra)
+    }
+
+    pub(super) fn read(actor: Actor, field: u32) -> Self {
+        Self::new(12, actor.key(), field, 0)
+    }
+
+    pub(super) fn heading(actor: Actor) -> Self {
+        Self::new(15, actor.key(), 0, 0)
+    }
+
+    pub(super) fn color(actor: Actor) -> Self {
+        Self::new(16, actor.key(), 0, 0)
+    }
+
     pub(super) fn load(setup: &'a Setup) -> Self {
         Self::borrow(2, 0, 0, 0, Payload::Setup(setup))
     }
 
-    pub(super) fn child(actor: u32, request: &'a Request) -> Self {
-        Self::borrow(2, actor, 0, 0, Payload::Child(request))
+    pub(super) fn child(actor: Actor, request: &'a Request) -> Self {
+        Self::borrow(2, actor.key(), 0, 0, Payload::Child(request))
     }
 
-    pub(super) fn damage(actor: u32, packet: &'a Packet) -> Self {
-        Self::borrow(9, actor, 0, 0, Payload::Packet(packet))
+    pub(super) fn damage(actor: Actor, packet: &'a Packet) -> Self {
+        Self::borrow(9, actor.key(), 0, 0, Payload::Packet(packet))
     }
 
-    pub(super) fn hit(actor: u32, impact: &'a Impact) -> Self {
-        Self::borrow(14, actor, 0, 0, Payload::Impact(impact))
+    pub(super) fn hit(actor: Actor, impact: &'a Impact) -> Self {
+        Self::borrow(14, actor.key(), 0, 0, Payload::Impact(impact))
     }
 
     /// Forwarding may revisit the same pass during a callback. Share the
     /// cell, and copy a value only when a receiver actually reads it.
-    pub(super) fn event(actor: u32, event: Event, limits: Option<&'a mut Limits>) -> Self {
+    pub(super) fn event(actor: Actor, event: Event, limits: Option<&'a mut Limits>) -> Self {
         let data = match limits {
-            Some(pair) if event.method == 6 => Payload::Tick(Cell::from_mut(pair)),
+            Some(pair) if Method::from(event.method) == Method::Tick => {
+                Payload::Tick(Cell::from_mut(pair))
+            }
             _ => Payload::Empty,
         };
-        Self::borrow(event.method, actor, event.argument, event.extra, data)
+        Self::borrow(event.method, actor.key(), event.argument, event.extra, data)
     }
 
     pub(super) fn for_actor(self, actor: u32) -> Self {
@@ -176,7 +209,7 @@ impl<'a> Call<'a> {
                 ..self
             };
         }
-        Self::new(2, 0, self.argument, 0)
+        Self::init(self.argument)
     }
 
     pub(super) fn packet(&self) -> Option<Packet> {
@@ -214,6 +247,46 @@ impl<'a> Call<'a> {
 mod tests {
     use super::*;
     use crate::actors::{factory::Wreck, patrol::Order};
+
+    fn actor(key: u32) -> Actor {
+        Actor::at(key).unwrap()
+    }
+
+    #[test]
+    fn outgoing_methods_keep_their_full_arguments() {
+        let a = actor(0x10);
+        let b = actor(0x20);
+        let extra = 0xff00_0001;
+        for (call, kind, key, argument, value) in [
+            (Call::size(), Method::Size, 0, 0, 0),
+            (Call::init(extra), Method::Init, 0, extra, 0),
+            (Call::draw(a), Method::Draw, a.key(), 0, 0),
+            (Call::release(a), Method::Release, a.key(), 0, 0),
+            (
+                Call::query(a, b, extra),
+                Method::Query,
+                a.key(),
+                b.key(),
+                extra,
+            ),
+            (
+                Call::contact(a, b, extra),
+                Method::Contact,
+                a.key(),
+                b.key(),
+                extra,
+            ),
+            (Call::read(a, extra), Method::Read, a.key(), extra, 0),
+            (Call::heading(a), Method::Heading, a.key(), 0, 0),
+            (Call::color(a), Method::Color, a.key(), 0, 0),
+        ] {
+            assert_eq!(
+                (call.kind(), call.actor, call.argument, call.extra),
+                (kind, key, argument, value)
+            );
+        }
+    }
+
     #[test]
     fn loaded_definition_is_reused_but_runtime_child_is_not() {
         let setup = Setup {
@@ -236,7 +309,7 @@ mod tests {
             pose: 0x88,
         });
         let request = Request::child(Seed::default(), wreck);
-        let call = Call::child(7, &request);
+        let call = Call::child(actor(7), &request);
         let current = call.request().unwrap();
         assert!(core::ptr::eq(current, &request));
         assert_eq!(current.seed.number, 0);
@@ -259,7 +332,7 @@ mod tests {
             amount: 12,
             flags: 1,
         };
-        let original = Call::damage(4, &packet);
+        let original = Call::damage(actor(4), &packet);
         let forwarded = original.for_actor(9);
         assert_eq!((original.actor, forwarded.actor), (4, 9));
         assert_eq!(forwarded.packet_reader().unwrap()().source, 8);
@@ -271,7 +344,7 @@ mod tests {
             amount: 11,
             kind: 2,
         };
-        let call = Call::hit(2, &impact);
+        let call = Call::hit(actor(2), &impact);
         assert_eq!(call.for_actor(3).impact().unwrap().amount, 11);
         assert!(call.packet_reader().is_none());
         assert!(Call::new(9, 4, 0, 0).packet_reader().is_none());
@@ -281,7 +354,7 @@ mod tests {
     #[test]
     fn a_forwarded_tick_updates_the_original_release_pass() {
         let mut pass = Limits::default();
-        let original = Call::event(1, Event::tick(3), Some(&mut pass));
+        let original = Call::event(actor(1), Event::tick(3), Some(&mut pass));
         let next = original.for_actor(2);
         next.limits().unwrap().set(Limits::vehicle(0));
         assert_eq!(original.limits().unwrap().get(), Limits::vehicle(0));
@@ -290,6 +363,10 @@ mod tests {
         original.limits().unwrap().set(limits);
         assert_eq!(next.limits().unwrap().get(), limits);
         assert_eq!(pass, limits);
-        assert!(Call::event(1, Event::tick(3), None).limits().is_none());
+        assert!(
+            Call::event(actor(1), Event::tick(3), None)
+                .limits()
+                .is_none()
+        );
     }
 }

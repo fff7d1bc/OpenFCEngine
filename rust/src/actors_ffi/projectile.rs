@@ -1,7 +1,9 @@
 //! All three projectile handlers share the same synchronous actor envelope.
 //! Typed construction has already initialized their private data, so no
 //! projectile request pointer ever crosses the host boundary.
-use super::{Actor, Call, Host, Records, SCHEDULER, damage, enter, retire};
+#[cfg(feature = "module-tests")]
+use super::enter;
+use super::{Actor, Call, Host, Records, SCHEDULER, damage, retire};
 use crate::actors::fields;
 #[cfg(feature = "module-tests")]
 use crate::module_tests::projectile as probes;
@@ -141,11 +143,9 @@ impl Explosions for Host {
         });
     }
     fn direct(&self, r: Records<'_>, shell: Actor, target: Actor, extra: u32) {
-        let deliver = |method| {
-            Call::new(method, target.key(), shell.key(), extra).dispatch(target.handler(r))
-        };
-        if deliver(10) != 0 {
-            deliver(11);
+        if Call::query(target, shell, extra).dispatch(r, target.handler(r)) != 0 {
+            // The query may have installed a different contact handler.
+            Call::contact(target, shell, extra).dispatch(r, target.handler(r));
         }
     }
 }
@@ -177,13 +177,6 @@ pub(super) fn handle(r: Records<'_>, handler: u32, message: Call) -> u32 {
         _ => return message.common(r),
     }
     0
-}
-
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_projectile_method(handler: u32, message: Call) -> u32 {
-    // SAFETY: the actor catalog supplies the handler and the matching
-    // synchronous payload. The size query needs no actor.
-    unsafe { enter(|r| handle(r, handler, message)) }
 }
 
 #[cfg(feature = "module-tests")]

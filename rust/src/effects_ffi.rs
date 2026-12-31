@@ -49,7 +49,7 @@ pub(crate) fn common(r: Records<'_>, message: Message) -> u32 {
             amount,
             kind: 1,
         };
-        send_impact(actor.handler(r), actor, hit);
+        send_impact(r, actor.handler(r), actor, hit);
     })
 }
 

@@ -18,7 +18,7 @@ const SOURCE_MASK: u32 = 0x3fff_ffff;
 use crate::mission::codes::OVERRIDE;
 
 #[derive(Clone, Copy)]
-#[repr(C)]
+#[cfg_attr(feature = "module-tests", repr(C))]
 pub struct Packet {
     pub id: u32,
     pub source: u32,

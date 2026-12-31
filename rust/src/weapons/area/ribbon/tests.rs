@@ -18,7 +18,7 @@ struct Log {
 }
 
 impl Effects for Log {
-    fn impact(&mut self, _: u32, actor: Actor, impact: Impact) {
+    fn impact(&mut self, _: Records<'_>, _: u32, actor: Actor, impact: Impact) {
         assert_eq!(impact.source, GUN);
         self.hits.push(actor.key());
     }

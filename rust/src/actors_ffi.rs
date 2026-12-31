@@ -3,6 +3,7 @@ use crate::actors::{
     self, Actor,
     selection::{self, Center, Events},
 };
+#[cfg(feature = "module-tests")]
 use crate::records::enter;
 #[cfg(feature = "module-tests")]
 use crate::schedule;
@@ -214,14 +215,11 @@ pub(crate) fn attribute(r: Records<'_>, number: u32, owner: u32, field: u32) -> 
     } else {
         actors::by_number(r, number)
     };
-    actor.map_or(0, |a| {
-        Call::new(12, a.key(), field, 0).dispatch(a.handler(r))
-    })
+    actor.map_or(0, |a| Call::read(a, field).dispatch(r, a.handler(r)))
 }
 
 use crate::actors::storage::{Construction, Pool};
 use crate::records::Records;
-use core::mem;
 
 impl Call<'_> {
     /// Keep observations of local delivery in the same order as the
@@ -238,16 +236,16 @@ impl Call<'_> {
     }
 
     #[cfg(not(feature = "module-tests"))]
-    fn dispatch(self, handler: u32) -> u32 {
-        delivery::fc_actor_dispatch(handler, self)
+    fn dispatch(self, r: Records<'_>, handler: u32) -> u32 {
+        delivery::dispatch(r, handler, self)
     }
 
     #[cfg(feature = "module-tests")]
-    fn dispatch(self, handler: u32) -> u32 {
+    fn dispatch(self, r: Records<'_>, handler: u32) -> u32 {
         unsafe extern "C" {
             fn fc_actor_dispatch(handler: u32, message: Call) -> u32;
         }
-        if let Some(result) = crate::module_tests::messages::deliver(handler, self) {
+        if let Some(result) = crate::module_tests::messages::deliver(r, handler, self) {
             return result;
         }
         // SAFETY: the isolated world supplies its own synchronous receivers.
@@ -281,8 +279,8 @@ impl Pool for Host {
             |voice| Events::stop(&mut Host, voice),
         );
     }
-    fn release(&self, handler: u32, actor: Actor) {
-        Call::new(5, actor.key(), 0, 0).dispatch(handler);
+    fn release(&self, r: Records<'_>, handler: u32, actor: Actor) {
+        Call::release(actor).dispatch(r, handler);
     }
     fn free(&self, actor: Actor) {
         // The sweep unlinks the actor and detaches all pending commands
@@ -297,11 +295,11 @@ impl Construction for Initializer<'_> {
     fn handler(&self, r: Records<'_>) -> u32 {
         self.0.initial_handler(r)
     }
-    fn size(&self, handler: u32) -> u32 {
-        Call::new(1, 0, 0, 0).dispatch(handler)
+    fn size(&self, r: Records<'_>, handler: u32) -> u32 {
+        Call::size().dispatch(r, handler)
     }
-    fn initialize(&self, handler: u32, actor: Actor) {
-        self.0.for_actor(actor.key()).dispatch(handler);
+    fn initialize(&self, r: Records<'_>, handler: u32, actor: Actor) {
+        self.0.for_actor(actor.key()).dispatch(r, handler);
     }
 }
 
@@ -319,7 +317,7 @@ pub extern "C" fn fc_create_actor(request: u32) -> u32 {
     unsafe {
         enter(|r| {
             SCHEDULER
-                .create(r, &Host, &Initializer(Call::new(2, 0, request, 0)))
+                .create(r, &Host, &Initializer(Call::init(request)))
                 .key()
         })
     }
@@ -331,7 +329,7 @@ pub(crate) fn service_spawns(r: Records<'_>, elapsed: u32) {
         elapsed,
         |program| crate::scripts_ffi::run(r, program, 0, u32::MAX, 0),
         |key| {
-            let request = Initializer(Call::new(2, 0, key, 0));
+            let request = Initializer(Call::init(key));
             SCHEDULER.order(r, &Host, &request);
         },
     );
@@ -341,7 +339,7 @@ pub(crate) fn service_spawns(r: Records<'_>, elapsed: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn fc_create_ordered_actor(request: u32) -> u32 {
     // SAFETY: as for fc_create_actor. The caller needs the assigned ID.
-    unsafe { enter(|r| SCHEDULER.order(r, &Host, &Initializer(Call::new(2, 0, request, 0)))) }
+    unsafe { enter(|r| SCHEDULER.order(r, &Host, &Initializer(Call::init(request)))) }
 }
 
 #[cfg(feature = "module-tests")]
@@ -425,25 +423,19 @@ pub extern "C" fn fc_sweep_actors() {
 
 use crate::weapons::area::Impact;
 
-pub(crate) fn send_impact(handler: u32, target: Actor, impact: Impact) {
-    Call::hit(target.key(), &impact).dispatch(handler);
+pub(crate) fn send_impact(r: Records<'_>, handler: u32, target: Actor, impact: Impact) {
+    Call::hit(target, &impact).dispatch(r, handler);
 }
 
-const _: () = {
-    assert!(mem::size_of::<Impact>() == 12 && mem::align_of::<Impact>() == 4);
-    assert!(mem::offset_of!(Impact, id) == 0 && mem::offset_of!(Impact, source) == 4);
-    assert!(mem::offset_of!(Impact, amount) == 8 && mem::offset_of!(Impact, kind) == 10);
-};
-
 impl actors::commands::Events for Host {
-    fn impact(&mut self, handler: u32, actor: Actor, amount: u16) {
+    fn impact(&mut self, r: Records<'_>, handler: u32, actor: Actor, amount: u16) {
         let hit = Impact {
             id: 0,
             source: 0,
             amount,
             kind: 1,
         };
-        send_impact(handler, actor, hit);
+        send_impact(r, handler, actor, hit);
     }
     fn retire(&mut self, r: Records<'_>, actor: Actor) {
         Pool::retire(self, r, actor)
@@ -467,8 +459,15 @@ pub extern "C" fn fc_process_actor_commands() {
 use crate::actors::active::{self, Dispatch, Event, Limits};
 
 impl Dispatch for Host {
-    fn send(&mut self, actor: Actor, handler: u32, event: Event, limits: Option<&mut Limits>) {
-        Call::event(actor.key(), event, limits).dispatch(handler);
+    fn send(
+        &mut self,
+        r: Records<'_>,
+        actor: Actor,
+        handler: u32,
+        event: Event,
+        limits: Option<&mut Limits>,
+    ) {
+        Call::event(actor, event, limits).dispatch(r, handler);
     }
     fn injury(&mut self, r: Records<'_>, actor: Actor, channels: u16) {
         actor_effects::injury(r, actor, channels);
@@ -513,7 +512,7 @@ struct Contacts<'a, const LIVE: bool>(Records<'a>);
 
 impl<const LIVE: bool> actors::pairs::Events for Contacts<'_, LIVE> {
     fn accepts(&mut self, actor: Actor, handler: u32, other: Actor) -> bool {
-        let request = Call::new(10, actor.key(), other.key(), 0);
+        let request = Call::query(actor, other, 0);
         use actors::pairs::Query;
         match actors::pairs::query(self.0, handler, actor, other) {
             Query::Projectile => {
@@ -548,13 +547,13 @@ impl<const LIVE: bool> actors::pairs::Events for Contacts<'_, LIVE> {
                 }) != 0
             }
             Query::Decided(accepted) => request.local(handler, || accepted.into()) != 0,
-            Query::Ask => request.dispatch(handler) != 0,
+            Query::Ask => request.dispatch(self.0, handler) != 0,
         }
     }
 
     fn hit(&mut self, actor: Actor, handler: u32, other: Actor, parts: u32) {
         use actors::pairs::{Receiver, recipient};
-        let call = Call::new(11, actor.key(), other.key(), parts);
+        let call = Call::contact(actor, other, parts);
         match recipient(self.0, handler, actor) {
             Receiver::Player(pilot) => call.local(handler, || {
                 assert!(LIVE, "grid unit test entered player damage");
@@ -582,7 +581,7 @@ impl<const LIVE: bool> actors::pairs::Events for Contacts<'_, LIVE> {
                 0
             }),
             Receiver::Ignore => call.local(handler, || 0),
-            Receiver::Actor => call.dispatch(handler),
+            Receiver::Actor => call.dispatch(self.0, handler),
         };
     }
 }
@@ -610,24 +609,25 @@ pub extern "C" fn fc_test_grid_contacts() {
     prepare::<false>();
 }
 
-pub(crate) fn platform_yaw(actor: Actor, handler: u32) -> u32 {
-    Call::new(15, actor.key(), 0, 0).dispatch(handler)
+pub(crate) fn platform_yaw(r: Records<'_>, actor: Actor, handler: u32) -> u32 {
+    Call::heading(actor).dispatch(r, handler)
 }
 
-pub(crate) fn surface_impact(actor: Actor, id: u32, amount: u16) {
+pub(crate) fn surface_impact(r: Records<'_>, actor: Actor, id: u32, amount: u16) {
     let impact = Impact {
         id,
         source: 0,
         amount,
         kind: 1,
     };
-    let message = Call::hit(actor.key(), &impact);
+    let message = Call::hit(actor, &impact);
     // The impact lives through all nested callbacks. A stand-alone
     // movement fixture can observe the impact without a full pilot.
     #[cfg(feature = "module-tests")]
-    crate::module_tests::messages::surface(message);
-    #[cfg(not(feature = "module-tests"))]
-    unsafe {
-        enter(|r| damage::receive(r, message, crate::damage::Recipient::Player));
+    {
+        let _ = r;
+        crate::module_tests::messages::surface(message);
     }
+    #[cfg(not(feature = "module-tests"))]
+    damage::receive(r, message, crate::damage::Recipient::Player);
 }

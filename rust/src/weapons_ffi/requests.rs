@@ -13,24 +13,23 @@ use crate::{
 #[cfg(feature = "module-tests")]
 use core::ptr;
 
-struct Pending<'a> {
-    records: Records<'a>,
+struct Pending {
     projectile: Projectile,
     handler: u32,
     seed: Seed,
     host: Host,
 }
 
-impl Construction for Pending<'_> {
+impl Construction for Pending {
     fn handler(&self, _: Records<'_>) -> u32 {
         self.handler
     }
-    fn size(&self, handler: u32) -> u32 {
+    fn size(&self, _: Records<'_>, handler: u32) -> u32 {
         projectile::size(handler)
     }
-    fn initialize(&self, _: u32, actor: Actor) {
-        actors_ffi::factory::local(self.records, actor, self.seed);
-        launch::initialize(self.records, &self.host, actor, self.projectile);
+    fn initialize(&self, r: Records<'_>, _: u32, actor: Actor) {
+        actors_ffi::factory::local(r, actor, self.seed);
+        launch::initialize(r, &self.host, actor, self.projectile);
     }
 }
 
@@ -44,7 +43,6 @@ fn create(r: Records<'_>, p: Projectile, host: Host) -> u32 {
     actors_ffi::construct(
         r,
         &Pending {
-            records: r,
             projectile: p,
             handler,
             seed,

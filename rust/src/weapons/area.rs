@@ -11,7 +11,7 @@ use core::array::from_fn;
 pub mod pulse;
 pub mod ribbon;
 
-#[repr(C)]
+#[cfg_attr(feature = "module-tests", repr(C))]
 #[derive(Clone, Copy)]
 pub struct Impact {
     pub id: u32,
@@ -21,7 +21,7 @@ pub struct Impact {
 }
 
 pub trait Effects {
-    fn impact(&mut self, handler: u32, target: Actor, impact: Impact);
+    fn impact(&mut self, r: Records<'_>, handler: u32, target: Actor, impact: Impact);
 }
 
 fn half(r: Records<'_>, key: u32) -> i32 {

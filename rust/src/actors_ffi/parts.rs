@@ -1,6 +1,6 @@
 //! Attached actor methods reuse the incoming message for every synchronous
 //! forward. Only its recipient changes. A child never retains the payload.
-use super::{Actor, Call, Records, enter, retire};
+use super::{Actor, Call, Records, retire};
 use crate::actors::{
     aiming, handler,
     messages::Method,
@@ -10,19 +10,15 @@ use crate::actors::{
 use crate::playback::{self, Playback, Start};
 use crate::weapons_ffi::Services;
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_remains_method(message: Call) -> u32 {
-    // SAFETY: the actor factory holds the wreck request through setup.
-    unsafe {
-        match message.kind() {
-            Method::Size => parts::REMAINS_BYTES,
-            Method::Init => {
-                enter(|r| message.initialize_remains(r));
-                0
-            }
-            Method::Death | Method::Tick => 0,
-            _ => enter(|r| message.common(r)),
+pub(super) fn remains(r: Records<'_>, message: Call) -> u32 {
+    match message.kind() {
+        Method::Size => parts::REMAINS_BYTES,
+        Method::Init => {
+            message.initialize_remains(r);
+            0
         }
+        Method::Death | Method::Tick => 0,
+        _ => message.common(r),
     }
 }
 
@@ -49,47 +45,35 @@ fn deliver(
     0
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_linked_model_method(message: Call) -> u32 {
-    // SAFETY: the setup request, if any, outlives this method.
-    unsafe {
-        enter(|r| {
-            let reply = parts::model(r, message.actor, message.kind(), message.argument);
-            deliver(
-                r,
-                message,
-                reply,
-                || message.initialize_link(r),
-                |call, target| {
-                    call.dispatch(target);
-                },
-            )
-        })
-    }
+pub(super) fn linked(r: Records<'_>, message: Call) -> u32 {
+    let reply = parts::model(r, message.actor, message.kind(), message.argument);
+    deliver(
+        r,
+        message,
+        reply,
+        || message.initialize_link(r),
+        |call, target| {
+            call.dispatch(r, target);
+        },
+    )
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_compound_part_method(message: Call) -> u32 {
-    // SAFETY: a class 21 part is created from a borrowed FcActorRequest.
-    unsafe {
-        enter(|r| {
-            let reply = parts::child(r, message.actor, message.kind(), message.argument);
-            deliver(
-                r,
-                message,
-                reply,
-                || message.initialize_part(r),
-                |call, target| {
-                    let group = if target == handler::CARRIER {
-                        Owner::Carrier
-                    } else {
-                        Owner::Squad
-                    };
-                    call.local(target, || owner(r, call, group));
-                },
-            )
-        })
-    }
+pub(super) fn child(r: Records<'_>, message: Call) -> u32 {
+    let reply = parts::child(r, message.actor, message.kind(), message.argument);
+    deliver(
+        r,
+        message,
+        reply,
+        || message.initialize_part(r),
+        |call, target| {
+            let group = if target == handler::CARRIER {
+                Owner::Carrier
+            } else {
+                Owner::Squad
+            };
+            call.local(target, || owner(r, call, group));
+        },
+    )
 }
 
 struct Attachment<'a>(Records<'a>, Call<'a>);
@@ -108,12 +92,7 @@ impl<const PROBE: bool> aiming::Events for Services<PROBE> {
 
 impl parts::Events for Attachment<'_> {
     fn animated(&self) -> u32 {
-        #[cfg(not(feature = "module-tests"))]
-        return self
-            .1
-            .local(handler::ANIMATED, || super::vehicle::handle(self.0, self.1));
-        #[cfg(feature = "module-tests")]
-        self.1.dispatch(handler::ANIMATED)
+        self.1.dispatch(self.0, handler::ANIMATED)
     }
     fn definition(&self) -> u32 {
         self.1.definition(self.0)
@@ -163,14 +142,10 @@ fn owner(r: Records<'_>, message: Call, group: Owner) -> u32 {
     group.handle(r, message.actor, message.kind(), &Attachment(r, message))
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_single_part_owner_method(message: Call) -> u32 {
-    // SAFETY: the original request is live on this simulation thread.
-    unsafe { enter(|r| owner(r, message, Owner::Carrier)) }
+pub(super) fn carrier(r: Records<'_>, message: Call) -> u32 {
+    owner(r, message, Owner::Carrier)
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_multi_part_owner_method(message: Call) -> u32 {
-    // SAFETY: publication and all part callbacks are synchronous.
-    unsafe { enter(|r| owner(r, message, Owner::Squad)) }
+pub(super) fn squad(r: Records<'_>, message: Call) -> u32 {
+    owner(r, message, Owner::Squad)
 }

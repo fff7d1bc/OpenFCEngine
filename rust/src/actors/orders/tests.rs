@@ -247,18 +247,16 @@ mod lifecycle {
         fn handler(&self, _: Records<'_>) -> u32 {
             actors::handler::AIMING
         }
-        fn size(&self, _: u32) -> u32 {
+        fn size(&self, _: Records<'_>, _: u32) -> u32 {
             256
         }
-        fn initialize(&self, _: u32, actor: Actor) {
+        fn initialize(&self, r: Records<'_>, _: u32, actor: Actor) {
             // The reserved unit already counts, even before publication.
-            assert_eq!(self.r.u16(ORDER + LIVE), 1);
-            assert_eq!(self.r.u16(BLUE + 2), 1);
-            assert_eq!(self.r.u32(actors::HEAD), 0);
-            self.r
-                .set_u16(actor.key() + fields::NUMBER, self.r.u16(UNIT));
-            self.r
-                .set_u8(actor.key() + ACTOR_TEAM, self.r.u8(UNIT + TEAM));
+            assert_eq!(r.u16(ORDER + LIVE), 1);
+            assert_eq!(r.u16(BLUE + 2), 1);
+            assert_eq!(r.u32(actors::HEAD), 0);
+            r.set_u16(actor.key() + fields::NUMBER, r.u16(UNIT));
+            r.set_u8(actor.key() + ACTOR_TEAM, r.u8(UNIT + TEAM));
         }
     }
 
@@ -275,11 +273,11 @@ mod lifecycle {
                 |_| panic!("no voice"),
             )
         }
-        fn release(&self, _: u32, actor: Actor) {
+        fn release(&self, r: Records<'_>, _: u32, actor: Actor) {
             assert!(!self.released.replace(true));
-            assert_eq!(self.r.u16(ORDER + LIVE), 0);
-            assert_eq!(self.r.u16(BLUE), 1);
-            assert_eq!(actors::roster(self.r).next(), Some(actor));
+            assert_eq!(r.u16(ORDER + LIVE), 0);
+            assert_eq!(r.u16(BLUE), 1);
+            assert_eq!(actors::roster(r).next(), Some(actor));
         }
         fn free(&self, actor: Actor) {
             assert!(self.released.get());

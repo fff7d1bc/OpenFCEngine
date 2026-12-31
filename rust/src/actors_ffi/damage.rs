@@ -6,17 +6,10 @@ use super::{Actor, Call, Host, Records};
 use crate::actors::messages::Method;
 #[cfg(feature = "module-tests")]
 use crate::damage::area::Pattern;
-use crate::damage::{self, Contact, Effects, Packet, Recipient, area::Blast};
+use crate::damage::{self, Contact, Effects, Recipient, area::Blast};
 use crate::geometry::Vec3;
-use core::mem::{align_of, offset_of, size_of};
 #[cfg(not(feature = "module-tests"))]
 use core::ptr;
-
-const _: () = {
-    assert!(size_of::<Packet>() == 12 && align_of::<Packet>() == 4);
-    assert!(offset_of!(Packet, id) == 0 && offset_of!(Packet, source) == 4);
-    assert!(offset_of!(Packet, amount) == 8 && offset_of!(Packet, flags) == 10);
-};
 
 unsafe extern "C" {
     #[cfg(feature = "module-tests")]
@@ -133,7 +126,7 @@ extern "C" fn fc_player_hit(actor: u32, amount: u32, source: u32) {
 
 pub(crate) fn send(r: Records<'_>, blast: Blast, origin: impl Fn() -> Vec3) {
     blast.send(r, origin, |actor, handler, packet| {
-        Call::damage(actor.key(), packet).dispatch(handler);
+        Call::damage(actor, packet).dispatch(r, handler);
     });
 }
 

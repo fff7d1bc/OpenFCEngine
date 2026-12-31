@@ -1,6 +1,6 @@
 //! Deployment shares the patrol weapon services. Only initialization,
 //! sound and the method response differ at the host boundary.
-use super::{Actor, Call, armed::Gun, enter};
+use super::{Actor, Call, Records, armed::Gun};
 use crate::{
     actors::{
         aiming::CLOCK,
@@ -24,34 +24,28 @@ impl Events for Gun<'_> {
     }
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_deployable_actor_method(call: Call) -> u32 {
-    // SAFETY: the actor remains live through delivery and its synchronous callbacks.
-    unsafe {
-        enter(|r| {
-            let owner = || {
-                let actor = Actor::at(call.actor).expect("deployable actor");
-                Deployment {
-                    r,
-                    actor,
-                    host: Gun { r, actor },
-                }
-            };
-            match call.kind() {
-                Method::Size => return deploy::BYTES,
-                Method::Init => {
-                    call.common(r);
-                    owner().initialize(call.definition(r));
-                }
-                Method::Tick => owner().tick(call.argument),
-                Method::Draw => {
-                    return super::drawing::model(r, call.actor, owner().groups()).into();
-                }
-                Method::Color => return owner().groups().into(),
-                Method::Death if owner().stop() => {}
-                _ => return call.common(r),
-            }
-            0
-        })
+pub(super) fn handle(r: Records<'_>, call: Call) -> u32 {
+    let owner = || {
+        let actor = Actor::at(call.actor).expect("deployable actor");
+        Deployment {
+            r,
+            actor,
+            host: Gun { r, actor },
+        }
+    };
+    match call.kind() {
+        Method::Size => return deploy::BYTES,
+        Method::Init => {
+            call.common(r);
+            owner().initialize(call.definition(r));
+        }
+        Method::Tick => owner().tick(call.argument),
+        Method::Draw => {
+            return super::drawing::model(r, call.actor, owner().groups()).into();
+        }
+        Method::Color => return owner().groups().into(),
+        Method::Death if owner().stop() => {}
+        _ => return call.common(r),
     }
+    0
 }

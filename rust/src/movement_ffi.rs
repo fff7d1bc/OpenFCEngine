@@ -102,10 +102,10 @@ impl Services for Host<'_> {
         terrain_ffi::surface(self.0, start, end, true) & 7 != 0
     }
     fn yaw(&mut self, platform: Actor, handler: u32) -> u32 {
-        crate::actors_ffi::platform_yaw(platform, handler)
+        crate::actors_ffi::platform_yaw(self.0, platform, handler)
     }
     fn impact(&mut self, player: Actor, id: u32, amount: u16) {
-        crate::actors_ffi::surface_impact(player, id, amount);
+        crate::actors_ffi::surface_impact(self.0, player, id, amount);
     }
     fn select(&mut self, track: Track, clip: u8, selection: Selection) {
         let (direction, flags) = match selection {

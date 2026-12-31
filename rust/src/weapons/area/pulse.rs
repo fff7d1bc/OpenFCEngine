@@ -87,6 +87,7 @@ pub trait Host: Effects {
 
 fn hit(r: Records<'_>, host: &mut impl Host, actor: Actor, owner: Actor, amount: u16) {
     host.impact(
+        r,
         actor.handler(r),
         actor,
         Impact {
@@ -478,7 +479,7 @@ mod tests {
     }
 
     impl Effects for Probe<'_> {
-        fn impact(&mut self, _: u32, actor: Actor, impact: Impact) {
+        fn impact(&mut self, _: Records<'_>, _: u32, actor: Actor, impact: Impact) {
             assert_eq!(impact.kind, 8);
             self.hits.push(actor.key());
             self.r.active().set_count(3);

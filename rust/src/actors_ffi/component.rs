@@ -1,7 +1,7 @@
 //! Construction can synchronously re-enter the same handler with a
 //! retargeted order or loader request. Borrow the original only until
 //! construction returns. All later events use the live actor record.
-use super::{Actor, Call, Host, Initializer, Records, construct, enter};
+use super::{Actor, Call, Host, Initializer, Records, construct};
 use crate::{
     actors::{
         capture, class, component,
@@ -75,10 +75,4 @@ pub(super) fn handle(r: Records<'_>, message: Call) -> u32 {
         _ => {}
     }
     message.common(r)
-}
-
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_aiming_component_method(message: Call) -> u32 {
-    // SAFETY: initialization requests and the actor remain live for this call.
-    unsafe { enter(|r| handle(r, message)) }
 }

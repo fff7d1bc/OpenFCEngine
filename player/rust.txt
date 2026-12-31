@@ -76,6 +76,7 @@ rust/src/actors_ffi/component.rs
 rust/src/actors_ffi/damage.rs
 rust/src/actors_ffi/death.rs
 rust/src/actors_ffi/delivery.rs
+rust/src/actors_ffi/delivery/module_tests.rs
 rust/src/actors_ffi/deploy.rs
 rust/src/actors_ffi/drawing.rs
 rust/src/actors_ffi/factory.rs
@@ -438,7 +439,6 @@ rust/src/module_tests/profile.rs
 rust/src/module_tests/projectile.rs
 rust/src/module_tests/props.rs
 rust/src/module_tests/random.rs
-rust/src/module_tests/receivers.rs
 rust/src/module_tests/record_pool.rs
 rust/src/module_tests/regions.rs
 rust/src/module_tests/ribbon.rs

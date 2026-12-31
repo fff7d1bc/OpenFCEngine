@@ -8,7 +8,7 @@ use crate::actors::{
     factory::{Link, Part, Wreck},
 };
 use core::mem::{align_of, offset_of, size_of};
-use core::{marker::PhantomData, mem, ptr};
+use core::{marker::PhantomData, ptr};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -28,7 +28,20 @@ pub(super) struct Storage<'a> {
 }
 
 const _: () = {
-    assert!(mem::size_of::<Storage>() == 16 && mem::offset_of!(Storage, setup) == 8);
+    assert!(size_of::<Call>() == 32 && align_of::<Call>() == 8);
+    assert!(offset_of!(Call, method) == 0 && offset_of!(Call, actor) == 4);
+    assert!(offset_of!(Call, argument) == 8 && offset_of!(Call, extra) == 12);
+    assert!(offset_of!(Call, data) == 16);
+
+    assert!(size_of::<Storage>() == 16 && offset_of!(Storage, setup) == 8);
+
+    assert!(size_of::<Impact>() == 12 && align_of::<Impact>() == 4);
+    assert!(offset_of!(Impact, id) == 0 && offset_of!(Impact, source) == 4);
+    assert!(offset_of!(Impact, amount) == 8 && offset_of!(Impact, kind) == 10);
+
+    assert!(size_of::<Packet>() == 12 && align_of::<Packet>() == 4);
+    assert!(offset_of!(Packet, id) == 0 && offset_of!(Packet, source) == 4);
+    assert!(offset_of!(Packet, amount) == 8 && offset_of!(Packet, flags) == 10);
 };
 
 impl<'a> From<Payload<'a>> for Storage<'a> {

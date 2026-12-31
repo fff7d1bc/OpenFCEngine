@@ -10,7 +10,7 @@ use crate::{
 };
 
 pub(crate) fn groups(r: Records<'_>, actor: Actor) -> u8 {
-    Call::new(16, actor.key(), 0, 0).dispatch(actor.handler(r)) as u8
+    Call::color(actor).dispatch(r, actor.handler(r)) as u8
 }
 
 /// The wide renderer recognizes an actor by the location of its flag
@@ -89,7 +89,7 @@ pub(crate) fn view(r: Records<'_>, slot: u32) {
         r,
         slot,
         |actor| {
-            Call::new(3, actor.key(), 0, 0).dispatch(actor.handler(r));
+            Call::draw(actor).dispatch(r, actor.handler(r));
         },
         |shape| crate::render::shadow::draw(r, &crate::render_ffi::Display, shape),
     );

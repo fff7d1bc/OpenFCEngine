@@ -1,5 +1,5 @@
-//! Both pickup classes also remain callable by the C actor catalog.
-use super::{Actor, Call, Records, enter, vitals};
+//! Loose items and supply pads have different contact and drawing rules.
+use super::{Actor, Call, Records, vitals};
 use crate::{
     actors::{
         messages::Method,
@@ -97,15 +97,4 @@ pub(super) fn supply(r: Records<'_>, message: Call) -> u32 {
         _ => return message.common(r),
     }
     0
-}
-
-// SAFETY: the actor catalog supplies the live handler arguments for this call.
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_pickup_method(message: Call) -> u32 {
-    unsafe { enter(|r| loose(r, message)) }
-}
-
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_supply_pad_method(message: Call) -> u32 {
-    unsafe { enter(|r| supply(r, message)) }
 }

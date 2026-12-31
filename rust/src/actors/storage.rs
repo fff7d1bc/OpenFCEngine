@@ -51,13 +51,13 @@ pub fn retire(
 
 pub trait Construction {
     fn handler(&self, r: Records<'_>) -> u32;
-    fn size(&self, handler: u32) -> u32;
-    fn initialize(&self, handler: u32, actor: Actor);
+    fn size(&self, r: Records<'_>, handler: u32) -> u32;
+    fn initialize(&self, r: Records<'_>, handler: u32, actor: Actor);
 }
 pub trait Pool {
     fn allocate(&self, bytes: u32) -> Actor;
     fn retire(&self, r: Records<'_>, actor: Actor);
-    fn release(&self, handler: u32, actor: Actor);
+    fn release(&self, r: Records<'_>, handler: u32, actor: Actor);
     fn free(&self, actor: Actor);
 }
 
@@ -104,13 +104,13 @@ impl Scheduler {
     }
 
     pub fn create(&self, r: Records<'_>, pool: &impl Pool, request: &impl Construction) -> Actor {
-        let bytes = request.size(request.handler(r));
+        let bytes = request.size(r, request.handler(r));
         let actor = pool.allocate(bytes);
         // A mission request can change its handler during size or allocation.
         let handler = request.handler(r);
         r.set_u32(actor.key() + fields::HANDLER, handler);
         self.issue(r, actor);
-        request.initialize(handler, actor);
+        request.initialize(r, handler, actor);
         self.append(r, actor);
         actor
     }
@@ -151,7 +151,7 @@ impl Scheduler {
             if actor.flags(r) & ORDERED != 0 {
                 super::orders::release(r, actor);
             }
-            pool.release(actor.handler(r), actor);
+            pool.release(r, actor.handler(r), actor);
             let successor = actor.next(r);
             self.with(|s| {
                 r.set_u32(
@@ -188,19 +188,20 @@ mod tests {
         fn handler(&self, r: Records<'_>) -> u32 {
             r.u32(REQUEST)
         }
-        fn size(&self, handler: u32) -> u32 {
+        fn size(&self, r: Records<'_>, handler: u32) -> u32 {
+            assert_eq!(r.u32(REQUEST), 1);
             assert_eq!(handler, 1);
             128
         }
-        fn initialize(&self, handler: u32, parent: Actor) {
+        fn initialize(&self, r: Records<'_>, handler: u32, parent: Actor) {
             assert_eq!(handler, 2);
-            assert_eq!(parent.id(self.r), 1);
+            assert_eq!(parent.id(r), 1);
             assert_eq!(self.scheduler.last_issued(), 1);
-            assert_eq!(self.r.u32(HEAD), 0);
-            let child = self.scheduler.allocate(self.r, self, 128);
-            assert_eq!(child.id(self.r), 2);
+            assert_eq!(r.u32(HEAD), 0);
+            let child = self.scheduler.allocate(r, self, 128);
+            assert_eq!(child.id(r), 2);
             assert_eq!(self.scheduler.last_issued(), 2);
-            assert_eq!(self.r.u32(HEAD), B);
+            assert_eq!(r.u32(HEAD), B);
         }
     }
     impl Pool for World<'_> {
@@ -218,12 +219,12 @@ mod tests {
             }
             self.r.set_u32(a.key() + 8, 0);
         }
-        fn release(&self, handler: u32, a: Actor) {
+        fn release(&self, r: Records<'_>, handler: u32, a: Actor) {
             if a.key() == A && handler == 4 {
-                let wreck = self.scheduler.allocate(self.r, self, 128);
+                let wreck = self.scheduler.allocate(r, self, 128);
                 assert_eq!(wreck.key(), C);
                 assert_eq!(self.scheduler.last_issued(), 3);
-                self.retire(self.r, wreck);
+                self.retire(r, wreck);
             }
         }
         fn free(&self, _: Actor) {

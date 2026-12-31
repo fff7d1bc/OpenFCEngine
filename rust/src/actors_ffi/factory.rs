@@ -79,32 +79,29 @@ pub(super) fn proxy(r: Records<'_>, body: Actor, call: Call) {
 
 /// A runtime child keeps its request on the stack through allocation
 /// and nested construction. Pilot delivery uses its own method table.
-struct Runtime<'a> {
-    r: Records<'a>,
-    request: Request,
-}
+struct Runtime(Request);
 
-impl super::Construction for Runtime<'_> {
+impl super::Construction for Runtime {
     fn handler(&self, _: Records<'_>) -> u32 {
-        self.request.handler()
+        self.0.handler()
     }
-    fn size(&self, target: u32) -> u32 {
+    fn size(&self, r: Records<'_>, target: u32) -> u32 {
         use crate::actors::parts;
-        let call = Call::new(1, 0, 0, 0);
+        let call = Call::size();
         match target {
             handler::LINKED_MODEL => call.local(target, || parts::LINK_BYTES),
             handler::COMPOUND_PART => call.local(target, || parts::PART_BYTES),
             handler::REMAINS => call.local(target, || parts::REMAINS_BYTES),
-            _ => call.dispatch(target),
+            _ => call.dispatch(r, target),
         }
     }
-    fn initialize(&self, target: u32, body: Actor) {
-        initialize_child(self.r, body, target, &self.request);
+    fn initialize(&self, r: Records<'_>, target: u32, body: Actor) {
+        initialize_child(r, body, target, &self.0);
     }
 }
 
 fn initialize_child(r: Records<'_>, body: Actor, target: u32, request: &Request) {
-    let call = Call::child(body.key(), request);
+    let call = Call::child(body, request);
     match target {
         handler::LINKED_MODEL => call.local(target, || {
             call.initialize_link(r);
@@ -118,14 +115,14 @@ fn initialize_child(r: Records<'_>, body: Actor, target: u32, request: &Request)
             call.initialize_remains(r);
             0
         }),
-        _ => call.dispatch(target),
+        _ => call.dispatch(r, target),
     };
 }
 
 #[cfg(feature = "module-tests")]
 pub(crate) fn fixture_child(r: Records<'_>, body: Actor, request: &Request) {
     if request.handler() == handler::PLAYER_PROXY {
-        let call = Call::child(body.key(), request);
+        let call = Call::child(body, request);
         proxy(r, body, call);
     } else {
         initialize_child(r, body, request.handler(), request);
@@ -156,7 +153,7 @@ impl Services for Host {
         if let Some(capture) = crate::module_tests::factory::hooks().create {
             return capture(&request);
         }
-        super::construct(r, &Runtime { r, request })
+        super::construct(r, &Runtime(request))
     }
     #[cfg(not(feature = "module-tests"))]
     fn prop(&self, r: Records<'_>, id: u32, model: u32, duration: u32, pose: u32) -> bool {

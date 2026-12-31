@@ -141,6 +141,36 @@ def mission_index(records, actors, locations):
     return '\n'.join(lines)
 
 
+def rust_code(path):
+    """Ignore comments and strings without changing definition line numbers."""
+    source = path.read_text(encoding='utf-8')
+    return re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"',
+                  lambda m: '"C"' if m[0] == '"C"' else ' ' + '\n' * m[0].count('\n'), source, flags=re.S)
+
+
+def actor_receivers(dispatch, catalog):
+    """Pair each fixture's handler ID with the Rust destination used in play."""
+    routes = {}
+    for branch, receiver in re.findall(
+            r'^\s*(handler::\w+(?:\s*\|\s*handler::\w+)*)\s*=>\s*(\w+::\w+)\s*\(', dispatch, re.M):
+        for kind in re.findall(r'handler::(\w+)', branch):
+            if kind in routes:
+                raise ValueError(f'Duplicate actor route {kind}')
+            routes[kind] = receiver
+    expected = [kind.removeprefix('FC_ACTOR_') for _, kind, _ in catalog]
+    if set(expected) != routes.keys():
+        raise ValueError(f'Unmatched actor routes {sorted(set(expected) ^ routes.keys())}')
+    receivers = [routes[kind] for kind in expected]
+    # The projectile group shares a receiver. Every other entry has its own.
+    bindings = {}
+    for (_, _, fixture), receiver in zip(catalog, receivers):
+        if bindings.setdefault(fixture, receiver) != receiver:
+            raise ValueError(f'Inconsistent receiver for {fixture}')
+    if len(set(receivers)) != len(bindings):
+        raise ValueError('Unexpected shared actor receiver')
+    return receivers
+
+
 def actor_index(output, mission=False):
     """Resolve initial callback IDs using this checkout's build inputs."""
     routes = (sources.ROOT/'rust/src/catalogue/setup.rs').read_text(encoding='ascii')
@@ -158,6 +188,7 @@ def actor_index(output, mission=False):
     if (len(set(individual)) != len(individual) or 'fc_projectile_method' in individual or
             shared != [('FC_ACTOR_'+kind, 'fc_projectile_method') for kind in ('SHOT', 'SPLIT', 'MINE')]):
         raise ValueError('Missing or duplicate actor handlers')
+    receivers = actor_receivers(rust_code(sources.ROOT/'rust/src/actors_ffi/delivery.rs'), catalog)
     actors = []
     loaders = {}
     index, marker, inventory = output.partition('\nmission\n')
@@ -178,7 +209,7 @@ def actor_index(output, mission=False):
         else:
             if not 1 <= pc <= len(handlers) or tokens != [handlers[pc-1]]:
                 raise ValueError(f'Class {number} uses an unknown handler {address} {tokens}')
-            name = handlers[pc-1]
+            name = receivers[pc-1]
         actors.append((int(number), slot, address, name))
     slots = [slot for _, slot, *_ in actors if slot not in ('direct', 'setup')]
     if (slots != list(map(str, range(int(catalog)))) or len(loaders) != int(setup)
@@ -186,24 +217,24 @@ def actor_index(output, mission=False):
             or len({n for n, *_ in actors}) != len(actors)):
         raise ValueError('Incomplete or duplicate actor class')
 
-    # The fixture checks the catalog and supplies names. Link each name
-    # to its production Rust definition, skipping receiver doubles.
+    # Actor receivers can share a function name across modules. Setup
+    # loaders have unique names. Never point either at a test double.
     locations = {name: [] for *_, name in actors}
     if mission:
         records = mission_records(inventory, loaders)
     receiver = re.compile(
         r'^[ \t]*(?:pub(?:\(\w+\))?\s+)?(?:unsafe\s+)?(?:extern\s+"C"\s+)?'
-        r'fn\s+(fc_\w+)\s*\([^;{}]*\)\s*->\s*(?:u32|bool)\s*\{', re.M)
+        r'fn\s+(\w+)\s*\([^;{}]*\)\s*->\s*(?:u32|bool)\s*\{', re.M)
     for file in sources.RUST[2:]:
         if '/module_tests/' in file or file.endswith(('/module_tests.rs', '/tests.rs')):
             continue
-        source = (ROOT/file).read_text(encoding='utf-8')
-        text = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"',
-                      lambda m: '"C"' if m[0] == '"C"' else ' ' + '\n' * m[0].count('\n'), source, flags=re.S)
+        text = rust_code(ROOT/file)
+        prefix = Path(file).stem + '::' if Path(file).parent == Path('rust/src/actors_ffi') else ''
         for match in receiver.finditer(text):
-            if match[1] in locations:
+            name = prefix + match[1]
+            if name in locations:
                 line = text.count('\n', 0, match.start(1)) + 1
-                locations[match[1]].append(f'{file}:{line}')
+                locations[name].append(f'{file}:{line}')
     for name, found in locations.items():
         if len(found) != 1:
             raise ValueError(f'Expected one definition of {name}, found {found}')

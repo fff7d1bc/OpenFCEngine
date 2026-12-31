@@ -266,7 +266,7 @@ impl beam::Host for Delivery {
         self.0.borrow_mut().push("wall");
         None
     }
-    fn impact(&self, _: u32, _: Actor, _: area::Impact) {
+    fn impact(&self, _: Records<'_>, _: u32, _: Actor, _: area::Impact) {
         self.0.borrow_mut().push("impact");
     }
     fn fixed(&self, _: Records<'_>, _: Vec3, _: u16) -> u32 {

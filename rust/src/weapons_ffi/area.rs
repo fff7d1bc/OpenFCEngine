@@ -17,8 +17,8 @@ use crate::{
 unsafe extern "C" {}
 
 impl Effects for Services<false> {
-    fn impact(&mut self, handler: u32, target: Actor, impact: Impact) {
-        crate::actors_ffi::send_impact(handler, target, impact)
+    fn impact(&mut self, r: Records<'_>, handler: u32, target: Actor, impact: Impact) {
+        crate::actors_ffi::send_impact(r, handler, target, impact)
     }
 }
 

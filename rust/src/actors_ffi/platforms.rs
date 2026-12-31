@@ -1,5 +1,7 @@
 //! The actor method owns its payload through the entire synchronous
 //! handoff. Terrain and audio use only record values and scalar keys.
+#[cfg(feature = "module-tests")]
+use super::enter;
 use super::{Call, Host};
 use crate::{
     actors::{
@@ -8,7 +10,7 @@ use crate::{
         platforms::{Services, Surface},
     },
     geometry::Vec3,
-    records::{Records, enter},
+    records::Records,
     terrain_ffi,
 };
 
@@ -27,7 +29,7 @@ impl Services for Host {
     }
 }
 
-pub(super) fn handle(r: Records<'_>, message: Call, surface: Surface) -> u32 {
+fn handle(r: Records<'_>, message: Call, surface: Surface) -> u32 {
     let actor = || Actor::at(message.actor).expect("platform actor");
     match message.kind() {
         Method::Size => return surface.size(),
@@ -52,19 +54,16 @@ pub(super) fn handle(r: Records<'_>, message: Call, surface: Surface) -> u32 {
     0
 }
 
-// SAFETY: the actor dispatcher keeps each setup alive until return.
-// A size query can run before the actor has been allocated.
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_moving_platform_method(message: Call) -> u32 {
-    unsafe { enter(|r| handle(r, message, Surface::Moving)) }
+pub(super) fn moving(r: Records<'_>, message: Call) -> u32 {
+    handle(r, message, Surface::Moving)
 }
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_moving_support_method(message: Call) -> u32 {
-    unsafe { enter(|r| handle(r, message, Surface::Lift)) }
+
+pub(super) fn lift(r: Records<'_>, message: Call) -> u32 {
+    handle(r, message, Surface::Lift)
 }
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_fixed_support_method(message: Call) -> u32 {
-    unsafe { enter(|r| handle(r, message, Surface::Fixed)) }
+
+pub(super) fn fixed(r: Records<'_>, message: Call) -> u32 {
+    handle(r, message, Surface::Fixed)
 }
 
 // SAFETY: standalone platform checks pass keys of resident supports.

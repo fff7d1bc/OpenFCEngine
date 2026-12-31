@@ -276,6 +276,7 @@ impl Request<'_> {
         }
         let source = Actor::at(self.source()).expect("point source");
         host.impact(
+            r,
             actor.handler(r),
             actor,
             Impact {
@@ -449,6 +450,7 @@ impl Request<'_> {
                 continue;
             }
             host.impact(
+                r,
                 actor.handler(r),
                 actor,
                 Impact {

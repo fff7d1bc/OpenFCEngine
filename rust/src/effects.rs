@@ -363,13 +363,13 @@ mod sequence {
         }
         fn send(
             &mut self,
+            r: Records<'_>,
             actor: Actor,
             _: u32,
             event: active::Event,
             _: Option<&mut active::Limits>,
         ) {
             assert_eq!(Method::from(event.method), Method::Death);
-            let r = self.r;
             assert!(actor.begin_death(r).is_some());
             let mask = u16::from(actor.impact_channels(r));
             impact::emit(

@@ -20,7 +20,6 @@ pub mod pose;
 pub mod projectile;
 pub mod props;
 pub mod random;
-pub mod receivers;
 pub mod record_pool;
 pub mod regions;
 pub mod ribbon;

@@ -1,15 +1,15 @@
 //! Observe calls whose handlers moved into the engine. A fixture can
 //! change the second actor after the first handler has returned.
-use crate::{actors_ffi::Call, mission::State};
+use crate::{actors_ffi::Call, mission::State, records::Records};
 type Start = extern "C" fn(u32, Call);
 type Finish = extern "C" fn(u32, Call, u32);
 static OBSERVER: State<Option<(Start, Finish)>> = State::new(None);
-type Local = fn(u32, Call) -> Option<u32>;
+type Local = fn(Records<'_>, u32, Call) -> Option<u32>;
 static LOCAL: State<Option<Local>> = State::new(None);
 
-pub fn deliver(handler: u32, call: Call) -> Option<u32> {
+pub fn deliver(r: Records<'_>, handler: u32, call: Call) -> Option<u32> {
     let local = LOCAL.try_with(|x| *x).unwrap()?;
-    local(handler, call)
+    local(r, handler, call)
 }
 
 pub fn surface(call: Call) {

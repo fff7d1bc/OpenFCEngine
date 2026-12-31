@@ -1,6 +1,6 @@
 //! Class 26 keeps the delivery payload only during this method. Re-read
 //! the attacker after common damage and publish the field limit last.
-use super::{Actor, Call, Records, armed::Gun, enter};
+use super::{Actor, Call, Records, armed::Gun};
 use crate::{
     actors::{
         handler,
@@ -50,10 +50,7 @@ pub(super) fn handle(r: Records<'_>, message: Call) -> u32 {
     match message.kind() {
         Method::Size => return 360,
         Method::Init => {
-            #[cfg(feature = "module-tests")]
-            message.dispatch(handler::ANIMATED);
-            #[cfg(not(feature = "module-tests"))]
-            message.local(handler::ANIMATED, || super::vehicle::handle(r, message));
+            message.dispatch(r, handler::ANIMATED);
             owner().initialize(|| message.definition(r));
         }
         Method::Nearest => vehicle::follow(r, owner().actor),
@@ -109,11 +106,4 @@ pub(super) fn handle(r: Records<'_>, message: Call) -> u32 {
         _ => return message.common(r),
     }
     0
-}
-
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(super) extern "C" fn fc_patrol_actor_method(message: Call) -> u32 {
-    // SAFETY: the dispatcher supplies the matching payload and owns all
-    // synchronous callbacks on this thread. Size needs no live actor key.
-    unsafe { enter(|r| handle(r, message)) }
 }

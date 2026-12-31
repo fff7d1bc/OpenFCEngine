@@ -77,7 +77,7 @@ const _: () = {
 pub trait Host: Shots {
     fn draw(&self) -> u32;
     fn wall(&self, r: Records<'_>, origin: Vec3, end: Vec3) -> Option<Vec3>;
-    fn impact(&self, handler: u32, target: Actor, hit: Impact);
+    fn impact(&self, r: Records<'_>, handler: u32, target: Actor, hit: Impact);
     fn point(&self, r: Records<'_>, shot: area::ribbon::Shot);
     fn fixed(&self, r: Records<'_>, point: Vec3, width: u16) -> u32;
     fn attached(&self, r: Records<'_>, actor: Actor, width: u16) -> u32;
@@ -98,7 +98,7 @@ pub(super) fn impact(
         amount: r.u16(amount),
         kind,
     };
-    host.impact(target.handler(r), target, hit);
+    host.impact(r, target.handler(r), target, hit);
 }
 
 #[derive(Clone, Copy)]
