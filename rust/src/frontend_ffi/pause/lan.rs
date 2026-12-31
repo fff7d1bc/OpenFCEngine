@@ -5,13 +5,13 @@ use super::{Panel, Text, mission, recording, text};
 use crate::{
     dialogs::Dialog,
     input_ffi,
-    lan_ffi::{self, Pause},
+    lan_ffi::{self, Pause, Vote},
     panel_ffi::{self, Updating},
 };
 
 struct Menu {
-    submitted: Option<bool>,
-    decision: Option<bool>,
+    submitted: Option<Vote>,
+    state: Pause,
     body: Text<208>,
     notice: &'static str,
     recording: bool,
@@ -19,17 +19,15 @@ struct Menu {
 
 impl Updating for Menu {
     fn refresh(&mut self) -> i32 {
-        let partner = match lan_ffi::vote(None) {
-            Pause::Decided(leave) => {
-                self.decision = Some(leave);
-                return -1;
-            }
+        self.state = lan_ffi::vote(None);
+        let partner = match self.state {
+            Pause::Decided(_) | Pause::Failed => return -1,
             Pause::PartnerReady => true,
             Pause::Waiting => false,
         };
         let status = match self.submitted {
-            Some(false) => "YOU ARE READY. WAITING FOR THE OTHER PLAYER.",
-            Some(true) => "RETURNING TO THE LOBBY...",
+            Some(Vote::Resume) => "YOU ARE READY. WAITING FOR THE OTHER PLAYER.",
+            Some(Vote::Lobby) => "RETURNING TO THE LOBBY...",
             None if partner => "THE OTHER PLAYER IS READY TO RESUME.",
             None => "BOTH PLAYERS MUST CHOOSE RESUME TO CONTINUE.",
         };
@@ -57,7 +55,7 @@ impl Updating for Menu {
     fn view(&self) -> Dialog<'_> {
         let mut menu = Panel::new(c"LAN GAME PAUSED", self.body.as_c_str(), &[]);
         if self.submitted.is_some() {
-            // A second press of Resume must never select Leave.
+            // A second press of Resume must never disconnect the guest.
             menu.push(c"KEEP WAITING");
             menu.push(c"END MATCH NOW");
         } else {
@@ -76,7 +74,7 @@ impl Updating for Menu {
 // The note editor uses the same polling interval as an updating panel.
 // Only the vote travels to the other player. The note stays in this replay.
 extern "C" fn check_note(_: *mut core::ffi::c_void) -> i32 {
-    if matches!(lan_ffi::vote(None), Pause::Decided(_)) {
+    if lan_ffi::vote(None).leave_mission().is_some() {
         -1
     } else {
         0
@@ -86,7 +84,7 @@ extern "C" fn check_note(_: *mut core::ffi::c_void) -> i32 {
 pub(super) fn pause() -> bool {
     let mut menu = Menu {
         submitted: None,
-        decision: None,
+        state: Pause::Waiting,
         body: Text::EMPTY,
         notice: "BOOKMARKS AND NOTES ARE SAVED IN YOUR REPLAY.",
         recording: false,
@@ -94,11 +92,11 @@ pub(super) fn pause() -> bool {
     let mut focus = 0;
     loop {
         menu.refresh();
-        if let Some(leave) = menu.decision {
+        if let Some(leave) = menu.state.leave_mission() {
             return leave;
         }
         let action = panel_ffi::try_modal_live(&mut menu, &mut focus);
-        if let Some(leave) = menu.decision {
+        if let Some(leave) = menu.state.leave_mission() {
             return leave;
         }
         if input_ffi::closing() {
@@ -111,7 +109,7 @@ pub(super) fn pause() -> bool {
         if menu.submitted.is_some() {
             if action == 1 {
                 // A joint decision can arrive between refresh and click.
-                if let Pause::Decided(leave) = lan_ffi::vote(None) {
+                if let Some(leave) = lan_ffi::vote(None).leave_mission() {
                     return leave;
                 }
                 lan_ffi::cancel();
@@ -133,8 +131,13 @@ pub(super) fn pause() -> bool {
             }
             // As in the local pause menu, Back selects Resume.
             -1..=1 => {
-                menu.submitted = Some(action == 1);
-                if let Pause::Decided(leave) = lan_ffi::submit_vote(action == 1) {
+                let choice = if action == 1 {
+                    Vote::Lobby
+                } else {
+                    Vote::Resume
+                };
+                menu.submitted = Some(choice);
+                if let Some(leave) = lan_ffi::submit_vote(choice).leave_mission() {
                     return leave;
                 }
                 if input_ffi::closing() {

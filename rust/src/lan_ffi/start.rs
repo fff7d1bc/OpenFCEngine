@@ -224,7 +224,7 @@ pub(crate) fn close(end: End) -> RoundEnd {
         let s = s.as_ref()?;
         // A direct link has no lobby. Both devices must have confirmed
         // the pause decision before we can carry a live room across it.
-        let paused = in_room && s.visit.votes.status() == Pause::Decided(true);
+        let paused = in_room && s.visit.votes.status() == Pause::Decided(Vote::Lobby);
         let decision = s.visit.board.decision().or(paused.then_some(Next::Lobby));
         let next = Next::at_close(end, decision);
         Some((next, s.visit.playing, s.error))

@@ -1,7 +1,7 @@
 //! Keep the link alive throughout the time spent in a pause panel.
 //! Player thinking time is unbounded while both panels are servicing the link.
 use super::*;
-pub(crate) use crate::lan::pause::{Pause, Votes};
+pub(crate) use crate::lan::pause::{Pause, Vote, Votes};
 
 pub(crate) fn prepare_pause(r: crate::records::Records<'_>) {
     if !active() {
@@ -21,7 +21,7 @@ pub(crate) fn cancel() {
     }
 }
 
-fn update(s: &mut Link, action: Option<bool>) -> Result<Pause> {
+fn update(s: &mut Link, action: Option<Vote>) -> Result<Pause> {
     let now = sdl_ffi::ticks();
     s.poll(now)?;
     let v = &mut s.visit;
@@ -36,22 +36,22 @@ fn update(s: &mut Link, action: Option<bool>) -> Result<Pause> {
     Ok(s.visit.votes.status())
 }
 
-pub(crate) fn vote(action: Option<bool>) -> Pause {
+pub(crate) fn vote(action: Option<Vote>) -> Pause {
     match link(|s| update(s, action)) {
         Ok(status) => status,
         Err(reason) => {
             fail(reason);
-            Pause::Decided(true)
+            Pause::Failed
         }
     }
 }
 
 /// Keep the current frame during a quick acknowledgement. A slow peer
 /// still gets the normal waiting panel, including the manual exit.
-pub(crate) fn submit_vote(leave: bool) -> Pause {
-    let mut result = vote(Some(leave));
+pub(crate) fn submit_vote(choice: Vote) -> Pause {
+    let mut result = vote(Some(choice));
     let start = sdl_ffi::ticks();
-    while !matches!(result, Pause::Decided(_)) && !input_ffi::closing() {
+    while result.leave_mission().is_none() && !input_ffi::closing() {
         let elapsed = sdl_ffi::ticks().saturating_sub(start);
         if elapsed >= 200 {
             break;
@@ -69,10 +69,8 @@ pub(crate) fn decision(leave: bool) -> bool {
     if !active() {
         return leave;
     }
-    let final_vote = wait(|s| match update(s, Some(leave))? {
-        Pause::Decided(result) => Ok(Some(result)),
-        _ => Ok(None),
-    });
+    let choice = if leave { Vote::Lobby } else { Vote::Resume };
+    let final_vote = wait(|s| Ok(update(s, Some(choice))?.leave_mission()));
     final_vote.unwrap_or_else(|e| {
         fail(e);
         true

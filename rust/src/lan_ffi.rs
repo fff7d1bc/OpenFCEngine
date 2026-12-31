@@ -21,7 +21,7 @@ mod socket;
 pub(crate) mod visit;
 pub(crate) use visit::{reserve, reserved};
 mod start;
-pub(crate) use pause::{Pause, cancel, decision, prepare_pause, submit_vote, vote};
+pub(crate) use pause::{Pause, Vote, cancel, decision, prepare_pause, submit_vote, vote};
 pub(crate) use play::{finish, map_clock, menu_clock, pass, ready, step};
 pub(crate) use start::{archive, begin, close, limit, seed, taken};
 

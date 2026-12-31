@@ -1,26 +1,46 @@
-//! Both pilots must choose Resume. Either can end the match, but the
+//! Both pilots must choose Resume. Either can request the lobby, but the
 //! decision is final only when each side has committed one reply.
 use super::{Failure, Item, Kind, Result, queue::Queue};
+use Vote::{Lobby, Resume};
+
+/// Wire values for a pause decision. Ending the link uses Cancel instead.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Vote {
+    Resume = 0,
+    Lobby = 1,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Pause {
     Waiting,
     PartnerReady,
-    Decided(bool),
+    Decided(Vote),
+    Failed,
+}
+
+impl Pause {
+    /// A failed link closes the mission without agreeing to share a lobby.
+    pub(crate) fn leave_mission(self) -> Option<bool> {
+        match self {
+            Self::Waiting | Self::PartnerReady => None,
+            Self::Decided(Resume) => Some(false),
+            Self::Decided(Lobby) | Self::Failed => Some(true),
+        }
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct Votes {
-    // The panel and the wire use true for Leave and false for Resume.
-    sent: Option<bool>,
-    received: Option<bool>,
+    sent: Option<Vote>,
+    received: Option<Vote>,
 }
 
 impl Votes {
     pub(crate) fn status(&self) -> Pause {
         match (self.sent, self.received) {
-            (Some(local), Some(peer)) => Pause::Decided(local || peer),
-            (_, Some(false)) => Pause::PartnerReady,
+            (Some(Resume), Some(Resume)) => Pause::Decided(Resume),
+            (Some(_), Some(_)) => Pause::Decided(Lobby),
+            (None, Some(Resume)) => Pause::PartnerReady,
             _ => Pause::Waiting,
         }
     }
@@ -32,7 +52,7 @@ impl Votes {
         queue: &mut Queue,
         visit: u32,
         sample: u32,
-        action: Option<bool>,
+        action: Option<Vote>,
     ) -> Result<bool> {
         if self.received.is_none()
             && let Some(message) = queue.pop()
@@ -42,8 +62,8 @@ impl Votes {
             }
             let [answer] = message.read(Kind::Decision, visit, sample)?;
             self.received = Some(match answer {
-                0 => false,
-                1 => true,
+                0 => Resume,
+                1 => Lobby,
                 _ => return Err(Failure::Invalid),
             });
         }
@@ -52,7 +72,7 @@ impl Votes {
         }
         // A ready peer cannot advance while our panel is still open.
         // They can cancel the match instead of waiting for our reply.
-        if self.received == Some(false)
+        if self.received == Some(Resume)
             && let Some(next) = queue.pop()
         {
             return Err(if next.kind == Kind::Cancel {
@@ -61,19 +81,14 @@ impl Votes {
                 Failure::Unexpected
             });
         }
-        // A peer leaving gets a reply even while we are editing a local note.
-        let leave = match (self.received, action) {
-            (Some(true), _) => true,
-            (_, Some(leave)) => leave,
+        // A lobby request gets a reply even while we are editing a local note.
+        let reply = match (self.received, action) {
+            (Some(Lobby), _) => Lobby,
+            (_, Some(vote)) => vote,
             (_, None) => return Ok(false),
         };
-        queue.push(Item::new(
-            Kind::Decision,
-            visit,
-            sample,
-            &[u32::from(leave)],
-        )?)?;
-        self.sent = Some(leave);
+        queue.push(Item::new(Kind::Decision, visit, sample, &[reply as u32])?)?;
+        self.sent = Some(reply);
         Ok(true)
     }
 }
@@ -106,24 +121,26 @@ mod tests {
 
     #[test]
     fn a_local_vote_is_final_and_a_repeated_click_sends_nothing() {
-        for local in [false, true] {
-            for remote in [false, true] {
+        for (local, later, word) in [(Resume, Lobby, 0), (Lobby, Resume, 1)] {
+            for (remote, outcome) in [(0, local), (1, Lobby)] {
                 let (mut queue, mut peer) = pair(&[]);
                 let mut votes = Votes::default();
                 assert!(votes.exchange(&mut queue, 2, 73, Some(local)).unwrap());
-                assert!(!votes.exchange(&mut queue, 2, 73, Some(!local)).unwrap());
+                assert!(!votes.exchange(&mut queue, 2, 73, Some(later)).unwrap());
                 assert_eq!(votes.status(), Pause::Waiting);
+                assert_eq!(votes.status().leave_mission(), None);
                 deliver(&mut queue, &mut peer);
-                assert_eq!(peer.pop(), Some(decision(u32::from(local))));
+                assert_eq!(peer.pop(), Some(decision(word)));
                 assert_eq!(peer.pop(), None);
 
-                peer.push(decision(u32::from(remote))).unwrap();
+                peer.push(decision(remote)).unwrap();
                 let next = Item::new(Kind::Resume, 2, 73, &[123]).unwrap();
                 peer.push(next).unwrap();
                 deliver(&mut peer, &mut queue);
-                for action in [None, Some(!local)] {
+                for action in [None, Some(later)] {
                     assert!(!votes.exchange(&mut queue, 2, 73, action).unwrap());
-                    assert_eq!(votes.status(), Pause::Decided(local || remote));
+                    assert_eq!(votes.status(), Pause::Decided(outcome));
+                    assert_eq!(votes.status().leave_mission(), Some(outcome == Lobby));
                 }
                 assert_eq!(queue.pop(), Some(next));
             }
@@ -132,27 +149,28 @@ mod tests {
 
     #[test]
     fn a_ready_peer_waits_for_the_local_choice() {
-        for leave in [false, true] {
+        for (choice, word) in [(Resume, 0), (Lobby, 1)] {
             let (mut queue, mut peer) = pair(&[decision(0)]);
             let mut votes = Votes::default();
             assert!(!votes.exchange(&mut queue, 2, 73, None).unwrap());
             assert_eq!(votes.status(), Pause::PartnerReady);
-            assert!(votes.exchange(&mut queue, 2, 73, Some(leave)).unwrap());
-            assert_eq!(votes.status(), Pause::Decided(leave));
+            assert_eq!(votes.status().leave_mission(), None);
+            assert!(votes.exchange(&mut queue, 2, 73, Some(choice)).unwrap());
+            assert_eq!(votes.status(), Pause::Decided(choice));
             deliver(&mut queue, &mut peer);
-            assert_eq!(peer.pop(), Some(decision(u32::from(leave))));
+            assert_eq!(peer.pop(), Some(decision(word)));
         }
     }
 
     #[test]
     fn peer_leave_gets_one_reply_even_during_note_entry_or_a_resume_click() {
         let next = Item::new(Kind::Closed, 2, 73, &[2]).unwrap();
-        for action in [None, Some(false), Some(true)] {
+        for action in [None, Some(Resume), Some(Lobby)] {
             let (mut queue, mut peer) = pair(&[decision(1), next]);
             let mut votes = Votes::default();
             assert!(votes.exchange(&mut queue, 2, 73, action).unwrap());
-            assert_eq!(votes.status(), Pause::Decided(true));
-            assert!(!votes.exchange(&mut queue, 2, 73, Some(true)).unwrap());
+            assert_eq!(votes.status(), Pause::Decided(Lobby));
+            assert!(!votes.exchange(&mut queue, 2, 73, Some(Lobby)).unwrap());
             assert_eq!(queue.pop(), Some(next));
             deliver(&mut queue, &mut peer);
             assert_eq!(peer.pop(), Some(decision(1)));
@@ -173,9 +191,11 @@ mod tests {
         ] {
             let (mut queue, _) = pair(incoming);
             let mut votes = Votes::default();
-            assert_eq!(votes.exchange(&mut queue, 2, 73, Some(false)), Err(reason));
+            assert_eq!(votes.exchange(&mut queue, 2, 73, Some(Resume)), Err(reason));
+            assert_eq!(votes.status().leave_mission(), None);
             assert!(queue.flushed());
         }
+        assert_eq!(Pause::Failed.leave_mission(), Some(true));
     }
 
     #[test]
@@ -186,7 +206,7 @@ mod tests {
         }
         let mut votes = Votes::default();
         assert_eq!(
-            votes.exchange(&mut queue, 2, 73, Some(false)),
+            votes.exchange(&mut queue, 2, 73, Some(Resume)),
             Err(Failure::Unexpected)
         );
         assert_eq!(votes.status(), Pause::PartnerReady);
