@@ -8,6 +8,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "profile_store.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,7 +26,9 @@
 #endif
 #endif
 
-_Static_assert(sizeof(fc_profile_store)==4104,"profile path and status words");
+_Static_assert(sizeof(fc_profile_store)==4104 && _Alignof(fc_profile_store)==4 &&
+               offsetof(fc_profile_store,directory)==0 && offsetof(fc_profile_store,initialized)==4096 &&
+               offsetof(fc_profile_store,unrecovered)==4100,"profile path and status words");
 
 /* The per-write native state mirrors profile_ffi/publication.rs. */
 typedef struct {
@@ -36,6 +39,18 @@ typedef struct {
     int dir,file;
 #endif
 } Pending;
+
+/* Rust closes the handles written here. Reversing two descriptors or
+   paths would preserve the structure size. Check their positions too. */
+#ifdef _WIN32
+_Static_assert(sizeof(Pending)==16392 && _Alignof(Pending)==8 &&
+               offsetof(Pending,file)==0 && offsetof(Pending,target)==8 &&
+               offsetof(Pending,temp)==8200,"profile handle and publication paths");
+#else
+_Static_assert(sizeof(Pending)==8 && _Alignof(Pending)==4 &&
+               offsetof(Pending,dir)==0 && offsetof(Pending,file)==4,
+               "profile directory and temporary file descriptors");
+#endif
 
 #ifdef _WIN32
 /* UTF-8 is only a public storage representation. All Windows path operations

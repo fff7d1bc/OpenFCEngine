@@ -33,6 +33,23 @@ struct Pending {
     file: i32,
 }
 
+// profile_files.c fills these fields. In particular, closing the file
+// must leave the parent directory open for publication and rollback.
+const _: () = {
+    use core::mem::offset_of;
+    #[cfg(windows)]
+    {
+        assert!(size_of::<Pending>() == 16392 && align_of::<Pending>() == 8);
+        assert!(offset_of!(Pending, file) == 0 && offset_of!(Pending, target) == 8);
+        assert!(offset_of!(Pending, temp) == 8200);
+    }
+    #[cfg(not(windows))]
+    {
+        assert!(size_of::<Pending>() == 8 && align_of::<Pending>() == 4);
+        assert!(offset_of!(Pending, dir) == 0 && offset_of!(Pending, file) == 4);
+    }
+};
+
 unsafe extern "C" {
     fn fc_profile_target(
         store: *const Store,

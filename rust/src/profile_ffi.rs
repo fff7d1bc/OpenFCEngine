@@ -27,8 +27,11 @@ struct Saved {
 }
 
 const _: () = {
-    assert!(size_of::<Store>() == 4104);
-    assert!(size_of::<Saved>() == 184 && core::mem::offset_of!(Saved, label) == 84);
+    use core::mem::offset_of;
+    assert!(size_of::<Store>() == 4104 && align_of::<Store>() == 4);
+    assert!(offset_of!(Store, path) == 0 && offset_of!(Store, tag) == 4096);
+    assert!(offset_of!(Store, failed) == 4100);
+    assert!(size_of::<Saved>() == 184 && offset_of!(Saved, label) == 84);
     assert!(size_of::<Preferences>() == 132);
     assert!(size_of::<Pad>() == 15 && size_of::<Camera>() == 4);
 };
