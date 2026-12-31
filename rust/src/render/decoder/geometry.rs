@@ -363,3 +363,32 @@ impl Storage {
         Ok(())
     }
 }
+
+#[test]
+fn shadow_receivers_follow_the_opacity_of_terrain_draws() {
+    crate::records::fixture(0x480000, BYTES as usize, |r| {
+        let mut p = Packet {
+            va: 0x480000,
+            bytes: [0; BYTES as usize],
+        };
+        for command in [
+            0xa3, 0xa4, 0xab, 0xac, 0xc3, 0xc4, 0xcb, 0xcc, 0xd3, 0xd4, 0xdb, 0xdc,
+        ] {
+            for format in [INDEXED, PACKED] {
+                for blend in [1, 2, 3] {
+                    for (field, byte) in [(COMMAND, command), (FORMAT, format), (BLEND, blend)] {
+                        p.bytes[field as usize] = byte;
+                        r.set_u8(p.va + field, byte);
+                    }
+                    let mut draw = Draw::default();
+                    p.material(&mut draw);
+                    assert_eq!(
+                        packet::Packet(p.va).opaque_terrain(r),
+                        draw.blend == 0 && draw.alpha == 1.,
+                        "command={command:x} format={format} blend={blend}"
+                    );
+                }
+            }
+        }
+    });
+}

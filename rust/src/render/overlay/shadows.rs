@@ -5,7 +5,7 @@ use crate::{
     contacts::{ORIGIN, Shape},
     render::{
         RENDERER,
-        packet::{COMMAND, CURSOR},
+        packet::{CURSOR, Packet},
     },
 };
 
@@ -295,7 +295,7 @@ impl Shadows {
         self.tags.fill(Tag::None);
         self.heads.fill(0);
         for (i, face) in map.faces[..map.count].iter().enumerate() {
-            let command = r.u8(map.start + BYTES * i as u32 + COMMAND);
+            let packet = Packet(map.start + BYTES * i as u32);
             // The canal surface sits above a separate bed. Give its level
             // triangles the same height ordering as a deck or a road.
             let water = map.flowing[i]
@@ -303,7 +303,7 @@ impl Shadows {
                 && face.points[1..face.count as usize]
                     .iter()
                     .all(|p| p.y == face.points[0].y);
-            if command & 8 == 0 || water {
+            if packet.opaque_terrain(r) || water {
                 self.collect(i, face);
             }
         }

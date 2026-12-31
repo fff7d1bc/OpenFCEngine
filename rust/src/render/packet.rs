@@ -17,6 +17,8 @@ pub const PIXELS: u32 = 20;
 pub const COLOUR: u32 = 24;
 pub const XY: u32 = 40;
 
+pub(super) const INDEXED: u8 = 7;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Packet(pub u32);
 
@@ -25,6 +27,17 @@ impl Packet {
         let start = r.u32(CURSOR);
         r.set_u32(CURSOR, start + BYTES);
         Self(start)
+    }
+
+    /// The terrain pass requests blending on some indexed, vertex-tinted
+    /// floors. The HD decoder draws those at full opacity. Packed textures
+    /// and additive draws still use the blend request.
+    pub(super) fn opaque_terrain(self, r: Records<'_>) -> bool {
+        let command = r.u8(self.0 + COMMAND);
+        command & 8 == 0
+            || (matches!(command, 0xdb | 0xdc)
+                && r.u8(self.0 + FORMAT) == INDEXED
+                && r.u8(self.0 + BLEND) == 1)
     }
 
     pub fn xy(self, i: u32) -> u32 {

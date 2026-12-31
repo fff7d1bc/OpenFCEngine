@@ -22,13 +22,13 @@ mod visibility;
 pub use super::camera::{Camera, Draw, LightWalls, Presentation, Texture, Vertex};
 use geometry::Packet;
 use lighting::Lighting;
+use packet::INDEXED;
 use textures::Pages;
 use visibility::Surface;
 
 const MAX_DRAWS: usize = wide::MAX_PACKETS as usize;
 const MAX_VERTICES: usize = MAX_DRAWS * 6;
 const CORNERS: [usize; 6] = [0, 1, 2, 0, 2, 3];
-const INDEXED: u8 = 7;
 const PACKED: u8 = 3;
 const WEDGES: usize = 20;
 const LEFT: i32 = 1;
