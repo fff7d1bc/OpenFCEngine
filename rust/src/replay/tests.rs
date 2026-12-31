@@ -348,49 +348,84 @@ fn automatic_retention_requires_a_complete_unmarked_match() {
 
 #[test]
 fn catalog_orders_ties_and_preserves_a_file_identity() {
-    use catalogue::{Entry, MAX_ENTRIES, READY};
-    assert_eq!(MAX_ENTRIES, 512);
-    let sample = Entry {
-        file: [0; 256],
-        date: [0; 20],
-        archive: [0; 16],
-        exe: [0; 65],
-        sha: [0; 65],
-        size: 0,
+    use catalogue::{Catalog, Entry, ReplayFile};
+    let mut catalog = Catalog::try_new().unwrap();
+    let mut source = ReplayFile {
         modified: 1,
-        file_id: 44,
         directory_id: 12,
-        volume: 0,
-        legacy: 0,
-        saved: 0,
-        status: READY,
-        mode: 0,
-        slot: 0,
-        players: 0,
-        level: 0,
-        custom: 0,
-        assisted: 0,
-        has_carry: 0,
-        ticks: 0,
+        ..ReplayFile::identity(0, 44)
     };
-    let mut first = sample;
+    source.file[0] = b'b'.into();
+    let mut first = Entry::from(source);
     first.identify(&read(&tape(&[SEED, INPUT, END])).unwrap());
-    assert_eq!((first.level, first.players, first.file_id), (1, 1, 44));
-    let mut entries = [first, first];
-    let mut old = sample;
-    old.legacy = 1;
-    assert_eq!(first.folder(), Some(c"OpenFCEngine-replays"));
-    assert_eq!(old.folder(), Some(c"OpenFC-replays"));
-    assert_eq!(Entry { legacy: 2, ..old }.folder(), None);
-    let recent = Entry {
-        modified: 2,
-        file_id: 33,
-        ..old
+    assert_eq!(
+        (first.level, first.players, first.source.file_id),
+        (1, 1, 44)
+    );
+    let old = ReplayFile {
+        legacy: 1,
+        ..source
     };
-    catalogue::insert(&mut entries, 0, old);
-    catalogue::insert(&mut entries, 1, first);
-    catalogue::insert(&mut entries, 2, recent);
-    assert_eq!(entries[0].file_id, 33);
-    assert_eq!(entries[1].legacy, 0);
-    assert_eq!(entries[1].level, 1);
+    assert_eq!(source.folder(), Some(c"OpenFCEngine-replays"));
+    assert_eq!(old.folder(), Some(c"OpenFC-replays"));
+    let unknown = ReplayFile { legacy: 2, ..old };
+    assert_eq!(unknown.folder(), None);
+    catalog.insert(unknown.into());
+    catalog.insert(old.into());
+    catalog.insert(first);
+    catalog.insert(
+        ReplayFile {
+            modified: 2,
+            file_id: 33,
+            ..old
+        }
+        .into(),
+    );
+    source.file[0] = b'a'.into();
+    source.file_id = 55;
+    catalog.insert(source.into());
+    let entries = catalog.entries();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries[0].source.file_id, 33);
+    assert_eq!(entries[1].source.file_id, 55);
+    assert_eq!(entries[2].source.legacy, 0);
+    assert_eq!(entries[2].level, 1);
+    assert_eq!(entries[3].source.legacy, 1);
+}
+
+#[test]
+fn catalog_limits_probes_and_reuses_space_across_refreshes() {
+    use catalogue::{Catalog, MAX_ENTRIES, ReplayFile};
+    assert_eq!(MAX_ENTRIES, 512);
+    let mut catalog = Catalog::try_new().unwrap();
+    let storage = catalog.entries().as_ptr();
+    for modified in 0..MAX_ENTRIES as u64 + 10 {
+        catalog.insert(
+            ReplayFile {
+                modified,
+                ..ReplayFile::identity(1, modified)
+            }
+            .into(),
+        );
+    }
+    // A late older file is omitted without replacing the oldest survivor.
+    catalog.insert(ReplayFile::identity(1, 99).into());
+    assert_eq!(catalog.entries().len(), MAX_ENTRIES);
+    assert_eq!(catalog.omitted, 11);
+    assert_eq!(catalog.entries().last().unwrap().source.modified, 10);
+    let mut probes = 0;
+    catalog.inspect(|e| {
+        probes += 1;
+        e.source.modified % 2 == 0
+    });
+    assert_eq!(probes, MAX_ENTRIES);
+    assert_eq!(catalog.errors as usize, MAX_ENTRIES / 2);
+    assert_eq!(catalog.entries().len(), MAX_ENTRIES / 2);
+    for (index, entry) in catalog.entries().iter().rev().enumerate() {
+        assert_eq!(entry.source.modified, 10 + 2 * index as u64);
+    }
+    catalog.clear();
+    assert!(catalog.entries().is_empty());
+    assert_eq!((catalog.omitted, catalog.errors), (0, 0));
+    assert_eq!(catalog.entries().as_ptr(), storage);
 }

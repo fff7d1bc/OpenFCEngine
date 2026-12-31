@@ -6,8 +6,8 @@
 #include <string.h>
 #include <stdlib.h>
 
-typedef void (*AddEntry)(fc_replay_catalog *catalog,const fc_replay_entry *item);
-typedef void (*ReadEntries)(fc_replay_catalog *catalog,void *roots);
+typedef void (*AddEntry)(void *context,const fc_replay_file *item);
+typedef void (*ReadEntries)(void *context,void *roots);
 
 #if defined(_WIN32) || defined(FC_DESKTOP_PLAYER)
 #ifdef _WIN32
@@ -93,7 +93,7 @@ static FILE *binary_stream(HANDLE h,int write){
 
 /* Probe only the most recent catalog entries. Once selected, the directory,
    volume, file identity, size and timestamp must all match the snapshot. */
-static FILE *open_entry(replay_root *r,fc_replay_entry *e,int probe){
+static FILE *open_entry(replay_root *r,const fc_replay_file *e,uint64_t *discover){
     if(r->id!=e->directory_id || r->volume!=e->volume || !replay_name(e->file))return NULL;
     wcscpy(r->path+r->base,e->file);
     HANDLE h=CreateFileW(r->path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,
@@ -103,38 +103,36 @@ static FILE *open_entry(replay_root *r,fc_replay_entry *e,int probe){
     if(GetFileType(h)!=FILE_TYPE_DISK || !GetFileInformationByHandle(h,&info) ||
        (info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)) ||
        info.nNumberOfLinks!=1 || !file_index(&info) || info.dwVolumeSerialNumber!=r->volume ||
-       (!probe && file_index(&info)!=e->file_id) ||
+       (!discover && file_index(&info)!=e->file_id) ||
        join_words(info.nFileSizeHigh,info.nFileSizeLow)!=e->size ||
        file_time(info.ftLastWriteTime)!=e->modified){
         CloseHandle(h);
         return NULL;
     }
-    e->file_id=file_index(&info);
+    if(discover)*discover=file_index(&info);
     return binary_stream(h,0);
 }
 
-static void catalog_dir(fc_replay_catalog *c,replay_root *r,unsigned legacy,AddEntry add){
+static unsigned catalog_dir(void *context,replay_root *r,unsigned legacy,AddEntry add){
     wcscpy(r->path+r->base,L"*");
     WIN32_FIND_DATAW data;
     HANDLE find=FindFirstFileW(r->path,&data);
-    if(find==INVALID_HANDLE_VALUE){
-        if(GetLastError()!=ERROR_FILE_NOT_FOUND)++c->errors;
-        return;
-    }
+    if(find==INVALID_HANDLE_VALUE)return GetLastError()!=ERROR_FILE_NOT_FOUND;
     do{
         if(!replay_name(data.cFileName) ||
            (data.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))continue;
-        fc_replay_entry e={.legacy=legacy,.directory_id=r->id,.volume=r->volume,
+        fc_replay_file e={.legacy=legacy,.directory_id=r->id,.volume=r->volume,
             .modified=file_time(data.ftLastWriteTime),
             .size=join_words(data.nFileSizeHigh,data.nFileSizeLow)};
         wcscpy(e.file,data.cFileName);
-        add(c,&e);
+        add(context,&e);
     }while(FindNextFileW(find,&data));
-    if(GetLastError()!=ERROR_NO_MORE_FILES)++c->errors;
+    unsigned error=GetLastError()!=ERROR_NO_MORE_FILES;
     FindClose(find);
+    return error;
 }
 
-static void catalog_date(fc_replay_entry *e){
+static void catalog_date(fc_replay_file *e){
     FILETIME utc={(DWORD)e->modified,(DWORD)(e->modified>>32)};
     SYSTEMTIME time,local;
     if(FileTimeToSystemTime(&utc,&time) && SystemTimeToTzSpecificLocalTime(NULL,&time,&local) &&
@@ -145,30 +143,33 @@ static void catalog_date(fc_replay_entry *e){
 
 /* A scan learns the file id. A later selection must match that id.
    The roots pointer is valid only inside the enumeration callback. */
-FILE *fc_pin_recording(void *roots,const char *folder,fc_replay_entry *e){
-    if(e->legacy>1)return NULL;
-    if(roots){
-        FILE *file=open_entry((replay_root *)roots+e->legacy,e,1);
-        if(file)catalog_date(e);
-        return file;
-    }
-    if(e->size>REPLAY_BYTES)return NULL;
+FILE *fc_probe_recording(void *roots,fc_replay_file *e){
+    if(!roots || e->legacy>1)return NULL;
+    FILE *file=open_entry((replay_root *)roots+e->legacy,e,&e->file_id);
+    if(file)catalog_date(e);
+    return file;
+}
+
+FILE *fc_pin_recording(const char *folder,const fc_replay_file *e){
+    if(e->legacy>1 || e->size>REPLAY_BYTES)return NULL;
     replay_root root;
     if(!open_root(&root,folder,0))return NULL;
-    FILE *file=open_entry(&root,e,0);
+    FILE *file=open_entry(&root,e,NULL);
     CloseHandle(root.handle);
     return file;
 }
 
-void fc_enumerate_replays(fc_replay_catalog *c,const char *const folders[2],
-                          AddEntry add,ReadEntries read_entries){
+unsigned fc_enumerate_replays(void *context,const char *const folders[2],
+                              AddEntry add,ReadEntries read_entries){
     replay_root roots[2]={0};
+    unsigned errors=0;
     for(unsigned i=0;i<2;++i){
-        if(open_root(roots+i,folders[i],0))catalog_dir(c,roots+i,i,add);
-        else if(GetLastError()!=ERROR_FILE_NOT_FOUND && GetLastError()!=ERROR_PATH_NOT_FOUND)++c->errors;
+        if(open_root(roots+i,folders[i],0))errors+=catalog_dir(context,roots+i,i,add);
+        else if(GetLastError()!=ERROR_FILE_NOT_FOUND && GetLastError()!=ERROR_PATH_NOT_FOUND)++errors;
     }
-    read_entries(c,roots);
+    read_entries(context,roots);
     for(unsigned i=0;i<2;++i)if(roots[i].handle)CloseHandle(roots[i].handle);
+    return errors;
 }
 
 /* Rename by handle. There is no interval in which the verified temporary
@@ -223,7 +224,7 @@ int fc_reserve_replay_copy(void *token,const char *final,const char *temp,FILE *
     return 1;
 }
 
-static int publish_copy(pending_copy *copy,int valid,fc_replay_entry *saved,FILE **verify){
+static int publish_copy(pending_copy *copy,int valid,fc_replay_file *saved,FILE **verify){
     FILE *dest=copy->dest;
     HANDLE h=copy->handle;
     replay_root *root=&copy->root;
@@ -239,16 +240,16 @@ static int publish_copy(pending_copy *copy,int valid,fc_replay_entry *saved,FILE
     }
     /* The validated, flushed copy now has its final name. No error below
        can safely request a second write. Preserve its identity for rescan. */
-    if(saved)*saved=(fc_replay_entry){.volume=root->volume,.file_id=file_index(&info)};
+    if(saved)*saved=(fc_replay_file){.volume=root->volume,.file_id=file_index(&info)};
     if(fclose(dest))return FC_SAVE_REFRESH;
     if(!saved)return FC_SAVE_DONE;
     /* Windows may defer the final write timestamp until the writer closes. */
     WIN32_FILE_ATTRIBUTE_DATA a;
     if(!GetFileAttributesExW(root->path,GetFileExInfoStandard,&a))return FC_SAVE_REFRESH;
-    fc_replay_entry e={.directory_id=root->id,.volume=root->volume,.file_id=file_index(&info),
+    fc_replay_file e={.directory_id=root->id,.volume=root->volume,.file_id=file_index(&info),
         .size=join_words(info.nFileSizeHigh,info.nFileSizeLow),.modified=file_time(a.ftLastWriteTime)};
     wcscpy(e.file,root->path+root->base);
-    FILE *file=open_entry(root,&e,0);
+    FILE *file=open_entry(root,&e,NULL);
     if(!file)return FC_SAVE_REFRESH;
     catalog_date(&e);
     *verify=file;
@@ -256,7 +257,7 @@ static int publish_copy(pending_copy *copy,int valid,fc_replay_entry *saved,FILE
     return FC_SAVE_DONE;
 }
 
-int fc_finish_replay_copy(void *token,int valid,fc_replay_entry *saved,FILE **verify){
+int fc_finish_replay_copy(void *token,int valid,fc_replay_file *saved,FILE **verify){
     pending_copy *copy=token;
     int result=copy->dest?publish_copy(copy,valid,saved,verify):FC_SAVE_FAILED;
     CloseHandle(copy->root.handle);
@@ -297,11 +298,11 @@ static int replay_name(const char *name){
     size_t n=strlen(name);
     return n>4 && !strchr(name,'/') && !strchr(name,'\\') && !strcasecmp(name+n-4,".fcr");
 }
-static int matched(const fc_replay_entry *e,const struct stat *st){
+static int matched(const fc_replay_file *e,const struct stat *st){
     return S_ISREG(st->st_mode) && st->st_nlink==1 && e->file_id==st->st_ino &&
         e->volume==(uint32_t)st->st_dev && e->modified==modified(st) && e->size==(uint64_t)st->st_size;
 }
-static int pinned_dir(const char *folder,const fc_replay_entry *e,char name[PATH_MAX]){
+static int pinned_dir(const char *folder,const fc_replay_file *e,char name[PATH_MAX]){
     struct stat st;
     if(!e || e->legacy>1 || e->size>REPLAY_BYTES || e->file[255] ||
        wcstombs(name,e->file,PATH_MAX)>=PATH_MAX || !replay_name(name))return -1;
@@ -311,8 +312,7 @@ static int pinned_dir(const char *folder,const fc_replay_entry *e,char name[PATH
     close(dir);
     return -1;
 }
-FILE *fc_pin_recording(void *roots,const char *folder,fc_replay_entry *e){
-    (void)roots;
+FILE *fc_pin_recording(const char *folder,const fc_replay_file *e){
     char name[PATH_MAX];
     int dir=pinned_dir(folder,e,name);
     if(dir<0)return NULL;
@@ -325,33 +325,37 @@ FILE *fc_pin_recording(void *roots,const char *folder,fc_replay_entry *e){
     if(!f)close(fd);
     return f;
 }
-static void scan_dir(fc_replay_catalog *c,const char *folder,unsigned legacy,AddEntry add){
+static unsigned scan_dir(void *context,const char *folder,unsigned legacy,AddEntry add){
     int fd=replay_dir(folder,0);
-    if(fd<0){if(errno!=ENOENT)c->errors++;return;}
+    if(fd<0)return errno!=ENOENT;
     struct stat parent;
     DIR *dir=!fstat(fd,&parent)?fdopendir(fd):NULL;
-    if(!dir){close(fd);c->errors++;return;}
+    if(!dir){close(fd);return 1;}
     for(;;){
         errno=0;
         struct dirent *row=readdir(dir);
-        if(!row){if(errno)c->errors++;break;}
+        if(!row)break;
         const char *name=row->d_name;
         struct stat st;
         if(!replay_name(name) || fstatat(fd,name,&st,AT_SYMLINK_NOFOLLOW) ||
            !S_ISREG(st.st_mode) || st.st_nlink!=1 || st.st_size>REPLAY_BYTES)continue;
-        fc_replay_entry e={.legacy=legacy,.directory_id=parent.st_ino,.volume=(uint32_t)parent.st_dev,
+        fc_replay_file e={.legacy=legacy,.directory_id=parent.st_ino,.volume=(uint32_t)parent.st_dev,
                            .file_id=st.st_ino,.size=st.st_size,.modified=modified(&st)};
         if(mbstowcs(e.file,name,256)>=256)continue;
         struct tm local;
         if(localtime_r(&st.st_mtime,&local))strftime(e.date,sizeof e.date,"%Y-%m-%d %H:%M",&local);
-        add(c,&e);
+        add(context,&e);
     }
+    unsigned error=errno!=0;
     closedir(dir);
+    return error;
 }
-void fc_enumerate_replays(fc_replay_catalog *c,const char *const folders[2],
-                          AddEntry add,ReadEntries read_entries){
-    for(unsigned i=0;i<2;++i)scan_dir(c,folders[i],i,add);
-    read_entries(c,NULL);
+unsigned fc_enumerate_replays(void *context,const char *const folders[2],
+                              AddEntry add,ReadEntries read_entries){
+    unsigned errors=0;
+    for(unsigned i=0;i<2;++i)errors+=scan_dir(context,folders[i],i,add);
+    read_entries(context,NULL);
+    return errors;
 }
 /* A competing save must never replace an existing recording. */
 static int publish(int dir,const char *temporary,const char *name){
@@ -409,7 +413,7 @@ int fc_reserve_replay_copy(void *token,const char *final,const char *temp,FILE *
     return 1;
 }
 
-int fc_finish_replay_copy(void *token,int valid,fc_replay_entry *saved,FILE **verify){
+int fc_finish_replay_copy(void *token,int valid,fc_replay_file *saved,FILE **verify){
     (void)verify;
     pending_copy *copy=token;
     int result=FC_SAVE_FAILED;
@@ -423,14 +427,14 @@ int fc_finish_replay_copy(void *token,int valid,fc_replay_entry *saved,FILE **ve
     int ok=valid && !fsync(fd) && !fstat(fd,&st) && st.st_nlink==1;
     if(fclose(copy->dest))ok=0;
     if(ok && publish(copy->dir,copy->tmp,copy->name)){
-        if(saved)*saved=(fc_replay_entry){.file_id=st.st_ino,.volume=(uint32_t)st.st_dev};
+        if(saved)*saved=(fc_replay_file){.file_id=st.st_ino,.volume=(uint32_t)st.st_dev};
         result=FC_SAVE_DONE;
     }else unlinkat(copy->dir,copy->tmp,0);
     close(copy->dir);
     free(copy);
     return result;
 }
-int fc_unlink_recording(const char *folder,const fc_replay_entry *e,FILE *pin){
+int fc_unlink_recording(const char *folder,const fc_replay_file *e,FILE *pin){
     if(!pin)return FC_DELETE_FAILED;
     int result=FC_DELETE_FAILED;
     char name[PATH_MAX];

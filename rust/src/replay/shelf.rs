@@ -58,17 +58,14 @@ impl Entry {
     }
 
     pub fn same_file(&self, other: &Entry) -> bool {
-        self.file_id == other.file_id && self.volume == other.volume
+        self.source.file_id == other.source.file_id && self.source.volume == other.source.volume
     }
 
     /// Keep the start and end of an imported filename. Use the same
     /// restricted character set as the note editor for the bitmap face.
     pub fn file_label(&self) -> [u8; 56] {
-        let n = self
-            .file
-            .iter()
-            .position(|&w| w == 0)
-            .unwrap_or(self.file.len());
+        let name = self.source.name();
+        let n = name.len();
         let mut out = [0; 56];
         for (i, column) in out.iter_mut().take(n.min(55)).enumerate() {
             if n > 55 && (26..29).contains(&i) {
@@ -76,7 +73,7 @@ impl Entry {
                 continue;
             }
             let index = if n > 55 && i >= 29 { n - 55 + i } else { i };
-            let ch = u8::try_from(self.file[index])
+            let ch = u8::try_from(name[index])
                 .unwrap_or(b'?')
                 .to_ascii_uppercase();
             *column = if v1::note_char(ch) { ch } else { b'?' };
@@ -159,30 +156,27 @@ impl<const PAGE: usize> Shelf<PAGE> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replay::catalogue::{DAMAGED, INCOMPLETE, LOAD_FAILED};
+    use crate::replay::catalogue::{DAMAGED, INCOMPLETE, LOAD_FAILED, ReplayFile};
     fn blank(id: u64) -> Entry {
         Entry {
             players: 1,
-            ..Entry::identity(0, id)
+            ..ReplayFile::identity(0, id).into()
         }
     }
 
     #[test]
     fn only_a_current_saved_name_marks_a_copy() {
-        let mut e = Entry::identity(48, 22);
+        let mut e = ReplayFile::identity(48, 22);
         assert_eq!((e.volume, e.file_id, e.size), (48, 22, 0));
         for (out, &v) in e.file.iter_mut().zip(b"SaVeD-mark.fcr") {
             *out = v.into();
         }
-        e.label();
-        assert_eq!(e.saved, 1);
+        assert_eq!(Entry::from(e).saved, 1);
         e.legacy = 1;
-        e.label();
-        assert_eq!(e.saved, 0);
+        assert_eq!(Entry::from(e).saved, 0);
         e.legacy = 0;
         e.file[3] = 0x100;
-        e.label();
-        assert_eq!(e.saved, 0);
+        assert_eq!(Entry::from(e).saved, 0);
     }
     #[test]
     fn filter_and_page_use_only_the_snapshot() {
@@ -194,7 +188,7 @@ mod tests {
         let mut shelf = Shelf::<6>::new(&list);
         shelf.turn(true);
         assert_eq!((shelf.page(), shelf.pages(), shelf.rows()), (2, 2, 1));
-        assert_eq!(shelf.item(&list, 0).unwrap().file_id, 6);
+        assert_eq!(shelf.item(&list, 0).unwrap().source.file_id, 6);
         assert!(shelf.item(&list, 1).is_none());
         for (f, n) in Filter::ALL.into_iter().zip([7, 1, 1, 4, 1]) {
             assert_eq!(f.advance(true).advance(false), f);
@@ -211,7 +205,7 @@ mod tests {
         assert_eq!(s.refresh(&list[..6], &list[6], 0, false), 5);
         assert_eq!(s.first, 0);
         let mut other_volume = list[6];
-        other_volume.volume = 3;
+        other_volume.source.volume = 3;
         assert_eq!(s.refresh(&list, &other_volume, 0, true), 0);
         assert_eq!(s.refresh(&list, &list[6], 0, true), 0);
         assert_eq!(s.first, 6);
@@ -238,9 +232,9 @@ mod tests {
         let mut e = blank(1);
         e.archive[..4].copy_from_slice(b"lAX2");
         assert!(e.continuation());
-        e.file[..80].fill(b'a'.into());
-        e.file[1] = 0x432;
-        e.file[79] = b'x'.into();
+        e.source.file[..80].fill(b'a'.into());
+        e.source.file[1] = 0x432;
+        e.source.file[79] = b'x'.into();
         let label = e.file_label();
         assert_eq!(&label[..3], b"A?A");
         assert_eq!(&label[26..29], b"...");

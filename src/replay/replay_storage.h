@@ -3,24 +3,17 @@
 #include <stdint.h>
 #include <wchar.h>
 
-/* Pinned directory entries shared by the OS file services and the Rust replay library. */
-enum { FC_REPLAY_LIMIT=512, REPLAY_BYTES=256*1024*1024 };
+enum { REPLAY_BYTES=256*1024*1024 };
 
-/* Snapshot only. Never transfer a pointer or open handle to the viewer.
-   mode is 0 for PA and 1 for Crime War, slot is zero based. */
+/* Native directory snapshot. Each subsequent open must verify the exact
+   file and parent identities. No pointer or handle survives the scan. */
 typedef struct {
     wchar_t file[256];
-    char date[20], archive[16], sha[65], exe[65];
+    char date[20];
     uint64_t size, modified, file_id, directory_id;
-    uint32_t volume;
-    unsigned legacy, saved, status, mode, slot, players, level, custom, assisted, has_carry, ticks;
-} fc_replay_entry;
-
-/* Allocate this table once on the heap or in static storage. */
-typedef struct {
-    unsigned count, omitted, errors;
-    fc_replay_entry entries[FC_REPLAY_LIMIT];
-} fc_replay_catalog;
+    uint32_t volume, legacy;
+} fc_replay_file;
+_Static_assert(sizeof(fc_replay_file)==(sizeof(wchar_t)==2?576:1088),"replay file snapshot");
 
 enum { FC_DELETE_FAILED, FC_DELETE_DONE, FC_DELETE_LEDGER_ERROR };
 

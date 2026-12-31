@@ -9,6 +9,15 @@ enum fc_replay_status {
     FC_REPLAY_READY, FC_REPLAY_INCOMPLETE, FC_REPLAY_DAMAGED, FC_REPLAY_LOAD_FAILED
 };
 
+/* Observe a single browser selection in the replay fixtures. The native
+   file adapter receives only the embedded directory snapshot. */
+typedef struct {
+    fc_replay_file source;
+    char archive[16], sha[65];
+    uint32_t saved, status, mode, slot, players, level, custom, assisted, ticks;
+} fc_replay_entry;
+_Static_assert(sizeof(fc_replay_entry)==(sizeof(wchar_t)==2?696:1208),"viewer entry");
+
 typedef struct {
     uint32_t tick;
     uint64_t elapsed; /* 300 units per second, derived from input deltas */

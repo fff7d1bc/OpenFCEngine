@@ -228,7 +228,7 @@ fn bookmarks(e: &Entry, d: &Details, saved: &mut Entry) -> Change {
 }
 
 fn folder(e: &Entry) -> &'static CStr {
-    if e.legacy != 0 {
+    if e.source.legacy != 0 {
         c"LEGACY RECORDING IN OPENFC-REPLAYS"
     } else if e.saved != 0 {
         c"SAVED COPY IN OPENFCENGINE-REPLAYS"
@@ -253,8 +253,8 @@ fn confirm(e: &Entry) -> bool {
     };
     let body = Text::<80>::new(format_args!(
         "{}     {} BYTES",
-        text(bytes(&e.date)),
-        e.size
+        text(bytes(&e.source.date)),
+        e.source.size
     ));
     let mut menu = Panel::new(
         c"DELETE REPLAY?",
@@ -276,7 +276,7 @@ fn unavailable(e: &Entry) -> Change {
         ),
     };
     loop {
-        let menu = Panel::new(title, bytes(&e.date), &[c"BACK", c"DELETE REPLAY"]);
+        let menu = Panel::new(title, bytes(&e.source.date), &[c"BACK", c"DELETE REPLAY"]);
         let view = Replay::Info {
             kind: Detail::Damaged,
             name: name(e),
@@ -300,7 +300,7 @@ fn recording(e: &Entry, d: &mut Details, saved: &mut Entry) -> Change {
     let marks = Text::<36>::new(format_args!("BOOKMARKS     {}", d.total));
     let body = Text::<80>::new(format_args!(
         "{}     DURATION {}",
-        text(bytes(&e.date)),
+        text(bytes(&e.source.date)),
         text(length.as_c_str())
     ));
     let mut custom = [0; 64];
@@ -401,7 +401,7 @@ pub(super) fn detail(e: &Entry, saved: &mut Entry) -> Change {
         result => {
             console::report(format_args!(
                 "replay deleted saved={} legacy={}",
-                e.saved, e.legacy
+                e.saved, e.source.legacy
             ));
             if result == 2 {
                 notice(

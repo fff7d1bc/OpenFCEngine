@@ -3,7 +3,7 @@
 //! a file pointer or a borrowed ledger entry across operations.
 use crate::{
     file_crc::crc32,
-    replay::catalogue::{CURRENT, Entry},
+    replay::catalogue::{CURRENT, Entry, ReplayFile},
     retention::{self, Ledger, Owned},
     stdio::Stream,
 };
@@ -36,13 +36,17 @@ unsafe extern "C" {
     fn fc_new_retention_ticket() -> u64;
     fn fc_prepare_removal(
         folder: *const c_char,
-        entry: *const Entry,
+        entry: *const ReplayFile,
         pin: Handle,
         digest: *mut u8,
     ) -> Handle;
-    fn fc_finish_removal(guard: Handle, pin: Handle, entry: *const Entry, digest: *const u8)
-    -> i32;
-    fn fc_retire_recording(lock: Handle, entry: *const Entry, digest: *const u8);
+    fn fc_finish_removal(
+        guard: Handle,
+        pin: Handle,
+        entry: *const ReplayFile,
+        digest: *const u8,
+    ) -> i32;
+    fn fc_retire_recording(lock: Handle, entry: *const ReplayFile, digest: *const u8);
     fn fc_pin_written_match(lock: Handle, writer: Handle, item: *const Owned) -> Handle;
     fn fc_final_match_identity(pin: Handle, volume: u32, item: *mut Owned) -> i32;
     fn fc_stream_digest(stream: Handle, out: *mut u8) -> c_int;
@@ -165,7 +169,7 @@ pub(crate) fn tracked(entry: &Entry) -> i32 {
         return 0;
     }
     match Lock::open(false) {
-        Ok(lock) => lock.read().index(entry).is_some().into(),
+        Ok(lock) => lock.read().index(&entry.source).is_some().into(),
         Err(Problem::Missing) => 0,
         Err(Problem::Unavailable) => -1,
     }
@@ -177,7 +181,7 @@ pub(crate) fn keep(entry: &Entry) -> bool {
     let Ok(mut lock) = Lock::open(false) else {
         return false;
     };
-    let Some(index) = lock.read().index(entry) else {
+    let Some(index) = lock.read().index(&entry.source) else {
         return false;
     };
     lock.edit().forget(index);
@@ -257,24 +261,24 @@ fn retention_candidate(ticket: u64, path: &[u8], bytes: u32) -> Option<(Lock, Ow
 
 /// Consume an open details pin. Manual deletion can include incomplete
 /// recordings, but a generated match may also need to leave the ledger.
-pub(crate) unsafe fn delete(entry: &Entry, pin: Handle) -> i32 {
+pub(crate) unsafe fn delete(source: &ReplayFile, pin: Handle) -> i32 {
     const FAILED: i32 = 0;
     const DONE: i32 = 1;
     const LEDGER_ERROR: i32 = 2;
     let mut digest = [0; 65];
-    let folder = entry.folder().map_or(ptr::null(), |name| name.as_ptr());
+    let folder = source.folder().map_or(ptr::null(), |name| name.as_ptr());
     // SAFETY: this transfer consumes the pin on failure, or preserves it
     // with an owned directory handle for the matching finish operation.
-    let guard = unsafe { fc_prepare_removal(folder, entry, pin, digest.as_mut_ptr()) };
+    let guard = unsafe { fc_prepare_removal(folder, source, pin, digest.as_mut_ptr()) };
     if guard.is_null() {
         return FAILED;
     }
     let mut owner = None;
     let mut approved = true;
-    if retention::from_writer(entry) {
+    if retention::from_writer(source) {
         match Lock::open(false) {
             Ok(lock) => {
-                if let Some(index) = lock.read().index(entry) {
+                if let Some(index) = lock.read().index(source) {
                     approved = *lock.read().digest(index) == digest;
                     owner = Some((lock, Some(index)));
                 } else {
@@ -292,7 +296,7 @@ pub(crate) unsafe fn delete(entry: &Entry, pin: Handle) -> i32 {
     };
     // SAFETY: finish consumes the guard and pin even on cancellation.
     // The ledger remains locked until the result has been recorded.
-    if unsafe { fc_finish_removal(guard, pin, entry, expected) } == 0 {
+    if unsafe { fc_finish_removal(guard, pin, source, expected) } == 0 {
         return FAILED;
     }
     if let Some((mut lock, Some(index))) = owner {
@@ -346,7 +350,7 @@ mod fixture {
         // SAFETY: the fixture supplies a snapshot or null, and transfers the pin.
         unsafe {
             if let Some(entry) = e.as_ref() {
-                return delete(entry, pin);
+                return delete(&entry.source, pin);
             }
             if !pin.is_null() {
                 fclose(pin);

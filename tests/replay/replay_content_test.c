@@ -21,7 +21,7 @@ static int fc_replay_validate(FILE *f){
 
 static fc_replay_entry preview(FILE *f){
     assert(!fseek(f,0,SEEK_END));
-    fc_replay_entry e={.size=ftell(f)};
+    fc_replay_entry e={.source.size=ftell(f)};
     fc_describe_replay(f,&e,0);
     return e;
 }
@@ -166,7 +166,9 @@ static void check_copy(void){
     fc_replay_entry e=preview(source);
     assert(e.status==FC_REPLAY_READY && e.ticks==2);
     assert(!strcmp(e.archive,"Mp") && e.mode==0 && e.level==8 && e.players==1);
-    assert(e.slot==4 && e.custom && e.assisted && e.has_carry);
+    assert(e.slot==4 && e.custom && e.assisted);
+    FcRecording header;
+    assert(fc_read_recording(source,&header,1,NULL,NULL) && header.has_carry);
     assert(fc_copy_replay_notes(source,copy,notes,5));
     fc_replay_details d={0};
     assert(inspect(copy,&d));

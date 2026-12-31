@@ -45,7 +45,6 @@ void fc_record_events(uint32_t tick,int writing,int pads);
 
 _Static_assert(sizeof(FcRecording)==2348,"replay metadata");
 _Static_assert(sizeof(fc_watch_timeline)==16048,"seek index");
-_Static_assert(sizeof(fc_replay_entry)==(sizeof(wchar_t)==2?760:1272),"catalog entry");
 _Static_assert(sizeof(fc_replay_mark)==280 && sizeof(fc_replay_details)==35864,"replay notes");
 
 int fc_read_recording(FILE *file,FcRecording *out,int header_only,

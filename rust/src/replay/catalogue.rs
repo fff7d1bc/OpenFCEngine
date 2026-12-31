@@ -2,6 +2,7 @@
 //! A plausible final tick is only a hint until the player selects that entry.
 use super::{LINE, Recording, v1};
 use crate::profile::progress;
+use alloc::{collections::TryReserveError, vec::Vec};
 use core::ffi::CStr;
 
 /// The directory index is part of every replay snapshot. New recordings
@@ -20,35 +21,22 @@ pub const INCOMPLETE: u32 = 1;
 pub const DAMAGED: u32 = 2;
 pub const LOAD_FAILED: u32 = 3;
 
-/// A snapshot, never an open file or a live cursor. Reopen by identity
-/// before playing, deleting, or publishing an annotated copy.
+/// Native directory metadata. A scan can discover the file ID, but a
+/// later open must verify every identity field against the selected file.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Entry {
+pub struct ReplayFile {
     pub file: [Wide; 256],
     pub date: [u8; 20],
-    pub archive: [u8; 16],
-    pub sha: [u8; 65],
-    pub exe: [u8; 65],
     pub size: u64,
     pub modified: u64,
     pub file_id: u64,
     pub directory_id: u64,
     pub volume: u32,
     pub legacy: u32,
-    pub saved: u32,
-    pub status: u32,
-    pub mode: u32,
-    pub slot: u32,
-    pub players: u32,
-    pub level: u32,
-    pub custom: u32,
-    pub assisted: u32,
-    pub has_carry: u32,
-    pub ticks: u32,
 }
 
-impl Entry {
+impl ReplayFile {
     pub fn folder(&self) -> Option<&'static CStr> {
         FOLDERS.get(self.legacy as usize).copied()
     }
@@ -59,41 +47,83 @@ impl Entry {
         Self {
             file: [0; 256],
             date: [0; 20],
-            archive: [0; 16],
-            sha: [0; 65],
-            exe: [0; 65],
             size: 0,
             modified: 0,
             file_id,
             directory_id: 0,
             volume,
             legacy: 0,
-            saved: 0,
-            status: 0,
+        }
+    }
+
+    fn saved(&self) -> bool {
+        self.legacy == 0
+            && self.file.iter().zip(b"saved-").all(|(&wide, expected)| {
+                u8::try_from(wide).is_ok_and(|byte| byte.eq_ignore_ascii_case(expected))
+            })
+    }
+
+    pub(super) fn name(&self) -> &[Wide] {
+        let end = self
+            .file
+            .iter()
+            .position(|&w| w == 0)
+            .unwrap_or(self.file.len());
+        &self.file[..end]
+    }
+
+    fn precedes(&self, other: &Self) -> bool {
+        other
+            .modified
+            .cmp(&self.modified)
+            .then(self.legacy.cmp(&other.legacy))
+            .then_with(|| self.name().cmp(other.name()))
+            .is_lt()
+    }
+}
+
+/// The browser passes one pointer-free selection to its viewer child.
+/// Only the native snapshot crosses the file service boundary.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub source: ReplayFile,
+    pub archive: [u8; 16],
+    pub sha: [u8; 65],
+    pub saved: u32,
+    pub status: u32,
+    pub mode: u32,
+    pub slot: u32,
+    pub players: u32,
+    pub level: u32,
+    pub custom: u32,
+    pub assisted: u32,
+    pub ticks: u32,
+}
+
+impl From<ReplayFile> for Entry {
+    fn from(source: ReplayFile) -> Self {
+        Self {
+            saved: source.saved().into(),
+            source,
+            archive: [0; 16],
+            sha: [0; 65],
+            status: READY,
             mode: 0,
             slot: 0,
             players: 0,
             level: 0,
             custom: 0,
             assisted: 0,
-            has_carry: 0,
             ticks: 0,
         }
     }
+}
 
-    pub fn label(&mut self) {
-        self.saved = u32::from(
-            self.legacy == 0
-                && self.file.iter().zip(b"saved-").all(|(&wide, expected)| {
-                    u8::try_from(wide).is_ok_and(|byte| byte.eq_ignore_ascii_case(expected))
-                }),
-        );
-    }
-
+impl Entry {
     pub fn identify(&mut self, r: &Recording) {
         self.archive = r.archive;
         self.sha = r.sha;
-        self.exe = r.exe;
         let selection = progress::selection(&r.progress);
         self.mode = selection.mode;
         self.slot = selection.slot;
@@ -101,31 +131,62 @@ impl Entry {
         self.level = selection.level;
         self.custom = u32::from(r.custom);
         self.assisted = u32::from(r.assisted);
-        self.has_carry = u32::from(r.has_carry);
-    }
-
-    fn precedes(&self, other: &Entry) -> bool {
-        fn name(e: &Entry) -> &[Wide] {
-            let end = e.file.iter().position(|&w| w == 0).unwrap_or(e.file.len());
-            &e.file[..end]
-        }
-        other
-            .modified
-            .cmp(&self.modified)
-            .then(self.legacy.cmp(&other.legacy))
-            .then_with(|| name(self).cmp(name(other)))
-            .is_lt()
     }
 }
 
-/// Keep the newest entries without allocating in proportion to the
-/// directory size. The OS may enumerate files in any order.
-pub fn insert(entries: &mut [Entry], used: usize, new: Entry) {
-    let target = entries[..used].partition_point(|old| !new.precedes(old));
-    let end = (used + 1).min(entries.len());
-    if target < end {
-        entries.copy_within(target..end - 1, target + 1);
-        entries[target] = new;
+/// Keep only the newest files. Reserve the full bounded capacity before
+/// the first scan so the browser can report allocation failure and reuse
+/// the same storage on every refresh.
+pub struct Catalog {
+    entries: Vec<Entry>,
+    pub omitted: u32,
+    pub errors: u32,
+}
+
+impl Catalog {
+    pub fn try_new() -> Result<Self, TryReserveError> {
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(MAX_ENTRIES)?;
+        Ok(Self {
+            entries,
+            omitted: 0,
+            errors: 0,
+        })
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.omitted = 0;
+        self.errors = 0;
+    }
+
+    pub fn insert(&mut self, entry: Entry) {
+        if entry.source.folder().is_none() {
+            return;
+        }
+        let target = self
+            .entries
+            .partition_point(|old| !entry.source.precedes(&old.source));
+        if self.entries.len() == MAX_ENTRIES {
+            self.omitted = self.omitted.saturating_add(1);
+            if target == MAX_ENTRIES {
+                return;
+            }
+            self.entries.pop();
+        }
+        self.entries.insert(target, entry);
+    }
+
+    /// Probe only the retained rows. Unreadable files leave an error
+    /// count and a damaged but readable recording stays selectable.
+    pub fn inspect(&mut self, probe: impl FnMut(&mut Entry) -> bool) {
+        let before = self.entries.len();
+        self.entries.retain_mut(probe);
+        self.errors += (before - self.entries.len()) as u32;
     }
 }
 

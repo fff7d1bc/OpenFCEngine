@@ -112,7 +112,7 @@ static int same_match_name(const wchar_t *path,const wchar_t *expected){
     return !wcscmp(entry.cFileName,expected);
 }
 
-static int same_recording(HANDLE h,const fc_replay_entry *e){
+static int same_recording(HANDLE h,const fc_replay_file *e){
     BY_HANDLE_FILE_INFORMATION info;
     return match_info(h,e->volume,&info) && file_index(&info)==e->file_id &&
            join_words(info.nFileSizeHigh,info.nFileSizeLow)==e->size &&
@@ -122,7 +122,7 @@ static int same_recording(HANDLE h,const fc_replay_entry *e){
 /* Manual deletion and automatic retirement have different eligibility
    rules. Both must recheck the exact name, identity and bytes, then delete
    only by the exclusive handle that passed those checks. */
-static int remove_recording(replay_root *root,const fc_replay_entry *e,const char expected[65]){
+static int remove_recording(replay_root *root,const fc_replay_file *e,const char expected[65]){
     if(root->id!=e->directory_id || root->volume!=e->volume ||
        !replay_name(e->file) || e->size>REPLAY_BYTES)return 0;
     wcscpy(root->path+root->base,e->file);
@@ -140,13 +140,13 @@ static int remove_recording(replay_root *root,const fc_replay_entry *e,const cha
 }
 
 /* The caller has persisted the replacement queue before this operation. */
-void fc_retire_recording(void *lock,const fc_replay_entry *entry,const char digest[65]){
+void fc_retire_recording(void *lock,const fc_replay_file *entry,const char digest[65]){
     remove_recording(&((retention *)lock)->root,entry,digest);
 }
 
 /* Keep the browser's read pin and the directory open until the caller
    has checked ownership. On failure consume the read pin here. */
-void *fc_prepare_removal(const char *folder,const fc_replay_entry *e,FILE *pin,char digest[65]){
+void *fc_prepare_removal(const char *folder,const fc_replay_file *e,FILE *pin,char digest[65]){
     if(!pin)return NULL;
     replay_root *root=malloc(sizeof *root);
     HANDLE h=(HANDLE)_get_osfhandle(_fileno(pin));
@@ -162,7 +162,7 @@ void *fc_prepare_removal(const char *folder,const fc_replay_entry *e,FILE *pin,c
 
 /* DELETE is incompatible with the read pin. Recheck the long name,
    file identity and digest across that gap. A NULL digest cancels. */
-int fc_finish_removal(void *guard,FILE *pin,const fc_replay_entry *e,const char *digest){
+int fc_finish_removal(void *guard,FILE *pin,const fc_replay_file *e,const char *digest){
     replay_root *root=guard;
     int removed=!fclose(pin) && digest && remove_recording(root,e,digest);
     CloseHandle(root->handle);

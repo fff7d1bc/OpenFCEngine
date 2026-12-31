@@ -6,7 +6,7 @@ use crate::{
     profile::progress::{AIRPORT, MISSION, MODE, PA},
     replay::{
         MAX_FILE, Recording,
-        catalogue::{CURRENT, Entry, READY},
+        catalogue::{CURRENT, Entry, READY, ReplayFile},
     },
     stock,
 };
@@ -58,11 +58,11 @@ fn generated_wide<T: Copy + Into<i32>>(name: &[T]) -> bool {
     false
 }
 
-pub(crate) fn from_writer(entry: &Entry) -> bool {
+pub(crate) fn from_writer(entry: &ReplayFile) -> bool {
     entry.legacy == 0 && generated_wide(&entry.file)
 }
 pub(crate) fn trackable(entry: &Entry) -> bool {
-    entry.legacy == 0 && entry.saved == 0 && entry.status == READY
+    entry.source.legacy == 0 && entry.saved == 0 && entry.status == READY
 }
 
 /// A marked recording, custom map or campaign continuation can be part
@@ -134,7 +134,7 @@ impl Owned {
         }
         true
     }
-    fn matches(&self, e: &Entry) -> bool {
+    fn matches(&self, e: &ReplayFile) -> bool {
         self.id == e.file_id
             && self.bytes == e.size
             && self.modified == e.modified
@@ -190,7 +190,7 @@ impl Ledger {
         &self.queue[..self.count as usize]
     }
 
-    pub(crate) fn index(&self, entry: &Entry) -> Option<usize> {
+    pub(crate) fn index(&self, entry: &ReplayFile) -> Option<usize> {
         if self.directory != entry.directory_id || self.volume != entry.volume {
             return None;
         }
@@ -214,7 +214,7 @@ impl Ledger {
         &mut self,
         item: Owned,
         store: impl FnOnce(&mut Self) -> bool,
-    ) -> Option<(Entry, [u8; 65])> {
+    ) -> Option<(ReplayFile, [u8; 65])> {
         if self.limit == 0
             || self
                 .items()
@@ -238,7 +238,7 @@ impl Ledger {
         // Reconstruct a snapshot only for a generated match. The native
         // removal still rechecks the long name, identity and digest.
         let retired = oldest.filter(|m| m.bytes != 0 && generated_wide(&m.file))?;
-        let mut entry = Entry::identity(self.volume, retired.id);
+        let mut entry = ReplayFile::identity(self.volume, retired.id);
         entry.directory_id = self.directory;
         entry.size = retired.bytes;
         entry.modified = retired.modified;

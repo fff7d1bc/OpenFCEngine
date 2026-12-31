@@ -3,57 +3,27 @@
 use super::{Stream, inspect};
 use crate::replay::{
     Details, LINE, MAX_FILE, Mark,
-    catalogue::{DAMAGED, Entry, MAX_ENTRIES, READY, insert, tail},
+    catalogue::{DAMAGED, Entry, READY, ReplayFile, tail},
     output, v1,
 };
 use core::{
     ffi::{c_int, c_void},
-    mem::MaybeUninit,
-    ptr, slice,
+    ptr,
 };
 
-// Cross-language arrays must agree about both field strides and alignment.
+// Native file adapter, viewer mapping and independent C fixtures.
 const _: () = {
-    assert!(size_of::<Entry>() == if cfg!(windows) { 760 } else { 1272 });
+    assert!(size_of::<ReplayFile>() == if cfg!(windows) { 576 } else { 1088 });
+    assert!(size_of::<Entry>() == if cfg!(windows) { 696 } else { 1208 });
     assert!(size_of::<Mark>() == 280);
     assert!(size_of::<Details>() == 35864);
 };
-
-#[repr(C)]
-pub(crate) struct Catalog {
-    pub(crate) count: u32,
-    pub(crate) omitted: u32,
-    pub(crate) errors: u32,
-    pub(crate) entries: [MaybeUninit<Entry>; MAX_ENTRIES],
-}
-
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) unsafe extern "C" fn fc_index_replay(catalog: *mut Catalog, candidate: *const Entry) {
-    // SAFETY: the OS enumerator passes a separate initialized candidate and a
-    // table with count initialized entries. The rest of the table is spare.
-    let (catalog, entry) = unsafe { (&mut *catalog, *candidate) };
-    let used = catalog.count as usize;
-    if used > MAX_ENTRIES || entry.folder().is_none() {
-        return;
-    }
-    if used < MAX_ENTRIES {
-        catalog.entries[used].write(entry);
-        catalog.count += 1;
-    } else {
-        catalog.omitted = catalog.omitted.saturating_add(1);
-    }
-    // SAFETY: only the initialized prefix (including the new slot) is visible.
-    let slots = unsafe {
-        slice::from_raw_parts_mut(catalog.entries.as_mut_ptr().cast(), catalog.count as usize)
-    };
-    insert(slots, used, entry);
-}
 
 pub(crate) fn describe(file: &mut Stream<'_>, entry: &mut Entry, header: bool) -> Option<()> {
     if !header {
         entry.status = DAMAGED;
         entry.ticks = 0;
-        if entry.size > MAX_FILE as u64 {
+        if entry.source.size > MAX_FILE as u64 {
             return None;
         }
     }
@@ -69,7 +39,7 @@ pub(crate) fn describe(file: &mut Stream<'_>, entry: &mut Entry, header: bool) -
     if header {
         return Some(());
     }
-    let n = usize::try_from(entry.size).ok()?.min(LINE);
+    let n = usize::try_from(entry.source.size).ok()?.min(LINE);
     let mut buffer = [0; LINE];
     let row = &mut buffer[..n];
     // Match the physical end even if the cached size was stale.
@@ -77,7 +47,7 @@ pub(crate) fn describe(file: &mut Stream<'_>, entry: &mut Entry, header: bool) -
     if size < n as i64 || !file.seek(size - n as i64) || !file.read(row) {
         return None;
     }
-    match tail(row, entry.size) {
+    match tail(row, entry.source.size) {
         Err(status) => entry.status = status,
         Ok(ticks) => {
             entry.status = READY;
@@ -119,7 +89,7 @@ pub(crate) unsafe extern "C" fn fc_replay_inspect(
     let Some(entry) = (unsafe { entry.as_ref() }) else {
         return 0;
     };
-    if entry.status != READY || entry.size == 0 {
+    if entry.status != READY || entry.source.size == 0 {
         return 0;
     }
     // SAFETY: borrowed only for this scan. Restore the position on error too.
@@ -175,7 +145,7 @@ unsafe extern "C" fn fc_copy_replay_notes(
     // SAFETY: source stays pinned. The destination is a private temporary
     // file. Notes are borrowed for this call and never reordered in place.
     unsafe {
-        let marks = slice::from_raw_parts(marks, count as usize);
+        let marks = core::slice::from_raw_parts(marks, count as usize);
         Stream::borrow(source, |src| {
             Stream::borrow(dest, |dst| annotate(src, dst, marks))
         })

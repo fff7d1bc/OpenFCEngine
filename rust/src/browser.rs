@@ -5,11 +5,10 @@ use crate::{
     panel::{self, Caption, PER_PAGE as PAGE, Panel, REVERSE, Replay, Text, Values},
     replay::{
         Details, MARKS, Mark, NOTE,
-        catalogue::{Entry, INCOMPLETE, LOAD_FAILED, READY},
+        catalogue::{Catalog, Entry, INCOMPLETE, LOAD_FAILED, READY},
         pause::Edits,
         shelf::{Filter, Shelf},
     },
-    replay_ffi::catalogue::Catalog,
 };
 use core::ffi::CStr;
 mod details;
@@ -163,7 +162,7 @@ fn pick_filter(current: Filter) -> Filter {
 }
 
 fn caption<'a>(e: &'a Entry, details: &'a Text<64>) -> Caption<'a> {
-    let tag = match (e.continuation(), e.saved != 0, e.legacy != 0) {
+    let tag = match (e.continuation(), e.saved != 0, e.source.legacy != 0) {
         (true, true, _) => c"SAVED   NEEDS PART 1",
         (true, false, _) => c"NEEDS PART 1",
         (_, true, _) => c"SAVED COPY",
@@ -171,7 +170,7 @@ fn caption<'a>(e: &'a Entry, details: &'a Text<64>) -> Caption<'a> {
         _ => c"",
     };
     Caption {
-        date: bytes(&e.date),
+        date: bytes(&e.source.date),
         saved: e.saved != 0,
         unavailable: e.status != READY,
         tag,
@@ -192,7 +191,7 @@ enum Action {
 }
 
 fn library(c: &Catalog, s: &Shelf<PAGE>, focus: usize) -> Action {
-    let entries = files::entries(c);
+    let entries = c.entries();
     let rows = s.rows();
     let body = match s.count {
         0 => Text::<80>::new(format_args!("NO MATCHING REPLAYS")),
@@ -277,12 +276,14 @@ fn browse(catalog: &mut Catalog) {
     files::scan(catalog);
     console::report(format_args!(
         "replay library entries={} omitted={} unreadable={}",
-        catalog.count, catalog.omitted, catalog.errors
+        catalog.entries().len(),
+        catalog.omitted,
+        catalog.errors
     ));
-    let mut s = Shelf::<PAGE>::new(files::entries(catalog));
+    let mut s = Shelf::<PAGE>::new(catalog.entries());
     let mut focus = 0;
     while !files::closing() {
-        if catalog.count == 0 {
+        if catalog.entries().is_empty() {
             let failed = catalog.errors != 0;
             let subtitle = if failed {
                 c"FOLDER UNAVAILABLE"
@@ -309,7 +310,7 @@ fn browse(catalog: &mut Catalog) {
             }
             Action::Filter(filter) => {
                 if s.filter != filter {
-                    s.select(files::entries(catalog), filter);
+                    s.select(catalog.entries(), filter);
                 }
                 focus = s.rows();
             }
@@ -323,19 +324,14 @@ fn browse(catalog: &mut Catalog) {
             Action::Page { .. } => {}
             Action::Select(row) => {
                 focus = row;
-                let Some(entry) = s.item(files::entries(catalog), row) else {
+                let Some(entry) = s.item(catalog.entries(), row) else {
                     return;
                 };
                 let mut target = *entry;
                 let change = detail(entry, &mut target);
                 if change != Change::None {
                     files::scan(catalog);
-                    focus = s.refresh(
-                        files::entries(catalog),
-                        &target,
-                        row,
-                        change == Change::Saved,
-                    );
+                    focus = s.refresh(catalog.entries(), &target, row, change == Change::Saved);
                 }
             }
         }
@@ -347,7 +343,9 @@ pub(crate) extern "C" fn fc_watch_library_poll() {
     if !files::requested() {
         return;
     }
-    if !files::with_catalog(browse) {
+    if let Ok(mut catalog) = Catalog::try_new() {
+        browse(&mut catalog);
+    } else {
         notice(c"REPLAYS", c"OUT OF MEMORY. CLOSE THE MENU AND TRY AGAIN.");
     }
     files::blur();
@@ -355,6 +353,6 @@ pub(crate) extern "C" fn fc_watch_library_poll() {
 
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]
-extern "C" fn fc_test_browse(catalog: &mut Catalog) {
-    browse(catalog);
+extern "C" fn fc_test_browse() {
+    browse(&mut Catalog::try_new().expect("fixture catalog"));
 }

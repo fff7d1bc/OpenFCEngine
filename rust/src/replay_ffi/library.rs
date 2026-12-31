@@ -4,9 +4,9 @@
 use crate::{
     replay::{
         MARKS, Mark,
-        catalogue::{CURRENT, Entry, FOLDERS, READY},
+        catalogue::{CURRENT, Catalog, Entry, FOLDERS, READY, ReplayFile},
     },
-    replay_ffi::catalogue::{self, Catalog},
+    replay_ffi::catalogue,
     replay_names,
     stdio::{Stream, Text},
 };
@@ -18,14 +18,16 @@ use core::{
 type Handle = *mut c_void;
 unsafe extern "C" {
     fn fc_enumerate_replays(
-        catalog: *mut Catalog,
+        context: Handle,
         folders: *const *const c_char,
-        index: unsafe extern "C" fn(*mut Catalog, *const Entry),
-        read: unsafe extern "C" fn(*mut Catalog, Handle),
-    );
-    fn fc_pin_recording(roots: Handle, folder: *const c_char, entry: *mut Entry) -> Handle;
+        index: unsafe extern "C" fn(Handle, *const ReplayFile),
+        read: unsafe extern "C" fn(Handle, Handle),
+    ) -> u32;
+    #[cfg(windows)]
+    fn fc_probe_recording(roots: Handle, file: *mut ReplayFile) -> Handle;
+    fn fc_pin_recording(folder: *const c_char, file: *const ReplayFile) -> Handle;
     #[cfg(not(windows))]
-    fn fc_unlink_recording(folder: *const c_char, entry: *const Entry, pin: Handle) -> i32;
+    fn fc_unlink_recording(folder: *const c_char, file: *const ReplayFile, pin: Handle) -> i32;
     #[cfg(windows)]
     fn fc_capture_clock(out: *mut replay_names::Stamp) -> i32;
     fn fc_prepare_replay_copy(folder: *const c_char, id: *mut u64) -> Handle;
@@ -38,36 +40,34 @@ unsafe extern "C" {
     fn fc_finish_replay_copy(
         token: Handle,
         valid: i32,
-        saved: *mut Entry,
+        saved: *mut ReplayFile,
         verify: *mut Handle,
     ) -> i32;
     fn fclose(file: Handle) -> i32;
 }
 
 /// Incomplete and damaged entries can be selected for manual removal.
-pub(crate) fn pin(entry: &Entry) -> Option<NonNull<c_void>> {
-    let folder = entry.folder()?;
-    let mut snapshot = *entry;
-    // SAFETY: null roots request an independent reopen by identity.
-    NonNull::new(unsafe { fc_pin_recording(ptr::null_mut(), folder.as_ptr(), &mut snapshot) })
+pub(crate) fn pin(source: &ReplayFile) -> Option<NonNull<c_void>> {
+    let folder = source.folder()?;
+    // SAFETY: reopen checks the immutable snapshot against this folder.
+    NonNull::new(unsafe { fc_pin_recording(folder.as_ptr(), source) })
 }
 pub(crate) fn playable(entry: &Entry) -> Option<NonNull<c_void>> {
-    if entry.status != READY || entry.size == 0 {
+    if entry.status != READY || entry.source.size == 0 {
         return None;
     }
-    pin(entry)
+    pin(&entry.source)
 }
 
 #[cfg(not(windows))]
-pub(crate) unsafe fn delete(entry: &Entry, pin: Handle) -> i32 {
+pub(crate) unsafe fn delete(source: &ReplayFile, pin: Handle) -> i32 {
     // SAFETY: the native operation always consumes this read pin, even
     // when an unknown directory index prevents a reopen.
-    let folder = entry.folder().map_or(ptr::null(), |name| name.as_ptr());
-    unsafe { fc_unlink_recording(folder, entry, pin) }
+    let folder = source.folder().map_or(ptr::null(), |name| name.as_ptr());
+    unsafe { fc_unlink_recording(folder, source, pin) }
 }
 
 fn describe_and_close(file: NonNull<c_void>, entry: &mut Entry) -> bool {
-    entry.label();
     // SAFETY: the adapter transferred one read stream with a known size.
     // The borrow ends before close. Even a damaged header keeps this row.
     unsafe {
@@ -76,45 +76,43 @@ fn describe_and_close(file: NonNull<c_void>, entry: &mut Entry) -> bool {
     }
 }
 
-unsafe extern "C" fn inspect_entries(catalog: *mut Catalog, roots: Handle) {
-    // SAFETY: the adapter gives the snapshot back exactly once with the
-    // directories still pinned. Only fc_index_replay initialized its rows.
-    let catalog = unsafe { &mut *catalog };
-    let mut kept = 0;
-    for index in 0..catalog.count as usize {
-        // SAFETY: this is the initialized prefix. Compaction never
-        // writes past the row being examined.
-        let mut entry = unsafe { catalog.entries[index].assume_init() };
-        let folder = entry.folder().expect("only indexed rows are inspected");
-        // SAFETY: roots belongs to this synchronous scan only. On
-        // Windows it lets the native adapter discover the file id.
-        let raw = unsafe { fc_pin_recording(roots, folder.as_ptr(), &mut entry) };
-        let Some(file) = NonNull::new(raw) else {
-            catalog.errors = catalog.errors.wrapping_add(1);
-            continue;
-        };
-        describe_and_close(file, &mut entry);
-        catalog.entries[kept].write(entry);
-        kept += 1;
-    }
-    catalog.count = kept as u32;
+unsafe extern "C" fn index(context: Handle, candidate: *const ReplayFile) {
+    // SAFETY: the enumerator lends one initialized snapshot. The context
+    // is the exclusive catalog borrow passed to this synchronous scan.
+    let catalog = unsafe { &mut *context.cast::<Catalog>() };
+    catalog.insert(Entry::from(unsafe { *candidate }));
+}
+
+unsafe extern "C" fn inspect_entries(context: Handle, _roots: Handle) {
+    // SAFETY: called once after enumeration, with all index calls complete.
+    let catalog = unsafe { &mut *context.cast::<Catalog>() };
+    catalog.inspect(|entry| {
+        #[cfg(windows)]
+        // SAFETY: the scan holds both directory handles across this callback.
+        // Discover the file ID and date only for the newest candidates.
+        let file = NonNull::new(unsafe { fc_probe_recording(_roots, &mut entry.source) });
+        #[cfg(not(windows))]
+        let file = pin(&entry.source);
+        let Some(file) = file else { return false };
+        describe_and_close(file, entry);
+        true
+    });
 }
 
 pub(crate) fn scan(catalog: &mut Catalog) {
-    catalog.count = 0;
-    catalog.omitted = 0;
-    catalog.errors = 0;
+    catalog.clear();
     let folders = FOLDERS.map(|name| name.as_ptr());
-    // SAFETY: the adapter enumerates both roots into this table, then
-    // calls inspect_entries while those handles are valid.
-    unsafe {
+    // SAFETY: callbacks use this opaque borrow synchronously. The adapter
+    // releases the directory handles before returning its own error count.
+    let errors = unsafe {
         fc_enumerate_replays(
-            catalog,
+            ptr::from_mut(catalog).cast(),
             folders.as_ptr(),
-            catalogue::fc_index_replay,
+            index,
             inspect_entries,
         )
     };
+    catalog.errors += errors;
 }
 
 const FAILED: i32 = 0;
@@ -171,7 +169,7 @@ fn reserve(token: Handle, _id: u64) -> Option<NonNull<c_void>> {
     None
 }
 
-fn publish(source: NonNull<c_void>, marks: &[Mark], mut saved: Option<&mut Entry>) -> i32 {
+fn publish(source: NonNull<c_void>, marks: &[Mark], saved: Option<&mut Entry>) -> i32 {
     let mut id = 0;
     // SAFETY: prepare pins the root and supplies entropy where needed.
     // Finish consumes every token, even after a failed reservation.
@@ -192,14 +190,23 @@ fn publish(source: NonNull<c_void>, marks: &[Mark], mut saved: Option<&mut Entry
         .is_some()
     });
     let mut verify = ptr::null_mut();
-    let output = saved.as_deref_mut().map_or(ptr::null_mut(), ptr::from_mut);
+    let mut snapshot = ReplayFile::identity(0, 0);
+    let output = if saved.is_some() {
+        &mut snapshot
+    } else {
+        ptr::null_mut()
+    };
     // SAFETY: finish consumes the token even on cancellation. It may
     // return a separate read pin after reopening the published file.
     let result = unsafe { fc_finish_replay_copy(token, valid.into(), output, &mut verify) };
-    if let Some(file) = NonNull::new(verify) {
-        let snapshot = saved.expect("a reopen requires a requested snapshot");
-        if !describe_and_close(file, snapshot) || snapshot.status != READY {
-            *snapshot = Entry::identity(snapshot.volume, snapshot.file_id);
+    if let Some(saved) = saved
+        && result != FAILED
+    {
+        *saved = Entry::from(snapshot);
+        if let Some(file) = NonNull::new(verify)
+            && (!describe_and_close(file, saved) || saved.status != READY)
+        {
+            *saved = Entry::from(ReplayFile::identity(snapshot.volume, snapshot.file_id));
             return REFRESH;
         }
     }
@@ -217,22 +224,31 @@ mod fixture {
         // SAFETY: the fixture supplies the snapshot alongside its open pin.
         unsafe {
             match entry.as_ref() {
-                Some(e) => delete(e, pin),
-                None => fc_unlink_recording(ptr::null(), entry, pin),
+                Some(e) => delete(&e.source, pin),
+                None => fc_unlink_recording(ptr::null(), ptr::null(), pin),
             }
         }
     }
 
     #[unsafe(no_mangle)]
-    unsafe extern "C" fn fc_replay_scan(catalog: *mut Catalog) {
-        // SAFETY: C may provide fresh storage. Initialize the counters
-        // before taking a reference. Entries are MaybeUninit slots.
+    unsafe extern "C" fn fc_replay_scan(
+        context: Handle,
+        visit: unsafe extern "C" fn(Handle, *const Entry, u32, u32, u32),
+    ) {
+        let mut catalog = Catalog::try_new().expect("fixture catalog");
+        scan(&mut catalog);
+        let rows = catalog.entries();
+        // SAFETY: the fixture borrows only the selected, initialized rows
+        // and copies any individual snapshots it needs beyond this call.
         unsafe {
-            ptr::addr_of_mut!((*catalog).count).write(0);
-            ptr::addr_of_mut!((*catalog).omitted).write(0);
-            ptr::addr_of_mut!((*catalog).errors).write(0);
-            scan(&mut *catalog);
-        }
+            visit(
+                context,
+                rows.as_ptr(),
+                rows.len() as u32,
+                catalog.omitted,
+                catalog.errors,
+            )
+        };
     }
     #[unsafe(no_mangle)]
     unsafe extern "C" fn fc_replay_open(entry: *const Entry) -> Handle {
@@ -245,7 +261,7 @@ mod fixture {
     unsafe extern "C" fn fc_replay_pin(entry: *const Entry) -> Handle {
         // SAFETY: the fixture supplies one snapshot or null.
         unsafe { entry.as_ref() }
-            .and_then(pin)
+            .and_then(|e| pin(&e.source))
             .map_or(ptr::null_mut(), NonNull::as_ptr)
     }
     #[unsafe(no_mangle)]
@@ -258,7 +274,7 @@ mod fixture {
         if entry.is_null() || marks.is_null() || !(1..=MARKS).contains(&(count as usize)) {
             return FAILED;
         }
-        let mut result = Entry::identity(0, 0);
+        let mut result = Entry::from(ReplayFile::identity(0, 0));
         // SAFETY: the fixture lends this entry and an initialized edit
         // prefix. Publish to the optional output only after success.
         unsafe {

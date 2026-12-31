@@ -1,14 +1,15 @@
 //! A pin protects the selected file against automatic cleanup. Hold it
 //! through validation, playback and publication. Delete consumes that pin
 //! even if the operating system refuses the request.
+#[cfg(feature = "module-tests")]
+pub(super) use crate::library::scan;
 #[cfg(not(feature = "module-tests"))]
 use crate::maps_ffi::chooser::fc_custom_find_name;
+use crate::replay::{Details, catalogue::Entry, pause::Edits};
 #[cfg(any(not(feature = "module-tests"), windows))]
 use crate::replay_ffi::catalogue::fc_replay_inspect;
-use crate::{
-    replay::{Details, catalogue::Entry, pause::Edits},
-    replay_ffi::catalogue::Catalog,
-};
+#[cfg(not(feature = "module-tests"))]
+pub(super) use crate::replay_ffi::library::scan;
 #[cfg(feature = "module-tests")]
 use core::ffi::c_char;
 use core::{
@@ -17,8 +18,6 @@ use core::{
 };
 
 unsafe extern "C" {
-    fn calloc(count: usize, size: usize) -> *mut c_void;
-    fn free(ptr: *mut c_void);
     fn fclose(file: *mut c_void) -> i32;
     #[cfg(feature = "module-tests")]
     fn fc_mainmenu_take_replays() -> i32;
@@ -28,8 +27,6 @@ unsafe extern "C" {
     fn fc_frontend_blur();
     #[cfg(feature = "module-tests")]
     fn fc_district_label(campaign: i32, slot: u32) -> *const c_char;
-    #[cfg(feature = "module-tests")]
-    fn fc_replay_scan(catalog: *mut Catalog);
     #[cfg(feature = "module-tests")]
     fn fc_replay_pin(entry: *const Entry) -> *mut c_void;
     #[cfg(feature = "module-tests")]
@@ -103,34 +100,6 @@ pub(super) fn custom(e: &Entry, out: &mut [u8; 64]) -> u32 {
     unsafe { fc_custom_find_name(e.sha.as_ptr().cast(), out.as_mut_ptr().cast(), out.len()) }
 }
 
-pub(super) fn with_catalog(visit: impl FnOnce(&mut Catalog)) -> bool {
-    // SAFETY: the large catalog uses the system allocator. Its counters
-    // start at zero and the entries are uninitialized until a scan.
-    unsafe {
-        let Some(mut p) = NonNull::new(calloc(1, size_of::<Catalog>()).cast::<Catalog>()) else {
-            return false;
-        };
-        visit(p.as_mut());
-        free(p.as_ptr().cast());
-    }
-    true
-}
-pub(super) fn scan(catalog: &mut Catalog) {
-    #[cfg(not(feature = "module-tests"))]
-    crate::replay_ffi::library::scan(catalog);
-    #[cfg(feature = "module-tests")]
-    // SAFETY: the fixture initializes the indicated prefix.
-    unsafe {
-        fc_replay_scan(catalog);
-    }
-}
-pub(super) fn entries(catalog: &Catalog) -> &[Entry] {
-    // SAFETY: each scan initializes exactly this prefix. No mutable
-    // access to the snapshot survives a rescan.
-    let used = catalog.entries.len().min(catalog.count as usize);
-    unsafe { core::slice::from_raw_parts(catalog.entries.as_ptr().cast(), used) }
-}
-
 pub(super) struct Pin<'a> {
     entry: &'a Entry,
     file: NonNull<c_void>,
@@ -138,7 +107,7 @@ pub(super) struct Pin<'a> {
 impl<'a> Pin<'a> {
     pub(super) fn open(entry: &'a Entry) -> Option<Self> {
         #[cfg(not(feature = "module-tests"))]
-        let file = crate::replay_ffi::library::pin(entry)?;
+        let file = crate::replay_ffi::library::pin(&entry.source)?;
         #[cfg(feature = "module-tests")]
         // SAFETY: the fixture returns either a new stream or null.
         let file = NonNull::new(unsafe { fc_replay_pin(entry) })?;
@@ -159,11 +128,11 @@ impl<'a> Pin<'a> {
         }
         #[cfg(all(not(windows), not(feature = "module-tests")))]
         unsafe {
-            crate::replay_ffi::library::delete(owned.entry, owned.file.as_ptr())
+            crate::replay_ffi::library::delete(&owned.entry.source, owned.file.as_ptr())
         }
         #[cfg(all(windows, not(feature = "module-tests")))]
         unsafe {
-            crate::retention_ffi::delete(owned.entry, owned.file.as_ptr())
+            crate::retention_ffi::delete(&owned.entry.source, owned.file.as_ptr())
         }
     }
 }

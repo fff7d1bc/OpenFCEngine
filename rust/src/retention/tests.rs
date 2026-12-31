@@ -22,29 +22,12 @@ fn owned(n: u64) -> Owned {
     m.digest.fill(n as u8);
     m
 }
-fn entry(m: &Owned) -> Entry {
-    let mut e = Entry {
-        file: [0; 256],
-        date: [0; 20],
-        archive: [0; 16],
-        sha: [0; 65],
-        exe: [0; 65],
+fn source(m: &Owned) -> ReplayFile {
+    let mut e = ReplayFile {
         size: m.bytes,
         modified: m.modified,
-        file_id: m.id,
         directory_id: 103,
-        volume: 21,
-        legacy: 0,
-        saved: 0,
-        status: READY,
-        mode: 0,
-        slot: 0,
-        players: 1,
-        level: 0,
-        custom: 0,
-        assisted: 0,
-        has_carry: 0,
-        ticks: 0,
+        ..ReplayFile::identity(21, m.id)
     };
     for (out, &code) in e.file.iter_mut().zip(&m.file) {
         *out = code as _;
@@ -72,7 +55,7 @@ fn exact_writer_name_and_size() {
         assert!(!generated(name.as_bytes()), "{name}");
     }
     assert!(Owned::candidate(b"OpenFC-replays/match-20261227-000030-888-1-2.fcr", 1).is_none());
-    let mut e = entry(&owned(1));
+    let mut e = source(&owned(1));
     assert!(from_writer(&e));
     e.file[1] = 0x100;
     assert!(!from_writer(&e));
@@ -107,12 +90,13 @@ fn exact_snapshot_and_keep_order() {
     for id in 1..=4 {
         d.enroll(owned(id), |_| true);
     }
-    let e = entry(&owned(2));
-    assert!(trackable(&e));
+    let e = source(&owned(2));
+    let entry = Entry::from(e);
+    assert!(trackable(&entry));
     for other in [
-        Entry { legacy: 1, ..e },
-        Entry { saved: 1, ..e },
-        Entry { status: 1, ..e },
+        Entry::from(ReplayFile { legacy: 1, ..e }),
+        Entry { saved: 1, ..entry },
+        Entry { status: 1, ..entry },
     ] {
         assert!(!trackable(&other));
     }
@@ -120,14 +104,14 @@ fn exact_snapshot_and_keep_order() {
     renamed.file[0] = 77;
     for other in [
         renamed,
-        Entry {
+        ReplayFile {
             size: e.size - 1,
             ..e
         },
-        Entry { file_id: 999, ..e },
-        Entry { modified: 1, ..e },
-        Entry { volume: 8, ..e },
-        Entry {
+        ReplayFile { file_id: 999, ..e },
+        ReplayFile { modified: 1, ..e },
+        ReplayFile { volume: 8, ..e },
+        ReplayFile {
             directory_id: 1,
             ..e
         },

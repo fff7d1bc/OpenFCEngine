@@ -25,7 +25,7 @@ pub(super) const INCOMPATIBLE: i32 = 2;
 pub(super) const STOPPED: i32 = 3;
 pub(super) const ENDED: i32 = 4;
 pub(super) const NO_PICTURE: i32 = 5;
-const SIGNATURE: u32 = 0x46565733; // FVW3 widened the notes in both directions.
+const SIGNATURE: u32 = 0x46565734; // FVW4 groups the selected file metadata.
 
 #[repr(C)]
 pub(super) struct Session {
@@ -252,8 +252,8 @@ pub(super) unsafe fn receive(token: *const c_char) -> Option<(NonNull<Session>, 
         || p.details.count as usize > MARKS
         || p.details.count > p.details.total
         || p.request.decode(&p.details).is_none()
-        || s.entry.file[0] == 0
-        || s.entry.file.last() != Some(&0)
+        || s.entry.source.file[0] == 0
+        || s.entry.source.file.last() != Some(&0)
         || s.entry.archive.last() != Some(&0)
         || s.entry.sha.last() != Some(&0)
     {
