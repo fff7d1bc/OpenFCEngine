@@ -234,30 +234,21 @@ pub fn trigger(r: Records<'_>, host: &impl Controls, actor: Actor, index: u32) {
     if r.u32(slot.cooldown()) as i32 > 0 {
         return;
     }
-    let boost = slot.rounds(r, Bank::Boost);
-    let bank = Bank::ready(boost);
-    let count = if bank == Bank::Boost {
-        boost
-    } else {
-        slot.rounds(r, bank)
-    };
-    if count <= 0 {
+    let Some(shot) = slot.prepare_shot(r) else {
         host.sound(13, actor);
         return;
-    }
-    if count == 5 {
+    };
+    if shot.rounds_left() == 5 {
         host.sound(14, actor);
     }
-    let Some(weapon) = slot.weapon(r) else {
-        return;
-    };
-    let variant = bank.variant(weapon);
-    if matches!(r.u8(variant), 10..=12 | 14) {
-        host.special(r, actor, index, r.u8(variant + 31));
-    } else if !request(r, host, actor, index) {
-        return;
-    }
-    ammo::charge(r, slot, weapon, bank, count);
+    shot.deliver(r, |variant| {
+        if matches!(r.u8(variant), 10..=12 | 14) {
+            host.special(r, actor, index, r.u8(variant + 31));
+            true
+        } else {
+            request(r, host, actor, index)
+        }
+    });
 }
 
 pub fn fire(r: Records<'_>, host: &impl Controls, actor: Actor) {

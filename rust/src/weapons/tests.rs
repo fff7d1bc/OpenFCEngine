@@ -48,10 +48,15 @@ fn equipped(test: impl FnOnce(Records<'_>, Actor)) {
     });
 }
 
-#[derive(Default)]
-pub(super) struct Delivery(RefCell<Vec<&'static str>>);
+struct FireCallbacks<'a> {
+    warning: &'a dyn Fn(),
+    area: &'a dyn Fn(u32, Option<u32>) -> bool,
+}
 
-impl Shots for Delivery {
+#[derive(Default)]
+pub(super) struct Delivery<'a>(RefCell<Vec<&'static str>>, Option<FireCallbacks<'a>>);
+
+impl Shots for Delivery<'_> {
     fn socket(&self, r: Records<'_>, instance: u32, slot: u32) -> Vec3 {
         crate::contacts::Shape::at(instance).socket(r, slot)
     }
@@ -61,9 +66,11 @@ impl Shots for Delivery {
             .push(if owner == PILOT { "flash" } else { "effect" });
         0
     }
-    fn area(&self, _: Records<'_>, _: Actor, _: u32, _: Option<u32>) -> bool {
+    fn area(&self, _: Records<'_>, _: Actor, amount: u32, variant: Option<u32>) -> bool {
         self.0.borrow_mut().push("area");
-        false
+        self.1
+            .as_ref()
+            .is_some_and(|hooks| (hooks.area)(amount, variant))
     }
     fn chain(&self, _: Records<'_>, _: area::ribbon::Shot) {
         self.0.borrow_mut().push("chain");
@@ -140,16 +147,76 @@ impl Shots for Delivery {
         0
     }
 }
-impl player::Controls for Delivery {
+impl player::Controls for Delivery<'_> {
     fn latch(&self, _: Records<'_>, _: u32, _: u32) {}
     fn cycle(&self, _: Records<'_>, _: Actor) {
         self.0.borrow_mut().push("cycle");
     }
-    fn sound(&self, _: u8, _: Actor) {
-        self.0.borrow_mut().push("sound");
+    fn sound(&self, event: u8, _: Actor) {
+        if event == 14
+            && let Some(hooks) = &self.1
+        {
+            self.0.borrow_mut().push("warning");
+            (hooks.warning)();
+        } else {
+            self.0.borrow_mut().push("sound");
+        }
     }
     fn special(&self, r: Records<'_>, actor: Actor, index: u32, kind: u8) {
         beam::special(r, self, actor, index, kind)
+    }
+}
+
+#[test]
+fn the_five_round_warning_can_replace_the_weapon_and_switch_banks() {
+    const REPLACEMENT: u32 = TABLE + ammo::ROW_BYTES;
+    for (charged, fired, after_warning, after_charge) in [
+        (Bank::Primary, Bank::Boost, [11, 7], [4, 7]),
+        (Bank::Boost, Bank::Primary, [11, 0], [11, 4]),
+    ] {
+        for accepted in [false, true] {
+            equipped(|r, actor| {
+                r.set_u16(GUN.amount(charged), 5);
+                r.set_u8(charged.variant(TABLE), 10); // The old weapon would fire a beam.
+                r.set_u32(ammo::COUNT, 2);
+                r.set_u8(REPLACEMENT, 43);
+                let variant = fired.variant(REPLACEMENT);
+                r.set_u8(variant, 13);
+                let interval = charged.variant(REPLACEMENT) + ammo::INTERVAL;
+                let rounds = || [Bank::Primary, Bank::Boost].map(|bank| GUN.rounds(r, bank));
+                let warning = || {
+                    assert_eq!(GUN.rounds(r, charged), 5);
+                    r.set_u8(DATA + 144, 43);
+                    r.set_u16(GUN.amount(Bank::Primary), after_warning[0] as u16);
+                    r.set_u16(GUN.amount(Bank::Boost), after_warning[1] as u16);
+                };
+                let area = |amount, definition| {
+                    assert_eq!((amount, definition), (variant + AMOUNT, Some(variant)));
+                    assert_eq!(rounds(), after_warning);
+                    r.set_u16(interval, 23);
+                    accepted
+                };
+                let host = Delivery(
+                    RefCell::default(),
+                    Some(FireCallbacks {
+                        warning: &warning,
+                        area: &area,
+                    }),
+                );
+                player::trigger(r, &host, actor, 0);
+                assert_eq!(host.0.take(), ["warning", "sound", "area"]);
+                assert_eq!(
+                    rounds(),
+                    if accepted {
+                        after_charge
+                    } else {
+                        after_warning
+                    }
+                );
+                assert_eq!(r.u8(DATA + 147), if accepted { 2 } else { 3 });
+                assert_eq!(r.u32(GUN.cooldown()), if accepted { 23 } else { 0 });
+            });
+        }
     }
 }
 
@@ -243,7 +310,7 @@ fn an_unknown_weapon_id_leaves_the_round_unspent() {
 
 const WEAPON: u32 = DATA + 0x800;
 const CONFIG: u32 = WEAPON + 64;
-impl actor::Events for Delivery {
+impl actor::Events for Delivery<'_> {
     fn sound_at(&self, s: u8, _: u32, _: u32) {
         assert_eq!(s, 11);
         self.0.borrow_mut().push("sound");
@@ -257,7 +324,7 @@ impl actor::Events for Delivery {
     }
 }
 
-impl beam::Host for Delivery {
+impl beam::Host for Delivery<'_> {
     fn draw(&self) -> u32 {
         self.0.borrow_mut().push("draw");
         60
@@ -283,7 +350,7 @@ impl beam::Host for Delivery {
     }
 }
 
-impl Delivery {
+impl Delivery<'_> {
     fn actor_shot(&self, r: Records<'_>, launch: &Launch, payload: Payload) -> u32 {
         assert_eq!(
             (launch.amount, launch.flags, launch.descriptor),
@@ -432,7 +499,8 @@ fn charge_covers_all_positive_counts_and_every_burst_boundary() {
         for before in 0..=u8::MAX {
             r.set_u8(DATA + 147, before);
             r.set_u32(GUN.cooldown(), 0);
-            ammo::charge(r, GUN, TABLE, Bank::Primary, 3);
+            r.set_u16(GUN.amount(Bank::Primary), 3);
+            GUN.prepare_shot(r).unwrap().deliver(r, |_| true);
             let remaining = if before == 1 {
                 3
             } else {
@@ -447,7 +515,11 @@ fn charge_covers_all_positive_counts_and_every_burst_boundary() {
                 for count in 1..=i16::MAX {
                     r.set_u32(TABLE + 68, 1);
                     r.set_u32(TABLE + 80, 2);
-                    ammo::charge(r, GUN, TABLE, bank, count);
+                    r.set_u16(GUN.amount(bank), count as u16);
+                    GUN.prepare_shot(r).unwrap().deliver(r, |variant| {
+                        assert_eq!(variant, bank.variant(TABLE));
+                        true
+                    });
                     let left = if alternate && count % 2 == 0 {
                         count + 1
                     } else {
@@ -485,7 +557,7 @@ fn charge_covers_all_positive_counts_and_every_burst_boundary() {
     });
 }
 
-impl beam::Player for Delivery {
+impl beam::Player for Delivery<'_> {
     fn repeat(&self, _: Actor, _: u8) {
         self.0.borrow_mut().push("repeat");
     }

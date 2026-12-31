@@ -47,6 +47,14 @@ pub struct Slot {
     pub index: u32,
 }
 
+/// One pull of the trigger. Keep the ammunition selected before the
+/// low-ammo warning, even if a callback changes the player's loadout.
+pub(super) struct PendingShot {
+    slot: Slot,
+    bank: Bank,
+    rounds: i16,
+}
+
 impl Slot {
     pub fn of(r: Records<'_>, actor: Actor, index: u32) -> Self {
         Self {
@@ -86,6 +94,19 @@ impl Slot {
     pub fn rounds(self, r: Records<'_>, bank: Bank) -> i16 {
         r.u16(self.amount(bank)) as i16
     }
+    pub(super) fn prepare_shot(self, r: Records<'_>) -> Option<PendingShot> {
+        let boost = self.rounds(r, Bank::Boost);
+        let bank = Bank::ready(boost);
+        let rounds = match bank {
+            Bank::Boost => boost,
+            Bank::Primary => self.rounds(r, bank),
+        };
+        (rounds > 0).then_some(PendingShot {
+            slot: self,
+            bank,
+            rounds,
+        })
+    }
     pub fn parity(self, r: Records<'_>) -> u8 {
         let boost = self.rounds(r, Bank::Boost);
         let rounds = if boost > 0 {
@@ -100,6 +121,24 @@ impl Slot {
     }
     fn burst(self) -> u32 {
         self.player + 147 + self.index
+    }
+
+    /// Delivery can change all three values. Read the burst, delay and
+    /// existing cooldown only after the shot has been accepted.
+    fn advance_cadence(self, r: Records<'_>, variant: u32) {
+        let next = r.u8(self.burst()).wrapping_sub(1);
+        r.set_u8(self.burst(), next);
+        let delay = if next == 0 {
+            r.set_u8(self.burst(), r.u8(variant + BURST));
+            RELOAD
+        } else {
+            INTERVAL
+        };
+        let elapsed = i32::from(r.u16(variant + delay) as i16);
+        r.set_u32(
+            self.cooldown(),
+            r.u32(self.cooldown()).wrapping_add_signed(elapsed),
+        );
     }
 }
 
@@ -202,37 +241,39 @@ pub fn load(r: Records<'_>, actor: Actor, mut reserve: impl FnMut(u32)) -> Resul
     Ok(())
 }
 
-pub fn charge(r: Records<'_>, slot: Slot, weapon: u32, bank: Bank, count: i16) {
-    let player = slot.player;
-    let side = r.u8(player + PLAYER_INDEX) as i8;
-    let override_key = OVERRIDE.wrapping_add_signed(i32::from(side));
-    let left = if r.u8(override_key) != 0 {
-        count ^ 1
-    } else {
-        count - 1
-    };
-    let rounds = slot.amount(bank);
-    r.set_u16(rounds, left as u16);
+impl PendingShot {
+    pub(super) fn rounds_left(&self) -> i16 {
+        self.rounds
+    }
 
-    // Launch may change the live burst, delay and cooldown. Even the final
-    // boosted round pays the boost's delay before restoring the primary.
-    let variant = bank.variant(weapon);
-    let next = r.u8(slot.burst()).wrapping_sub(1);
-    r.set_u8(slot.burst(), next);
-    let delay = if next == 0 {
-        r.set_u8(slot.burst(), r.u8(variant + BURST));
-        RELOAD
-    } else {
-        INTERVAL
-    };
-    let elapsed = i32::from(r.u16(variant + delay) as i16);
-    r.set_u32(
-        slot.cooldown(),
-        r.u32(slot.cooldown()).wrapping_add_signed(elapsed),
-    );
-    if bank == Bank::Boost && left <= 0 {
-        r.set_u16(rounds, 0);
-        r.set_u8(slot.burst(), r.u8(Bank::Primary.variant(weapon) + BURST));
-        swap(r, weapon);
+    /// Read the weapon after the warning. Only an accepted shot changes
+    /// ammunition and cadence, and it can do so once.
+    pub(super) fn deliver(self, r: Records<'_>, fire: impl FnOnce(u32) -> bool) {
+        let Some(weapon) = self.slot.weapon(r) else {
+            return;
+        };
+        let variant = self.bank.variant(weapon);
+        if !fire(variant) {
+            return;
+        }
+
+        let Self { slot, bank, rounds } = self;
+        let side = r.u8(slot.player + PLAYER_INDEX) as i8;
+        let override_key = OVERRIDE.wrapping_add_signed(i32::from(side));
+        let left = if r.u8(override_key) != 0 {
+            // The original override flips just the bit that selects the muzzle.
+            rounds ^ 1
+        } else {
+            rounds - 1
+        };
+        r.set_u16(slot.amount(bank), left as u16);
+        slot.advance_cadence(r, variant);
+
+        // The last boosted round uses the boost delay before the swap.
+        if bank == Bank::Boost && left <= 0 {
+            r.set_u16(slot.amount(bank), 0);
+            r.set_u8(slot.burst(), r.u8(Bank::Primary.variant(weapon) + BURST));
+            swap(r, weapon);
+        }
     }
 }
