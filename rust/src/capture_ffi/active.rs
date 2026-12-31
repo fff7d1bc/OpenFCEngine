@@ -22,8 +22,7 @@ fn edit<T>(f: impl FnOnce(&mut Recorder) -> T) -> T {
     RECORDER.try_with(f).expect("recursive recorder access")
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_record_launch(playback: bool, forced: bool) {
+pub(crate) fn launch(playback: bool, forced: bool) {
     edit(|s| {
         s.playback = playback;
         s.choice = Choice::from_settings(forced.into(), playback);
@@ -48,18 +47,15 @@ pub(crate) fn answer(yes: i32) {
     }
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_record_enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     edit(|s| s.choice.enabled())
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_capture_active() -> bool {
+pub(crate) fn is_open() -> bool {
     edit(|s| s.output.is_some())
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_record_status() -> i32 {
+pub(crate) fn status() -> i32 {
     let (active, failed) = edit(|s| (s.output.is_some(), s.failed));
     if failed || active && CAPTURE.report(None).failed != 0 {
         -1
@@ -70,14 +66,12 @@ pub(crate) extern "C" fn fc_record_status() -> i32 {
 
 // A failed writer remains visible until leaving this mission. Clear the
 // message on the next visit even if that visit is deliberately skipped.
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_clear_record_error() {
+pub(crate) fn clear_error() {
     edit(|s| s.failed = false);
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_start_recording(visit: u32, retain: bool) -> bool {
-    if fc_capture_active() {
+pub(crate) fn start(visit: u32, retain: bool) -> bool {
+    if is_open() {
         return false;
     }
     let output = Writer::start(visit, retain);
@@ -88,8 +82,7 @@ pub(crate) extern "C" fn fc_start_recording(visit: u32, retain: bool) -> bool {
     })
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_end_recording() {
+pub(crate) fn finish() {
     if let Some(output) = edit(|s| s.output.take()) {
         let failed = !output.join();
         edit(|s| s.failed = failed);

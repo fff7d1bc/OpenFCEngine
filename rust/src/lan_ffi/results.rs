@@ -175,7 +175,7 @@ pub(super) fn presented(r: Records<'_>) {
     }
     .choose();
     let elapsed = crate::clock_ffi::now().saturating_sub(start);
-    crate::session_ffi::fc_timing_break();
+    crate::session_ffi::pause();
     if input_ffi::closing() {
         lifecycle::world(input_ffi::window::process);
         if !active() {

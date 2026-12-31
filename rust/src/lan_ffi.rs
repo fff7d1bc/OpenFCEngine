@@ -167,7 +167,7 @@ fn fail(reason: Failure) {
         // A broken visit has no jointly accepted ending. Preserve the
         // prefix for diagnosis, never advertise it as a complete replay.
         // The window-close path has its own validated replay boundary.
-        if !input_ffi::closing() && crate::capture_ffi::active::fc_capture_active() {
+        if !input_ffi::closing() && crate::capture_ffi::active::is_open() {
             crate::capture_ffi::fc_capture_fail();
         }
         visit::stopped(reason);

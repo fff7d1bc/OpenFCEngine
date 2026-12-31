@@ -39,7 +39,7 @@ fn dialog() -> bool {
     }
     tape::pause_record(leave);
     archives::audio(if leave { c"leave" } else { c"resume" });
-    timing::fc_timing_break();
+    timing::pause();
     if leave {
         change(|s| s.visit.leaving = true);
     }

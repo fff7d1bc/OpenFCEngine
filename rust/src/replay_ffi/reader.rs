@@ -137,7 +137,7 @@ use inputs::{Inputs, SampleError, Seed};
 const _: () = assert!(size_of::<Inputs>() == 52);
 
 #[cfg(not(feature = "module-tests"))]
-use crate::{observation_ffi::events::fc_record_events, stream_ffi::loading::fc_end_recorded_load};
+use crate::{observation_ffi::events, stream_ffi::loading};
 
 #[cfg(feature = "module-tests")]
 #[repr(C)]
@@ -146,11 +146,10 @@ struct Counts {
     deferred: u32,
 }
 
+// Standalone desktop recording tests supply only the load and event probes.
+#[cfg(feature = "module-tests")]
 unsafe extern "C" {
-    // Standalone desktop recording tests supply only the load and event probes.
-    #[cfg(feature = "module-tests")]
     fn fc_end_recorded_load() -> Counts;
-    #[cfg(feature = "module-tests")]
     fn fc_record_events(tick: u32, writing: i32, pads: i32);
 }
 
@@ -258,16 +257,18 @@ unsafe fn sample(
         // SAFETY: the load phase has ended, including in the standalone
         // fixture where an inert C probe takes the place of the real loader.
         #[cfg(feature = "module-tests")]
-        let counts = unsafe { fc_end_recorded_load() };
+        let Counts {
+            delivered,
+            deferred,
+        } = unsafe { fc_end_recorded_load() };
         #[cfg(not(feature = "module-tests"))]
-        let counts = fc_end_recorded_load();
+        let (delivered, deferred) = loading::finish();
         if replaying {
             crate::console::report(format_args!(
-                "replay load batches={}/{batches} deferred={}",
-                counts.delivered, counts.deferred
+                "replay load batches={delivered}/{batches} deferred={deferred}"
             ));
         }
-        counts.delivered
+        delivered
     } else {
         0
     };
@@ -285,7 +286,7 @@ unsafe fn sample(
         fc_record_events(tick, writing as i32, pads as i32);
     }
     #[cfg(not(feature = "module-tests"))]
-    fc_record_events(tick, writing as i32, pads as i32);
+    events::record(tick, writing, pads);
     if !replaying {
         return Ok(false);
     }

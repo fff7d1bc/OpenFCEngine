@@ -36,7 +36,7 @@ pub(crate) fn seed(live: u32) -> u32 {
             live,
             &v.reader.cursor,
             replay,
-            capture::fc_capture_active(),
+            capture::is_open(),
         )
     })
 }
@@ -75,7 +75,7 @@ pub(crate) fn command_input() {
             sample(
                 &mut v.reader,
                 &mut v.inputs,
-                capture::fc_capture_active(),
+                capture::is_open(),
                 v.evidence.pads,
             )
         } {
@@ -145,7 +145,7 @@ pub(crate) fn observe() {
         if replay {
             v.reader.observed += 1;
         }
-        let writing = capture::fc_capture_active();
+        let writing = capture::is_open();
         if !writing && !viewer::watching() {
             return;
         }

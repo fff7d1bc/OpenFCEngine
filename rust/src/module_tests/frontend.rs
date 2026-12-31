@@ -58,8 +58,7 @@ pub(crate) mod recording {
         fn fc_record_policy() -> i32;
         fn fc_record_configure(value: i32);
         fn fc_record_answer(yes: i32);
-        #[link_name = "fc_record_status"]
-        fn status() -> i32;
+        fn fc_record_status() -> i32;
     }
     // SAFETY: the fixture supplies synchronous callbacks on the menu thread.
     pub(crate) fn policy() -> i32 {
@@ -71,8 +70,8 @@ pub(crate) mod recording {
     pub(crate) fn answer(yes: i32) {
         unsafe { fc_record_answer(yes) }
     }
-    pub(crate) fn fc_record_status() -> i32 {
-        unsafe { status() }
+    pub(crate) fn status() -> i32 {
+        unsafe { fc_record_status() }
     }
 }
 

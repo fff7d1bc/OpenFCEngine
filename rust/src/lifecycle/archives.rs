@@ -63,7 +63,7 @@ pub(super) fn close(end: End) -> RoundEnd {
         return RoundEnd::Local;
     };
     let reason = end.reason();
-    let totals = timing::fc_timing_end(v.id);
+    let totals = timing::end_visit(v.id);
     scene::diagnostics::fc_scene_report(v.id);
     crate::log!(
         "visit-end id={} archive={} reason={} phase={} updates={} frames={} worst_us={}",
@@ -88,7 +88,7 @@ pub(super) fn close(end: End) -> RoundEnd {
     // window-close path has its own validated recording boundary.
     if matches!(closed, RoundEnd::Failed(_))
         && reason != c"window-close"
-        && super::capture::fc_capture_active()
+        && super::capture::is_open()
     {
         crate::capture_ffi::fc_capture_fail();
     }

@@ -84,7 +84,7 @@ pub(super) extern "C" fn release() {
     // interval even if the next frame already sees focus again.
     #[cfg(not(feature = "module-tests"))]
     {
-        crate::session_ffi::fc_timing_break();
+        crate::session_ffi::pause();
         crate::mainmenu_ffi::blur();
         crate::report_ffi::cancel();
     }

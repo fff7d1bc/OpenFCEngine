@@ -17,26 +17,12 @@ fn with<R>(op: impl FnOnce(&mut Loading) -> R) -> R {
     VISIT.try_with(op).expect("nested loading observation")
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) unsafe extern "C" fn fc_start_recorded_load(header: *const Recording) {
-    // SAFETY: the desktop reader supplies a complete validated header, or
-    // null for a new recording. begin copies all required values.
-    with(|load| load.begin(unsafe { header.as_ref() }));
+pub(crate) fn begin(recording: Option<&Recording>) {
+    with(|load| load.begin(recording));
 }
 
-#[repr(C)]
-pub(crate) struct Counts {
-    pub delivered: u32,
-    pub deferred: u32,
-}
-
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_end_recorded_load() -> Counts {
-    let (delivered, deferred) = with(Loading::finish);
-    Counts {
-        delivered,
-        deferred,
-    }
+pub(crate) fn finish() -> (u32, u32) {
+    with(Loading::finish)
 }
 
 fn fatal(error: Error) -> ! {
@@ -59,7 +45,6 @@ pub(super) fn limit(r: Records<'_>, ready: u32) -> u32 {
     if r.u32(PHASE) != LOADING {
         return CAPACITY as u32;
     }
-    #[cfg(not(feature = "module-tests"))]
     if crate::lan_ffi::active() {
         return crate::lan_ffi::limit(ready);
     }
@@ -67,7 +52,6 @@ pub(super) fn limit(r: Records<'_>, ready: u32) -> u32 {
 }
 
 pub(super) fn taken(r: Records<'_>, count: u32) {
-    #[cfg(not(feature = "module-tests"))]
     if r.u32(PHASE) == LOADING {
         crate::lan_ffi::taken(count);
     }

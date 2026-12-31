@@ -236,7 +236,7 @@ pub(crate) fn window_exit(session: Boundary) -> &'static CStr {
         if v.running() {
             let status = at(v, session).recording();
             v.closed_paused = status.paused;
-            if capture::fc_capture_active() && !status.complete {
+            if capture::is_open() && !status.complete {
                 crate::capture_ffi::fc_capture_fail();
             }
         }

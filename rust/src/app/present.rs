@@ -89,7 +89,7 @@ fn submit(image: &Image, classic: bool, timing: crate::session_ffi::Delivery) {
     });
     let (media_origin, media_flags) =
         crate::stream_ffi::STREAM.with(|s| (s.frame_start(), u32::from(s.flags())));
-    let tick = if crate::capture_ffi::active::fc_record_status() == 1 {
+    let tick = if crate::capture_ffi::active::status() == 1 {
         crate::replay_ffi::reader::visit::tick()
     } else {
         0
@@ -129,18 +129,14 @@ pub(crate) unsafe fn frame(pixels: *const u8, width: i32, height: i32, pitch: i3
     };
     let classic = !presentation::active();
     let valid = !pixels.is_null() && width == 640 && height == 480 && bpp == 16 && pitch >= 1280;
-    let timing = crate::session_ffi::fc_timing_submit(
-        valid.into(),
-        classic.into(),
-        lifecycle::world(|r| r.u32(DELTA)),
-    );
+    let timing = crate::session_ffi::submit(valid, classic, lifecycle::world(|r| r.u32(DELTA)));
     if classic {
         // SAFETY: the panel sees the same dimensions and pitch as the callback.
         unsafe {
             crate::pause_ffi::fc_panel_game_frame(pixels, width, height, pitch, bpp);
         }
     }
-    if timing.playable != 0 {
+    if let Some(timing) = timing {
         submit(&image, classic, timing);
     }
     if bpp == 16 && probe::capturing() {

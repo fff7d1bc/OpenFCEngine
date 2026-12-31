@@ -127,13 +127,13 @@ pub(crate) fn frame() -> timing::Context {
         first: visit.first_update.unwrap_or(0),
         tick: tape::tick(),
         start: crate::app::start(),
-        live: live.into(),
-        local: (live && !playback && !visit.leaving && phase() == phase::PLAY).into(),
-        replay: (playback && tape::running()).into(),
-        writer: capture::fc_capture_active().into(),
-        watching: viewer::watching().into(),
-        probe: crate::app::probe().into(),
-        trace: crate::app::tracing().into(),
+        live,
+        local: live && !playback && !visit.leaving && phase() == phase::PLAY,
+        replay: playback && tape::running(),
+        writer: capture::is_open(),
+        watching: viewer::watching(),
+        probe: crate::app::probe(),
+        trace: crate::app::tracing(),
     }
 }
 
@@ -141,7 +141,7 @@ pub(crate) unsafe fn picture(pixels: *const u8, elapsed: u32) {
     // SAFETY: presentation supplies one complete software frame. All three
     // consumers finish using these pixels before returning.
     unsafe {
-        if capture::fc_capture_active() {
+        if capture::is_open() {
             if let Some(tick) = tape::picture(pixels, elapsed)
                 && tape::replaying()
             {
@@ -221,7 +221,7 @@ fn begin_sample(physical: bool) -> InputVisit {
         s.samples = s.samples.wrapping_add(1);
         s.samples
     });
-    timing::fc_timing_input();
+    timing::input();
     if crate::app::tracing() {
         crate::app::replay(index);
     }
@@ -247,10 +247,7 @@ pub(crate) fn world_update() {
         s.updates = s.updates.wrapping_add(1);
         *s
     });
-    timing::fc_timing_update(
-        now.samples,
-        (now.visit.active() && !now.visit.live()).into(),
-    );
+    timing::update(now.samples, now.visit.active() && !now.visit.live());
     let first = archives::update(now.updates);
     crate::developer_ffi::fc_dev_update();
     tape::observe();
@@ -258,7 +255,7 @@ pub(crate) fn world_update() {
         if now.updates % 8 == 1 {
             archives::audio(c"sample");
         }
-        crate::observation_ffi::events::fc_trace_world(now.updates, first.into());
+        crate::observation_ffi::events::trace_world(now.updates, first);
     }
 }
 
@@ -314,7 +311,7 @@ pub(crate) fn check_format() {
 
 pub(crate) fn shutdown(code: i32) {
     let normal = state().exit.filter(|_| code == 0);
-    if normal.is_none() && capture::fc_capture_active() {
+    if normal.is_none() && capture::is_open() {
         // Keep a failed recording as a prefix without a playable footer.
         crate::capture_ffi::fc_capture_fail();
     }

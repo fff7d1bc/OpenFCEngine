@@ -2,6 +2,7 @@
 //! ends before gameplay, a panel, the recorder or a renderer can call back.
 use crate::{
     exclusive::State,
+    lifecycle::frame as context,
     mainmenu_ffi,
     mission::{
         flow::frame::SERIAL,
@@ -20,7 +21,6 @@ use crate::{
 use core::ffi::c_void;
 
 #[derive(Clone, Copy)]
-#[repr(C)]
 pub(crate) struct Context {
     pub(crate) id: u32,
     pub(crate) sample: u32,
@@ -28,19 +28,15 @@ pub(crate) struct Context {
     pub(crate) first: u32,
     pub(crate) tick: u32,
     pub(crate) start: u32,
-    pub(crate) live: u8,
-    pub(crate) local: u8,
-    pub(crate) replay: u8,
-    pub(crate) writer: u8,
-    pub(crate) watching: u8,
-    pub(crate) probe: u8,
-    pub(crate) trace: u8,
+    pub(crate) live: bool,
+    pub(crate) local: bool,
+    pub(crate) replay: bool,
+    pub(crate) writer: bool,
+    pub(crate) watching: bool,
+    pub(crate) probe: bool,
+    pub(crate) trace: bool,
 }
 
-fn context() -> Context {
-    // SAFETY: this is a by-value snapshot of the active session.
-    crate::lifecycle::frame()
-}
 fn records<T>(read: impl for<'a> FnOnce(Records<'a>) -> T) -> T {
     // SAFETY: all these callbacks run within the live game-thread context.
     unsafe { enter(read) }
@@ -61,29 +57,24 @@ fn micros() -> u32 {
     (ticks.wrapping_mul(1_000_000) / hz) as u32
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_timing_input() {
+pub(crate) fn input() {
     let us = micros();
     frame(|f| f.sample(us));
 }
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_timing_update(sample: u32, first: i32) {
+pub(crate) fn update(sample: u32, first: bool) {
     let us = micros();
-    frame(|f| f.step(sample, us, first != 0));
+    frame(|f| f.step(sample, us, first));
 }
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_timing_break() {
+pub(crate) fn pause() {
     frame(|f| f.visit.timing.pause());
 }
 
-#[repr(C)]
 pub(crate) struct Totals {
     pub(crate) submitted: u32,
     pub(crate) slowest: u32,
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_timing_end(id: u32) -> Totals {
+pub(crate) fn end_visit(id: u32) -> Totals {
     let v = frame(|f| core::mem::take(&mut f.visit));
     v.timing.report(id);
     v.output.report(id);
@@ -93,8 +84,8 @@ pub(crate) extern "C" fn fc_timing_end(id: u32) -> Totals {
     }
 }
 
-fn summary(c: Context) {
-    if c.probe == 0 {
+fn report(c: Context) {
+    if !c.probe {
         crate::clock_ffi::report_waits();
     }
     let (ticks, rendered) = frame(|f| (f.ticks, f.rendered));
@@ -105,9 +96,8 @@ fn summary(c: Context) {
     );
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_timing_summary() {
-    summary(context());
+pub(crate) fn summary() {
+    report(context());
 }
 
 pub(crate) fn draw(head: u32) {
@@ -116,10 +106,10 @@ pub(crate) fn draw(head: u32) {
     }
     let us = micros();
     let c = context();
-    let trace = (c.trace != 0).then_some(if c.live != 0 { c.id } else { 0 });
+    let trace = c.trace.then_some(if c.live { c.id } else { 0 });
     frame(|f| f.draw(us, c.update, trace));
     // Bookmarks count published inputs even when the map stops the world.
-    scene::frame::draw(head, if c.replay != 0 { c.tick } else { c.update });
+    scene::frame::draw(head, if c.replay { c.tick } else { c.update });
     let us = micros();
     frame(|f| f.stages.scene = us);
 }
@@ -157,7 +147,7 @@ pub(crate) fn unlock() {
         }
         let c = context();
         let comparing = scene::compare_pending();
-        if !comparing && c.writer == 0 && c.watching == 0 {
+        if !comparing && !c.writer && !c.watching {
             return;
         }
         let pixels = r.packet(back, 1280 * 480);
@@ -166,8 +156,8 @@ pub(crate) fn unlock() {
             // SAFETY: a full RGB565 image is present until the next display operation.
             unsafe { scene::pixels::compare_hold(pixels, r.u32(SERIAL)) };
         }
-        if c.writer != 0 || c.watching != 0 {
-            let elapsed = if c.writer != 0 {
+        if c.writer || c.watching {
+            let elapsed = if c.writer {
                 micros().wrapping_sub(frame(|f| f.stages.update))
             } else {
                 0
@@ -184,21 +174,18 @@ pub(crate) fn present() {
         return;
     }
     let c = context();
-    let requested = c.probe == 0
-        && c.local != 0
+    let requested = !c.probe
+        && c.local
         && frame(|f| f.pending && f.visit.timing.updated(c.sample))
         && !mainmenu_ffi::modal()
         && scene::play_ready(c.update);
     let due = frame(|f| f.request(requested));
     if due {
-        summary(c);
+        report(c);
     }
 }
 
-#[repr(C)]
-#[derive(Default)]
 pub(crate) struct Delivery {
-    pub(crate) playable: u32,
     pub(crate) gap_us: u32,
     pub(crate) update_draw_us: u32,
     pub(crate) draw_submit_us: u32,
@@ -213,22 +200,21 @@ fn focused() -> bool {
     !w.is_null() && unsafe { SDL_GetWindowFlags(w) } & (INPUT | HIDDEN | MINIMIZED) == INPUT
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_timing_submit(valid: i32, classic: i32, delta: u32) -> Delivery {
+pub(crate) fn submit(valid: bool, classic: bool, delta: u32) -> Option<Delivery> {
     let c = context();
     let (pending, previous, updated) = frame(|f| {
         let v = &f.visit.timing;
         (f.pending, v.last, v.updated(c.sample))
     });
-    let playable = pending && c.local != 0 && valid != 0;
+    let playable = pending && c.local && valid;
     let world = playable && updated;
-    let tape = if c.writer != 0 { c.tick } else { 0 };
+    let tape = if c.writer { c.tick } else { 0 };
     if pending {
         let us = micros();
         let phase = records(|r| r.u32(PHASE));
         let first = frame(|f| {
             let v = &mut f.visit.timing;
-            if c.live == 0 {
+            if !c.live {
                 return false;
             }
             let turn = c.update.wrapping_sub(c.first).wrapping_add(1);
@@ -243,7 +229,7 @@ pub(crate) extern "C" fn fc_timing_submit(valid: i32, classic: i32, delta: u32) 
                 (sdl_ffi::ticks() as u32).wrapping_sub(c.start)
             );
         }
-        frame(|f| f.submit(us, c.update, phase, c.trace != 0));
+        frame(|f| f.submit(us, c.update, phase, c.trace));
     }
     let focus = world && focused();
     frame(|f| {
@@ -252,13 +238,12 @@ pub(crate) extern "C" fn fc_timing_submit(valid: i32, classic: i32, delta: u32) 
             update: c.update,
             tape,
             delta,
-            hd: classic == 0,
+            hd: !classic,
             stages: f.stages,
             hook: last,
         });
         f.measure(playable, submit, previous, focus);
-        Delivery {
-            playable: playable.into(),
+        playable.then_some(Delivery {
             gap_us: if previous != 0 {
                 last.wrapping_sub(previous)
             } else {
@@ -266,7 +251,7 @@ pub(crate) extern "C" fn fc_timing_submit(valid: i32, classic: i32, delta: u32) 
             },
             update_draw_us: f.visit.timing.update_draw_us,
             draw_submit_us: last.wrapping_sub(f.stages.draw),
-        }
+        })
     })
 }
 

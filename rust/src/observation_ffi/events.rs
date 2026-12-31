@@ -7,7 +7,9 @@ use crate::{
     mission::phase::PHASE,
     observation::contacts::{self, Contacts},
     records::{self, Records},
-    regions, sdl_ffi,
+    regions,
+    render_ffi::wide,
+    sdl_ffi,
 };
 
 struct Journal {
@@ -34,24 +36,10 @@ fn with<T>(f: impl FnOnce(&mut Journal) -> T) -> T {
     JOURNAL.try_with(f).expect("nested recording event")
 }
 
-#[cfg(not(feature = "module-tests"))]
-fn auxiliary() -> bool {
-    crate::render_ffi::wide::running()
-}
-#[cfg(feature = "module-tests")]
-fn auxiliary() -> bool {
-    unsafe extern "C" {
-        fn fc_wide_running() -> i32;
-    }
-    // SAFETY: this reads the current pass without rendering or pumping events.
-    unsafe { fc_wide_running() != 0 }
-}
-
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_record_events(tick: u32, writing: i32, pads: i32) {
+pub(crate) fn record(tick: u32, writing: bool, pads: bool) {
     with(|log| {
-        log.capture = (writing != 0).then_some(tick);
-        log.pads = pads != 0;
+        log.capture = writing.then_some(tick);
+        log.pads = pads;
         if tick == 0 {
             log.player = 0;
         }
@@ -74,7 +62,7 @@ pub(crate) fn encounter(r: Records<'_>, region: u32, actor: Actor) {
 }
 
 pub(crate) fn script(r: Records<'_>, program: u32, actor: u32) {
-    if !with(|j| j.contacts.watching(program)) || auxiliary() {
+    if !with(|j| j.contacts.watching(program)) || wide::running() {
         return;
     }
     let (candidate, trace, tick, player) = with(|j| {
@@ -105,7 +93,7 @@ pub(crate) fn script(r: Records<'_>, program: u32, actor: u32) {
 
 fn pad_capture() -> Option<(u32, u32)> {
     let pair = with(|j| j.capture.filter(|_| j.pads).map(|tick| (tick, j.player)))?;
-    (!auxiliary()).then_some(pair)
+    (!wide::running()).then_some(pair)
 }
 
 pub(crate) fn pad(r: Records<'_>, device: u32, entrant: u32) {
@@ -165,9 +153,8 @@ fn actor(r: Records<'_>, role: &str, key: u32, update: u32, origin: u32) {
     );
 }
 
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) extern "C" fn fc_trace_world(update: u32, loaded: i32) {
-    let first = loaded != 0 || update == 1;
+pub(crate) fn trace_world(update: u32, loaded: bool) {
+    let first = loaded || update == 1;
     let origin = with(|j| {
         if first {
             j.contacts = Contacts::NEW;
@@ -219,7 +206,7 @@ pub(crate) fn animated(r: Records<'_>, key: u32) {
         with(|j| (j.tracing && j.updates % 4 == 1).then_some((j.updates, j.origin)))
         && key != 0
         && r.u8(key + 22) == class::ANIMATED
-        && !auxiliary()
+        && !wide::running()
     {
         actor(r, "unit", key, update, origin);
     }
@@ -227,7 +214,7 @@ pub(crate) fn animated(r: Records<'_>, key: u32) {
 
 pub(crate) fn marker(r: Records<'_>, key: u32) {
     let Some(a) = Actor::at(key) else { return };
-    if !with(|j| j.tracing) || auxiliary() {
+    if !with(|j| j.tracing) || wide::running() {
         return;
     }
     let flags = r.u32(key + 164);
@@ -272,7 +259,6 @@ pub(crate) fn assist(id: u32) -> bool {
     true
 }
 
-#[cfg(not(feature = "module-tests"))]
 pub(crate) fn shortcut(player: u32, digits: u32) {
     if let Some(tick) = with(|j| j.capture) {
         crate::capture_ffi::push(

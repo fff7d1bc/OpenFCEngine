@@ -117,7 +117,7 @@ fn close() {
 fn finish(code: i32) {
     lifecycle::shutdown(code);
     close();
-    timing::fc_timing_summary();
+    timing::summary();
     // A close can bypass the mission sweep. Release pilots before pages.
     crate::bindings::fc_rs_players_shutdown();
     crate::records::storage::end();
@@ -179,7 +179,7 @@ fn run(args: &[&CStr], title: &CStr) -> i32 {
     {
         return 65;
     }
-    crate::capture_ffi::active::fc_record_launch(replay, probe && probe::forced());
+    crate::capture_ffi::active::launch(replay, probe && probe::forced());
     crate::log!("OpenFCEngine. probe={}, software RGB565.", probe as u8);
     // SAFETY: SDL_main has supplied the arguments on the process main thread.
     unsafe {

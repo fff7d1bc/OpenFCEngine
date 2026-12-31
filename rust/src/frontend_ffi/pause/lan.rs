@@ -38,7 +38,7 @@ impl Updating for Menu {
         } else {
             "RETURN TO LOBBY BRINGS BOTH PILOTS BACK."
         };
-        let recording = recording();
+        let recording = recording::status();
         self.recording = recording == 1;
         let notice = match recording {
             1 => self.notice,

@@ -18,7 +18,6 @@ use Command::*;
 #[cfg(not(feature = "module-tests"))]
 mod lan;
 
-use recording::fc_record_status as recording;
 fn assist(command: Command) -> bool {
     crate::lifecycle::assist(command as u32)
 }
@@ -136,14 +135,14 @@ fn assists(pa: bool) {
 
 fn tools() {
     let hint = c"CHANGES APPLY TO THE NEXT MISSION OR RETRY.";
-    let mut message = if recording() == 1 {
+    let mut message = if recording::status() == 1 {
         c"TOGGLES RESET WHEN YOU LEAVE THE MISSION."
     } else {
         hint
     };
     let mut focus = 0;
     loop {
-        let active = recording() == 1;
+        let active = recording::status() == 1;
         let record = Text::<40>::new(format_args!(
             "RECORD MATCHES    {}",
             editor::record_label(policy())
@@ -171,7 +170,7 @@ fn tools() {
             2 if active => {
                 // SAFETY: the recorder owns this visit and validates the tick.
                 crate::lifecycle::bookmark();
-                message = if recording() == 1 {
+                message = if recording::status() == 1 {
                     c"BOOKMARK ADDED TO THIS RECORDING."
                 } else {
                     c"RECORDING FAILED."
@@ -196,7 +195,7 @@ fn tools() {
 }
 
 fn caption() -> Text<304> {
-    let status = recording();
+    let status = recording::status();
     let body = if custom() && records(|r| r.u8(PLAYERS) != 1) {
         "RECORDING REQUIRES ONE PLAYER."
     } else if status < 0 {

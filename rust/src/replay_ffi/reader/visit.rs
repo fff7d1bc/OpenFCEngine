@@ -22,10 +22,7 @@ use crate::{
     viewer::session as viewer,
 };
 use alloc::ffi::CString;
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
+use core::ffi::{CStr, c_char};
 
 #[path = "visit/control.rs"]
 mod control;
@@ -96,7 +93,7 @@ impl Tape {
     }
 
     fn running(&self) -> bool {
-        self.reader.running(capture::fc_capture_active())
+        self.reader.running(capture::is_open())
     }
 
     fn begin(&mut self) {
@@ -199,7 +196,7 @@ pub(crate) fn begin() {
         if v.opening.is_none()
             && !v.running()
             && v.reader.finished == 0
-            && (v.replay() || capture::fc_record_enabled())
+            && (v.replay() || capture::enabled())
             && (chooser::fc_custom_active() == 0 || players() == 1)
         {
             v.begin();
@@ -224,8 +221,8 @@ pub(crate) fn open(
         let custom = chooser::fc_custom_active() != 0;
         if !replay {
             // Preserve a disk failure for the rest of the affected visit.
-            capture::fc_clear_record_error();
-            if !capture::fc_record_enabled() {
+            capture::clear_error();
+            if !capture::enabled() {
                 return;
             }
             if custom && players() != 1 {
@@ -291,7 +288,7 @@ pub(crate) fn confirm_launch() {
 impl Tape {
     fn start_recording(&mut self, opening: Opening) {
         let replay = self.replay();
-        if !viewer::watching() && !capture::fc_start_recording(opening.id, opening.retain) {
+        if !viewer::watching() && !capture::start(opening.id, opening.retain) {
             self.inputs = Inputs::default();
             crate::log!("recording failed to open");
             if replay {
@@ -325,10 +322,8 @@ impl Tape {
         if replay {
             self.reader.started = 1;
         }
-        let source = replay.then_some(&self.reader.record);
-        // SAFETY: the validated header is immutable during batch setup.
-        unsafe { loading::fc_start_recorded_load(source.map_or(ptr::null(), ptr::from_ref)) };
-        events::fc_record_events(0, capture::fc_capture_active().into(), header.pads.into());
+        loading::begin(replay.then_some(&self.reader.record));
+        events::record(0, capture::is_open(), header.pads);
     }
 }
 
@@ -373,18 +368,18 @@ pub(crate) fn close(reason: &CStr, success: bool) {
             }
         }
         if tick == 0 {
-            loading::fc_end_recorded_load();
+            loading::finish();
         }
         let action = reason.to_str().expect("ASCII visit outcome");
         let pause = if v.closed_paused { " pause=1" } else { "" };
         push(b'Z', format_args!("tick={tick} reason={action}{pause}"));
-        capture::fc_end_recording();
-        events::fc_record_events(0, 0, 0);
+        capture::finish();
+        events::record(0, false, false);
         v.discard_pending();
         v.inputs.timed = 0;
         v.inputs.publishing = 0;
         if replay {
-            if capture::fc_record_status() < 0 {
+            if capture::status() < 0 {
                 fatal(c"replay comparison log failed");
             }
             if v.reader.close_posted != 0 {
