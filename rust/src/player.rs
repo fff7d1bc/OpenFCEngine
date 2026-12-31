@@ -9,6 +9,7 @@ use crate::actors::{
 use crate::flight::STATE as CAPTAIN_STATE;
 use crate::lifetime::{Error, Pilot, Turn};
 use crate::mission::Result;
+use crate::mission::assault::{Counter, Scorecard};
 use crate::mission::phase::ASSAULT;
 use crate::records::Records;
 use crate::recovery;
@@ -22,11 +23,6 @@ use crate::mission::phase::{LEAVE, PHASE};
 
 const HIDDEN: u32 = 0x00800000;
 const CAPTAIN_COUNTDOWN: u32 = 24;
-const CAPTAIN_KILLS: u32 = 60;
-
-const KILLS: u32 = 20;
-const LOSSES: u32 = 22;
-const FIRST_LOSS: u32 = 32;
 const BOOSTS: u32 = 138;
 const PLAYER_BYTES: usize = setup::BLOCK_BYTES as usize;
 
@@ -120,18 +116,14 @@ impl<'call> Player<'call> {
         Ok(())
     }
 
-    fn increment(self, field: u32) {
-        self.records
-            .set_u16(field, self.records.u16(field).wrapping_add(1));
-    }
-
     fn count_loss(self) -> Result<()> {
         let r = self.records;
         let profile = self.pilot.block();
-        if r.u32(profile + FIRST_LOSS) == 0 {
-            r.set_u32(profile + FIRST_LOSS, r.u32(CLOCK));
+        let card = Scorecard::pilot(profile);
+        if r.u32(card.first_death()) == 0 {
+            r.set_u32(card.first_death(), r.u32(CLOCK));
         }
-        self.increment(profile + LOSSES);
+        card.increment(r, Counter::Deaths);
 
         // A tagged indirect hit can belong to the opposing pilot or captain.
         let Some(killer) = self.body.killer(r) else {
@@ -156,11 +148,11 @@ impl<'call> Player<'call> {
         if first == second {
             if solo {
                 let brain = self.key(r.u32(opponent + CAPTAIN_STATE), 62)?;
-                self.increment(brain + CAPTAIN_KILLS);
+                Scorecard::captain(brain).increment(r, Counter::Kills);
                 r.set_u16(brain + CAPTAIN_COUNTDOWN, 0);
             } else {
                 let player = self.key(r.u32(opponent + PROFILE), PLAYER_BYTES)?;
-                self.increment(player + KILLS);
+                Scorecard::pilot(player).increment(r, Counter::Kills);
             }
         }
         Ok(())

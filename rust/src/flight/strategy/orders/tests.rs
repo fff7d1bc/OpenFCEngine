@@ -138,6 +138,8 @@ fn patrol_pays_before_testing_ground_capacity_and_accepts_exact_funds() {
 
 #[test]
 fn all_levels_and_both_patrol_policies_respect_live_category_counts() {
+    const RELEASED: u32 = 48;
+    const ADMITTED: u32 = 50;
     captain(|plane| {
         let r = plane.r;
         for level in 0..10 {

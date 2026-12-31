@@ -10,9 +10,10 @@ use crate::movement::drive::Motion;
 use crate::records::Records;
 use crate::{actors_ffi, contacts, movement_ffi, targeting, terrain_ffi, weapons_ffi, world};
 
-use crate::mission::{assault::Account, phase::PLAY};
-const FIRST_OUTPOST: u32 = 36;
-const FORM_TIME: u32 = 40;
+use crate::mission::{
+    assault::{Account, Scorecard},
+    phase::PLAY,
+};
 const LOSS_MARKER: u32 = 222;
 
 /// The caller test can substitute the neighboring systems to change the
@@ -98,13 +99,12 @@ impl Player<'_> {
     fn record_time(self, slot: i8, elapsed: u32) {
         let r = self.records;
         let player = self.pilot.block();
-        let form = r.u8(player + FORM) as i8 as u32;
-        let field = (player + FORM_TIME).wrapping_add(form << 2);
+        let form = r.u8(player + FORM) as i8;
+        let field = Scorecard::form_clock(player, form);
         r.set_u32(field, r.u32(field).wrapping_add(elapsed));
-        if r.u32(player + FIRST_OUTPOST) == 0
-            && r.u32(Account::Outposts.at(r.u32(SESSION), slot)) as i32 > 0
-        {
-            r.set_u32(player + FIRST_OUTPOST, r.u32(CLOCK));
+        let first = Scorecard::pilot(player).first_outpost();
+        if r.u32(first) == 0 && r.u32(Account::Outposts.at(r.u32(SESSION), slot)) as i32 > 0 {
+            r.set_u32(first, r.u32(CLOCK));
         }
     }
 

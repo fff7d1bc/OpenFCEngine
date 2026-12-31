@@ -7,6 +7,7 @@ const ORDER: u32 = 0x4b0200;
 const UNIT: u32 = 0x4b0300;
 const CPU: u32 = 0x4b0400;
 const STATE: u32 = 0x4b0600;
+const CPU_COUNTERS: u32 = 40;
 const FIRST: u32 = 0x4b0800;
 const SECOND: u32 = 0x4b0a00;
 const BLUE: u32 = 0x4b0c00;

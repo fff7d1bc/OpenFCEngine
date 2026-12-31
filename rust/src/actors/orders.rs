@@ -6,6 +6,7 @@ use crate::actors::SESSION_MODE as MODE;
 use crate::actors::fields::TEAM as ACTOR_TEAM;
 use crate::actors::pilots::BLOCK as PROFILE;
 use crate::flight::STATE as CAPTAIN_STATE;
+use crate::mission::assault::{Counter, Scorecard, Unit};
 use crate::mission::phase::ASSAULT;
 
 pub mod spawns;
@@ -27,7 +28,6 @@ const TEAM: u32 = 28;
 const KIND: u32 = 29;
 
 const COUNTDOWN: u32 = 24;
-const CPU_COUNTERS: u32 = 40;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Credit {
@@ -73,14 +73,15 @@ fn account(r: Records<'_>, template: u32, credit: Credit) {
         Owner::Captain => 0,
         Owner::Pilot(actor) => r.u32(actor.key() + PROFILE),
     };
-    let kind = r.u8(template + KIND);
-    if !(1..=4).contains(&kind) {
+    let Some(unit) = Unit::from_template(r.u8(template + KIND)) else {
         return;
-    }
-    let category = 4 * u32::from(kind - 1);
-    let offset = category + if credit == Credit::Created { 2 } else { 0 };
+    };
+    let counter = match credit {
+        Credit::Created => Counter::Created(unit),
+        Credit::Released => Counter::Released(unit),
+    };
     if pilot != 0 {
-        increment(r, pilot + offset);
+        Scorecard::pilot(pilot).increment(r, counter);
         // Losing a player unit prompts a fresh strategy decision. The
         // captain's weapon and movement targets remain undisturbed.
         if credit == Credit::Released
@@ -91,7 +92,7 @@ fn account(r: Records<'_>, template: u32, credit: Credit) {
         }
     } else if let Some(cpu) = captain {
         let state = r.u32(cpu.key() + CAPTAIN_STATE);
-        increment(r, state + CPU_COUNTERS + offset);
+        Scorecard::captain(state).increment(r, counter);
     }
 }
 

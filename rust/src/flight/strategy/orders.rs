@@ -4,7 +4,7 @@ use super::{Aircraft, Choice::*, DEFEND, ESCORT, HOME, LEVEL, OTHER_TEAM, PATROL
 use crate::{
     actors::CLOCK,
     flight::{CAPTAIN_ACTOR, POLICY, STATE},
-    mission::assault::{Account, Force, POST_OWNERS as OUTPOSTS},
+    mission::assault::{Account, Counter, Force, POST_OWNERS as OUTPOSTS, Scorecard, Unit},
 };
 
 const POINTS: u32 = Account::Funds.offset(1);
@@ -18,9 +18,6 @@ const POST_QUEUE: u32 = 192;
 const POST_PRICE: u32 = 30;
 const SPECIAL_PRICE: u32 = 50;
 const LIMIT: i32 = 20;
-const CLAIM_CLOCK: u32 = 76;
-const RELEASED: u32 = 48;
-const ADMITTED: u32 = 50;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Order {
@@ -132,7 +129,8 @@ impl Aircraft<'_> {
             if self.field(CAPTAIN_POSTS) == 0 {
                 let controller = r.u32(CAPTAIN_ACTOR);
                 let now = r.u32(CLOCK);
-                r.set_u32(r.u32(controller + STATE) + CLAIM_CLOCK, now);
+                let card = Scorecard::captain(r.u32(controller + STATE));
+                r.set_u32(card.first_outpost(), now);
             }
             r.set_u32(self.session() + post, self.team().into());
             self.debit(POST_PRICE);
@@ -170,10 +168,16 @@ impl Aircraft<'_> {
             1 => self.amount(LEVEL) < 8,
             _ => false,
         };
-        // Category three tracks admitted Dreadnoughts and releases.
-        // Paying for one leaves these two counters unchanged.
-        if !bypass && (missed || self.r.u16(state + ADMITTED) <= self.r.u16(state + RELEASED)) {
-            return false;
+        // Paying for a Dreadnought leaves these counters unchanged until
+        // a mission script admits the spawn.
+        if !bypass {
+            let card = Scorecard::captain(state);
+            if missed
+                || card.count(self.r, Counter::Created(Unit::Dreadnought))
+                    <= card.count(self.r, Counter::Released(Unit::Dreadnought))
+            {
+                return false;
+            }
         }
         self.amount(LEVEL).wrapping_add(6) <= capacity(self.amount(GROUND))
     }

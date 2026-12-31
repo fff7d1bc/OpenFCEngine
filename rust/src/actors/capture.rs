@@ -5,7 +5,7 @@ use crate::actors::fields;
 use crate::actors::fields::{EVENT_SCRIPT as SCRIPT, TEAM, U_SHIFT as UV};
 use crate::flight::STATE;
 use crate::geometry::distance2;
-use crate::mission::assault::Account;
+use crate::mission::assault::{Account, Counter, Scorecard};
 #[cfg(test)]
 mod tests;
 use super::{Actor, Records, SESSION, by_id, class, pilots};
@@ -20,10 +20,6 @@ const EVENT: u32 = 224;
 fn add_point(r: Records<'_>, account: Account, index: i8) {
     let key = account.at(r.u32(SESSION), index);
     r.set_u32(key, r.u32(key).wrapping_add(1));
-}
-
-fn add_count(r: Records<'_>, key: u32) {
-    r.set_u16(key, r.u16(key).wrapping_add(1));
 }
 
 fn player(r: Records<'_>, slot: u32) -> u32 {
@@ -112,7 +108,7 @@ fn credit(r: Records<'_>, owner: Actor, team: u8) {
     let captain = r.u32(CAPTAIN);
     if r.u32(PLAYER_COUNT) == 1 && captain != 0 && r.u8(captain + TEAM) == team {
         award_captain(r);
-        add_count(r, r.u32(r.u32(CAPTAIN) + STATE) + 58);
+        Scorecard::captain(r.u32(r.u32(CAPTAIN) + STATE)).increment(r, Counter::TurretsClaimed);
         r.set_u16(r.u32(r.u32(CAPTAIN) + STATE) + 24, 0);
         if owner.number(r) & 0x3fff == r.u16(r.u32(CAPTAIN) + 20) {
             r.set_u32(r.u32(SESSION) + EVENT, 6);
@@ -125,7 +121,7 @@ fn credit(r: Records<'_>, owner: Actor, team: u8) {
         let pilot = r.player_key(slot);
         if pilot != 0 && r.u8(pilot + TEAM) == team {
             award_player(r, slot);
-            add_count(r, player(r, slot) + 18);
+            Scorecard::pilot(player(r, slot)).increment(r, Counter::TurretsClaimed);
         }
     }
 }
@@ -167,10 +163,10 @@ fn release_to_players(r: Records<'_>, team: u8) {
         award_player(r, slot);
         let rival = r.u32(CAPTAIN);
         if rival != 0 {
-            add_count(r, r.u32(rival + STATE) + 56);
+            Scorecard::captain(r.u32(rival + STATE)).increment(r, Counter::TurretsLost);
             r.set_u32(r.u32(SESSION) + EVENT, 8);
         } else {
-            add_count(r, player(r, slot ^ 1) + 16);
+            Scorecard::pilot(player(r, slot ^ 1)).increment(r, Counter::TurretsLost);
         }
     }
 }
@@ -189,7 +185,7 @@ pub fn release(r: Records<'_>, point: Actor) {
         return release_to_players(r, team);
     }
     award_captain(r);
-    add_count(r, player(r, 0) + 16);
+    Scorecard::pilot(player(r, 0)).increment(r, Counter::TurretsLost);
     r.set_u16(r.u32(r.u32(CAPTAIN) + STATE) + 24, 0);
     // Even an untagged zero requests a lookup in this path.
     let saved = r.u32(point.key() + fields::KILLER) & 0x3fff_ffff;

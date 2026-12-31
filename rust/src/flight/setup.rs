@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     geometry::{facing, sincos},
-    mission::assault::{Account, Force, POST_OWNERS},
+    mission::assault::{Account, Force, POST_OWNERS, Scorecard},
     weapons::cadence,
 };
 
@@ -254,7 +254,8 @@ impl Aircraft<'_> {
         crate::module_tests::flight::initial_goal(self.actor);
         self.refresh_goal();
         let state = self.state();
-        r.clear(state + 40, (FIRST_GUN - 40) as usize);
+        let start = Scorecard::CAPTAIN_OFFSET;
+        r.clear(state + start, (FIRST_GUN - start) as usize);
         r.set_u32(CAPTAIN_ACTOR, a);
         vitals::reset(r, state + METER);
         vitals::initialize(r, self.state() + METER, self.half(28), self.half(30));

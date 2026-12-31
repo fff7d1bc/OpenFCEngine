@@ -11,6 +11,7 @@ use crate::actors::{
     fields::{HEALTH, MAX_HEALTH},
     pickups, pilots, roster,
 };
+use crate::mission::assault::{Counter, Scorecard};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Recovery {
@@ -174,18 +175,16 @@ impl Aircraft<'_> {
         let selector = self.actor.effect_selector(r);
         r.set_u16(a + HEALTH, u16::MAX);
         world.impact(self.actor, selector, mask.into());
-        let first = self.state() + 72;
+        let first = Scorecard::captain(self.state()).first_death();
         if r.u32(first) == 0 {
             r.set_u32(first, r.u32(CLOCK));
         }
-        let losses = self.state() + 62;
-        r.set_u16(losses, r.u16(losses).wrapping_add(1));
+        Scorecard::captain(self.state()).increment(r, Counter::Deaths);
         if let Some(source) = self.actor.killer(r)
             && let Some(player) = Actor::at(r.player_key(0))
             && source.number(r) & 0x3fff == player.number(r)
         {
-            let score = r.u32(player.key() + pilots::BLOCK) + 20;
-            r.set_u16(score, r.u16(score).wrapping_add(1));
+            Scorecard::pilot(r.u32(player.key() + pilots::BLOCK)).increment(r, Counter::Kills);
         }
         let program = r.u32(a + 152);
         if program != 0 {

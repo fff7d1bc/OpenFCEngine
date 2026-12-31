@@ -8,7 +8,7 @@ use crate::{
     input::Latch,
     mission::phase::LEAVE,
     mission::{
-        assault::Account,
+        assault::{Account, Scorecard},
         level::{RESULTS, ROLE},
         phase::{BOARD, RELOAD},
     },
@@ -30,12 +30,15 @@ pub(crate) fn statistics(r: Records<'_>) -> impl Iterator<Item = u32> {
 }
 
 fn value(r: Records<'_>, pilot: u32, key: u32) -> u32 {
-    let captain = || r.u32(r.u32(CAPTAIN) + 308);
-    match key {
-        0..=11 => {
-            let base = if pilot != 0 { pilot } else { captain() + 40 };
-            u32::from(r.u16(base + 2 * key))
+    let card = || {
+        if pilot != 0 {
+            Scorecard::pilot(pilot)
+        } else {
+            Scorecard::captain(r.u32(r.u32(CAPTAIN) + crate::flight::STATE))
         }
+    };
+    match key {
+        0..=11 => u32::from(card().column(r, key)),
         12..=14 => {
             let side = if pilot != 0 {
                 r.u8(pilot + SLOT_INDEX) as i8
@@ -49,16 +52,21 @@ fn value(r: Records<'_>, pilot: u32, key: u32) -> u32 {
             };
             r.u32(account.at(r.u32(SESSION), side))
         }
-        15..=18 if pilot != 0 => r.u32(pilot + 4 * key - 28),
-        15 | 16 => r.u32(captain() + 4 * key + 12),
+        15 => r.u32(card().first_death()),
+        16 => r.u32(card().first_outpost()),
+        17 | 18 if pilot != 0 => r.u32(Scorecard::form_clock(pilot, (key - 17) as i8)),
         17 | 18 => 0,
         _ => {
+            // Both pilots report their own total. Sky Captain borrows
+            // the first pilot's total, with neither individual form time.
             let owner = if pilot != 0 {
                 pilot
             } else {
                 player(r, r.player_key(0))
             };
-            r.u32(owner + 40).wrapping_add(r.u32(owner + 44))
+            let walker = r.u32(Scorecard::form_clock(owner, 0));
+            let hovercraft = r.u32(Scorecard::form_clock(owner, 1));
+            walker.wrapping_add(hovercraft)
         }
     }
 }

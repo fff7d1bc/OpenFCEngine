@@ -41,7 +41,7 @@ pub fn assign(r: Records<'_>, body: Actor, block: u32) {
     r.set_u32(body.key() + PROFILE, block);
     // Only the statistics prefix is cleared here. The remaining fields
     // are initialized in the order in which the body acquires services.
-    for offset in (0..48).step_by(4) {
+    for offset in (0..ACTIONS).step_by(4) {
         r.set_u32(block + offset, 0);
     }
 }
