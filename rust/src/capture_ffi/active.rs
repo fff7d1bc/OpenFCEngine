@@ -11,11 +11,6 @@ struct Recorder {
     output: Option<Writer>,
 }
 
-// SAFETY: the recorder is installed and removed on the game thread.
-// While active it owns the join handle. Only the worker accesses the file
-// between startup and join, and it owns its own copy of the arguments.
-unsafe impl Send for Recorder {}
-
 static RECORDER: State<Recorder> = State::new(Recorder {
     choice: Choice::Off,
     playback: false,

@@ -1,7 +1,7 @@
 //! One request can be in flight. Semaphores separate file access from
 //! collection. The synchronous fallback publishes the same completed batch.
 use super::reader::BATCH;
-use crate::{exclusive::State, game_files_ffi::archive, worker_ffi};
+use crate::{exclusive::State, game_files_ffi::archive, worker_ffi::Thread};
 use core::{ffi::c_void, ptr::NonNull};
 
 type Handle = *mut c_void;
@@ -31,7 +31,7 @@ impl Drop for Semaphore {
 }
 
 struct Worker {
-    thread: NonNull<c_void>,
+    thread: Thread,
     ready: Semaphore,
     complete: Semaphore,
 }
@@ -106,7 +106,7 @@ impl Worker {
         let ready = Semaphore::new()?;
         let complete = Semaphore::new()?;
         // SAFETY: stop signals and joins before either semaphore can drop.
-        let thread = NonNull::new(unsafe { worker_ffi::start(run, c"archive", ready.handle()) })?;
+        let thread = unsafe { Thread::start(run, c"archive", ready.handle())? };
         Some(Self {
             thread,
             ready,
@@ -189,9 +189,7 @@ pub fn stop() {
     if let Some(worker) = READER.try_with(|r| r.worker.take()).unwrap() {
         // SAFETY: the mailbox is now empty. One final signal lets the
         // worker terminate before either semaphore is destroyed.
-        unsafe {
-            SDL_SignalSemaphore(worker.ready.handle());
-            worker_ffi::join(worker.thread.as_ptr());
-        }
+        unsafe { SDL_SignalSemaphore(worker.ready.handle()) };
+        worker.thread.join();
     }
 }

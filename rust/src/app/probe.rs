@@ -113,13 +113,10 @@ pub(super) fn configure(playback: bool) -> Option<CString> {
     Some(dir)
 }
 
-/// The launch directory never changes after configuration and lives
-/// through the final report. No borrow of the scheduler crosses a callback.
-pub(super) fn dir() -> *const c_char {
-    if !tracing() {
-        return core::ptr::null();
-    }
-    with(|q| q.dir.as_ptr())
+/// Copy the directory only when saving a diagnostic image or report.
+/// The scheduler is free to handle callbacks as soon as the copy is made.
+pub(crate) fn directory() -> Option<CString> {
+    tracing().then(|| with(|q| q.dir.clone()))
 }
 
 pub(super) fn selected(tick: u32) -> bool {

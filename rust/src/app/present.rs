@@ -24,12 +24,13 @@ impl Image {
     /// The frame callback keeps its pixels readable through this call.
     unsafe fn save(&self, rgb: bool, name: core::fmt::Arguments<'_>) -> bool {
         const XRGB1555: u32 = 0x15130f02;
-        let dir = probe::dir();
-        if dir.is_null() || self.pixels.is_null() {
+        let Some(dir) = probe::directory() else {
+            return false;
+        };
+        if self.pixels.is_null() {
             return false;
         }
-        // SAFETY: the probe owns this terminated directory until exit.
-        let mut path = unsafe { CStr::from_ptr(dir) }.to_bytes().to_vec();
+        let mut path = dir.into_bytes();
         let mut file = [0u8; 32];
         let mut label = crate::stdio::Text(&mut file);
         if label.write_fmt(name).is_err() {
@@ -115,18 +116,8 @@ fn submit(image: &Image, classic: bool, timing: crate::session_ffi::Delivery) {
     } else {
         (adjusted, 1280)
     };
-    let identity = super::identity();
-    // SAFETY: a playable frame passed the layout check. The adjusted view,
-    // paths and identity remain valid for the duration of this submission.
-    unsafe {
-        crate::report_ffi::fc_report_submit(
-            sample,
-            pixels,
-            pitch,
-            probe::dir(),
-            identity.as_ptr().cast(),
-        )
-    }
+    // SAFETY: the source has passed the playable frame layout check.
+    unsafe { crate::report_ffi::submit(sample, pixels, pitch) }
 }
 
 pub(crate) unsafe fn frame(pixels: *const u8, width: i32, height: i32, pitch: i32, bpp: i32) {

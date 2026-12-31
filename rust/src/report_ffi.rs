@@ -6,12 +6,9 @@ use crate::{
     profile::settings::user_texture,
     render_ffi::presentation,
     report::{Display, Live, Request, Sample, Visit},
+    worker_ffi::Thread,
 };
-use core::{
-    ffi::{CStr, c_char, c_void},
-    ptr::NonNull,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use core::ffi::{CStr, c_char};
 use files::{Frame, Job, Target};
 
 unsafe extern "C" {
@@ -19,15 +16,12 @@ unsafe extern "C" {
 }
 
 struct Writer {
-    thread: NonNull<c_void>,
+    thread: Thread,
     target: Target,
     visit: u32,
     serial: u32,
     tick: u32,
 }
-// SAFETY: SDL permits waiting from another thread. Only the game thread
-// takes this handle and only the single worker can publish DONE.
-unsafe impl Send for Writer {}
 
 struct Session {
     live: Live,
@@ -35,8 +29,6 @@ struct Session {
 }
 
 static SESSION: State<Option<Session>> = State::new(None);
-static HANDOFF: State<Option<Job>> = State::new(None);
-static DONE: AtomicBool = AtomicBool::new(false);
 
 fn session<T>(work: impl FnOnce(&mut Session) -> T) -> T {
     SESSION
@@ -49,26 +41,15 @@ fn session<T>(work: impl FnOnce(&mut Session) -> T) -> T {
         .expect("recursive report update")
 }
 
-extern "C" fn write_report(_arg: *mut c_void) -> i32 {
-    // Creation succeeds and the worker consumes the handoff, or creation
-    // fails and the game thread reclaims the still-owned frame.
-    let job = HANDOFF.try_with(Option::take).unwrap().unwrap();
-    let saved = job.save();
-    DONE.store(true, Ordering::Release);
-    saved.into()
-}
-
 fn reap(wait: bool) {
-    if !wait && !DONE.load(Ordering::Acquire) {
-        return;
-    }
-    let Some(writer) = session(|s| s.writer.take()) else {
-        return;
-    };
-    // SAFETY: taking the sole handle excludes a second join. The worker
-    // owns the snapshot and never attempts to enter the live session.
-    let saved = unsafe { crate::worker_ffi::join(writer.thread.as_ptr()) };
-    DONE.store(false, Ordering::Relaxed);
+    // SDL publishes completion after the callback has relinquished the frame.
+    // Wait outside the session gate, even for an already finished worker.
+    let ready = session(|s| {
+        s.writer
+            .take_if(|writer| wait || writer.thread.is_finished())
+    });
+    let Some(writer) = ready else { return };
+    let saved = writer.thread.join();
     session(|s| s.live.completed(saved != 0));
     writer
         .target
@@ -138,15 +119,7 @@ impl Capture<'_> {
             display,
             picture,
         };
-        HANDOFF.try_with(|cell| *cell = Some(job)).unwrap();
-        // SAFETY: the host applies SDL's target-specific thread entry macro.
-        // On refusal SDL has not started the callback.
-        let Some(thread) = NonNull::new(unsafe {
-            crate::worker_ffi::start(write_report, c"report", core::ptr::null_mut())
-        }) else {
-            drop(HANDOFF.try_with(Option::take).unwrap());
-            return None;
-        };
+        let thread = Thread::spawn(c"report", move || job.save().into())?;
         Some(Writer {
             thread,
             target,
@@ -159,20 +132,21 @@ impl Capture<'_> {
 
 /// A non-null Classic source with a valid pitch must cover 480 rows of
 /// 640 RGB565 pixels. It is read only when a report is accepted.
-pub unsafe fn submit(
-    sample: Sample,
-    px: *const u8,
-    pitch: i32,
-    probe: Option<&CStr>,
-    engine: &CStr,
-    recording: Option<&CStr>,
-) {
+pub(crate) unsafe fn submit(sample: Sample, px: *const u8, pitch: i32) {
     reap(false);
     let (visit, request) =
         session(|s| (s.live.visit.id, s.live.submit(sample, s.writer.is_some())));
     if request == Request::None {
         return;
     }
+    // A new recording can start as soon as the current one closes. Take
+    // this frame's path before the bookmark, even if the worker is busy.
+    let path = (sample.tick != 0)
+        .then(crate::capture_ffi::active::path)
+        .flatten();
+    let recording = path
+        .as_ref()
+        .and_then(|bytes| CStr::from_bytes_until_nul(bytes).ok());
     // A replay bookmark records the player's action even if the previous
     // report is still being written.
     if recording.is_some() {
@@ -183,12 +157,14 @@ pub unsafe fn submit(
         crate::log!("live-report skipped busy id={visit} tick={tick}");
         return;
     };
+    let probe = crate::app::probe_directory();
+    let identity = crate::app::identity();
     let capture = Capture {
         visit,
         serial,
         tick,
-        probe,
-        engine,
+        probe: probe.as_deref(),
+        engine: CStr::from_bytes_until_nul(&identity).expect("engine identity"),
         recording,
     };
     // SAFETY: the capture consumes the source synchronously under the
@@ -198,53 +174,5 @@ pub unsafe fn submit(
     } else {
         session(|s| s.live.start_failed());
         crate::log!("live-report failed id={visit} serial={serial} tick={tick}");
-    }
-}
-
-// Temporary entry points for the session, input and menu owners.
-#[cfg(feature = "module-tests")]
-#[unsafe(no_mangle)]
-extern "C" fn fc_report_cancel() {
-    cancel()
-}
-#[cfg(feature = "module-tests")]
-#[unsafe(no_mangle)]
-extern "C" fn fc_report_finish() {
-    finish()
-}
-#[cfg(feature = "module-tests")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fc_report_visit(id: u32, archive: *const c_char, sha: *const c_char) {
-    // SAFETY: the visit supplies two terminated names, copied immediately.
-    unsafe { visit(id, CStr::from_ptr(archive), CStr::from_ptr(sha)) }
-}
-
-#[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
-pub(crate) unsafe extern "C" fn fc_report_submit(
-    sample: Sample,
-    px: *const u8,
-    pitch: i32,
-    probe: *const c_char,
-    engine: *const c_char,
-) {
-    // Copy the path at submission. Closing a writer after this frame may
-    // immediately start a new one with a different output file.
-    let path = (sample.tick != 0)
-        .then(crate::capture_ffi::active::path)
-        .flatten();
-    let recording = path
-        .as_ref()
-        .and_then(|bytes| CStr::from_bytes_until_nul(bytes).ok());
-    // SAFETY: the submission hook supplies one valid frame and terminated
-    // strings. Null denotes an ordinary launch or a non-recorded visit.
-    unsafe {
-        submit(
-            sample,
-            px,
-            pitch,
-            (!probe.is_null()).then(|| CStr::from_ptr(probe)),
-            CStr::from_ptr(engine),
-            recording,
-        )
     }
 }

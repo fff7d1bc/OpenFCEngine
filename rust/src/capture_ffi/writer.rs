@@ -2,8 +2,7 @@
 //! uses the file from launch until join. Only a successfully closed stream
 //! can be offered for automatic removal.
 use super::{CAPTURE, Drain};
-use crate::{console::report, replay_names::Stamp, stdio::Text};
-use alloc::boxed::Box;
+use crate::{console::report, replay_names::Stamp, stdio::Text, worker_ffi::Thread};
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr,
@@ -21,9 +20,13 @@ struct Task {
     stream: Handle,
 }
 
+// SAFETY: from launch until join, drain alone uses the file. The owner
+// and worker can signal and wait on the semaphore from different threads.
+unsafe impl Send for Task {}
+
 #[repr(C)]
 pub struct Writer {
-    thread: Handle,
+    thread: Option<Thread>,
     task: Task,
     ticket: u64,
     path: [u8; PATH],
@@ -48,10 +51,7 @@ unsafe extern "C" {
     fn fc_retention_close(ticket: u64, file: Handle, path: *const c_char, bytes: u32) -> i32;
 }
 
-unsafe extern "C" fn drain(context: Handle) -> i32 {
-    // SAFETY: the launcher hands this copy to exactly one thread. Take
-    // ownership immediately so the file owner can move during a slow start.
-    let task = *unsafe { Box::from_raw(context.cast::<Task>()) };
+fn drain(task: Task) -> i32 {
     loop {
         // SAFETY: every published slot signals this semaphore. A final
         // signal wakes an idle writer for the close transition.
@@ -78,7 +78,8 @@ impl Writer {
             .and_then(|path| path.to_str().ok())
             .unwrap_or("?")
     }
-    fn finish(&mut self, mut io_error: bool) -> bool {
+    fn finish(&mut self, result: Option<i32>) -> bool {
+        let mut io_error = result.is_some_and(|status| status != 0);
         // SAFETY: called only after the join or a worker startup failure.
         // Query the live handle if flushing lost a buffered batch. The
         // path could already refer to a different file.
@@ -104,7 +105,7 @@ impl Writer {
             }
         };
         let summary = CAPTURE.report(length);
-        let mut failed = io_error || self.thread.is_null() || summary.failed != 0;
+        let mut failed = io_error || result.is_none() || summary.failed != 0;
         // SAFETY: both paths close the handle exactly once. Only the
         // successful Windows path registers the final length for retention.
         let status = unsafe {
@@ -142,7 +143,6 @@ impl Writer {
             summary.bytes,
             i32::from(failed)
         ));
-        self.thread = ptr::null_mut();
         self.task = Task {
             ready: ptr::null_mut(),
             stream: ptr::null_mut(),
@@ -157,7 +157,7 @@ impl Writer {
     pub(super) fn start(visit: u32, retain: bool) -> Option<Self> {
         use crate::replay::catalogue::CURRENT;
         let mut slot = Self {
-            thread: ptr::null_mut(),
+            thread: None,
             task: Task {
                 ready: ptr::null_mut(),
                 stream: ptr::null_mut(),
@@ -233,18 +233,12 @@ impl Writer {
         self.task = Task { ready, stream };
         super::start(ready);
         if !ready.is_null() {
-            let argument = Box::into_raw(Box::new(self.task));
-            // SAFETY: the worker owns this copy on success. Its file and
-            // signal remain live until close joins the worker.
-            self.thread = unsafe { crate::worker_ffi::start(drain, c"capture", argument.cast()) };
-            if self.thread.is_null() {
-                // SAFETY: no thread started, so ownership remains here.
-                unsafe { drop(Box::from_raw(argument)) };
-            }
+            let task = self.task;
+            self.thread = Thread::spawn(c"capture", move || drain(task));
         }
-        if self.thread.is_null() {
+        if self.thread.is_none() {
             super::stop();
-            self.finish(false);
+            self.finish(None);
             return false;
         }
         report(format_args!("recording file={}", self.path()));
@@ -252,14 +246,11 @@ impl Writer {
     }
 
     fn close(&mut self) -> bool {
-        if self.thread.is_null() {
+        let Some(thread) = self.thread.take() else {
             return true;
-        }
+        };
         super::stop();
-        // SAFETY: this writer owns the only join handle. The worker
-        // has its own task and never accesses this writer.
-        let status = unsafe { crate::worker_ffi::join(self.thread) };
-        self.finish(status != 0)
+        self.finish(Some(thread.join()))
     }
 }
 

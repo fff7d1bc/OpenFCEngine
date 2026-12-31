@@ -22,7 +22,7 @@ use core::{
 mod present;
 mod probe;
 pub(crate) use present::{frame, sample_picture};
-pub(crate) use probe::{abort_pause, replay, tracing};
+pub(crate) use probe::{abort_pause, directory as probe_directory, replay, tracing};
 
 static START: AtomicU32 = AtomicU32::new(0);
 static PROBE: AtomicBool = AtomicBool::new(false);
