@@ -97,7 +97,9 @@ impl Session {
                 if s.speech.flags & IMAGE != 0 {
                     s.speech.origin = r.u32(CLOCK).wrapping_sub(INTERVAL);
                 } else {
-                    s.speech.flags &= !PORTRAIT;
+                    // The mixer can release the sound inside play(). With
+                    // no picture left, that also completes the whole line.
+                    s.speech.release(PORTRAIT);
                 }
             });
         }

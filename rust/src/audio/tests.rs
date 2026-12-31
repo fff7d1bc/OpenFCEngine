@@ -501,6 +501,128 @@ fn focused_mix_keeps_hidden_prop_priority_and_voice_competition() {
     });
 }
 
+fn prepare_radio(r: Records<'_>, bus: &Bus<'_, Sink>) {
+    bus.mix.stream.with(|s| {
+        s.resources = TRACK;
+        s.buffers.speech = HEADER;
+    });
+    r.set_u32(HEADER, DATA);
+    r.set_u32(DATA, 22050);
+}
+
+fn finish_line(r: Records<'_>, bus: &Bus<'_, Sink>) {
+    let session = bus.mix.stream;
+    session.service(r, bus);
+    assert_eq!(session.with(|s| s.key()), 7);
+    session.with(|s| s.media(stream::VOICE));
+    session.finish_media(r, bus, HEADER, stream::VOICE);
+}
+
+#[test]
+fn rejected_voice_does_not_repeat_or_block_the_next_request() {
+    for fail_upload in [false, true] {
+        visit(|r, bus| {
+            let session = bus.mix.stream;
+            let sink = bus.mix.mixer;
+            prepare_radio(r, bus);
+            assert!(session.request(r, bus, 7, PILOT, false));
+            finish_line(r, bus);
+            sink.fail_upload.set(fail_upload);
+            sink.fail_play.set(!fail_upload);
+            for _ in 0..3 {
+                assert_eq!(session.radio_frame(r, bus), 0);
+            }
+            assert_eq!(sink.uploads.borrow().len(), 1);
+            assert_eq!(sink.plays.borrow().len(), usize::from(!fail_upload));
+            assert_eq!(sink.released.borrow().len(), 1);
+            assert!(!bus.with(|a, _| a.speech_active() || a.pool.duck));
+            assert!(session.request(r, bus, 8, PILOT, false));
+        });
+    }
+}
+
+#[test]
+fn rejected_radio_restores_the_levels_of_other_sounds() {
+    visit(|r, bus| {
+        let session = bus.mix.stream;
+        let sink = bus.mix.mixer;
+        let effect = sink.create(32, 1, 8, 22050);
+        bus.with(|a, _| {
+            let slot = a.pool.take(sink, 100, Kind::Spatial, None).unwrap();
+            a.pool.attach(slot, effect);
+            a.pool
+                .levels(sink, slot, Output::Shared { gain: 101, pan: 32 });
+        });
+
+        prepare_radio(r, bus);
+        session.append(r, bus, 7);
+        finish_line(r, bus);
+        sink.fail_play.set(true);
+        session.radio_frame(r, bus);
+        let levels: Vec<_> = sink
+            .levels
+            .take()
+            .into_iter()
+            .filter(|&(buffer, _, _)| buffer == effect)
+            .collect();
+        assert_eq!(
+            levels,
+            [(effect, 101, 32), (effect, 50, 32), (effect, 101, 32)]
+        );
+        assert!(!bus.with(|a, _| a.speech_active() || a.pool.duck));
+        assert!(session.request(r, bus, 8, PILOT, false));
+    });
+}
+
+#[test]
+fn queued_speech_cannot_follow_a_reused_slot_before_binding() {
+    visit(|r, bus| {
+        let session = bus.mix.stream;
+        prepare_radio(r, bus);
+        assert!(session.request(r, bus, 7, PILOT, false));
+        r.set_u32(PILOT + fields::ID, 177 + 0x10000);
+        finish_line(r, bus);
+        let sink = bus.mix.mixer;
+        for _ in 0..3 {
+            assert_eq!(session.radio_frame(r, bus), 0);
+        }
+        assert!(
+            sink.plays.borrow().is_empty(),
+            "a replacement started the earlier owner's line"
+        );
+        assert!(!bus.with(|a, _| a.speech_active() || a.pool.duck));
+        assert_eq!(
+            sink.uploads.borrow().len(),
+            1,
+            "an abandoned line retried every frame"
+        );
+        assert_eq!(sink.stops.borrow().len(), 1);
+        assert_eq!(sink.released.borrow().len(), 1);
+
+        // A fresh request for the same resident clip can play for the new occupant.
+        assert!(session.request(r, bus, 7, PILOT, false));
+        session.service(r, bus);
+        session.radio_frame(r, bus);
+        assert_eq!(sink.plays.borrow().len(), 1);
+        assert!(bus.with(|a, _| a.speech_active() && !a.pool.duck));
+    });
+}
+
+#[test]
+fn rebinding_the_same_clip_does_not_redirect_a_loaded_line() {
+    visit(|r, bus| {
+        bus.bind(7, PILOT);
+        bus.with(|a, cx| assert!(a.load_speech(cx, 7, 22050, DATA)));
+        r.set_u32(PILOT + fields::ID, 177 + 0x10000);
+        bus.bind(7, PILOT);
+        bus.with(|a, cx| {
+            assert!(!a.start_speech(cx));
+            assert!(a.speech.slot(&a.pool).is_none());
+            assert!(cx.mixer.plays.borrow().is_empty());
+        });
+    });
+}
+
 #[test]
 fn a_new_occupant_cannot_start_the_old_speakers_line() {
     visit(|r, bus| {

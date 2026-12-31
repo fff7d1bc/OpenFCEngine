@@ -179,6 +179,11 @@ fn marker_releases_only_views_that_still_follow_it() {
 
 #[test]
 fn video_grid_truncates_signed_dimensions_and_releases_a_seen_stream_once() {
+    use crate::stream::{
+        SCREENS,
+        portrait::{RADIO_FRAME, RADIO_STREAM},
+    };
+
     fixture(0x480000, 0xa0000, |r| {
         let body = Actor::at(A).unwrap();
         assert_eq!(screen::VIDEO_BYTES, 288);
@@ -189,23 +194,26 @@ fn video_grid_truncates_signed_dimensions_and_releases_a_seen_stream_once() {
             [168, 170, 194, 242, 280, 282].map(|i| signed(r, A + i)),
             [-4, 5, 2, -2, 4, -5]
         );
-        body.set_flags(r, 8);
-        r.set_u8(A + 160, 1);
-        r.set_u16(A + 164, 0x8001);
-        r.set_u32(0x50e8f0, 0xffff8001);
-        r.set_u32(0x511c10, 2);
+        let flags = body.flags(r);
+        r.set_u32(SCREENS, 1);
+        screen::request_video(r, body, 73);
+        assert_eq!(r.u32(SCREENS), 2);
+        screen::request_video(r, body, 0xffff8001);
+        assert_eq!((body.flags(r), r.u32(SCREENS)), (flags | 8, 2));
+        assert_eq!(r.u16(A + 164), 0x8001);
+        r.set_u32(RADIO_STREAM, 0xffff8001);
         screen::tick_video(r, body);
         assert_eq!(r.u8(A + 160), 1);
-        r.set_u32(0x50e8ec, 1);
+        r.set_u32(RADIO_FRAME, 1);
         screen::tick_video(r, body);
         screen::tick_video(r, body);
         assert!(screen::visible(r, body));
         assert_eq!(r.u8(A + 160), 3);
-        r.set_u32(0x50e8f0, 0x8001);
+        r.set_u32(RADIO_STREAM, 0x8001);
         screen::tick_video(r, body);
         screen::tick_video(r, body);
         assert!(!screen::visible(r, body));
-        assert_eq!((body.flags(r), r.u32(0x511c10)), (0, 1));
+        assert_eq!((body.flags(r), r.u32(SCREENS)), (flags, 1));
     });
 }
 

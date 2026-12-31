@@ -35,6 +35,7 @@ pub mod class {
     pub const COMPOUND_PART: u8 = 21;
     pub const REMAINS: u8 = 23;
     pub const SQUAD: u8 = 28;
+    pub const VIDEO: u8 = 34;
     pub const CAPTURE: u8 = 36;
     pub const CAPTAIN: u8 = 37;
 }

@@ -1,8 +1,8 @@
 //! An eight-request radio queue. A finished line may still be resident,
 //! so bind the speaker before deciding whether to reuse the current bytes.
-use super::{Device, PAUSED, Records, SCREENS, Session, Stream, VOICE, music::Phase};
+use super::{Device, PAUSED, Records, Session, Stream, VOICE, music::Phase};
 use crate::{
-    actors::Actor,
+    actors::{Actor, ActorIdentity, class, interactions::screen},
     mission::phase::{PHASE, PLAY},
 };
 
@@ -16,13 +16,19 @@ pub(super) const PLAYING: u8 = SOUND | PORTRAIT;
 const CAPACITY: u16 = 8;
 const TIMEOUT: u32 = 3000;
 const MUSIC_READY: u32 = 550;
-const VIDEO_FLAGS: u32 = 160;
-const VIDEO_STREAM: u32 = 164;
+
+/// Positional requests with a missing owner still consume their turn.
+/// Treating them as radio would play them globally and duck other sounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Speaker {
+    Radio,
+    Positional(Option<ActorIdentity>),
+}
 
 #[derive(Clone, Copy)]
 struct Request {
     key: i16,
-    actor: Option<u32>,
+    speaker: Speaker,
 }
 
 pub(super) struct Speech {
@@ -48,7 +54,7 @@ impl Speech {
             deadline: 0,
             requests: [Request {
                 key: 0,
-                actor: None,
+                speaker: Speaker::Radio,
             }; CAPACITY as usize],
             first: 0,
             count: 0,
@@ -74,7 +80,7 @@ impl Speech {
         }
     }
 
-    fn put(&mut self, key: u32, actor: Option<u32>, first: bool) -> u32 {
+    fn put(&mut self, key: u32, speaker: Speaker, first: bool) -> u32 {
         let index = if first {
             self.first = (self.first + CAPACITY - 1) % CAPACITY;
             self.first
@@ -83,7 +89,7 @@ impl Speech {
         };
         self.requests[index as usize] = Request {
             key: key as i16,
-            actor,
+            speaker,
         };
         if self.count < CAPACITY {
             self.count += 1;
@@ -184,7 +190,7 @@ impl Session {
         if self.with(|s| s.speech.count >= CAPACITY) {
             return host.movie_volume() as u32;
         }
-        self.with(|s| s.speech.put(key, None, false))
+        self.with(|s| s.speech.put(key, Speaker::Radio, false))
     }
 
     pub fn first(&self, r: Records<'_>, host: &impl Device, key: u32) -> u32 {
@@ -199,7 +205,7 @@ impl Session {
         } else {
             self.interrupt(host);
         }
-        self.with(|s| s.speech.put(key, None, true))
+        self.with(|s| s.speech.put(key, Speaker::Radio, true))
     }
 
     pub fn request(
@@ -219,16 +225,12 @@ impl Session {
         if queued {
             self.interrupt(host);
         }
-        if let Some(actor) = Actor::at(actor).filter(|a| a.class(r) == 34) {
-            actor.set_flags(r, actor.flags(r) | 8);
-            r.set_u32(SCREENS, r.u32(SCREENS).wrapping_add(1));
-            r.set_u8(
-                actor.key() + VIDEO_FLAGS,
-                r.u8(actor.key() + VIDEO_FLAGS) | 1,
-            );
-            r.set_u16(actor.key() + VIDEO_STREAM, key as u16);
+        let owner = Actor::at(actor);
+        if let Some(actor) = owner.filter(|a| a.class(r) == class::VIDEO) {
+            screen::request_video(r, actor, key);
         }
-        self.with(|s| s.speech.put(key, Some(actor), queued));
+        let speaker = Speaker::Positional(owner.map(|actor| actor.identity(r)));
+        self.with(|s| s.speech.put(key, speaker, queued));
         true
     }
 
@@ -237,9 +239,14 @@ impl Session {
             return;
         };
         let key = request.key as u32;
-        match request.actor {
-            Some(actor) => host.bind(key, actor),
-            None => host.bind(u32::MAX, 0),
+        // A music refill can postpone consumption across multiple binds.
+        // Check the original occupant again on every attempt.
+        match request.speaker {
+            Speaker::Radio => host.bind(u32::MAX, 0),
+            Speaker::Positional(owner) => {
+                let actor = owner.and_then(|owner| owner.resolve(r));
+                host.bind(key, actor.map_or(0, Actor::key));
+            }
         }
         if self.with(|s| s.speech.key == key) {
             self.with(|s| s.speech.flags &= !FINISHED);
@@ -303,14 +310,15 @@ mod tests {
             };
             for i in 0..CAPACITY {
                 assert_eq!(
-                    s.put(u32::from(i), None, false),
+                    s.put(u32::from(i), Speaker::Radio, false),
                     u32::from((head + i) % CAPACITY)
                 );
             }
             let first = u32::from((head + CAPACITY - 1) % CAPACITY);
-            assert_eq!(s.put(0xffff, Some(12), true), first);
+            let missing = Speaker::Positional(None);
+            assert_eq!(s.put(0xffff, missing, true), first);
             let request = s.next().unwrap();
-            assert_eq!((request.key, request.actor), (-1, Some(12)));
+            assert_eq!((request.key, request.speaker), (-1, missing));
             assert_eq!(s.count, CAPACITY);
             for i in 0..CAPACITY - 1 {
                 assert_eq!(s.requests[usize::from((head + i) % CAPACITY)].key, i as i16);

@@ -1,7 +1,15 @@
 //! Marker attachment is per view. A video surface instead holds the
 //! radio screen count until a seen stream ends or changes identity.
 use super::*;
-use crate::{actors::messages, contacts::store_vector, geometry::root_q16};
+use crate::{
+    actors::{messages, selection::FORCE_ACTIVE},
+    contacts::store_vector,
+    geometry::root_q16,
+    stream::{
+        SCREENS,
+        portrait::{RADIO_FRAME, RADIO_STREAM},
+    },
+};
 
 pub const MARKER_BYTES: u32 = 208;
 pub const SIDES: u32 = 161;
@@ -16,10 +24,9 @@ const POSITIONS: u32 = 176;
 const TRACKING: u32 = 768;
 const FLAGS: u32 = 160;
 const STREAM: u32 = 164;
-use crate::stream::{
-    SCREENS,
-    portrait::{RADIO_FRAME, RADIO_STREAM},
-};
+const NO_STREAM: u16 = (-10i16) as u16;
+const REQUESTED: u8 = 1;
+const FRAME_SEEN: u8 = 2;
 
 pub fn marker(r: Records<'_>, body: Actor, definition: u32) {
     let a = body.key();
@@ -85,12 +92,12 @@ pub fn video(r: Records<'_>, body: Actor, definition: u32, floor: impl FnOnce(Ve
     let a = body.key();
     let [yaw, pitch, roll] = [40, 42, 44].map(|i| signed(r, definition + i));
     body.shape().set_basis(r, world_axes(r, yaw, pitch, roll));
-    let ground = floor(vector(r, a + 80));
+    let ground = floor(body.position(r));
     let y = ground.wrapping_add(signed(r, definition + 46) << 4);
     r.set_u8(a + FLAGS, 0);
-    r.set_u32(a + 84, y as u32);
-    r.set_u16(a + STREAM, (-10i16) as u16);
-    store_vector(r, a + 92, vector(r, a + 80));
+    r.set_u32(a + fields::Y, y as u32);
+    r.set_u16(a + STREAM, NO_STREAM);
+    store_vector(r, a + fields::CENTER, body.position(r));
     body.set_flags(r, (body.flags(r) & 0xffff_dcf7) | 0x0032_0005);
     r.set_u8(a + SIDES, r.u8(definition + 48));
     let width = signed(r, definition + 36) / 2;
@@ -109,24 +116,41 @@ pub fn video(r: Records<'_>, body: Actor, definition: u32, floor: impl FnOnce(Ve
     r.set_u16(a + RADIUS, (root_q16(square as u32) >> 4) as u16);
 }
 
+/// Keep the screen active from the request until a displayed portrait ends
+/// or the stream changes. A queued clip may have no frame yet.
+pub(crate) fn request_video(r: Records<'_>, body: Actor, key: u32) {
+    body.set_flags(r, body.flags(r) | FORCE_ACTIVE);
+    let flags = body.key() + FLAGS;
+    let state = r.u8(flags);
+    // The HUD counts active screens. Replacing a request on the same
+    // screen leaves only one activation for tick_video to release.
+    if state & REQUESTED == 0 {
+        r.set_u32(SCREENS, r.u32(SCREENS).wrapping_add(1));
+    }
+    r.set_u8(flags, state | REQUESTED);
+    r.set_u16(body.key() + STREAM, key as u16);
+}
+
 pub fn visible(r: Records<'_>, body: Actor) -> bool {
-    r.u8(body.key() + FLAGS) & 1 != 0 && body.flags(r) & 32 == 0
+    r.u8(body.key() + FLAGS) & REQUESTED != 0 && body.flags(r) & 32 == 0
 }
 
 pub fn tick_video(r: Records<'_>, body: Actor) {
     let a = body.key();
     let state = r.u8(a + FLAGS);
-    if state & 1 == 0 {
+    if state & REQUESTED == 0 {
         return;
     }
     let frame = r.u32(RADIO_FRAME);
-    if state & 2 != 0 && (frame == 0 || signed(r, a + STREAM) as u32 != r.u32(RADIO_STREAM)) {
+    if state & FRAME_SEEN != 0
+        && (frame == 0 || signed(r, a + STREAM) as u32 != r.u32(RADIO_STREAM))
+    {
         let flags = body.flags(r);
-        r.set_u16(a + STREAM, (-10i16) as u16);
-        r.set_u8(a + FLAGS, state & !3);
-        body.set_flags(r, flags & !8);
+        r.set_u16(a + STREAM, NO_STREAM);
+        r.set_u8(a + FLAGS, state & !(REQUESTED | FRAME_SEEN));
+        body.set_flags(r, flags & !FORCE_ACTIVE);
         r.set_u32(SCREENS, r.u32(SCREENS).wrapping_sub(1));
     } else if frame != 0 {
-        r.set_u8(a + FLAGS, state | 2);
+        r.set_u8(a + FLAGS, state | FRAME_SEEN);
     }
 }

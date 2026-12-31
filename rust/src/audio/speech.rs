@@ -13,12 +13,18 @@ fn duration(bytes: u32) -> u32 {
     if ticks > 3000 { 2100 } else { ticks as u32 }
 }
 
-pub(super) struct Speech {
-    bound_key: u32,
+/// A positional request stays positional even after its speaker disappears.
+/// Only an unbound radio clip may play globally and duck other sounds.
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct SpatialLine {
+    key: u32,
     speaker: Option<ActorIdentity>,
-    /// A positional line keeps its own key across loading and playback.
-    /// A missing speaker cancels the line. Only radio uses the global mix.
-    spatial_key: Option<u32>,
+}
+
+pub(super) struct Speech {
+    bound: Option<SpatialLine>,
+    /// Hold on to the original speaker if the same clip gets bound again.
+    loaded: Option<SpatialLine>,
     end: u32,
     duration: u32,
     handle: Option<Handle>,
@@ -27,9 +33,8 @@ pub(super) struct Speech {
 impl Speech {
     pub const fn new() -> Self {
         Self {
-            bound_key: UNBOUND,
-            speaker: None,
-            spatial_key: None,
+            bound: None,
+            loaded: None,
             end: 0,
             duration: 0,
             handle: None,
@@ -37,13 +42,13 @@ impl Speech {
         }
     }
     pub fn bind(&mut self, r: Records<'_>, key: u32, actor: u32) {
-        self.bound_key = key;
-        self.speaker = Actor::at(actor)
-            .filter(|_| key != UNBOUND)
-            .map(|actor| actor.identity(r));
+        self.bound = (key != UNBOUND).then(|| SpatialLine {
+            key,
+            speaker: Actor::at(actor).map(|actor| actor.identity(r)),
+        });
     }
     pub fn matches(&self, key: u32) -> bool {
-        key != UNBOUND && key == self.bound_key
+        self.bound.is_some_and(|line| line.key == key)
     }
     pub fn slot(&self, pool: &Pool) -> Option<Slot> {
         pool.resolve(self.handle)
@@ -61,11 +66,10 @@ impl Audio {
         self.speech.active
     }
     pub(super) fn stop_speech(&mut self, cx: &Mix<'_, impl Mixer>) {
-        if self.speech.active {
-            self.speech.active = false;
-            if self.speech.spatial_key.is_none() {
-                self.pool.duck(cx.mixer, false);
-            }
+        self.speech.active = false;
+        // Radio lowers the mix before the device can accept or reject play.
+        if self.speech.loaded.is_none() {
+            self.pool.duck(cx.mixer, false);
         }
         self.speech.release(&mut self.pool, cx.mixer);
         self.speech.end = 0;
@@ -73,10 +77,13 @@ impl Audio {
     }
     fn place_speaker(&self, cx: &Mix<'_, impl Mixer>, slot: Slot) -> bool {
         let speech = &self.speech;
-        if speech.spatial_key != Some(speech.bound_key) {
+        let Some(line) = speech.loaded else {
+            return false;
+        };
+        if speech.bound != Some(line) {
             return false;
         }
-        let Some(actor) = speech.speaker.and_then(|id| id.resolve(cx.r)) else {
+        let Some(actor) = line.speaker.and_then(|id| id.resolve(cx.r)) else {
             return false;
         };
         self.listeners.speech(cx, actor.key(), self.pool.duck).send(
@@ -98,7 +105,7 @@ impl Audio {
         }
         if self.running
             && self.speech.active
-            && self.speech.spatial_key.is_some()
+            && self.speech.loaded.is_some()
             && !self
                 .speech
                 .slot(&self.pool)
@@ -125,7 +132,7 @@ impl Audio {
             return false;
         };
         self.speech.handle = Some(self.pool.hold(slot));
-        self.speech.spatial_key = self.speech.matches(key).then_some(key);
+        self.speech.loaded = self.speech.bound.filter(|line| line.key == key);
         let buffer = cx.mixer.create(bytes, 1, 8, 22050);
         self.pool.attach(slot, buffer);
         if buffer != 0 {
@@ -144,7 +151,7 @@ impl Audio {
         };
         let buffer = self.pool.buffer(slot);
         cx.mixer.rewind(buffer);
-        if self.speech.spatial_key.is_some() {
+        if self.speech.loaded.is_some() {
             if !self.place_speaker(cx, slot) {
                 self.stop_speech(cx);
                 return false;

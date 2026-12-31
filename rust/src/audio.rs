@@ -333,8 +333,12 @@ impl<M: Mixer> Device for Bus<'_, M> {
     }
     fn play(&self, key: u32, bytes: u32, data: u32) {
         self.with(|a, cx| {
-            a.load_speech(cx, key, bytes, data);
-            a.start_speech(cx);
+            if a.load_speech(cx, key, bytes, data) {
+                a.start_speech(cx);
+            } else {
+                // No live voice will signal completion to the stream.
+                cx.stream.with(|s| s.release_speech());
+            }
         });
     }
 }

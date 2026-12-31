@@ -24,6 +24,7 @@ struct Audio<'a> {
     now: Cell<u32>,
     queued: Cell<u32>,
     bindings: Cell<u32>,
+    last_binding: Cell<Option<(u32, u32)>>,
     starts: Cell<u32>,
     change_on_bind: Cell<bool>,
     start_ok: Cell<bool>,
@@ -55,7 +56,7 @@ impl Device for Audio<'_> {
         self.start_ok.get()
     }
     fn bind(&self, key: u32, actor: u32) {
-        assert!(key == u32::MAX && actor == 0 || key == 2 && actor == OWNER);
+        self.last_binding.set(Some((key, actor)));
         self.bindings.set(self.bindings.get() + 1);
         if self.change_on_bind.get() {
             self.stream.with(|s| {
@@ -84,6 +85,7 @@ fn visit(check: impl FnOnce(Records<'_>, &Session, &Audio<'_>)) {
             now: Cell::new(75),
             queued: Cell::new(551),
             bindings: Cell::new(0),
+            last_binding: Cell::new(None),
             starts: Cell::new(0),
             change_on_bind: Cell::new(false),
             start_ok: Cell::new(true),
@@ -294,6 +296,7 @@ fn changing_the_resident_key_on_bind_skips_a_new_music_seek() {
         assert_eq!(s.append(r, host, 2), 0);
         s.service(r, host);
         assert_eq!(host.bindings.get(), 1);
+        assert_eq!(host.last_binding.get(), Some((u32::MAX, 0)));
         assert_eq!(s.with(|s| s.key()), u32::MAX);
         host.change_on_bind.set(true);
         s.service(r, host);
@@ -308,12 +311,36 @@ fn changing_the_resident_key_on_bind_skips_a_new_music_seek() {
 }
 
 #[test]
+fn a_music_refill_cannot_transfer_a_line_to_the_new_occupant() {
+    visit(|r, s, host| {
+        track(r, s, host);
+        host.queued.set(550);
+        let id = OWNER + crate::actors::fields::ID;
+        r.set_u32(id, 17);
+        assert!(s.request(r, host, 2, OWNER, false));
+        s.service(r, host);
+        assert_eq!(host.last_binding.get(), Some((2, OWNER)));
+        assert_eq!(s.with(|s| s.key()), u32::MAX);
+
+        r.set_u32(id, 0x10011);
+        host.queued.set(551);
+        s.service(r, host);
+        assert_eq!(host.last_binding.get(), Some((2, 0)));
+        // The archive data starts at 100. Clip 2 is 200 bytes into it.
+        assert_eq!(s.with(|s| (s.key(), s.reader.position)), (2, 100 + 200));
+        s.service(r, host);
+        assert_eq!(host.bindings.get(), 2);
+    });
+}
+
+#[test]
 fn portrait_clock_starts_after_playback_and_waits_for_both_parts() {
     visit(|r, s, host| {
         r.set_u8(OWNER + 22, 34);
         assert!(s.request(r, host, 2, OWNER, false));
         assert_eq!((r.u32(SCREENS), r.u16(OWNER + 164)), (1, 2));
         s.service(r, host);
+        assert_eq!(host.last_binding.get(), Some((2, OWNER)));
         assert_eq!(s.with(|s| s.reader.position), 200);
         s.with(|s| {
             assert_eq!(s.media(VOICE), VOICE_BUFFER);
@@ -365,4 +392,47 @@ fn deadline_is_inclusive_and_signed() {
         s.watch(r, host);
         assert_eq!(s.with(|s| (s.flags(), s.key())), (0, u32::MAX));
     })
+}
+
+#[test]
+fn two_requests_for_one_video_screen_leave_no_hud_suppression() {
+    use crate::actors::{Actor, fields, interactions::screen};
+    use crate::stream::portrait::{RADIO_FRAME, RADIO_STREAM};
+
+    visit(|r, s, host| {
+        let body = Actor::at(OWNER).unwrap();
+        r.set_u8(OWNER + fields::CLASS, 34);
+        r.set_u32(OWNER + fields::ID, 17);
+        assert!(s.request(r, host, 2, OWNER, false));
+        assert_eq!(r.u32(SCREENS), 1);
+        assert!(s.request(r, host, 2, OWNER, true));
+        assert!(screen::visible(r, body));
+
+        // Both requests play. The second uses the resident portrait and voice.
+        for turn in 0..2 {
+            s.service(r, host);
+            if turn == 0 {
+                s.with(|s| s.media(6));
+                s.with(|s| s.media(VOICE));
+                s.finish_media(r, host, PORTRAIT_BUFFER, 6);
+                s.finish_media(r, host, VOICE_BUFFER, VOICE);
+            }
+            r.set_u32(RADIO_STREAM, s.with(|s| s.key()));
+            r.set_u32(RADIO_FRAME, s.radio_frame(r, host));
+            assert_ne!(r.u32(RADIO_FRAME), 0);
+            screen::tick_video(r, body);
+            s.with(Stream::release_speech);
+            r.set_u32(CLOCK, 1060);
+            r.set_u32(RADIO_FRAME, s.radio_frame(r, host));
+            assert_eq!(r.u32(RADIO_FRAME), 0);
+            screen::tick_video(r, body);
+        }
+        assert_eq!(host.starts.get(), 2);
+        assert!(!screen::visible(r, body));
+        assert_eq!(
+            r.u32(SCREENS),
+            0,
+            "inactive screen still hides HUD portraits"
+        );
+    });
 }

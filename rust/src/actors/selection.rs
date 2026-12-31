@@ -5,7 +5,7 @@ use crate::actors::fields;
 
 use crate::camera::GUIDE;
 const NEAR: i32 = 0x22000;
-const FORCE_ACTIVE: u32 = 8;
+pub(super) const FORCE_ACTIVE: u32 = 8;
 const HIT: u32 = 0x02000000;
 const SELECTED: u32 = 0x20000000;
 const PERIODIC: u32 = 0x00100000;
