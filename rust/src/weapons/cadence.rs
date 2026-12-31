@@ -39,6 +39,28 @@ const BURST: u32 = 6;
 pub(super) const REST_TIME: u32 = 8;
 pub(super) const SHOT_TIME: u32 = 10;
 
+/// An empty slot allows untargeted fire. A stale one must reject the shot
+/// even if the low 16 bits of the two actors' IDs match.
+pub(super) enum SavedTarget {
+    Empty,
+    Current(Actor),
+    Stale,
+}
+
+fn matches_saved_id(r: Records<'_>, weapon: u32, actor: Actor) -> bool {
+    actor.id(r) == r.u32(weapon + TARGET_ID)
+}
+
+/// Read again at the point of firing. A script can replace the occupant
+/// between a tracking decision and the shot.
+pub(super) fn saved_target(r: Records<'_>, weapon: u32) -> SavedTarget {
+    match Actor::at(r.u32(weapon + TARGET)) {
+        None => SavedTarget::Empty,
+        Some(actor) if matches_saved_id(r, weapon, actor) => SavedTarget::Current(actor),
+        Some(_) => SavedTarget::Stale,
+    }
+}
+
 pub trait Events {
     fn compacting(&self, actor: Actor, slot: u32);
     fn draw(&self) -> u32;
@@ -193,19 +215,22 @@ fn announce(r: Records<'_>, events: &impl Events, source: Actor, target: Option<
     }
 }
 
-fn validate(r: Records<'_>, events: &impl Events, w: u32, source: Actor) -> bool {
-    let Some(target) = Actor::at(r.u32(w + TARGET)) else {
-        return false;
-    };
-    if target.id(r) != r.u32(w + TARGET_ID)
-        || !events.retained(
+/// A loss script may leave a new target in place. Only the shot itself
+/// decides whether the new key and ID still match when it fires.
+fn retain_target(r: Records<'_>, events: &impl Events, w: u32, source: Actor) -> bool {
+    let keep = match saved_target(r, w) {
+        SavedTarget::Empty => return false,
+        SavedTarget::Stale => false,
+        SavedTarget::Current(target) => events.retained(
             r,
             source,
             target,
             world(r.u16(w + RANGE)) as u32,
             r.u32(w + RETAIN),
-        )
-    {
+        ),
+    };
+    if !keep {
+        // The loss script can still inspect the previous ID.
         r.set_u32(w + TARGET, 0);
     }
     if r.u32(w + TARGET) == 0 && r.u16(w + FLAGS) & NOTIFY_LOSS != 0 {
@@ -232,20 +257,35 @@ fn acquire(r: Records<'_>, events: &impl Events, w: u32, source: Actor, elapsed:
     } else {
         None
     };
-    let persistent = r.u8(w + FLAGS + 1) & 0x40 != 0;
+    let persistent = r.u16(w + FLAGS) & REFRESH != 0;
     let Some(target) = result else {
         if !persistent {
             r.set_u32(w + TARGET, 0);
         }
         return false;
     };
-    if !persistent || target.key() != r.u32(w + TARGET) || target.id(r) != r.u32(w + TARGET_ID) {
+    let already_tracking =
+        persistent && target.key() == r.u32(w + TARGET) && matches_saved_id(r, w, target);
+    if !already_tracking {
         announce(r, events, source, Some(target));
         // The script can replace this occupant. Publish its new identity.
         r.set_u32(w + TARGET, target.key());
         r.set_u32(w + TARGET_ID, target.id(r));
     }
     true
+}
+
+fn track_target(r: Records<'_>, events: &impl Events, w: u32, source: Actor, elapsed: u16) -> bool {
+    // Read the refresh policy after any loss script has run.
+    if retain_target(r, events, w, source) && r.u16(w + FLAGS) & REFRESH == 0 {
+        return true;
+    }
+    if acquire(r, events, w, source, elapsed) {
+        return true;
+    }
+    // A missed or deferred search can leave a target in place. The firing
+    // code owns the final identity check and the cost of a rejected shot.
+    r.u16(w + FLAGS) & REFRESH != 0 && r.u32(w + TARGET) != 0
 }
 
 pub fn update(
@@ -281,12 +321,7 @@ pub fn update(
             return 0;
         }
     }
-    // A loss script can install a new target and change the refresh policy.
-    if r.u8(w + FIELD) != 0
-        && (!validate(r, events, w, actor) || r.u16(w + FLAGS) & REFRESH != 0)
-        && !acquire(r, events, w, actor, elapsed)
-        && (r.u16(w + FLAGS) & REFRESH == 0 || r.u32(w + TARGET) == 0)
-    {
+    if r.u8(w + FIELD) != 0 && !track_target(r, events, w, actor, elapsed) {
         return 0;
     }
     events.fire(r, w, actor, parent, commit)

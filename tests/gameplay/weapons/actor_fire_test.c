@@ -7,6 +7,7 @@
 #include "audio/game_audio.h"
 #include "gameplay/actors/actor_callbacks.h"
 #include "gameplay/combat/damage.h"
+#include "gameplay/combat/rewrite_cadence_layout.h"
 #include "gameplay/physics/terrain_ray.h"
 #include "actor_fire.h"
 #include "gameplay/weapons/ammunition.h"
@@ -138,38 +139,45 @@ uint32_t fc_build_strand(uint32_t head,uint32_t tail,FcStrandStyle style) {
 static void actor_fire(void) {
     fc_set_u32(PC_NORM_TABLE,ROOTS);
     fc_set_u32(WEAPON,CONFIG);
-    fc_set_u32(WEAPON+24,TARGET);
-    fc_set_u32(WEAPON+28,7);
-    fc_set_u16(WEAPON+32,1);
-    fc_set_u8(WEAPON+34,1);
-    fc_set_u16(WEAPON+36,80);
+    fc_set_u32(WEAPON+PC_CADENCE_TARGET,TARGET);
+    fc_set_u32(WEAPON+PC_CADENCE_TARGET_ID,7);
+    fc_set_u16(WEAPON+PC_CADENCE_CHARGES,1);
+    fc_set_u8(WEAPON+PC_CADENCE_PENDING,1);
+    fc_set_u16(WEAPON+PC_CADENCE_TICKS,80);
     fc_set_u8(CONFIG+1,action=3);
     fc_set_u8(CONFIG+28,50);
     fc_set_u32(ACTOR+80,10);
     fc_set_u32(ACTOR+88,30);
-    fc_set_u32(TARGET+8,0x10007);
+    fc_set_u32(TARGET+PC_ACTOR_ID,0x10007);
     fc_set_u32(TARGET+92,10);
+    /* A reused slot fails before reading the muzzle. Only a committed
+       rejection consumes a random draw and reschedules the burst. */
     assert(!fc_fire_actor_weapon(WEAPON,ACTOR,0,0));
-    assert(!draws && !rays && !sounds && fc_get_u8(WEAPON+34));
+    assert(!model && !draws && !rays && !sounds && !launches);
+    assert(fc_get_u8(WEAPON+PC_CADENCE_PENDING) && !fc_get_u16(WEAPON+PC_CADENCE_SHOTS));
+    assert(fc_get_u16(WEAPON+PC_CADENCE_TICKS)==80);
     assert(!fc_fire_actor_weapon(WEAPON,ACTOR,0,1));
-    assert(draws==1 && !fc_get_u8(WEAPON+34) && fc_get_u16(WEAPON+38)==1);
-    assert(fc_get_u16(WEAPON+36)==76 && fc_get_u16(WEAPON+32)==1);
-    fc_set_u32(WEAPON+28,0x10007);
+    assert(!model && draws==1 && !rays && !sounds && !launches);
+    assert(!fc_get_u8(WEAPON+PC_CADENCE_PENDING) && fc_get_u16(WEAPON+PC_CADENCE_SHOTS)==1);
+    assert(fc_get_u16(WEAPON+PC_CADENCE_TICKS)==76 && fc_get_u16(WEAPON+PC_CADENCE_CHARGES)==1);
+    assert(fc_get_u32(WEAPON+PC_CADENCE_TARGET)==TARGET && fc_get_u32(WEAPON+PC_CADENCE_TARGET_ID)==7);
+    fc_set_u32(WEAPON+PC_CADENCE_TARGET_ID,0x10007);
     blocked=1;
     assert(!fc_fire_actor_weapon(WEAPON,ACTOR,0,0));
     assert(!sounds && rays==1 && draws==1 && last_point==10);
     blocked=0;
     assert(fc_fire_actor_weapon(WEAPON,ACTOR,0,0));
-    assert(sounds==1 && !launches && fc_get_u16(WEAPON+32)==1);
+    assert(sounds==1 && !launches && fc_get_u16(WEAPON+PC_CADENCE_CHARGES)==1);
     assert(fc_fire_actor_weapon(WEAPON,ACTOR,0,1));
-    assert(sounds==2 && launches==1 && !fc_get_u16(WEAPON+32));
-    fc_set_u32(WEAPON+24,0);
+    assert(sounds==2 && launches==1 && !fc_get_u16(WEAPON+PC_CADENCE_CHARGES));
+    /* With no target, the last saved ID no longer blocks untargeted fire. */
+    fc_set_u32(WEAPON+PC_CADENCE_TARGET,0);
     fc_set_u8(CONFIG+1,action=15);
     assert(fc_fire_actor_weapon(WEAPON,ACTOR,0,1));
-    assert(launches==2 && fc_get_u16(WEAPON+32)==65535);
+    assert(launches==2 && fc_get_u16(WEAPON+PC_CADENCE_CHARGES)==65535);
     fc_set_u8(CONFIG+1,action=9);
     assert(!fc_fire_actor_weapon(WEAPON,ACTOR,0,1));
-    assert(draws==2 && fc_get_u16(WEAPON+32)==65535);
+    assert(draws==2 && fc_get_u16(WEAPON+PC_CADENCE_CHARGES)==65535);
 }
 /* The two forward vectors produce exactly 61999 and 62000 after the
    per-axis fixed products. Probe a forward shot without spending it. */

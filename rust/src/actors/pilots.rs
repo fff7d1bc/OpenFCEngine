@@ -40,6 +40,34 @@ pub const IMPACT_TIME: u32 = 794;
 pub const BLINK: u32 = 804;
 pub const SHIELD: u32 = 806;
 
+/// One observation of the pilot's occupied target slot. Cycling needs only
+/// the key. Tracking can reject the flags before checking the saved ID.
+pub(crate) struct TargetLock {
+    block: u32,
+    pub(crate) target: Actor,
+}
+
+impl TargetLock {
+    pub(crate) fn read(r: Records<'_>, block: u32) -> Option<Self> {
+        let target = Actor::at(r.u32(block + TARGET))?;
+        Some(Self { block, target })
+    }
+
+    pub(crate) fn save(r: Records<'_>, block: u32, target: Actor) {
+        r.set_u32(block + TARGET, target.key());
+        r.set_u32(block + TARGET_ID, target.id(r));
+    }
+
+    pub(crate) fn is_current(&self, r: Records<'_>) -> bool {
+        self.target.id(r) == r.u32(self.block + TARGET_ID)
+    }
+
+    /// Loss leaves the saved ID and cycling exclusion for the next search.
+    pub(crate) fn clear(self, r: Records<'_>) {
+        r.set_u32(self.block + TARGET, 0);
+    }
+}
+
 /// These independent clocks can overshoot zero. A negative signed
 /// remainder means the effect has expired.
 pub fn blinking(r: Records<'_>, block: u32) -> bool {

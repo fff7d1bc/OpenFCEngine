@@ -23,7 +23,7 @@ int main(void) {
     assert(actor && player);
     fc_set_u32(actor+PC_ACTOR_PLAYER,player);
     fc_set_u8(actor+PC_ACTOR_CLASS,FC_CLASS_PLAYER);
-    fc_set_u32(actor+0xa0,65536);
+    fc_set_u32(actor+FC_LOCK_PLAYER_AIM,65536);
     fc_test_set_active_count(2);
     uint32_t a=enemy(0,42,65536);
     uint32_t b=enemy(1,43,65536);
@@ -40,8 +40,8 @@ int main(void) {
     fc_tick_target(actor,7);
     assert(fc_get_u32(pc_weapon_cooldown(player,2))==2);
     assert(fc_get_u32(player+PC_PLAYER_TARGET)==b);
-    /* Slot reuse drops the lock even though range and direction match. */
-    fc_set_u32(b+PC_ACTOR_ID,44);
+    /* Slot reuse drops the lock even when range, direction and low ID match. */
+    fc_set_u32(b+PC_ACTOR_ID,43+65536);
     fc_tick_target(actor,7);
     assert(!fc_get_u32(pc_weapon_cooldown(player,2)));
     assert(!fc_get_u32(player+PC_PLAYER_TARGET));
@@ -50,7 +50,7 @@ int main(void) {
     fc_acquire_target(actor,FC_LOCK_AUTOMATIC);
     assert(fc_get_u32(player+PC_PLAYER_TARGET)==a);
     assert(!fc_get_u32(player+PC_PLAYER_EXCLUDE));
-    fc_set_u32(actor+0xa0,0u-65536);
+    fc_set_u32(actor+FC_LOCK_PLAYER_AIM,0u-65536);
     assert(!fc_nearest_target(actor,0,FC_LOCK_RADIUS,FC_LOCK_PICK));
     assert(fc_nearest_target(actor,0,FC_LOCK_RADIUS,0xffff0000u)==a);
     fc_game_storage_end();

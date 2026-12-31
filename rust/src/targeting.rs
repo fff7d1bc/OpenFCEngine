@@ -1,8 +1,9 @@
 //! Weapons measure distance on the ground plane. Acquiring a fresh lock
 //! uses a narrower cone and stricter flags than retaining an existing one.
 #![forbid(unsafe_code)]
+use crate::actors::class::PLAYER;
 use crate::actors::fields::{DIRECTION as BODY_FORWARD, TEAM, X, Z};
-use crate::actors::pilots::{BLOCK as PLAYER_DATA, EXCLUDE, TARGET, TARGET_ID};
+use crate::actors::pilots::{BLOCK as PLAYER_DATA, EXCLUDE, TargetLock};
 use crate::actors::{
     Actor,
     active::{self, Extent},
@@ -14,7 +15,6 @@ pub mod search;
 #[cfg(test)]
 mod tests;
 
-const PLAYER: u8 = 1;
 const PLAYER_AIM: u32 = 160;
 
 const COOLDOWN: u32 = 120;
@@ -103,16 +103,18 @@ pub fn nearest(r: Records<'_>, source: Actor, exclude: Option<Actor>, cone: Cone
 
 pub fn acquire(r: Records<'_>, actor: Actor, automatic: bool) {
     let player = r.u32(actor.key() + PLAYER_DATA);
-    let current = r.u32(player + TARGET);
+    let current = TargetLock::read(r, player);
     // Cycling remembers the current lock even on a miss. An automatic
     // search with no lock first removes any stale exclusion.
-    if !automatic || current == 0 {
-        r.set_u32(player + EXCLUDE, current);
+    if !automatic || current.is_none() {
+        r.set_u32(
+            player + EXCLUDE,
+            current.map_or(0, |lock| lock.target.key()),
+        );
     }
     let exclude = Actor::at(r.u32(player + EXCLUDE));
     if let Some(found) = nearest(r, actor, exclude, PICK) {
-        r.set_u32(player + TARGET, found.key());
-        r.set_u32(player + TARGET_ID, found.id(r));
+        TargetLock::save(r, player, found);
         if automatic {
             r.set_u32(player + EXCLUDE, 0);
         }
@@ -134,15 +136,14 @@ pub fn tick(r: Records<'_>, actor: Actor, elapsed: u32) {
             r.set_u32(timer, next);
         }
     }
-    let Some(target) = Actor::at(r.u32(player + TARGET)) else {
+    let Some(lock) = TargetLock::read(r, player) else {
         return;
     };
-    // Never measure a replacement occupant. Losing a lock leaves the
-    // previous ID and exclusion intact until the next search.
-    if target.flags(r) & LOST != 0
-        || target.id(r) != r.u32(player + TARGET_ID)
-        || KEEP.distance(r, actor, target).is_none()
+    // Never measure a replacement occupant.
+    if lock.target.flags(r) & LOST != 0
+        || !lock.is_current(r)
+        || KEEP.distance(r, actor, lock.target).is_none()
     {
-        r.set_u32(player + TARGET, 0);
+        lock.clear(r);
     }
 }

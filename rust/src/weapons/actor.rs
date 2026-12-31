@@ -1,6 +1,9 @@
 //! Actor shots can be probed before being committed. A successful probe
 //! plays its sound, but only a commitment spends charges or launches a child.
-use super::{cadence as timer, *};
+use super::{
+    cadence::{self as timer, SavedTarget},
+    *,
+};
 use crate::actors::fields::FORWARD;
 use crate::actors::{class, fields, pilots};
 use crate::geometry::{dot, normalize};
@@ -301,12 +304,11 @@ pub fn fire(
     parent: u32,
     commit: bool,
 ) -> u8 {
-    let target = Actor::at(r.u32(weapon + timer::TARGET));
-    if let Some(target) = target
-        && target.id(r) != r.u32(weapon + timer::TARGET_ID)
-    {
-        return reject(r, host, weapon, commit);
-    }
+    let target = match timer::saved_target(r, weapon) {
+        SavedTarget::Empty => None,
+        SavedTarget::Current(target) => Some(target),
+        SavedTarget::Stale => return reject(r, host, weapon, commit),
+    };
     let socket = r.u8(weapon + timer::SOCKET) as i8;
     let origin = host.socket(r, actor.key() + MODEL, socket as u32);
     let flags = packet(r.u16(weapon + timer::FLAGS));

@@ -1,5 +1,8 @@
 use super::*;
-use crate::{actors::messages::slot, records::fixture};
+use crate::{
+    actors::{fields, messages::slot},
+    records::fixture,
+};
 use std::cell::RefCell;
 
 const SOURCE: u32 = 0x491000;
@@ -23,13 +26,24 @@ impl Events for Controller<'_> {
         self.records.set_u16(W + TICKS, 10);
         7
     }
-    fn announce(&self, _: Records<'_>, script: u32, dead: bool, number: u32, source: Actor) {
+    fn announce(&self, r: Records<'_>, script: u32, dead: bool, number: u32, source: Actor) {
+        if number == 0 {
+            assert_eq!((script, dead, source.key()), (EXPR, false, SOURCE));
+            assert_eq!((r.u32(W + TARGET), r.u32(W + TARGET_ID)), (0, 7));
+            self.events.borrow_mut().push("loss");
+            // Select the new occupant of the same slot and toggle automatic searches.
+            r.set_u32(W + TARGET, TARGET_KEY);
+            r.set_u32(W + TARGET_ID, r.u32(TARGET_KEY + fields::ID));
+            r.set_u16(W + FLAGS, r.u16(W + FLAGS) ^ REFRESH);
+            return;
+        }
         assert_eq!(
             (script, dead, number, source.key()),
             (EXPR, true, 38, SOURCE)
         );
         self.events.borrow_mut().push("script");
-        self.records.set_u32(TARGET_KEY + 8, 0x10007);
+        let id = r.u32(TARGET_KEY + fields::ID);
+        r.set_u32(TARGET_KEY + fields::ID, id + 0x10000);
     }
     fn retained(&self, _: Records<'_>, _: Actor, _: Actor, _: u32, _: u32) -> bool {
         self.events.borrow_mut().push("retain");
@@ -48,6 +62,11 @@ impl Events for Controller<'_> {
                 r.set_u16(W + FLAGS, REFRESH);
                 r.set_u32(W + TARGET, TARGET_KEY);
                 None
+            }
+            5 => {
+                // The search returns the same slot with a different occupant.
+                r.set_u32(TARGET_KEY + fields::ID, 0x20007);
+                Actor::at(TARGET_KEY)
             }
             _ => None,
         }
@@ -161,13 +180,45 @@ fn reserve_precedes_commands_and_draw_observes_an_alternated_socket() {
 }
 
 #[test]
+fn loss_script_can_enable_or_skip_a_search_after_retargeting() {
+    setup(|r, actor, host| {
+        r.set_u32(SOURCE + SCRIPT, EXPR);
+        r.set_u8(EXPR, 1);
+        r.set_u8(W + PENDING, 1);
+        r.set_u8(W + FIELD, 4); // A search misses.
+        r.set_u16(W + FLAGS, NOTIFY_LOSS);
+        r.set_u32(W + TARGET_ID, 7);
+        r.set_u32(TARGET_KEY + fields::ID, 0x10007);
+
+        // An empty slot with a saved ID does not announce a loss.
+        assert_eq!(update(r, host, W, 1, actor, 0, 1), 0);
+        assert_eq!(host.events.take(), ["find"]);
+
+        for (flags, events) in [
+            (NOTIFY_LOSS, &["loss", "find", "fire"][..]),
+            (NOTIFY_LOSS | REFRESH, &["loss", "fire"][..]),
+        ] {
+            r.set_u16(W + FLAGS, flags);
+            r.set_u32(W + TARGET, TARGET_KEY);
+            r.set_u32(W + TARGET_ID, 7);
+            assert_eq!(update(r, host, W, 1, actor, 0, 1), 1);
+            assert_eq!(host.events.take(), events);
+            assert_eq!(
+                (r.u32(W + TARGET), r.u32(W + TARGET_ID)),
+                (TARGET_KEY, 0x10007)
+            );
+        }
+    });
+}
+
+#[test]
 fn lookups_recheck_the_live_generation_and_retention_policy() {
     setup(|r, actor, host| {
         r.set_u32(SOURCE + SCRIPT, EXPR);
         r.set_u8(EXPR, 1);
-        r.set_u16(SOURCE + 28, 65535);
-        r.set_u16(TARGET_KEY + 20, 0xc026);
-        r.set_u32(TARGET_KEY + 8, 7);
+        r.set_u16(SOURCE + fields::HEALTH, 65535);
+        r.set_u16(TARGET_KEY + fields::NUMBER, 0xc026);
+        r.set_u32(TARGET_KEY + fields::ID, 7);
         r.set_u8(W + PENDING, 1);
         r.set_u8(W + FIELD, 1);
         assert_eq!(update(r, host, W, 0, actor, 0, 1), 0);
@@ -180,6 +231,10 @@ fn lookups_recheck_the_live_generation_and_retention_policy() {
         r.set_u16(W + FLAGS, REFRESH);
         assert_eq!(update(r, host, W, 1, actor, 0, 1), 1);
         assert_eq!(host.events.take(), ["retain", "find", "fire"]);
+        r.set_u8(W + FIELD, 5);
+        assert_eq!(update(r, host, W, 1, actor, 0, 1), 1);
+        assert_eq!(host.events.take(), ["retain", "find", "script", "fire"]);
+        assert_eq!(r.u32(W + TARGET_ID), 0x30007);
         r.set_u8(W + FIELD, 2);
         assert_eq!(update(r, host, W, 1, actor, 0, 1), 0);
         assert_eq!(host.events.take(), ["retain", "find"]);

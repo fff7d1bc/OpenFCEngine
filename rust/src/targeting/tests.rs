@@ -2,6 +2,10 @@ use super::{
     search::{self, Query},
     *,
 };
+use crate::actors::{
+    fields,
+    pilots::{TARGET, TARGET_ID},
+};
 use crate::records::fixture;
 
 const BASE: u32 = 0x500000;
@@ -18,17 +22,17 @@ const TEAM_ONE: Query = Query {
 fn scene(test: impl FnOnce(Records<'_>, Actor, [Actor; 3])) {
     fixture(BASE, 0x10000, |r| {
         let source = Actor::at(BASE + 0x100).unwrap();
-        r.set_u32(source.key() + 8, 1);
-        r.set_u8(source.key() + 22, PLAYER);
+        r.set_u32(source.key() + fields::ID, 1);
+        r.set_u8(source.key() + fields::CLASS, PLAYER);
         r.set_u32(source.key() + PLAYER_DATA, DATA);
         r.set_u32(source.key() + PLAYER_AIM, 65536);
         let targets = [0, 1, 2].map(|i| {
             let key = BASE + 0x200 + i * 0x100;
             r.active().set(i, Actor::at(key));
-            r.set_u32(key + 8, 2 + i);
+            r.set_u32(key + fields::ID, 2 + i);
             r.set_u8(key + TEAM, 1);
             r.set_u32(key + X, 65536);
-            r.set_u32(key + 92, 3 + i);
+            r.set_u32(key + fields::CENTER, 3 + i);
             Actor::at(key).unwrap()
         });
         r.active().set_count(3);
@@ -48,7 +52,7 @@ fn signed_distance_uses_player_aim_and_truncates_negative_projection() {
     scene(|r, source, [a, ..]| {
         assert_eq!(Cone::new(65536, 0).distance(r, source, a), None);
         assert_eq!(PICK.distance(r, source, a), Some(65536));
-        r.set_u8(source.key() + 22, 3);
+        r.set_u8(source.key() + fields::CLASS, 3);
         assert_eq!(PICK.distance(r, source, a), None);
         r.set_u32(source.key() + BODY_FORWARD, (-50001_i32) as u32);
         r.set_u32(a.key() + X, 500);
@@ -89,13 +93,33 @@ fn manual_miss_remembers_the_slot_until_automatic_success() {
         assert_eq!(r.u32(DATA + EXCLUDE), 0);
         // Losing a retained lock does not run another acquisition.
         r.set_u32(DATA + EXCLUDE, a.key());
-        r.set_u32(b.key() + 8, 999);
+        r.set_u32(b.key() + fields::ID, 999);
         tick(r, source, 8);
         assert_eq!(r.u32(DATA + TARGET), 0);
         assert_eq!(r.u32(DATA + TARGET_ID), 3);
         assert_eq!(r.u32(DATA + EXCLUDE), a.key());
         acquire(r, source, true);
         assert_eq!(r.u32(DATA + TARGET), a.key());
+    });
+}
+
+#[test]
+fn cycling_needs_only_the_key_and_lost_flags_precede_the_identity_check() {
+    scene(|r, source, _| {
+        r.active().set_count(0);
+        // The flags start the mapped page. Reading this actor's ID would fail.
+        let target = Actor::at(BASE - fields::FLAGS).unwrap();
+        assert!(!r.readable(target.key() + fields::ID, 4));
+        target.set_flags(r, LOST);
+        r.set_u32(DATA + TARGET, target.key());
+        r.set_u32(DATA + TARGET_ID, 0x10011);
+        acquire(r, source, false);
+        assert_eq!(r.u32(DATA + TARGET), target.key());
+        assert_eq!(r.u32(DATA + EXCLUDE), target.key());
+        tick(r, source, 8);
+        assert_eq!(r.u32(DATA + TARGET), 0);
+        assert_eq!(r.u32(DATA + TARGET_ID), 0x10011);
+        assert_eq!(r.u32(DATA + EXCLUDE), target.key());
     });
 }
 
@@ -137,14 +161,14 @@ fn search_excludes_nonpositive_and_duplicate_ids_and_reads_full_operands() {
             );
         }
         r.active().set_count(3);
-        r.set_u32(a.key() + 8, 0);
-        r.set_u32(b.key() + 8, u32::MAX);
-        r.set_u32(c.key() + 8, 1);
+        r.set_u32(a.key() + fields::ID, 0);
+        r.set_u32(b.key() + fields::ID, u32::MAX);
+        r.set_u32(c.key() + fields::ID, 1);
         assert_eq!(find(TEAM_ONE), None);
-        r.set_u32(c.key() + 8, 0x7fff_ffff);
-        r.set_u16(c.key() + 20, 0x4001);
-        r.set_u8(c.key() + 22, 3);
-        r.set_u8(c.key() + 23, 6);
+        r.set_u32(c.key() + fields::ID, 0x7fff_ffff);
+        r.set_u16(c.key() + fields::NUMBER, 0x4001);
+        r.set_u8(c.key() + fields::CLASS, 3);
+        r.set_u8(c.key() + fields::GROUP, 6);
         for (field, value) in [(1, 3), (2, 0x4001), (3, 6), (4, 1), (7, 0)] {
             assert_eq!(
                 find(Query {
@@ -200,7 +224,7 @@ fn random_rescans_after_one_draw_without_access_filters() {
         c.set_flags(r, 0);
         // One eligible actor. Ordinal zero belongs to the blocked first slot.
         assert_eq!(search::find(r, source, random, || 5, no_ray), Some(a));
-        r.set_u8(source.key() + 22, 4);
+        r.set_u8(source.key() + fields::CLASS, 4);
         assert_eq!(search::find(r, source, random, || 5, no_ray), Some(b));
         let shortened = search::find(
             r,
@@ -236,10 +260,10 @@ fn visibility_follows_priority_then_distance_and_uses_the_bound_center() {
             prefer_priority: 1,
             ..TEAM_ONE
         };
-        r.set_u32(source.key() + 92, 2);
-        r.set_u8(a.key() + 25, 0xf1);
-        r.set_u8(b.key() + 25, 0x21);
-        r.set_u8(c.key() + 25, 2);
+        r.set_u32(source.key() + fields::CENTER, 2);
+        r.set_u8(a.key() + fields::DAMAGE_KIND, 0xf1);
+        r.set_u8(b.key() + fields::DAMAGE_KIND, 0x21);
+        r.set_u8(c.key() + fields::DAMAGE_KIND, 2);
         r.set_u32(c.key() + X, 80000);
         r.active().set_count(1);
         let mut rays = Vec::new();
@@ -253,7 +277,7 @@ fn visibility_follows_priority_then_distance_and_uses_the_bound_center() {
         assert_eq!(winner, Some(a));
         let range = Query { mode: 1, ..query };
         assert_eq!(search::find(r, source, range, no_draw, no_ray), Some(c));
-        r.set_u8(c.key() + 25, 0);
+        r.set_u8(c.key() + fields::DAMAGE_KIND, 0);
         r.set_u32(c.key() + X, 512);
         assert_eq!(search::find(r, source, range, no_draw, no_ray), Some(a));
         r.set_u32(b.key() + X, 512);

@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 use crate::actors::Actor;
 use crate::actors::fields::{DIRECTION, SPEED};
-use crate::actors::pilots::{BLOCK as PLAYER, HEADING, OWNER, TARGET, TARGET_ID};
+use crate::actors::pilots::{BLOCK as PLAYER, HEADING, OWNER, TargetLock};
 use crate::contacts::{Shape, store_vector, vector};
 use crate::geometry::{Joint, Pose, Rig, Vec3, distance2, heading, product, world_axes};
 use crate::records::Records;
@@ -23,14 +23,13 @@ fn signed(r: Records<'_>, key: u32) -> i32 {
     i32::from(r.u16(key) as i16)
 }
 
-/// A reused slot is a miss even when the actor number still matches.
-/// The next acquisition pass owns the saved ID.
+/// Mounts aim before this turn's tracking pass. Last turn's slot may have changed hands.
 fn target(r: Records<'_>, player: u32) -> Option<Actor> {
-    let candidate = Actor::at(r.u32(player + TARGET))?;
-    if candidate.id(r) == r.u32(player + TARGET_ID) {
-        Some(candidate)
+    let lock = TargetLock::read(r, player)?;
+    if lock.is_current(r) {
+        Some(lock.target)
     } else {
-        r.set_u32(player + TARGET, 0);
+        lock.clear(r);
         None
     }
 }
@@ -152,6 +151,8 @@ pub fn update(r: Records<'_>, proxy: Actor, elapsed: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actors::fields;
+    use crate::actors::pilots::{EXCLUDE, TARGET, TARGET_ID};
     use crate::records::fixture;
     const BODY: u32 = 0x4b0000;
     const PROXY: u32 = 0x4b1000;
@@ -163,6 +164,22 @@ mod tests {
     const POINTS: u32 = 0x4b7000;
 
     #[test]
+    fn mount_lookup_checks_the_full_id_without_reading_target_flags() {
+        fixture(BODY, 65536, |r| {
+            // Only the ID fits at the end of the page. Acquisition and
+            // tracking have their own rules for flags and signed IDs.
+            let key = BODY + 65536 - fields::ID - 4;
+            assert!(!r.readable(key + fields::FLAGS, 4));
+            r.set_u32(PILOT + TARGET, key);
+            for id in [0, 0x8000_0011, u32::MAX] {
+                r.set_u32(PILOT + TARGET_ID, id);
+                r.set_u32(key + fields::ID, id);
+                assert_eq!(target(r, PILOT), Actor::at(key));
+            }
+        });
+    }
+
+    #[test]
     fn exact_half_turn_and_slot_reuse() {
         fixture(0x480000, 0x40000, |r| {
             let upper = Actor::at(PROXY).unwrap();
@@ -170,6 +187,7 @@ mod tests {
             r.set_u32(BODY + PLAYER, PILOT);
             r.set_u32(PILOT + TARGET, OTHER);
             r.set_u32(PILOT + TARGET_ID, 0x11001);
+            r.set_u32(PILOT + EXCLUDE, PROXY);
             r.set_u32(OTHER + 8, 0x11001);
             r.set_u32(OTHER + 100, (-65536i32) as u32);
             for shape in [upper.shape().key(), PILOT + LEFT, PILOT + RIGHT] {
@@ -190,6 +208,7 @@ mod tests {
             assert_eq!(signed(r, BODY + AIM_YAW), 104);
             assert_eq!(r.u32(PILOT + TARGET), 0);
             assert_eq!(r.u32(PILOT + TARGET_ID), 0x11001);
+            assert_eq!(r.u32(PILOT + EXCLUDE), PROXY);
         });
     }
 
