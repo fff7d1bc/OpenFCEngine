@@ -36,7 +36,7 @@ pub trait Screen {
     fn begin(&mut self, z: u32, x: u32, table: u32);
     fn section(&mut self, section: u32, points: u32, origin: u32);
     fn room(&mut self, r: Records<'_>) -> bool;
-    fn face(&mut self, packet: Packet, corners: [u32; 4]);
+    fn face(&mut self, packet: Packet, corners: [u32; 4], flowing: bool);
 }
 
 fn mask(x: i32, y: i32, center: i32, margin: i32) -> u8 {
@@ -159,7 +159,9 @@ fn draw_face(
     let depths = points.map(|p| i32::from(r.u16(p + 4) as i16));
     let depth = packet::polygon_depth(if a == d { 3 } else { 4 }, depths);
     let packet = Packet(r.u32(packet::CURSOR));
-    screen.face(packet, points);
+    let flowing =
+        material::scrolling_surface(r, section, command) && lighting::scrolling_grid(r, section);
+    screen.face(packet, points, flowing);
     r.set_u32(packet::CURSOR, packet.0 + packet::BYTES);
     r.set_u32(packet.0, depth as u32);
     for (i, p) in points.into_iter().enumerate() {

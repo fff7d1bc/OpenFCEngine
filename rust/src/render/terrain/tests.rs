@@ -54,6 +54,25 @@ fn fixture_material(r: Records<'_>) {
 }
 
 #[test]
+fn scrolling_surfaces_need_grid_lighting_blending_and_moving_uvs() {
+    fixture(BASE, 0x80000, |r| {
+        fixture_material(r);
+        let face = |mesh: u32| (6 << 21) | (mesh << 15);
+        for (word, expected) in [
+            (0xfe00, true),  // quad
+            (0xde00, true),  // triangle
+            (0x7e00, false), // same packet but static vertex colours
+            (0xf600, false), // no scrolling
+            (0xee00, false), // opaque
+        ] {
+            r.set_u16(ENTRY + 6, word);
+            assert_eq!(material::scrolling_surface(r, SECTION, face(70)), expected);
+            assert!(!material::scrolling_surface(r, SECTION, face(71)));
+        }
+    });
+}
+
+#[test]
 fn map_and_world_share_the_material_but_snapshot_different_uv_counts() {
     fixture(BASE, 0x80000, |r| {
         fixture_material(r);
@@ -116,7 +135,7 @@ fn invisible_sections_keep_their_owner_and_malformed_streams_stop_before_the_uvs
             self.0 += 1;
             false
         }
-        fn face(&mut self, _: Packet, _: [u32; 4]) {
+        fn face(&mut self, _: Packet, _: [u32; 4], _: bool) {
             unreachable!()
         }
     }

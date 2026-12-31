@@ -58,6 +58,21 @@ fn lights(r: Records<'_>, packet: Packet, tile: u32, quad: bool, kind: u16) {
     }
 }
 
+fn descriptor(r: Records<'_>, section: u32, command: u32) -> u32 {
+    r.u32(section + 4) + ((command >> 21) & 0x7fe)
+}
+
+/// Glass and painted overlays can emit the same packet as an animated
+/// floor. Check the original mesh and material before that detail is lost.
+pub(super) fn scrolling_surface(r: Records<'_>, section: u32, command: u32) -> bool {
+    const GRID: u16 = 0xc000; // styles 6 and 7, triangle and quad
+    const BLEND: u16 = 0x1000;
+    const SCROLL_UV: u16 = 0x0800;
+    const FLOW: u16 = GRID | BLEND | SCROLL_UV;
+    (command >> 15) & 127 <= crate::terrain::LAST_SURFACE
+        && r.u16(descriptor(r, section, command)) & FLOW == FLOW
+}
+
 pub fn material(
     r: Records<'_>,
     packet: Packet,
@@ -66,7 +81,7 @@ pub fn material(
     tile: u32,
     map: Option<&[u16; 8]>,
 ) {
-    let material = r.u32(section + 4) + ((command >> 21) & 0x7fe);
+    let material = descriptor(r, section, command);
     let mut uv = r.u32(section + 8) + (command & 0x7fe);
     if map.is_some() {
         r.set_u8(packet.0 + packet::BLEND, 1);

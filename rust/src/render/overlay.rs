@@ -98,6 +98,7 @@ struct Terrain {
     count: usize,
     failed: bool,
     faces: [Face; FACES],
+    flowing: [bool; FACES],
 }
 impl Terrain {
     const EMPTY: Self = Self {
@@ -105,6 +106,7 @@ impl Terrain {
         count: 0,
         failed: false,
         faces: [Face::EMPTY; FACES],
+        flowing: [false; FACES],
     };
 }
 
@@ -207,7 +209,7 @@ impl Frame {
         };
     }
 
-    pub fn face(&mut self, r: Records<'_>, packet: u32, points: [u32; 4]) {
+    pub fn face(&mut self, r: Records<'_>, packet: u32, points: [u32; 4], flowing: bool) {
         let map = &mut self.terrain[self.expanded as usize];
         if !self.active || map.failed {
             return;
@@ -222,6 +224,7 @@ impl Frame {
             map.failed = true;
             return;
         }
+        map.flowing[map.count] = flowing;
         let face = &mut map.faces[map.count];
         map.count += 1;
         face.count = if points[0] == points[3] { 3 } else { 4 };

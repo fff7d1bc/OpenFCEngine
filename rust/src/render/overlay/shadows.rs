@@ -295,7 +295,15 @@ impl Shadows {
         self.tags.fill(Tag::None);
         self.heads.fill(0);
         for (i, face) in map.faces[..map.count].iter().enumerate() {
-            if r.u8(map.start + BYTES * i as u32 + COMMAND) & 8 == 0 {
+            let command = r.u8(map.start + BYTES * i as u32 + COMMAND);
+            // The canal surface sits above a separate bed. Give its level
+            // triangles the same height ordering as a deck or a road.
+            let water = map.flowing[i]
+                && face.count >= 3
+                && face.points[1..face.count as usize]
+                    .iter()
+                    .all(|p| p.y == face.points[0].y);
+            if command & 8 == 0 || water {
                 self.collect(i, face);
             }
         }

@@ -41,6 +41,18 @@ pub fn age(r: Records<'_>, elapsed: u32) {
     }
 }
 
+/// Read the installed effect, independent of the current animation phase.
+/// A section with no light grid can inherit brightness from its neighbour.
+pub(crate) fn scrolling_grid(r: Records<'_>, section: u32) -> bool {
+    if r.u8(section + SPEED_U) == 0 && r.u8(section + SPEED_V) == 0 {
+        return false;
+    }
+    let slot = r.u8(section + LIGHT_SLOT);
+    usize::from(slot) < CAPACITY
+        && slot < r.u8(LIGHT_COUNT)
+        && r.u32(LIGHT_GRIDS + 4 * u32::from(slot)) >> 28 == 1
+}
+
 pub fn select(r: Records<'_>, section: u32) {
     let slot = r.u8(section + LIGHT_SLOT);
     // No grid (0xff) preserves the previous selection. Adjacent sections
@@ -122,6 +134,28 @@ fn scroll(speed: i8, clock: u32) -> u32 {
 mod tests {
     use super::*;
     use crate::records::fixture;
+
+    #[test]
+    fn only_a_live_scrolling_grid_qualifies_for_a_surface_shadow() {
+        fixture(0x480000, 0xa0000, |r| {
+            let section = 0x4a9001;
+            r.set_u8(section + LIGHT_SLOT, 0);
+            r.set_u8(section + SPEED_U, 2);
+            r.set_u32(LIGHT_GRIDS, 0x10009102);
+            assert!(!scrolling_grid(r, section));
+            r.set_u8(LIGHT_COUNT, 1);
+            assert!(scrolling_grid(r, section));
+            r.set_u8(section + SPEED_U, 0);
+            assert!(!scrolling_grid(r, section));
+            r.set_u8(section + SPEED_V, 255);
+            assert!(scrolling_grid(r, section));
+            r.set_u8(section + LIGHT_SLOT, u8::MAX);
+            assert!(!scrolling_grid(r, section));
+            r.set_u8(section + LIGHT_SLOT, 0);
+            r.set_u32(LIGHT_GRIDS, 0x01416408);
+            assert!(!scrolling_grid(r, section));
+        });
+    }
 
     #[test]
     fn reusing_a_grid_preserves_brightness_but_recomputes_scroll() {

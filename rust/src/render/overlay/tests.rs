@@ -27,7 +27,7 @@ fn all_or_nothing_fans_leave_the_fifth_caster_and_moving_supports_on_the_stock_l
                     r.set_u16(POINTS + i * 8 + 4, 4096);
                     POINTS + i * 8
                 });
-                frame.face(r, MAP, corners);
+                frame.face(r, MAP, corners, false);
                 let (base, faces) = frame.terrain(false, |_| panic!()).unwrap();
                 assert_eq!((base, faces.len()), (MAP, 1));
                 DEPTH
@@ -68,7 +68,7 @@ fn all_or_nothing_fans_leave_the_fifth_caster_and_moving_supports_on_the_stock_l
                 assert!(frame.terrain(false, |_| panic!()).is_none());
                 frame.begin(false, true, 0, 0, TABLE);
                 frame.section(HEIGHT, POINTS, TABLE + 7);
-                frame.face(r, MAP, corners);
+                frame.face(r, MAP, corners, false);
                 assert!(frame.terrain(false, |_| panic!()).is_none());
                 r.set_u32(VIEW, ACTOR);
                 frame.fire.emit(Light::Beacon, [0; 3], 0, 0x7f00);
@@ -78,5 +78,67 @@ fn all_or_nothing_fans_leave_the_fifth_caster_and_moving_supports_on_the_stock_l
                 assert!(frame.fire.billboards(false, |_| panic!()).is_none());
             })
             .unwrap()
+    });
+}
+
+#[test]
+fn the_canal_bed_the_flowing_surface_and_the_deck_compete_by_height() {
+    // All three faces occupy the same tile. A different capture reuses the
+    // packet slots, so a previous water mark must never carry over to glass.
+    static SCENE: State<Frame> = State::new(Frame::new());
+    static PASS: State<Shadows> = State::new(Shadows::new());
+    fixture(0x480000, 0xa0000, |r| {
+        let model = Shape::at(ACTOR);
+        let footprint = [
+            [1024, 0, 4096],
+            [4096, 0, 1024],
+            [7168, 0, 4096],
+            [4096, 0, 7168],
+            [4096, 0, 4096],
+        ];
+        for (flow, slope, height, expected) in [
+            (true, false, -14432, 1),
+            (false, false, -14432, 0),
+            (true, true, -14432, 0),
+            (true, false, 4096, 2),
+        ] {
+            SCENE
+                .try_with(|scene| {
+                    scene.begin(false, true, 0, 0, TABLE);
+                    scene.section(HEIGHT, POINTS, TABLE + 8);
+                    for (layer, level) in [-127i8, -80, 0].into_iter().enumerate() {
+                        let packet = MAP + BYTES * layer as u32;
+                        let corners = [0, 3, 54, 51].map(|i| {
+                            let j = i + layer as u32;
+                            let y = level + i8::from(layer == 1 && i == 51 && slope);
+                            r.set_u8(HEIGHT + 12 + j, y as u8);
+                            r.set_u16(POINTS + j * 8 + 4, 4096);
+                            POINTS + j * 8
+                        });
+                        r.set_u8(
+                            packet + crate::render::packet::COMMAND,
+                            if layer == 1 { 0xcc } else { 0xd4 },
+                        );
+                        scene.face(r, packet, corners, layer == 1 && flow);
+                    }
+                    r.set_u32(ACTOR + crate::contacts::ORIGIN + 4, height as u32);
+                    r.set_u32(CURSOR, MAP + BYTES * 3);
+                    scene.casters.cast(r, model, &footprint, 0, 64);
+                    PASS.try_with(|pass| {
+                        assert!(scene.close(r, false, pass, |_| panic!()));
+                        assert_eq!(pass.count, 1);
+                        for (layer, face) in pass.packets().take(3).enumerate() {
+                            let id = u8::from(layer == expected);
+                            if let Some(vertices) = face {
+                                assert!(vertices.iter().all(|v| v.ids[0] == id));
+                            } else {
+                                assert_eq!(id, 0);
+                            }
+                        }
+                    })
+                    .unwrap();
+                })
+                .unwrap();
+        }
     });
 }

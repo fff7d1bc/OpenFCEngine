@@ -38,8 +38,8 @@ impl Screen for Display<'_, '_> {
         }
         !self.failed
     }
-    fn face(&mut self, packet: Packet, corners: [u32; 4]) {
-        self.frame.face(self.r, packet.0, corners);
+    fn face(&mut self, packet: Packet, corners: [u32; 4], flowing: bool) {
+        self.frame.face(self.r, packet.0, corners, flowing);
     }
 }
 
@@ -63,7 +63,7 @@ impl Screen for Fixture {
     fn room(&mut self, _: Records<'_>) -> bool {
         unsafe { super::fc_wide_packet_room() != 0 }
     }
-    fn face(&mut self, packet: Packet, [a, b, c, d]: [u32; 4]) {
+    fn face(&mut self, packet: Packet, [a, b, c, d]: [u32; 4], _: bool) {
         unsafe { fc_shadow_face(packet.0, a, b, c, d) }
     }
 }

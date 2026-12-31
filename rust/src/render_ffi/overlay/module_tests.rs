@@ -39,7 +39,7 @@ extern "C" fn real_shadow_section(samples: u32, points: u32, origin: u32) {
 }
 #[unsafe(no_mangle)]
 extern "C" fn real_shadow_face(packet: u32, a: u32, b: u32, c: u32, d: u32) {
-    with_records(|r| with(|frame| frame.face(r, packet, [a, b, c, d])))
+    with_records(|r| with(|frame| frame.face(r, packet, [a, b, c, d], false)))
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn real_shadow_cast(

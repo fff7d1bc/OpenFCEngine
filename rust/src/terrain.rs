@@ -27,7 +27,7 @@ pub(crate) const CELL: i32 = 8192;
 const MATERIALS: u32 = 0x370;
 const MAX_FACES: usize = 15;
 const LAST_TRIANGLE: u32 = 59;
-const LAST_SURFACE: u32 = 70;
+pub(crate) const LAST_SURFACE: u32 = 70;
 pub(crate) const SUPPORT_COUNT: u32 = 0x4a3020;
 pub(crate) const SUPPORT_LIST: u32 = 0x4a39c8;
 
