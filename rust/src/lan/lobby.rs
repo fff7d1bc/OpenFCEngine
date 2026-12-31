@@ -3,9 +3,13 @@
 //! saw, so an edit crossing a vote in transit cannot accept an unseen kit.
 use super::{
     Failure, Item, Kind, Result,
-    setup::{Kit, Settings},
+    setup::{Kit, Settings, valid_digest},
 };
-use crate::{mission::loadout::MENU_ROWS, profile::progress::ASSAULT};
+use crate::{
+    maps::chooser::Digest,
+    mission::loadout::MENU_ROWS,
+    profile::progress::{ASSAULT, CUSTOM},
+};
 
 pub mod quality;
 #[cfg(test)]
@@ -14,7 +18,7 @@ mod tests;
 pub const VISIT: u32 = u32::MAX;
 const MAPS: u8 = ASSAULT.len() as u8;
 // In two-player PA a saved difficulty is a per-player handicap, not
-// an AI setting. A stock LAN match uses the same Normal rules for both.
+// an AI setting. A LAN match uses the same Normal difficulty for both.
 pub const NORMAL: u8 = crate::mission::loadout::NORMAL as u8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,13 +81,22 @@ pub struct View {
     pub pilot: u32,
     pub joined: bool,
     pub ready: [bool; 2],
+    /// Usable on each pilot's machine. Custom ignores the stock Mp bits.
     pub stock: [bool; 2],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Assignment {
+    map: u8,
+    swapped: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Offer {
     kit: Kit,
     available: u8,
+    // The host selects a digest. A guest echoes it only for a usable local file.
+    custom: Option<Digest>,
     revision: u32,
 }
 
@@ -95,8 +108,82 @@ impl Offer {
         Ok(Self {
             kit,
             available: available as u8,
+            custom: None,
             revision,
         })
+    }
+
+    fn revise(&mut self) -> Result<()> {
+        self.revision = self.revision.checked_add(1).ok_or(Failure::Unexpected)?;
+        Ok(())
+    }
+
+    /// Both senders include their kit and stock mask. Only the host assigns a
+    /// map and teams. Either may append a full SHA-256, never a path.
+    fn packet(self, assignment: Option<Assignment>) -> Result<Item> {
+        let [gun, heavy, special] = self.kit.weapons;
+        let mut words = [0; 4 + 16];
+        words[0] = u32::from_le_bytes([gun, heavy, special, self.kit.difficulty]);
+        words[1] = self.available.into();
+        let mut n = 2;
+        if let Some(a) = assignment {
+            words[2] = a.map.into();
+            words[3] = a.swapped.into();
+            n = 4;
+        }
+        if let Some(key) = self.custom {
+            let (digest, _) = key.0.as_chunks::<4>();
+            for bytes in digest {
+                words[n] = u32::from_le_bytes(*bytes);
+                n += 1;
+            }
+        }
+        Item::new(Kind::Offer, VISIT, self.revision, &words[..n])
+    }
+
+    fn read(item: Item, host: bool) -> Result<(Self, Option<Assignment>)> {
+        let words = item.body(Kind::Offer, VISIT, item.index)?;
+        let [packed, mask, tail @ ..] = words else {
+            return Err(Failure::Invalid);
+        };
+        let [gun, heavy, special, difficulty] = packed.to_le_bytes();
+        let kit = Kit {
+            weapons: [gun, heavy, special],
+            difficulty,
+        };
+        let mut offer = Self::new(kit, *mask, item.index)?;
+        let (assignment, digest) = if host {
+            let [map, seat, rest @ ..] = tail else {
+                return Err(Failure::Invalid);
+            };
+            if *map >= u32::from(MAPS) || *seat > 1 {
+                return Err(Failure::Invalid);
+            }
+            (
+                Some(Assignment {
+                    map: *map as u8,
+                    swapped: *seat != 0,
+                }),
+                rest,
+            )
+        } else {
+            (None, tail)
+        };
+        if !digest.is_empty() {
+            if digest.len() != 16 || assignment.is_some_and(|a| usize::from(a.map) != CUSTOM) {
+                return Err(Failure::Invalid);
+            }
+            let mut key = Digest([0; 65]);
+            let (bytes, _) = key.0.as_chunks_mut::<4>();
+            for (target, word) in bytes.iter_mut().zip(digest) {
+                *target = word.to_le_bytes();
+            }
+            if !valid_digest(key) {
+                return Err(Failure::Invalid);
+            }
+            offer.custom = Some(key);
+        }
+        Ok((offer, assignment))
     }
 }
 
@@ -106,11 +193,22 @@ pub struct Room {
     offers: [Offer; 2],
     votes: [bool; 2],
     locks: [bool; 2],
-    map: u8,
-    swapped: bool,
+    assignment: Assignment,
 }
 
 impl View {
+    /// A remote edit can also advance our own revision when we acknowledge
+    /// a new custom map. Follow the other machine through any seat swap.
+    pub fn peer_cleared_vote(&self, before: &Self) -> bool {
+        let local = self.pilot as usize;
+        let previous = before.pilot as usize;
+        self.joined
+            && before.joined
+            && before.ready[previous]
+            && !self.ready[local]
+            && self.revisions[local ^ 1] != before.revisions[previous ^ 1]
+    }
+
     pub fn current(self, choice: Choice) -> Result<u8> {
         match choice {
             Choice::Map => Ok(self.settings.map),
@@ -147,29 +245,75 @@ impl Room {
             offers,
             votes: [false; 2],
             locks: [false; 2],
-            map: 1,
-            swapped: false,
+            assignment: Assignment {
+                map: Settings::default().map,
+                swapped: false,
+            },
         })
     }
 
     pub fn snapshot(&self) -> View {
         let mut offers = self.offers;
         let mut ready = self.votes;
-        if self.swapped {
+        let Assignment { map, swapped } = self.assignment;
+        let custom = offers[0].custom;
+        if swapped {
             offers.swap(0, 1);
             ready.swap(0, 1);
         }
         View {
             settings: Settings {
-                map: self.map,
+                map,
+                custom,
                 kits: offers.map(|o| o.kit),
             },
             revisions: offers.map(|o| o.revision),
-            pilot: self.local as u32 ^ u32::from(self.swapped),
+            pilot: self.local as u32 ^ u32::from(swapped),
             joined: self.offers[self.local ^ 1].revision != 0,
             ready,
-            stock: offers.map(|o| o.available & (1 << self.map) != 0),
+            stock: offers.map(|o| match custom {
+                Some(key) => o.custom == Some(key),
+                None => o.available & (1 << map) != 0,
+            }),
         }
+    }
+
+    /// Custom missions share La Cantina's slot. Changing the digest still
+    /// counts as a map change even when both choices use that slot.
+    pub fn custom(&mut self, digest: Digest) -> Result<bool> {
+        if self.local != 0 || self.votes[0] || !valid_digest(digest) {
+            return Err(Failure::Invalid);
+        }
+        if self.offers[0].custom == Some(digest) {
+            return Ok(false);
+        }
+        self.offers[0].revise()?;
+        self.offers[0].custom = Some(digest);
+        self.assignment.map = CUSTOM as u8;
+        self.reset_votes();
+        Ok(true)
+    }
+
+    /// Reconcile an incoming selection before the guest can vote. A reply
+    /// belongs to the guest's revision, so crossing map edits cannot turn a
+    /// match for one digest into permission to launch another.
+    pub fn check_custom(&mut self, lookup: impl FnOnce(Digest) -> bool) -> Result<Option<Item>> {
+        if self.local != 1 {
+            return Err(Failure::Invalid);
+        }
+        // A stock selection already has both masks. Avoid an unnecessary
+        // guest edit which would invalidate a host Ready sent with that map.
+        let Some(key) = self.offers[0].custom else {
+            return Ok(None);
+        };
+        let available = lookup(key).then_some(key);
+        if self.offers[1].custom == available {
+            return Ok(None);
+        }
+        self.offers[1].revise()?;
+        self.offers[1].custom = available;
+        self.reset_votes();
+        self.update().map(Some)
     }
 
     /// Picking the current value leaves both votes intact. A jump across
@@ -182,21 +326,23 @@ impl Room {
         }
         let current = self.snapshot().current(choice)?;
         let selected = choice.select(current, edit)?;
-        if selected == current {
+        if selected == current && !(choice == Choice::Map && self.offers[0].custom.is_some()) {
             return Ok(false);
         }
         let own = &mut self.offers[self.local];
-        let revision = own.revision.checked_add(1).ok_or(Failure::Unexpected)?;
+        own.revise()?;
         match choice {
-            Choice::Map => self.map = selected,
-            Choice::Seat => self.swapped = selected != 0,
+            Choice::Map => {
+                self.assignment.map = selected;
+                own.custom = None;
+            }
+            Choice::Seat => self.assignment.swapped = selected != 0,
             _ => {
                 let mut rows = own.kit.rows()?;
                 rows[choice.group().ok_or(Failure::Invalid)?] = selected;
                 own.kit = Kit::from_rows(rows, NORMAL)?;
             }
         }
-        own.revision = revision;
         self.reset_votes();
         Ok(true)
     }
@@ -207,16 +353,7 @@ impl Room {
         if self.votes[self.local] {
             return Err(Failure::Invalid);
         }
-        let own = self.offers[self.local];
-        let [gun, heavy, special] = own.kit.weapons;
-        let words = [
-            u32::from_le_bytes([gun, heavy, special, own.kit.difficulty]),
-            u32::from(own.available),
-            u32::from(self.map),
-            u32::from(self.swapped),
-        ];
-        let count = if self.local == 0 { 4 } else { 2 };
-        Item::new(Kind::Offer, VISIT, own.revision, &words[..count])
+        self.offers[self.local].packet((self.local == 0).then_some(self.assignment))
     }
 
     pub fn ready(&mut self) -> Result<Item> {
@@ -236,9 +373,9 @@ impl Room {
         if !self.votes[self.local] || self.locks[self.local] {
             return Err(Failure::Invalid);
         }
-        let revision = &mut self.offers[self.local].revision;
-        *revision = revision.checked_add(1).ok_or(Failure::Unexpected)?;
-        let item = Item::new(Kind::Withdraw, VISIT, *revision, &[])?;
+        let own = &mut self.offers[self.local];
+        own.revise()?;
+        let item = Item::new(Kind::Withdraw, VISIT, own.revision, &[])?;
         self.reset_votes();
         Ok(item)
     }
@@ -273,21 +410,7 @@ impl Room {
                 return Err(Failure::Disconnected);
             }
             Kind::Offer => {
-                let [packed, mask, map, seat] = if peer == 0 {
-                    item.read(Kind::Offer, VISIT, item.index)?
-                } else {
-                    let [packed, mask] = item.read(Kind::Offer, VISIT, item.index)?;
-                    [packed, mask, self.map.into(), self.swapped.into()]
-                };
-                let [gun, heavy, special, difficulty] = packed.to_le_bytes();
-                let kit = Kit {
-                    weapons: [gun, heavy, special],
-                    difficulty,
-                };
-                let next = Offer::new(kit, mask, item.index)?;
-                if map >= u32::from(MAPS) || seat > 1 {
-                    return Err(Failure::Invalid);
-                }
+                let (next, assignment) = Offer::read(item, peer == 0)?;
                 // The first offer may include several edits made before
                 // joining. The ordered queue delivers each later edit once.
                 if self.votes[peer]
@@ -298,14 +421,15 @@ impl Room {
                 if old.revision != 0
                     && next.kit == old.kit
                     && next.available == old.available
-                    && map == u32::from(self.map)
-                    && seat == u32::from(self.swapped)
+                    && next.custom == old.custom
+                    && assignment.is_none_or(|a| a == self.assignment)
                 {
                     return Err(Failure::Invalid);
                 }
                 self.offers[peer] = next;
-                self.map = map as u8;
-                self.swapped = seat != 0;
+                if let Some(assignment) = assignment {
+                    self.assignment = assignment;
+                }
                 self.reset_votes();
             }
             Kind::Withdraw => {

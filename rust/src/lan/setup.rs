@@ -1,10 +1,11 @@
-//! Stock Precinct Assault borrows the local setup for a whole match,
+//! Precinct Assault borrows the local setup for a whole LAN match,
 //! including automatic retries. Only the agreed choices belong to both seats.
 use super::{Failure, Result};
 use crate::{
     actors::{PLAYER_COUNT, SESSION, SESSION_MODE},
     frontend::Setup,
     input::keyboard::BUTTONS,
+    maps::chooser::Digest,
     menu::{self, VISIT_LEVEL, VISIT_PLAYERS},
     mission::{
         loadout::{self, FUSION, MENU_ROWS, PLASMA, VISIT_OPTIONS},
@@ -13,7 +14,7 @@ use crate::{
     observation::start::{self, PROGRESS},
     profile::progress::{self, Progress},
     records::Records,
-    startup,
+    startup, stock,
 };
 
 #[cfg(test)]
@@ -72,6 +73,7 @@ impl Kit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub map: u8,
+    pub custom: Option<Digest>,
     pub kits: [Kit; 2],
 }
 
@@ -79,14 +81,52 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             map: 1,
+            custom: None,
             kits: [Kit::default(); 2],
         }
     }
 }
 
+pub(super) fn valid_digest(digest: Digest) -> bool {
+    digest.0[64] == 0
+        && digest.0[..64]
+            .iter()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Archive admission always checks the local source, including on rematches.
+/// A custom map can have the same bytes as stock Mp. Only a pinned selection
+/// from the agreed custom folder counts as a custom launch.
+pub(crate) fn accepts_archive(
+    settings: Option<Settings>,
+    name: &str,
+    digest: &str,
+    custom: bool,
+    assisted: bool,
+) -> bool {
+    if assisted {
+        return false;
+    }
+    if let Some(s) = settings {
+        if !s.valid()
+            || !stock::archive(false, s.map, false).is_some_and(|a| a.to_bytes() == name.as_bytes())
+        {
+            return false;
+        }
+        if let Some(key) = s.custom {
+            return custom && key.0[..64] == *digest.as_bytes();
+        }
+    }
+    !custom && stock::matches(name.as_bytes(), digest.as_bytes())
+}
+
 impl Settings {
     pub fn valid(self) -> bool {
-        usize::from(self.map) < progress::ASSAULT.len() && self.kits.into_iter().all(Kit::valid)
+        usize::from(self.map) < progress::ASSAULT.len()
+            && self
+                .custom
+                .is_none_or(|key| usize::from(self.map) == progress::CUSTOM && valid_digest(key))
+            && self.kits.into_iter().all(Kit::valid)
     }
 
     /// Validate the values actually installed by the ordinary PA start
@@ -120,7 +160,7 @@ const REFERENCES: u32 = 228;
 #[must_use]
 pub struct Draft {
     progress: Progress,
-    assisted: bool,
+    local: Setup,
     shelf: [u8; 2],
     results: [u32; 2],
     level: u32,
@@ -152,13 +192,14 @@ fn install(r: Records<'_>, p: &Progress) {
 
 impl Draft {
     /// Call once at setup, then rebuild the visible menu rows after releasing
-    /// the UI borrow. Custom owns its own draft and cannot be nested here.
+    /// the UI borrow. Park the whole local setup so a Custom match can
+    /// return to its own kit and still restore stock progress on exit.
     pub fn enter(r: Records<'_>, setup: &mut Setup, settings: Settings) -> Result<Self> {
         if !settings.valid() {
             return Err(Failure::Invalid);
         }
         let s = r.u32(SESSION);
-        if s == 0 || !r.readable(s, SESSION_BYTES) || setup.original(r).is_some() {
+        if s == 0 || !r.readable(s, SESSION_BYTES) {
             return Err(Failure::Unexpected);
         }
         // Changing mode can reset the visible equipment before a save.
@@ -167,7 +208,7 @@ impl Draft {
         r.read_bytes(s + POINTS, &mut counters);
         let draft = Self {
             progress: p,
-            assisted: setup.assisted,
+            local: core::mem::replace(setup, Setup::new()),
             shelf: [r.u8(FUSION), r.u8(PLASMA)],
             results: [RESULT_A, RESULT_B].map(|offset| r.u32(s + offset)),
             level: r.u32(s + VISIT_LEVEL),
@@ -199,6 +240,6 @@ impl Draft {
         r.write_bytes(s + POINTS, &self.counters);
         r.set_u8(FUSION, self.shelf[0]);
         r.set_u8(PLASMA, self.shelf[1]);
-        setup.assisted = self.assisted;
+        *setup = self.local;
     }
 }

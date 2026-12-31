@@ -16,6 +16,8 @@ use crate::{
         },
         setup::{Kit, Settings},
     },
+    maps::chooser::Digest,
+    maps_ffi::chooser::{self, LanMap},
     profile::progress::ASSAULT,
     stock, stock_ffi,
 };
@@ -84,6 +86,7 @@ impl Target {
 pub(crate) struct Lobby {
     socket: Socket,
     pub addresses: Vec<Address>,
+    pub maps: Vec<LanMap>,
     target: Target,
     rules: u64,
     request: u64,
@@ -104,6 +107,9 @@ impl Lobby {
             return Err(Failure::Version);
         }
         let room = Room::new(remote.is_none(), kit, stock_maps()?)?;
+        // Validate and hash local entries before starting any network timeout.
+        // Polling an offer then needs only an in-memory lookup.
+        let maps = chooser::lan_maps();
         let mut socket = Socket::open(remote.is_none()).ok_or(Failure::Socket)?;
         let (target, addresses) = match remote {
             None => (Target::Listen, socket.addresses()),
@@ -118,6 +124,7 @@ impl Lobby {
         Ok(Self {
             socket,
             room,
+            maps,
             addresses,
             rules,
             target,
@@ -136,13 +143,24 @@ impl Lobby {
         self.session.as_ref()?.quality.reading()
     }
 
-    pub fn edit(&mut self, choice: Choice, edit: Edit) -> Result<()> {
-        if self.room.apply(choice, edit)?
-            && let Some(s) = &mut self.session
-        {
+    fn publish(&mut self, changed: bool) -> Result<()> {
+        if changed && let Some(s) = &mut self.session {
             s.queue.push(self.room.update()?)?;
         }
         Ok(())
+    }
+
+    pub fn edit(&mut self, choice: Choice, edit: Edit) -> Result<()> {
+        let changed = self.room.apply(choice, edit)?;
+        self.publish(changed)
+    }
+
+    pub fn custom(&mut self, digest: Digest) -> Result<()> {
+        if !self.maps.iter().any(|m| m.digest == digest) {
+            return Err(Failure::Invalid);
+        }
+        let changed = self.room.custom(digest)?;
+        self.publish(changed)
     }
 
     pub fn ready(&mut self) -> Result<()> {
@@ -282,6 +300,14 @@ impl Lobby {
                     Err(reason @ Failure::Disconnected) => return self.guest_left(reason),
                     result => result?,
                 }
+                if item.kind == Kind::Offer
+                    && !self.target.hosting()
+                    && let Some(reply) = self
+                        .room
+                        .check_custom(|key| self.maps.iter().any(|m| m.digest == key))?
+                {
+                    s.queue.push(reply)?;
+                }
             }
             let n = s.queue.packet(now, &mut packet);
             if n > 0 && self.socket.send_to(s.remote, &packet[..n])? {
@@ -357,6 +383,7 @@ impl Lobby {
                 socket: self.socket,
                 remote: s.remote,
                 room: self.room,
+                maps: self.maps,
                 addresses: self.addresses,
                 greeting: s.greeting,
                 hosting: self.target.hosting(),
@@ -370,6 +397,7 @@ impl Lobby {
 // not a lookup handle, so closing the board needs no second invitation.
 struct Connected {
     addresses: Vec<Address>,
+    maps: Vec<LanMap>,
     room: Room,
     greeting: Greeting,
     hosting: bool,
@@ -409,6 +437,7 @@ impl Port for Connected {
         Some(Lobby {
             socket: self.socket,
             room: self.room,
+            maps: self.maps,
             addresses: self.addresses,
             target,
             rules: self.greeting.rules,

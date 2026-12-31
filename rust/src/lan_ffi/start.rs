@@ -6,7 +6,10 @@ use crate::{
     actors::SESSION,
     camera::Options,
     camera_ffi,
-    lan::results::{Next, RoundEnd},
+    lan::{
+        results::{Next, RoundEnd},
+        setup::accepts_archive,
+    },
     menu::{VISIT_LEVEL, VISIT_PLAYERS},
     mission::loadout::{self, VISIT_OPTIONS},
     observation::{
@@ -22,35 +25,31 @@ fn camera(c: Options) -> u32 {
     u32::from_le_bytes([c.start, c.cycle, c.mission, c.last])
 }
 
-fn settings(name: &str, digest: &str, modified: bool) -> Result<PilotSetup> {
+fn settings(name: &str, digest: &str, custom: bool, assisted: bool) -> Result<PilotSetup> {
     let mut shared = [0; 65];
-    if modified
-        || visit::settings().is_some_and(|s| {
-            !stock::archive(false, s.map, false)
-                .is_some_and(|archive| archive.to_bytes().eq_ignore_ascii_case(name.as_bytes()))
-        })
-        || !stock::matches(name.as_bytes(), digest.as_bytes())
+    if !accepts_archive(visit::settings(), name, digest, custom, assisted)
         || !stock_ffi::launch::identity(c"missions/GlblData", &mut shared)
         || !stock::matches(b"GlblData", &shared[..64])
     {
         return Err(Failure::Mismatch(Kind::Setup));
     }
-    // Rules version, content digest and the two local camera choices. Never
+    // Protocol version, map digest and source, and the two camera choices. Never
     // transmit a profile. Remember Last uses this pilot's value at admission.
     let local = camera_ffi::preferences(|p| p.profile(0));
-    let mut offer = [0; 19];
+    let mut offer = [0; 20];
     offer[0] = u32::from(crate::lan::PROTOCOL);
     offer[1] = u32::from(host()) | member() << 1;
     let (words, _) = digest.as_bytes().as_chunks::<4>();
     for (out, &bytes) in offer[2..18].iter_mut().zip(words) {
         *out = u32::from_le_bytes(bytes);
     }
-    offer[18] = camera(local);
+    offer[18] = custom.into();
+    offer[19] = camera(local);
     let response = exchange(Kind::Setup, 0, offer)?;
-    if response[0] != offer[0] || response[1] != offer[1] ^ 3 || response[2..18] != offer[2..18] {
+    if response[0] != offer[0] || response[1] != offer[1] ^ 3 || response[2..19] != offer[2..19] {
         return Err(Failure::Mismatch(Kind::Setup));
     }
-    let [start, cycle, mission, last] = response[18].to_le_bytes();
+    let [start, cycle, mission, last] = response[19].to_le_bytes();
     let remote = Options {
         start,
         cycle,
@@ -78,7 +77,12 @@ fn settings(name: &str, digest: &str, modified: bool) -> Result<PilotSetup> {
     })
 }
 
-pub(crate) fn archive(name: &str, digest: &str, modified: bool) -> Option<PilotSetup> {
+pub(crate) fn archive(
+    name: &str,
+    digest: &str,
+    custom: bool,
+    assisted: bool,
+) -> Option<PilotSetup> {
     if !active() {
         let peer = invitation()?;
         let link = Link::new(peer).ok()?;
@@ -96,7 +100,7 @@ pub(crate) fn archive(name: &str, digest: &str, modified: bool) -> Option<PilotS
         u8::from(host),
         crate::lan::commands::STRAIGHT_HOLD
     );
-    match settings(name, digest, modified) {
+    match settings(name, digest, custom, assisted) {
         Ok(setup) => Some(setup),
         Err(e) => {
             fail(e);

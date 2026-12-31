@@ -203,14 +203,7 @@ pub(crate) fn network(host: bool) {
     crate::log!("frontend dialog={}", if host { 168 } else { 167 });
     #[cfg(not(feature = "module-tests"))]
     if !automatic() && !crate::lan_ffi::reserved() {
-        if slots::chooser::fc_custom_active() != 0 {
-            notice(
-                c"NETWORK PLAY",
-                c"RETURN TO A STANDARD MAP FIRST.\nLAN PLAY USES ORIGINAL PRECINCT ASSAULT MAPS.",
-            );
-        } else {
-            network::open();
-        }
+        network::open();
     }
 }
 

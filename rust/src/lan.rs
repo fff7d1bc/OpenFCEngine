@@ -14,7 +14,8 @@ pub mod queue;
 pub mod results;
 pub mod setup;
 
-pub const PROTOCOL: u8 = 3;
+// Version 4 adds custom PA offers identified by map contents.
+pub const PROTOCOL: u8 = 4;
 pub const WORDS: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,7 +94,7 @@ impl Failure {
             }
             Self::Disconnected => c"THE OTHER PLAYER LEFT OR THE CONNECTION WAS LOST.",
             Self::Cancelled => c"THE MATCH WAS CANCELLED.",
-            Self::Mismatch(Kind::Setup) => c"THE ORIGINAL MAP OR SHARED GAME DATA HAS CHANGED.",
+            Self::Mismatch(Kind::Setup) => c"THE MAP OR SHARED GAME DATA HAS CHANGED.",
             Self::Mismatch(Kind::Start | Kind::Seed | Kind::Batch | Kind::Ready) => {
                 c"THE GAMES DISAGREED DURING SETUP.\nCHECK BOTH INSTALLATIONS."
             }

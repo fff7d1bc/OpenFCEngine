@@ -364,3 +364,209 @@ fn rapid_changes_and_simultaneous_withdrawals_never_confirm_stale_choices() {
         assert_eq!(before, a.snapshot());
     }
 }
+
+fn digest(last: u8) -> Digest {
+    let mut key = [b'a'; 65];
+    key[63] = last;
+    key[64] = 0;
+    Digest(key)
+}
+
+#[test]
+fn only_host_changes_custom_map_and_each_change_clears_the_guest_vote() {
+    let (mut host, mut guest) = joined();
+    assert_eq!(guest.custom(digest(b'0')), Err(Failure::Invalid));
+    for last in b"012" {
+        let old_vote = guest.ready().unwrap();
+        host.receive(old_vote).unwrap();
+        let before = host.snapshot();
+        let key = digest(*last);
+        assert_eq!(host.custom(key), Ok(true));
+        guest.receive(host.update().unwrap()).unwrap();
+        host.receive(old_vote).unwrap();
+        agree(&host, &guest, [false; 2]);
+        assert_eq!(guest.snapshot().settings.custom, Some(key));
+        assert_eq!(host.snapshot().revisions[0], before.revisions[0] + 1);
+        let reply = guest.check_custom(|k| k == key).unwrap().unwrap();
+        host.receive(reply).unwrap();
+    }
+    guest.receive(host.ready().unwrap()).unwrap();
+    assert_eq!(host.custom(digest(b'0')), Err(Failure::Invalid));
+    agree(&host, &guest, [true, false]);
+}
+
+#[test]
+fn custom_uses_both_local_copies_even_without_stock_mp_and_keeps_host_choices_on_rejoin() {
+    let key = digest(b'0');
+    let mut host = Room::new(true, Kit::default(), 0).unwrap();
+    let mut guest = Room::new(false, Kit::default(), 0).unwrap();
+    host.custom(key).unwrap();
+    host.apply(Seat, Select(1)).unwrap();
+    let waiting = host.snapshot();
+    exchange(&mut host, &mut guest);
+    assert_eq!(host.snapshot().stock, [false, true]);
+    assert_eq!(guest.check_custom(|k| k == digest(b'1')), Ok(None));
+    assert!(host.ready().is_err() && guest.ready().is_err());
+    let reply = guest.check_custom(|k| k == key).unwrap().unwrap();
+    assert_eq!(guest.check_custom(|_| true), Ok(None));
+    host.receive(reply).unwrap();
+    assert_eq!(host.snapshot().stock, [true; 2]);
+    assert_eq!(guest.snapshot().settings.custom, Some(key));
+    assert_eq!(host.snapshot().settings.map, CUSTOM as u8);
+    host.receive(guest.ready().unwrap()).unwrap();
+    assert_eq!(host.custom(key), Ok(false));
+    agree(&host, &guest, [true, false]);
+    guest.receive(host.ready().unwrap()).unwrap();
+    guest.receive(host.confirm().unwrap().unwrap()).unwrap();
+    host.receive(guest.confirm().unwrap().unwrap()).unwrap();
+    assert!(host.committed() && guest.committed());
+
+    host.reset_votes();
+    guest.reset_votes();
+    agree(&host, &guest, [false; 2]);
+    assert_eq!(host.snapshot().settings, waiting.settings);
+    host.release_guest().unwrap();
+    assert_eq!(host.snapshot(), waiting);
+    let mut replacement = Room::new(false, Kit::default(), ALL).unwrap();
+    exchange(&mut host, &mut replacement);
+    assert!(host.ready().is_err() && replacement.ready().is_err());
+    assert_eq!(replacement.snapshot().settings.custom, Some(key));
+}
+
+#[test]
+fn automatic_map_acknowledgement_preserves_the_reason_for_a_lost_vote() {
+    for seat in [0, 1] {
+        let (mut host, mut guest) = joined();
+        host.receive(guest.ready().unwrap()).unwrap();
+        let before = guest.snapshot();
+        if host.apply(Seat, Select(seat)).unwrap() {
+            guest.receive(host.update().unwrap()).unwrap();
+            assert!(guest.snapshot().peer_cleared_vote(&before));
+        }
+        host.custom(digest(b'f')).unwrap();
+        guest.receive(host.update().unwrap()).unwrap();
+        let reply = guest.check_custom(|_| true).unwrap().unwrap();
+        host.receive(reply).unwrap();
+        assert!(guest.snapshot().peer_cleared_vote(&before));
+
+        host.receive(guest.ready().unwrap()).unwrap();
+        let before = guest.snapshot();
+        guest.withdraw().unwrap();
+        assert!(!guest.snapshot().peer_cleared_vote(&before));
+    }
+}
+
+#[test]
+fn delayed_custom_acknowledgement_cannot_authorize_another_map() {
+    let (mut host, mut guest) = joined();
+    let (a, b) = (digest(b'0'), digest(b'1'));
+    host.custom(a).unwrap();
+    guest.receive(host.update().unwrap()).unwrap();
+    let reply = guest.check_custom(|_| true).unwrap().unwrap();
+    let stale = guest.ready().unwrap();
+    host.custom(b).unwrap();
+    host.receive(reply).unwrap();
+    host.receive(stale).unwrap();
+    assert_eq!(host.snapshot().stock, [true, false]);
+    assert_eq!(host.snapshot().ready, [false; 2]);
+    assert!(host.ready().is_err());
+    guest.receive(host.update().unwrap()).unwrap();
+    assert_eq!(guest.snapshot().stock, [true, false]);
+    let reply = guest.check_custom(|k| k == b).unwrap().unwrap();
+    host.receive(reply).unwrap();
+    agree(&host, &guest, [false; 2]);
+    assert_eq!(host.snapshot().stock, [true; 2]);
+    assert_eq!(host.snapshot().settings.custom, Some(b));
+    host.receive(guest.ready().unwrap()).unwrap();
+    assert_eq!(host.snapshot().ready, [false, true]);
+
+    // Explicitly choosing stock La Cantina is a real edit even though both
+    // archive names are Mp. A host may immediately ready on the stock mask.
+    assert_eq!(host.apply(Map, Select(CUSTOM as u8)), Ok(true));
+    let change = host.update().unwrap();
+    let vote = host.ready().unwrap();
+    guest.receive(change).unwrap();
+    assert_eq!(guest.check_custom(|_| unreachable!()), Ok(None));
+    guest.receive(vote).unwrap();
+    agree(&host, &guest, [true, false]);
+    assert_eq!(guest.snapshot().settings.custom, None);
+}
+
+#[test]
+fn reject_bad_custom_slot_digest_or_extra_words_without_touching_the_room() {
+    let (mut host, mut guest) = joined();
+    let prior = guest.snapshot();
+    assert_eq!(host.custom(digest(b'g')), Err(Failure::Invalid));
+    host.custom(digest(b'9')).unwrap();
+    let offer = host.update().unwrap();
+    let words = offer.read::<20>(Kind::Offer, VISIT, 2).unwrap();
+    for (i, value) in [
+        (2, 1),
+        (4, u32::from_le_bytes(*b"ABC0")),
+        (19, u32::from_le_bytes(*b"aaa\0")),
+    ] {
+        let mut bad = words;
+        bad[i] = value;
+        let item = Item::new(Kind::Offer, VISIT, 2, &bad).unwrap();
+        assert_eq!(guest.receive(item), Err(Failure::Invalid));
+        assert_eq!(guest.snapshot(), prior);
+    }
+    let mut padded = [0; 21];
+    padded[..20].copy_from_slice(&words);
+    let stock = [words[0], words[1], words[2], words[3], 0];
+    for body in [&stock[..], &padded[..19], &padded[..]] {
+        let bad = Item::new(Kind::Offer, VISIT, 2, body).unwrap();
+        assert_eq!(guest.receive(bad), Err(Failure::Invalid));
+        assert_eq!(guest.snapshot(), prior);
+    }
+    assert_eq!(host.receive(offer), Err(Failure::Invalid));
+    assert_eq!(guest.snapshot(), prior);
+    guest.receive(offer).unwrap();
+    let reply = guest.check_custom(|_| true).unwrap().unwrap();
+    assert_eq!(guest.receive(reply), Err(Failure::Invalid));
+    host.receive(reply).unwrap();
+    agree(&host, &guest, [false; 2]);
+}
+
+#[test]
+fn custom_offers_and_guest_replies_cross_a_full_packet_boundary_in_order() {
+    use crate::lan::{
+        PROTOCOL,
+        queue::{MAX_PACKET, Queue},
+    };
+
+    let (mut host, mut guest) = joined();
+    let mut red = Queue::new(73, 0).unwrap();
+    let mut blue = Queue::new(73, 1).unwrap();
+    for last in b"0123456789abcdef" {
+        host.custom(digest(*last)).unwrap();
+        red.push(host.update().unwrap()).unwrap();
+    }
+
+    let mut bytes = [0; MAX_PACKET];
+    for now in [1, 2] {
+        let n = red.packet(now, &mut bytes);
+        assert!(n > 0 && n <= MAX_PACKET);
+        red.mark_sent(now);
+        assert_eq!(bytes[4], PROTOCOL);
+        bytes[4] = 3;
+        assert!(!blue.receive(&bytes[..n]).unwrap());
+        bytes[4] = PROTOCOL;
+        assert!(blue.receive(&bytes[..n]).unwrap());
+        while let Some(offer) = blue.pop() {
+            guest.receive(offer).unwrap();
+            let reply = guest.check_custom(|_| true).unwrap().unwrap();
+            blue.push(reply).unwrap();
+        }
+        let n = blue.packet(now, &mut bytes);
+        blue.mark_sent(now);
+        assert!(red.receive(&bytes[..n]).unwrap());
+        while let Some(reply) = red.pop() {
+            host.receive(reply).unwrap();
+        }
+        assert_eq!(red.flushed(), now == 2);
+        assert_eq!(host.snapshot().stock, [true, now == 2]);
+    }
+    agree(&host, &guest, [false; 2]);
+    assert_eq!(host.snapshot().settings.custom, Some(digest(b'f')));
+}

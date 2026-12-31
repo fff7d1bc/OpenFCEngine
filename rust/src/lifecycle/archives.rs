@@ -146,7 +146,7 @@ pub(crate) fn archive(name: &'static CStr) {
     let setup = if tape::replaying() {
         setup
     } else {
-        crate::lan_ffi::archive(archive, text, custom || assisted).unwrap_or(setup)
+        crate::lan_ffi::archive(archive, text, custom, assisted).unwrap_or(setup)
     };
     world(|r| camera_ffi::preferences(|p| setup.apply(r, p)));
     tape::open(archive, sha, id, app::identity(), app::probe(), assisted);

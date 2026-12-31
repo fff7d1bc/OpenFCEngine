@@ -19,7 +19,7 @@ pub type Unit = u16;
 pub type Unit = u32;
 pub type Name = [Unit; MAX_NAME];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Digest(pub [u8; 65]);
 impl Digest {
     pub fn from_c_str(s: &CStr) -> Option<Self> {

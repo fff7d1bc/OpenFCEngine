@@ -384,6 +384,7 @@ rust/src/maps/inspect/tests.rs
 rust/src/maps_ffi.rs
 rust/src/maps_ffi/chooser.rs
 rust/src/maps_ffi/chooser/files.rs
+rust/src/maps_ffi/chooser/lan.rs
 rust/src/menu.rs
 rust/src/menu/buttons.rs
 rust/src/menu/clock.rs

@@ -17,6 +17,11 @@ use core::{
     ptr::{self, NonNull},
 };
 use files::Files;
+#[cfg(not(feature = "module-tests"))]
+#[path = "chooser/lan.rs"]
+mod lan;
+#[cfg(not(feature = "module-tests"))]
+pub(crate) use lan::{LanMap, LocalPicker, lan_maps, lan_prepare};
 
 unsafe extern "C" {
     fn fc_stream_digest(stream: *mut c_void, out: *mut u8) -> c_int;

@@ -1,5 +1,21 @@
 use super::*;
 
+impl Lobby<'_> {
+    // Both pilots see the same short ID even when their local filenames
+    // differ or one pilot has no matching file. Reserve a line for it.
+    #[cfg_attr(feature = "module-tests", allow(dead_code))]
+    pub(crate) fn custom_map(name: Option<&str>, id: &str) -> Text<56> {
+        let label = name.unwrap_or("MAP MISSING");
+        if label.len() > 31 && label.is_ascii() {
+            // Version numbers often come last.
+            let tail = &label[label.len() - 8..];
+            Text::new(format_args!("{label:.20}...{tail}\nCUSTOM ID  {id}"))
+        } else {
+            Text::new(format_args!("{label}\nCUSTOM ID  {id}"))
+        }
+    }
+}
+
 impl<C: Canvas> Paint<'_, C> {
     pub(super) fn results(&mut self, f: &Frame<'_>) {
         let d = f.dialog;
@@ -98,14 +114,16 @@ impl<C: Canvas> Paint<'_, C> {
             }
             self.caption(x + margin / 2, y, margin - 12, name, 3, accent);
             self.rect(x + margin, y - 26, 2, 52, LINE);
-            self.caption(
-                x + b.w + margin / 2 - 16,
-                y,
-                2 * b.w - margin - 62,
-                value,
-                3,
-                ink,
-            )
+            let center = x + b.w + margin / 2 - 16;
+            let width = 2 * b.w - margin - 62;
+            let mut lines = value.splitn(2, |&b| b == b'\n');
+            let title = lines.next().unwrap_or_default();
+            if let Some(id) = lines.next() {
+                self.caption(center, y - 14, width, title, 3, ink);
+                self.caption(center, y + 14, width, id, 3, accent);
+            } else {
+                self.caption(center, y, width, title, 3, ink);
+            }
         }
         for (seat, color) in [0xffff8580, 0xff70bcff].into_iter().enumerate() {
             let local = seat == room.pilot;
@@ -204,6 +222,56 @@ fn address_field<'a>(buffer: &'a mut [u8; 63], text: &[u8]) -> &'a [u8] {
     }
     let tail = &text[text.len() - (buffer.len() - 4)..];
     join(buffer, &[b"...", tail, b"|"])
+}
+
+#[test]
+fn both_pilots_can_read_the_same_custom_id_even_with_a_long_or_missing_name() {
+    #[derive(Default)]
+    struct Cell(Vec<Vec<u8>>);
+    impl Canvas for Cell {
+        fn fill(&mut self, _: Rect, _: u32) {}
+        fn border(&mut self, _: Border) {}
+        fn letters(&mut self, (x, y): (i32, i32), text: &[u8], size: i32, step: i32, _: u32) {
+            // Between the MAP divider and the host's picker arrow.
+            if (222..630).contains(&x) && (168..248).contains(&y) {
+                assert!(x + text.len() as i32 * step <= 630);
+                if self.0.is_empty() {
+                    assert!(y + 7 * size <= 208);
+                } else {
+                    assert!(y >= 208 && y + 7 * size <= 248);
+                }
+                self.0.push(text.to_vec());
+            }
+        }
+    }
+
+    for (host, name, title) in [
+        (
+            true,
+            Some("A VERY LONG MAP NAME FOR PRECINCT ASSAULT V2.1.MIS"),
+            "A VERY LONG MAP NAME...V2.1.MIS",
+        ),
+        (false, Some("RENAMED.MIS"), "RENAMED.MIS"),
+        (false, None, "MAP MISSING"),
+    ] {
+        let label = Lobby::custom_map(name, "f003abcd");
+        let room = Lobby {
+            host,
+            joined: true,
+            map: label.as_c_str().to_bytes(),
+            ..Lobby::default()
+        };
+        let d = room.dialog();
+        let f = Frame {
+            dialog: &d,
+            cursor: &Cursor::begin(&d, 0, navigation::Adjustment::IDLE).unwrap(),
+            connected: false,
+            build: b"",
+        };
+        let mut cell = Cell::default();
+        Paint(&mut cell).lobby(&f, &room);
+        assert_eq!(cell.0, [title.as_bytes(), b"CUSTOM ID  f003abcd"]);
+    }
 }
 
 #[test]

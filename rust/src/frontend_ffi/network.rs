@@ -14,8 +14,10 @@ use crate::{
     },
     lan_ffi::{lobby::Lobby, reserve},
     mainmenu::{district, layout::choice_caption},
+    maps::chooser::Digest,
+    maps_ffi::chooser::LanMap,
     observation::start,
-    panel::{REVERSE, Text},
+    panel::{PER_PAGE, REVERSE, Text},
     panel_ffi::{Updating, modal, try_modal_live},
     profile::progress,
 };
@@ -72,6 +74,13 @@ fn status(v: View, host: bool) -> &'static [u8] {
             b"WAITING FOR A GUEST TO JOIN."
         };
     }
+    if v.settings.custom.is_some() && v.stock != [true; 2] {
+        return if v.stock[v.pilot as usize] {
+            b"WAITING FOR THE OTHER PILOT TO MATCH THE CUSTOM MAP."
+        } else {
+            b"CUSTOM MAP MISSING OR DIFFERENT. INSTALL AND REJOIN."
+        };
+    }
     match v.stock {
         [false, false] => b"MAP MISSING OR CHANGED ON BOTH SIDES. TRY ANOTHER.",
         [false, true] => b"P1 MAP MISSING OR CHANGED. HOST CAN CHANGE MAP.",
@@ -81,6 +90,24 @@ fn status(v: View, host: bool) -> &'static [u8] {
         _ if v.ready.contains(&true) => b"THE OTHER PILOT IS READY. SELECT READY TO START.",
         _ => b"CHOOSE YOUR WEAPONS, THEN SELECT READY.",
     }
+}
+
+#[derive(Clone, Copy)]
+enum Picker {
+    Choice(Choice),
+    Custom(usize),
+}
+
+fn name(map: &LanMap) -> &str {
+    // Picker labels are printable ASCII, even for native filenames.
+    core::ffi::CStr::from_bytes_until_nul(&map.label)
+        .ok()
+        .and_then(|s| s.to_str().ok())
+        .unwrap_or("?")
+}
+
+fn map_id(key: &Digest) -> &str {
+    core::str::from_utf8(&key.0[..8]).unwrap_or("?")
 }
 
 struct Screen {
@@ -94,7 +121,10 @@ struct Screen {
     address: Text<68>,
     ping: Option<Reading>,
     delay: Text<20>,
-    picking: Option<Choice>,
+    picking: Option<Picker>,
+    custom: Text<56>,
+    page: Text<128>,
+    names: [Text<34>; PER_PAGE],
     finished: Option<Result<bool>>,
 }
 
@@ -111,11 +141,7 @@ impl Screen {
         if self.offer_changed {
             self.changed = if self.shown.joined && !v.joined {
                 Some(b"GUEST LEFT. WAITING FOR A NEW PILOT.")
-            } else if v.joined
-                && self.shown.ready[self.shown.pilot as usize]
-                && !v.ready[v.pilot as usize]
-                && v.revisions[v.pilot as usize] == self.shown.revisions[self.shown.pilot as usize]
-            {
+            } else if v.peer_cleared_vote(&self.shown) {
                 Some(b"LOBBY CHANGED. CHECK YOUR SETUP AND READY AGAIN.")
             } else {
                 None
@@ -131,6 +157,15 @@ impl Screen {
                 v.joined,
                 v.stock,
                 v.ready
+            );
+            let settings = v.settings;
+            if let Some(key) = settings.custom {
+                let local = self.lobby.maps.iter().find(|m| m.digest == key).map(name);
+                self.custom = dialogs::Lobby::custom_map(local, map_id(&key));
+            }
+            crate::log!(
+                "lan selection custom={}",
+                u8::from(settings.custom.is_some())
             );
         }
         let count = self.lobby.addresses.len();
@@ -174,9 +209,118 @@ impl Screen {
             d.labels[d.rows as usize] = caption(choice, index);
             d.rows += 1;
         }
+        if choice == Choice::Map {
+            if self.shown.settings.custom.is_some() {
+                d.page = Page::Picker(d.rows);
+            }
+            d.labels[d.rows as usize] = b"CUSTOM MAPS  >";
+            d.rows += 1;
+        }
         d.labels[d.rows as usize] = b"BACK";
         d.rows += 1;
         d
+    }
+
+    fn custom_page(&mut self, first: usize) {
+        let maps = &self.lobby.maps;
+        let pages = maps.len().div_ceil(PER_PAGE);
+        self.page = if maps.is_empty() {
+            Text::new(format_args!(
+                "NO PA MAPS FOUND IN MODS/CUSTOM_MISSIONS.\nINSTALL THE SAME MAP ON BOTH MACHINES AND REOPEN LAN."
+            ))
+        } else if pages <= 1 {
+            Text::new(format_args!("BOTH PILOTS NEED THE SAME MAP FILE."))
+        } else {
+            Text::new(format_args!(
+                "BOTH PILOTS NEED THE SAME MAP FILE.\nPAGE {} OF {}",
+                first / PER_PAGE + 1,
+                pages
+            ))
+        };
+        for (i, map) in maps.iter().skip(first).take(PER_PAGE).enumerate() {
+            let label = name(map);
+            // Leave room for the check mark on the selected row.
+            self.names[i] = if label.contains('?') || label.len() > 28 {
+                Text::new(format_args!("{label:.18}  {}", map_id(&map.digest)))
+            } else {
+                Text::new(format_args!("{label}"))
+            };
+        }
+        self.picking = Some(Picker::Custom(first));
+    }
+
+    fn catalogue(&self, first: usize) -> Dialog<'_> {
+        let mut d = Dialog {
+            title: b"CUSTOM PA MAPS",
+            body: self.page.as_c_str().to_bytes(),
+            ..Dialog::default()
+        };
+        let maps = &self.lobby.maps;
+        for (i, map) in maps.iter().skip(first).take(PER_PAGE).enumerate() {
+            if self.shown.settings.custom == Some(map.digest) {
+                d.page = Page::Picker(d.rows);
+            }
+            d.labels[i] = self.names[i].as_c_str().to_bytes();
+            d.rows += 1;
+        }
+        if maps.len() > PER_PAGE {
+            if first == 0 {
+                d.inactive |= 1 << d.rows;
+            }
+            d.labels[d.rows as usize] = b"PREVIOUS PAGE";
+            d.rows += 1;
+            if first + PER_PAGE >= maps.len() {
+                d.inactive |= 1 << d.rows;
+            }
+            d.labels[d.rows as usize] = b"NEXT PAGE";
+            d.rows += 1;
+        }
+        d.labels[d.rows as usize] = b"BACK";
+        d.rows += 1;
+        d
+    }
+
+    fn pick(&mut self, picker: Picker, hit: i32, focus: &mut i32) -> Result<()> {
+        match picker {
+            Picker::Choice(choice) => {
+                if let Ok(index) = usize::try_from(hit) {
+                    if let Some(row) = choice.options().nth(index) {
+                        self.lobby.edit(choice, Edit::Select(row))?;
+                    } else if choice == Choice::Map && index == choice.options().count() {
+                        let current = self
+                            .lobby
+                            .maps
+                            .iter()
+                            .position(|m| self.shown.settings.custom == Some(m.digest))
+                            .unwrap_or(0);
+                        self.custom_page(current / PER_PAGE * PER_PAGE);
+                        *focus = (current % PER_PAGE) as i32;
+                    }
+                }
+            }
+            Picker::Custom(first) => {
+                let count = self.lobby.maps.len().saturating_sub(first).min(PER_PAGE);
+                match usize::try_from(hit).ok() {
+                    Some(i) if i < count => {
+                        let map = &self.lobby.maps[first + i];
+                        self.lobby.custom(map.digest)?;
+                    }
+                    Some(i) if i == count && first >= PER_PAGE => {
+                        self.custom_page(first - PER_PAGE);
+                        *focus = 0;
+                    }
+                    Some(i) if i == count + 1 && first + PER_PAGE < self.lobby.maps.len() => {
+                        self.custom_page(first + PER_PAGE);
+                        *focus = 0;
+                    }
+                    _ => {
+                        self.picking = Some(Picker::Choice(Choice::Map));
+                        *focus = Choice::Map.options().count() as i32;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn run(&mut self) -> Result<bool> {
@@ -202,12 +346,8 @@ impl Screen {
                 return result;
             }
             let Some(hit) = hit else { break };
-            if let Some(choice) = self.picking.take() {
-                if let Ok(index) = usize::try_from(hit)
-                    && let Some(row) = choice.options().nth(index)
-                {
-                    self.lobby.edit(choice, Edit::Select(row))?;
-                }
+            if let Some(picker) = self.picking.take() {
+                self.pick(picker, hit, &mut picker_focus)?;
                 continue;
             }
             let d = self.view();
@@ -227,7 +367,10 @@ impl Screen {
                         .options()
                         .position(|v| v == current)
                         .ok_or(Failure::Invalid)? as i32;
-                    self.picking = Some(choice);
+                    if choice == Choice::Map && self.shown.settings.custom.is_some() {
+                        picker_focus = choice.options().count() as i32;
+                    }
+                    self.picking = Some(Picker::Choice(choice));
                 } else {
                     self.lobby.edit(choice, Edit::Cycle(reverse))?;
                 }
@@ -282,16 +425,23 @@ impl Updating for Screen {
     }
 
     fn view(&self) -> Dialog<'_> {
-        if let Some(choice) = self.picking {
-            return self.picker(choice);
-        }
         let v = self.shown;
+        if let Some(picker) = self.picking {
+            return match picker {
+                Picker::Choice(choice) => self.picker(choice),
+                Picker::Custom(first) => self.catalogue(first),
+            };
+        }
         dialogs::Lobby {
             host: self.host,
             pilot: v.pilot as usize,
             joined: v.joined,
             ready: v.ready,
-            map: caption(Choice::Map, v.settings.map),
+            map: if v.settings.custom.is_some() {
+                self.custom.as_c_str().to_bytes()
+            } else {
+                caption(Choice::Map, v.settings.map)
+            },
             team: caption(Choice::Seat, v.pilot as u8),
             compatible: v.stock == [true; 2],
             weapons: v.settings.kits.map(weapons),
@@ -336,6 +486,9 @@ fn visit(
         ping: None,
         delay: Text::EMPTY,
         picking: None,
+        custom: Text::EMPTY,
+        page: Text::EMPTY,
+        names: [Text::EMPTY; PER_PAGE],
         finished: None,
     };
     match screen.run() {
@@ -383,12 +536,12 @@ pub(crate) fn resume(lobby: Lobby, issue: Option<Failure>) {
 }
 
 pub(super) fn open() {
-    let rules = Text::<64>::new(format_args!(
+    let description = Text::<64>::new(format_args!(
         "PRECINCT ASSAULT    TRUSTED LAN ONLY    UDP {PORT}"
     ));
     let mut menu = Dialog {
         title: b"NETWORK PLAY",
-        body: rules.as_c_str().to_bytes(),
+        body: description.as_c_str().to_bytes(),
         page: Page::Network,
         rows: 3,
         ..Dialog::default()

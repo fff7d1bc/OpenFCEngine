@@ -130,6 +130,7 @@ fn different_histories_share_a_clean_start_then_recover_their_own_menu() {
                     Kit::from_rows([3, 2, 3], 0).unwrap(),
                     Kit::from_rows([1, 1, 1], 2).unwrap(),
                 ],
+                ..Settings::default()
             };
             r.set_u32(BUTTONS, 1 << 16);
             r.set_u32(BUTTONS + 4, 1 << 16);
@@ -224,7 +225,7 @@ fn different_histories_share_a_clean_start_then_recover_their_own_menu() {
 }
 
 #[test]
-fn invalid_or_nested_custom_starts_leave_the_existing_draft_untouched() {
+fn local_custom_gear_and_original_slot_survive_a_lan_match() {
     with_menu(|r, setup| {
         let before = (frontend::progress(r), session(r));
         let mut invalid = Settings::default();
@@ -236,14 +237,85 @@ fn invalid_or_nested_custom_starts_leave_the_existing_draft_untouched() {
         assert_eq!((frontend::progress(r), session(r)), before);
         setup.capture(r, SESSION_ONE);
         setup.enter(r);
-        let custom = (frontend::progress(r), session(r));
+        let menu = Menu::new(r, &Host);
+        r.set_u8(PROGRESS + (progress::LEVEL + progress::CUSTOM) as u32, 8);
+        menu.restore();
+        let custom = start::snapshot(r, false);
         assert!(matches!(
-            Draft::enter(r, setup, Settings::default()),
-            Err(Failure::Unexpected)
+            Draft::enter(r, setup, invalid),
+            Err(Failure::Invalid)
         ));
-        assert_eq!((frontend::progress(r), session(r)), custom);
+        assert_eq!(setup.original(r), Some(before.0));
+        let network = Draft::enter(r, setup, Settings::default()).unwrap();
+        assert_eq!(setup.original(r), None);
+        menu.restore();
+        network.restore(r, setup);
+        menu.restore();
+        assert_eq!(start::snapshot(r, false), custom);
         assert_eq!(setup.original(r), Some(before.0));
         assert_eq!([r.u8(FUSION), r.u8(PLASMA)], [1, 1]);
+        assert!(setup.restore(r));
+        assert_eq!(frontend::progress(r), before.0);
+    });
+}
+
+#[test]
+fn admission_rechecks_the_exact_content_and_source_even_if_stock_and_custom_match() {
+    let mp = stock::digest(b"Mp").unwrap();
+    let sha = mp.to_str().unwrap();
+    let other = stock::digest(b"Conft").unwrap().to_str().unwrap();
+    let stock = Settings {
+        map: progress::CUSTOM as u8,
+        ..Settings::default()
+    };
+    let tagged = Settings {
+        custom: Digest::from_c_str(mp),
+        ..stock
+    };
+    for (settings, custom) in [(Some(stock), false), (Some(tagged), true), (None, false)] {
+        assert!(accepts_archive(settings, "Mp", sha, custom, false));
+        assert!(!accepts_archive(settings, "Mp", sha, !custom, false));
+        assert!(!accepts_archive(settings, "Mp", sha, custom, true));
+        assert!(!accepts_archive(settings, "Mp", other, custom, false));
+        assert!(!accepts_archive(settings, "Mp", "unknown", custom, false));
+        assert!(!accepts_archive(settings, "Conft", sha, custom, false));
+    }
+    let mut invalid = tagged;
+    invalid.map = 1;
+    assert!(!invalid.valid());
+    invalid.map = progress::CUSTOM as u8;
+    invalid.custom.as_mut().unwrap().0[64] = b'0';
+    assert!(!invalid.valid());
+}
+
+#[test]
+fn custom_lan_draft_installs_and_restores_both_pilots() {
+    with_menu(|r, setup| {
+        let menu = Menu::new(r, &Host);
+        menu.restore();
+        let before = start::snapshot(r, false);
+        let settings = Settings {
+            map: progress::CUSTOM as u8,
+            custom: Digest::from_c_str(stock::digest(b"Conft").unwrap()),
+            kits: [
+                Kit::from_rows([4, 3, 2], 1).unwrap(),
+                Kit::from_rows([0, 4, 4], 1).unwrap(),
+            ],
+        };
+        let saved = Draft::enter(r, setup, settings).unwrap();
+        menu.restore();
+        menu.commit_gear(0);
+        menu.commit_gear(1);
+        assert!(settings.installed(r));
+        let active = start::snapshot(r, false);
+        assert!(progress::custom_source(&active, "Mp"));
+        assert_eq!(
+            &active[progress::PLAYERS..28],
+            &[2, 1, 1, 5, 0, 20, 21, 33, 36]
+        );
+        saved.restore(r, setup);
+        menu.restore_progress();
+        assert_eq!(start::snapshot(r, false), before);
     });
 }
 

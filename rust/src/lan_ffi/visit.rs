@@ -6,6 +6,7 @@ use crate::{
     frontend_ffi,
     lan::setup::{Draft, Settings},
     mainmenu::layout::PATH,
+    maps_ffi::chooser,
     menu, menu_ffi,
     mission::{level::ROLE, phase},
     records::Records,
@@ -15,7 +16,7 @@ struct Match {
     peer: Option<Peer>,
     returning: Option<(Peer, LobbyReturn)>,
     settings: Settings,
-    saved: Option<Draft>,
+    saved: Option<(Draft, chooser::LocalPicker)>,
     error: Option<Failure>,
 }
 
@@ -36,6 +37,7 @@ pub(crate) fn reserve(peer: Peer, settings: Settings) -> Result<()> {
         settings.map,
         settings.kits
     );
+    crate::log!("lan match custom={}", u8::from(settings.custom.is_some()));
     edit(|s| {
         *s = Some(Match {
             peer: Some(peer),
@@ -96,8 +98,17 @@ pub(crate) fn missing_archive() {
 }
 
 fn enter(r: Records<'_>, settings: Settings) -> Result<()> {
-    let saved = frontend_ffi::setup(|s| Draft::enter(r, s, settings))?;
-    edit(|s| s.as_mut().unwrap().saved = Some(saved));
+    // The local catalogue is a lobby snapshot. Pin and recheck the selected
+    // content before replacing any local setup. Keep it through rematches.
+    let local = chooser::lan_prepare(settings.custom).ok_or(Failure::Mismatch(Kind::Setup))?;
+    let saved = match frontend_ffi::setup(|s| Draft::enter(r, s, settings)) {
+        Ok(draft) => draft,
+        Err(reason) => {
+            local.restore();
+            return Err(reason);
+        }
+    };
+    edit(|s| s.as_mut().unwrap().saved = Some((saved, local)));
     crate::developer_ffi::reset();
     input_ffi::reset_shortcuts();
     r.set_u32(ROLE, u32::MAX);
@@ -157,7 +168,8 @@ pub(crate) fn restore(r: Records<'_>) -> Return {
         change(|s| *s = None);
     }
     let prior = edit(Option::take).expect("reserved LAN match");
-    if let Some(saved) = prior.saved {
+    if let Some((saved, local)) = prior.saved {
+        local.restore();
         menu_ffi::discard_loading_card(r);
         frontend_ffi::setup(|s| saved.restore(r, s));
         crate::developer_ffi::reset();
