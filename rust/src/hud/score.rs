@@ -5,7 +5,7 @@ use super::{
     SLOT_INDEX, SPLIT, font::Label, half, marks, meters, panel, player, radar, slot,
 };
 use crate::{
-    mission::assault::{Account, Force},
+    mission::assault::{Account, Force, POST_PRICE},
     mission::{codes::OVERRIDE, level::ROLE, loadout},
     render::effects::Projection,
     weapons::ammo::{Bank, Slot},
@@ -81,7 +81,7 @@ fn notice(r: Records<'_>, actor: u32) {
 }
 
 fn ink(r: Records<'_>, second: bool, points: i32) -> u16 {
-    if points >= 30 && r.u8(CLOCK) & 128 != 0 {
+    if points >= POST_PRICE as i32 && r.u8(CLOCK) & 128 != 0 {
         let session = r.u32(SESSION);
         let claimed = |side| r.u32(session + Account::Outposts.offset(side));
         if (claimed(0).wrapping_add(claimed(1)) as i32) < 4 {

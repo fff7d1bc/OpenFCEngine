@@ -24,7 +24,6 @@ const HIGH: u8 = 2;
 const GROUNDED: u8 = 4;
 const OVERRIDE_XZ: u8 = 8;
 const CPU_MODE: u32 = 156;
-const QUEUE: u32 = 176;
 
 fn reciprocal(span: i32) -> u32 {
     0x8000_0000u32.checked_div((span << 3) as u32).unwrap_or(0)
@@ -205,11 +204,11 @@ impl Aircraft<'_> {
         };
         let session = self.session();
         let (ground, air) = home_forces(self.field(LEVEL), draw);
-        r.set_u32(session + QUEUE, ground);
+        r.set_u32(session + Force::Ground.home_queue(), ground);
         r.set_u32(session + Force::Ground.reserved(1), ground);
         // Saturating the ground queue preserves the previous air budget.
         if let Some(air) = air {
-            r.set_u32(session + QUEUE + 4, air);
+            r.set_u32(session + Force::Air.home_queue(), air);
             r.set_u32(session + Force::Air.reserved(1), air);
         }
         r.set_u32(session + Account::Funds.offset(1), 0);

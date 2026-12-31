@@ -34,7 +34,7 @@ pub(crate) enum Force {
 }
 
 impl Force {
-    pub(crate) const fn in_pair(self) -> u32 {
+    const fn in_pair(self) -> u32 {
         match self {
             Self::Ground => 0,
             Self::Air => 4,
@@ -44,18 +44,27 @@ impl Force {
     pub(crate) const fn reserved(self, side: u32) -> u32 {
         108 + 8 * side + self.in_pair()
     }
+
+    pub(crate) const fn home_queue(self) -> u32 {
+        176 + self.in_pair()
+    }
+
+    pub(crate) const fn post_queue(self, post: u32) -> u32 {
+        192 + 8 * post + self.in_pair()
+    }
 }
 
 pub(crate) const POST_OWNERS: u32 = 160;
+pub(crate) const POST_PRICE: u32 = 30;
 
 /// Spawn templates use one-based categories. Only these four contribute
 /// to the unit columns on the results screen.
 #[derive(Clone, Copy)]
 pub(crate) enum Unit {
-    Tank,
-    Jet,
-    Dreadnought,
-    Fortress,
+    Tank = 0,
+    Jet = 1,
+    Dreadnought = 2,
+    Fortress = 3,
 }
 
 impl Unit {

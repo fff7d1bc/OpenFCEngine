@@ -134,7 +134,7 @@ fn full_ground_queue_does_not_publish_an_air_budget() {
         plane.r.set_u32(MISSION + 120, 19);
         world.draw.set(3);
         plane.forces(world);
-        assert_eq!(plane.r.u32(MISSION + QUEUE + 4), 0);
+        assert_eq!(plane.r.u32(MISSION + 180), 0);
         assert_eq!(plane.r.u32(MISSION + 120), 19);
     });
 }
