@@ -108,7 +108,10 @@ extern "C" fn fc_test_panel_row(row: i32) -> Row {
                         3
                     }
                     Page::Audio(_) => 4,
-                    Page::Replay(_) => 5,
+                    Page::Replay(v) => {
+                        status = v.status.unwrap_or_default();
+                        5
+                    }
                     Page::Camera(mask) => {
                         cycle = *mask;
                         6

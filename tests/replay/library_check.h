@@ -9,8 +9,9 @@ int fc_copy_replay_notes(FILE *source,FILE *dest,const fc_replay_mark *marks,uns
    playback validator. The caller closes the verified read-only stream. */
 typedef void (*fc_replay_visit)(void *context,const fc_replay_entry *rows,
                                 unsigned count,unsigned omitted,unsigned errors);
-/* The rows are borrowed only during this callback. */
-void fc_replay_scan(void *context,fc_replay_visit visit);
+/* The rows are borrowed only during this callback. Return the number of
+   files skipped for size before ranking, separate from omitted and errors. */
+unsigned fc_replay_scan(void *context,fc_replay_visit visit);
 FILE *fc_replay_open(const fc_replay_entry *entry);
 int fc_describe_replay(FILE *file,fc_replay_entry *entry,int header_only);
 /* Pass the pin for this entry. Validation fills the browser's details in

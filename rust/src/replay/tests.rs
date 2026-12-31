@@ -394,6 +394,47 @@ fn catalog_orders_ties_and_preserves_a_file_identity() {
 }
 
 #[test]
+fn catalog_counts_oversized_files_from_both_folders_before_probing() {
+    use catalogue::{Catalog, ReplayFile};
+    let mut catalog = Catalog::try_new().unwrap();
+    let limit = 256 * 1024 * 1024;
+    for (legacy, size) in [(0, limit + 1), (1, 1_u64 << 32)] {
+        catalog.insert(
+            ReplayFile {
+                size,
+                legacy,
+                ..ReplayFile::identity(1, size)
+            }
+            .into(),
+        );
+    }
+    catalog.inspect(|_| panic!("oversized file reached the probe"));
+    assert_eq!(
+        (catalog.oversized, catalog.omitted, catalog.errors),
+        (2, 0, 0)
+    );
+
+    for size in [0, limit] {
+        catalog.insert(
+            ReplayFile {
+                size,
+                modified: size,
+                ..ReplayFile::identity(1, size)
+            }
+            .into(),
+        );
+    }
+    let mut probed = Vec::new();
+    catalog.inspect(|entry| {
+        probed.push(entry.source.size);
+        true
+    });
+    assert_eq!(probed, [limit, 0]);
+    catalog.clear();
+    assert_eq!(catalog.oversized, 0);
+}
+
+#[test]
 fn catalog_limits_probes_and_reuses_space_across_refreshes() {
     use catalogue::{Catalog, MAX_ENTRIES, ReplayFile};
     assert_eq!(MAX_ENTRIES, 512);
@@ -408,6 +449,16 @@ fn catalog_limits_probes_and_reuses_space_across_refreshes() {
             .into(),
         );
     }
+    // Even the newest file cannot displace a survivor if it exceeds the limit.
+    catalog.insert(
+        ReplayFile {
+            modified: u64::MAX,
+            size: MAX_FILE as u64 + 1,
+            ..ReplayFile::identity(1, 999)
+        }
+        .into(),
+    );
+    assert_eq!(catalog.oversized, 1);
     // A late older file is omitted without replacing the oldest survivor.
     catalog.insert(ReplayFile::identity(1, 99).into());
     assert_eq!(catalog.entries().len(), MAX_ENTRIES);

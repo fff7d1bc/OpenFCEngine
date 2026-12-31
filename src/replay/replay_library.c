@@ -338,7 +338,7 @@ static unsigned scan_dir(void *context,const char *folder,unsigned legacy,AddEnt
         const char *name=row->d_name;
         struct stat st;
         if(!replay_name(name) || fstatat(fd,name,&st,AT_SYMLINK_NOFOLLOW) ||
-           !S_ISREG(st.st_mode) || st.st_nlink!=1 || st.st_size>REPLAY_BYTES)continue;
+           !S_ISREG(st.st_mode) || st.st_nlink!=1 || st.st_size<0)continue;
         fc_replay_file e={.legacy=legacy,.directory_id=parent.st_ino,.volume=(uint32_t)parent.st_dev,
                            .file_id=st.st_ino,.size=st.st_size,.modified=modified(&st)};
         if(mbstowcs(e.file,name,256)>=256)continue;

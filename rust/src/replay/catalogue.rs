@@ -1,6 +1,6 @@
 //! The browser can read two small windows of each pinned recording.
 //! A plausible final tick is only a hint until the player selects that entry.
-use super::{LINE, Recording, v1};
+use super::{LINE, MAX_FILE, Recording, v1};
 use crate::profile::progress;
 use alloc::{collections::TryReserveError, vec::Vec};
 use core::ffi::CStr;
@@ -139,6 +139,7 @@ impl Entry {
 /// the same storage on every refresh.
 pub struct Catalog {
     entries: Vec<Entry>,
+    pub oversized: u32,
     pub omitted: u32,
     pub errors: u32,
 }
@@ -149,6 +150,7 @@ impl Catalog {
         entries.try_reserve_exact(MAX_ENTRIES)?;
         Ok(Self {
             entries,
+            oversized: 0,
             omitted: 0,
             errors: 0,
         })
@@ -160,12 +162,19 @@ impl Catalog {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.oversized = 0;
         self.omitted = 0;
         self.errors = 0;
     }
 
     pub fn insert(&mut self, entry: Entry) {
         if entry.source.folder().is_none() {
+            return;
+        }
+        // A file too large to reopen must not displace a usable recording.
+        // Empty files stay in the list for confirmed manual deletion.
+        if entry.source.size > MAX_FILE as u64 {
+            self.oversized = self.oversized.saturating_add(1);
             return;
         }
         let target = self

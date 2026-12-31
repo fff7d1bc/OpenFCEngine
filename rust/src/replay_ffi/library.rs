@@ -234,7 +234,7 @@ mod fixture {
     unsafe extern "C" fn fc_replay_scan(
         context: Handle,
         visit: unsafe extern "C" fn(Handle, *const Entry, u32, u32, u32),
-    ) {
+    ) -> u32 {
         let mut catalog = Catalog::try_new().expect("fixture catalog");
         scan(&mut catalog);
         let rows = catalog.entries();
@@ -249,6 +249,7 @@ mod fixture {
                 catalog.errors,
             )
         };
+        catalog.oversized
     }
     #[unsafe(no_mangle)]
     unsafe extern "C" fn fc_replay_open(entry: *const Entry) -> Handle {

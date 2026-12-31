@@ -4,7 +4,7 @@ use crate::{
     console,
     panel::{self, Caption, PER_PAGE as PAGE, Panel, REVERSE, Replay, Text, Values},
     replay::{
-        Details, MARKS, Mark, NOTE,
+        Details, MARKS, MAX_FILE, Mark, NOTE,
         catalogue::{Catalog, Entry, INCOMPLETE, LOAD_FAILED, READY},
         pause::Edits,
         shelf::{Filter, Shelf},
@@ -190,6 +190,39 @@ enum Action {
     Back,
 }
 
+// One status line follows the whole library, including filtered pages
+// and the empty screen when every file was skipped.
+fn scan_status(c: &Catalog) -> Option<Text<88>> {
+    if c.oversized != 0 {
+        let suffix = if c.oversized == 1 { "" } else { "S" };
+        let limit = MAX_FILE / (1024 * 1024);
+        let newest = if c.omitted != 0 {
+            "   NEWEST 512 ONLY."
+        } else {
+            ""
+        };
+        let errors = if c.errors != 0 {
+            "   SOME READ ERRORS."
+        } else {
+            ""
+        };
+        Some(Text::new(format_args!(
+            "SKIPPED {} FILE{suffix} OVER {limit} MiB.{newest}{errors}",
+            c.oversized
+        )))
+    } else if c.entries().is_empty() && c.errors != 0 {
+        Some(Text::new(format_args!(
+            "CANNOT READ THE REPLAY FOLDER. CHECK ACCESS."
+        )))
+    } else if c.omitted != 0 {
+        Some(Text::new(format_args!("SHOWING THE NEWEST 512 FILES.")))
+    } else if c.errors != 0 {
+        Some(Text::new(format_args!("SOME FILES COULD NOT BE OPENED.")))
+    } else {
+        None
+    }
+}
+
 fn library(c: &Catalog, s: &Shelf<PAGE>, focus: usize) -> Action {
     let entries = c.entries();
     let rows = s.rows();
@@ -221,13 +254,8 @@ fn library(c: &Catalog, s: &Shelf<PAGE>, focus: usize) -> Action {
         menu.push(name(e));
     }
     let mut values = Values::replay(Replay::Library(&items[..rows]));
-    values.status = if c.omitted != 0 {
-        Some(c"SHOWING THE NEWEST 512 FILES.")
-    } else if c.errors != 0 {
-        Some(c"SOME FILES COULD NOT BE OPENED.")
-    } else {
-        None
-    };
+    let status = scan_status(c);
+    values.status = status.as_ref().map(Text::as_c_str);
     let show = menu.rows;
     values.row[show] = Some(label(s.filter));
     menu.push(c"SHOW");
@@ -275,28 +303,26 @@ fn library(c: &Catalog, s: &Shelf<PAGE>, focus: usize) -> Action {
 fn browse(catalog: &mut Catalog) {
     files::scan(catalog);
     console::report(format_args!(
-        "replay library entries={} omitted={} unreadable={}",
+        "replay library entries={} omitted={} unreadable={} oversized={}",
         catalog.entries().len(),
         catalog.omitted,
-        catalog.errors
+        catalog.errors,
+        catalog.oversized
     ));
     let mut s = Shelf::<PAGE>::new(catalog.entries());
     let mut focus = 0;
     while !files::closing() {
         if catalog.entries().is_empty() {
-            let failed = catalog.errors != 0;
-            let subtitle = if failed {
+            let subtitle = if catalog.oversized != 0 {
+                c"NO REPLAYS TO SHOW"
+            } else if catalog.errors != 0 {
                 c"FOLDER UNAVAILABLE"
             } else {
                 c"NO RECORDINGS YET"
             };
             let menu = Panel::new(c"REPLAYS", subtitle, &[c"BACK TO MENU", c"REPLAY STORAGE"]);
-            if choice(
-                menu,
-                Replay::Empty,
-                failed.then_some(c"CANNOT READ THE REPLAY FOLDER. CHECK ACCESS."),
-            ) != 1
-            {
+            let status = scan_status(catalog);
+            if choice(menu, Replay::Empty, status.as_ref().map(Text::as_c_str)) != 1 {
                 return;
             }
             storage();
