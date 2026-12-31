@@ -190,7 +190,7 @@ pub(super) fn refusal(tick: u32, stats: &Stats) {
     }
 }
 
-fn save(tick: u32, mode: i32, output: Backend, image: u32) -> bool {
+fn save(tick: u32, mode: i32, current: &backend::Current<'_>, image: u32) -> bool {
     let Some(mut bytes) = probe(|p| p.logs.as_bytes().to_vec()) else {
         return false;
     };
@@ -204,7 +204,7 @@ fn save(tick: u32, mode: i32, output: Backend, image: u32) -> bool {
     bytes.extend_from_slice(name.as_bytes());
     bytes.truncate(2047);
     bytes.push(0);
-    let frame = output.read(image);
+    let frame = current.read(image);
     if frame.is_null() {
         return false;
     }
@@ -216,8 +216,8 @@ fn save(tick: u32, mode: i32, output: Backend, image: u32) -> bool {
         saved
     }
 }
-pub(super) fn capture(tick: u32, maps: u8, output: Backend) {
-    if save(tick, 0, output, output.current_image()) {
+pub(super) fn capture(tick: u32, maps: u8, current: &backend::Current<'_>) {
+    if save(tick, 0, current, current.image()) {
         update(|s| s.images = s.images.wrapping_add(1))
     }
     if maps != 0 || !probe(|p| p.compare).unwrap_or(false) {
@@ -225,11 +225,8 @@ pub(super) fn capture(tick: u32, maps: u8, output: Backend) {
     }
     for mode in 1..TEXTURE_MODES {
         let mut stats = Stats::default();
-        // SAFETY: the active context and complete cameras stay live through readback.
-        let preview = unsafe {
-            output.preview.expect("preview")(output.state, appearance(), mode, &mut stats)
-        };
-        let saved = save(tick, mode, output, preview);
+        let preview = current.preview(appearance(), mode, &mut stats);
+        let saved = save(tick, mode, current, preview);
         crate::log!(
             "texture shot={tick} mode={mode} uploads={} bytes={} draws={} failures={} saved={}",
             stats.art_uploads,

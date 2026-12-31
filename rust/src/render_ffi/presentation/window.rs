@@ -280,7 +280,7 @@ pub(crate) fn present(w: i32, h: i32) -> Swap {
                 fullscreen(window) as i32
             );
         }
-        s.output.current_image()
+        current.image()
     } else {
         0
     };
@@ -288,9 +288,6 @@ pub(crate) fn present(w: i32, h: i32) -> Swap {
     if result == PresentResult::Retry && s.timeline.counts.skipped < 5 {
         crate::log!("scene swap failed: {}", error())
     }
-    drop(current);
-    if result == PresentResult::Failed {
-        release()
-    }
+    current.finish(result == PresentResult::Failed, release);
     swap
 }

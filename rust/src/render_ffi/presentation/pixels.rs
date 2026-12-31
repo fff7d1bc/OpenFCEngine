@@ -34,7 +34,7 @@ pub(crate) unsafe fn report_pixels(
     if s.timeline.active(s.output.attached())
         && let Some(image) = s.timeline.image
     {
-        let Some(_context) = s.output.enter(s.owner) else {
+        let Some(current) = s.output.enter(s.owner) else {
             return ptr::null_mut();
         };
         report.hd = 1;
@@ -50,7 +50,7 @@ pub(crate) unsafe fn report_pixels(
         name.push_str(" / ");
         name.push_str(&device);
         report.label(&name);
-        return s.output.read(s.output.current_image());
+        return current.read(current.image());
     }
     report.output = s.screen.renderer;
     report.label("Software RGB565");
@@ -167,11 +167,10 @@ pub(crate) unsafe extern "C" fn fc_scene_redraw(
     {
         return ptr::null_mut();
     }
-    let Some(_context) = s.output.enter(s.owner) else {
+    let Some(current) = s.output.enter(s.owner) else {
         return ptr::null_mut();
     };
-    s.output
-        .read(unsafe { redraw(s.output.state, main, left, ptr::null_mut()) })
+    current.read(unsafe { redraw(s.output.state, main, left, ptr::null_mut()) })
 }
 
 pub(crate) fn pause_frame() -> *mut Surface {
@@ -188,9 +187,9 @@ pub(crate) fn pause_frame() -> *mut Surface {
     };
     let image = match pick {
         Pause::Displayed(image) => image,
-        _ => s.output.current_image(),
+        _ => current.image(),
     };
-    let surface = s.output.read(image);
+    let surface = current.read(image);
     drop(current);
     if !surface.is_null() {
         crate::log!(
@@ -315,7 +314,7 @@ pub(crate) fn compare_frame(
     if preview == s.timeline.display_texture {
         update(|s| s.timeline.display_texture = 0)
     }
-    let surface = s.output.read(preview);
+    let surface = current.read(preview);
     drop(current);
     if surface.is_null() {
         return surface;

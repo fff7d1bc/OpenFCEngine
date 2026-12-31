@@ -235,10 +235,7 @@ unsafe fn submit(s: Session, first: Option<View>, frame: &Frame, tick: u32) {
     let result = unsafe { s.output.frame.expect("frame")(s.output.state, frame, &mut stats) };
     let view = View { stats, wide, map };
     let Some((image, total)) = update(|s| s.timeline.frame(result, tick, first, view)) else {
-        drop(current);
-        if result == FrameResult::Failed {
-            release()
-        }
+        current.finish(result == FrameResult::Failed, release);
         if result == FrameResult::Failed
             || (result == FrameResult::Refused && s.timeline.counts.skipped < 5)
         {
@@ -262,7 +259,7 @@ unsafe fn submit(s: Session, first: Option<View>, frame: &Frame, tick: u32) {
         );
     }
     if picked {
-        diagnostics::capture(tick, image.maps, s.output)
+        diagnostics::capture(tick, image.maps, &current)
     }
     if s.timeline.counts.submitted.is_multiple_of(500) {
         crate::log!(

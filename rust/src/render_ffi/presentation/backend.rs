@@ -47,12 +47,12 @@ pub(super) fn thread() -> u64 {
     unsafe { crate::sdl_ffi::video::SDL_GetCurrentThreadID() }
 }
 
-/// Every successful begin owns exactly one end. Drop before releasing
-/// the renderer on a permanent failure.
+/// Only an active renderer can supply images. Every successful begin
+/// owns exactly one end, including when a read or a draw fails.
 #[cfg(not(feature = "module-tests"))]
-pub(super) struct Current(Backend);
+pub(super) struct Current<'a>(&'a Backend);
 #[cfg(not(feature = "module-tests"))]
-impl Drop for Current {
+impl Drop for Current<'_> {
     fn drop(&mut self) {
         if let Some(end) = self.0.end {
             // SAFETY: Current exists only while this renderer is active.
@@ -65,7 +65,7 @@ impl Backend {
     pub(super) fn attached(&self) -> bool {
         !self.state.is_null()
     }
-    pub(super) fn enter(self, owner: u64) -> Option<Current> {
+    pub(super) fn enter(&self, owner: u64) -> Option<Current<'_>> {
         if !self.attached() || owner != thread() {
             return None;
         }
@@ -78,15 +78,32 @@ impl Backend {
         }
         Some(Current(self))
     }
-    pub(super) fn current_image(&self) -> u32 {
-        // SAFETY: the owner calls this inside an active context.
-        unsafe { self.image.expect("backend image")(self.state) }
+}
+
+#[cfg(not(feature = "module-tests"))]
+impl Current<'_> {
+    pub(super) fn image(&self) -> u32 {
+        // SAFETY: only the owner can hold an active context.
+        unsafe { self.0.image.expect("backend image")(self.0.state) }
+    }
+    pub(super) fn preview(&self, look: i32, mode: i32, stats: &mut Stats) -> u32 {
+        // SAFETY: the active renderer owns the camera pair and consumes
+        // the independent statistics buffer before returning.
+        unsafe { self.0.preview.expect("preview")(self.0.state, look, mode, stats) }
     }
     pub(super) fn read(&self, image: u32) -> *mut Surface {
         if image == 0 {
             return core::ptr::null_mut();
         }
         // SAFETY: the renderer checks its own opaque image identifiers.
-        unsafe { self.read.expect("backend read")(self.state, image) }
+        unsafe { self.0.read.expect("backend read")(self.0.state, image) }
+    }
+    /// A permanent draw or swap failure retires the renderer. Its end
+    /// callback still needs the live renderer and must run before close.
+    pub(super) fn finish(self, failed: bool, release: impl FnOnce()) {
+        drop(self);
+        if failed {
+            release();
+        }
     }
 }
