@@ -194,7 +194,7 @@ impl Reader {
 #[derive(Debug)]
 enum Failure {
     Sample(SampleError),
-    Command(u32),
+    Command { row: u32, wanted: u8 },
     Assist(u32),
 }
 
@@ -211,7 +211,10 @@ unsafe fn command(reader: *mut Reader, wanted: u8) -> Result<(), Failure> {
     unsafe {
         match fc_play_command(reader, wanted) {
             1 => Ok(()),
-            0 => Err(Failure::Command((*reader).cursor.rows)),
+            0 => Err(Failure::Command {
+                row: (*reader).cursor.rows,
+                wanted,
+            }),
             _ => Err(Failure::Assist((*reader).cursor.sample.tick)),
         }
     }
@@ -224,9 +227,10 @@ impl Failure {
             Self::Sample(reason) => report(format_args!(
                 "replay sample rejected at tick={tick} reason={reason:?}"
             )),
-            Self::Command(row) => {
-                report(format_args!("replay order mismatch row={row} expected T"))
-            }
+            Self::Command { row, wanted } => report(format_args!(
+                "replay order mismatch row={row} expected {}",
+                char::from(wanted)
+            )),
             Self::Assist(at) => report(format_args!("replay assist failed at tick={at}")),
         }
     }
