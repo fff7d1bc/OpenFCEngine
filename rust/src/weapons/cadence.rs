@@ -61,6 +61,15 @@ pub(super) fn saved_target(r: Records<'_>, weapon: u32) -> SavedTarget {
     }
 }
 
+/// Aiming and movement only follow the saved occupant. Leave the key
+/// and ID intact so firing can still distinguish a stale link from no aim.
+pub(crate) fn current_target(r: Records<'_>, weapon: u32) -> Option<Actor> {
+    match saved_target(r, weapon) {
+        SavedTarget::Current(actor) => Some(actor),
+        SavedTarget::Empty | SavedTarget::Stale => None,
+    }
+}
+
 pub trait Events {
     fn compacting(&self, actor: Actor, slot: u32);
     fn draw(&self) -> u32;

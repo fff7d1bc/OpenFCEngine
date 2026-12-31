@@ -6,7 +6,7 @@ use crate::contacts::{store_vector, vector};
 use crate::geometry::{product, rotate, sincos, world_axes};
 use crate::weapons::cadence;
 
-const SELECTOR: u32 = 166;
+const SELECTOR: u32 = WEAPON + cadence::FIELD;
 const YAW: u32 = 220;
 const PITCH: u32 = 222;
 const RATE: u32 = 224;
@@ -91,9 +91,7 @@ fn aim(r: Records<'_>, part: Actor, parent: Actor, elapsed: u32, flags: u16, wor
         yaw = (current + 2048) & 4095;
     } else if flags & HOLD != 0 {
         yaw = current;
-    } else if let Some(target) =
-        Actor::at(r.u32(a + TARGET)).filter(|other| other.id(r) == r.u32(a + ID))
-    {
+    } else if let Some(target) = cadence::current_target(r, a + WEAPON) {
         (yaw, pitch) = angles(r, offset(r, part, target), flags & TRACK_PITCH != 0);
         if !world {
             yaw = (yaw - i32::from(r.u16(parent.key() + OWNER_YAW))) & 4095;

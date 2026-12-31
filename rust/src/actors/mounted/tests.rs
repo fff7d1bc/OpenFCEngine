@@ -1,6 +1,6 @@
 use super::*;
 use crate::geometry::distance2;
-use crate::{records::fixture, targeting::search::Query};
+use crate::{actors::fields, records::fixture, targeting::search::Query};
 use core::cell::Cell;
 
 const PART: u32 = 0x500100;
@@ -82,6 +82,34 @@ fn selector_or_negative_home_can_spin_even_while_held() {
             assert_eq!(signed(r, PART + YAW), want);
         }
     })
+}
+
+#[test]
+fn mounted_aim_uses_the_full_target_id_without_changing_the_weapon() {
+    fixture(0x480000, 0x90000, |r| {
+        let (part, owner) = setup(r);
+        let other = 0x500900;
+        let weapon = PART + WEAPON;
+        r.set_u32(other + fields::CENTER, 512);
+        r.set_u8(PART + SELECTOR, 1);
+        r.set_u16(PART + HOME, 90);
+        r.set_u32(PART + RATE, 4096);
+        for (key, saved, id, yaw) in [
+            (other, 0x10007, 0x10007, 1024),
+            (other, 0x10007, 7, 90),
+            (other, 7, 8, 90),
+            (0, 7, 7, 90),
+            (other, 0, 0, 1024),
+        ] {
+            r.set_u32(other + fields::ID, id);
+            r.set_u32(weapon + cadence::TARGET, key);
+            r.set_u32(weapon + cadence::TARGET_ID, saved);
+            aim(r, part, owner, 1, 0, true);
+            assert_eq!(r.u16(PART + YAW), yaw);
+            assert_eq!(r.u32(weapon + cadence::TARGET), key);
+            assert_eq!(r.u32(weapon + cadence::TARGET_ID), saved);
+        }
+    });
 }
 
 #[test]

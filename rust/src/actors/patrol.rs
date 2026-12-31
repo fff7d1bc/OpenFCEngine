@@ -11,10 +11,9 @@ use core::array::from_fn;
 
 mod movement;
 
-use super::aiming::{CLOCK as ANIMATION, WEAPON as CADENCE};
-const RANGE: u32 = CADENCE + 10;
-const TARGET: u32 = CADENCE + 24;
-const TARGET_ID: u32 = CADENCE + 28;
+use super::aiming::{CLOCK as ANIMATION, TARGET, TARGET_ID, WEAPON as CADENCE};
+use crate::weapons::cadence;
+const RANGE: u32 = CADENCE + cadence::RANGE;
 const CHARGES: u32 = CADENCE + 32;
 const FRAME: u32 = ANIMATION + 12;
 const ROUTE: u32 = 220;

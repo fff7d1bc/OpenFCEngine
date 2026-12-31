@@ -309,8 +309,7 @@ impl<H: Events> Patrol<'_, H> {
         if self.mode() != 6 && r.u16(a + CHARGES) == 0 {
             self.change(6, None);
         }
-        let target =
-            Actor::at(r.u32(a + TARGET)).filter(|other| other.id(r) == r.u32(a + TARGET_ID));
+        let target = cadence::current_target(r, a + CADENCE);
         let distance = target.map_or(0, |other| {
             let origin = self.actor.shape();
             let remote = other.shape();

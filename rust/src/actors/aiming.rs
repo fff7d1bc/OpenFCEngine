@@ -7,8 +7,8 @@ use crate::weapons::cadence;
 pub const CLOCK: u32 = 200;
 pub const FRAME: u32 = CLOCK + 12;
 pub const WEAPON: u32 = 160;
-pub const TARGET: u32 = 184;
-pub const ID: u32 = 188;
+pub const TARGET: u32 = WEAPON + cadence::TARGET;
+pub const TARGET_ID: u32 = WEAPON + cadence::TARGET_ID;
 
 /// Patrols and deployable guns use the same weapon and playback fields.
 /// Their callers decide when to probe a shot and when to commit it.

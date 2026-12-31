@@ -80,20 +80,20 @@ fn target(
     host: &impl aiming::Events,
 ) -> (i32, i32) {
     let a = body.key();
-    let (key, id) = if independent {
+    if independent {
         let field = r.u8(a + FIELD);
         if field == 0 {
             return ((signed(r, a + YAW) + 2048) & 4095, 0);
         }
         scan(r, body, elapsed, field, host);
-        (SCAN_TARGET, SCAN_ID)
-    } else {
-        (aiming::TARGET, aiming::ID)
-    };
+    }
     let home = (signed(r, a + HOME), 0);
-    let Some(other) = Actor::at(r.u32(a + key)).filter(|other| other.id(r) == r.u32(a + id)) else {
-        return home;
+    let target = if independent {
+        Actor::at(r.u32(a + SCAN_TARGET)).filter(|other| other.id(r) == r.u32(a + SCAN_ID))
+    } else {
+        cadence::current_target(r, a + aiming::WEAPON)
     };
+    let Some(other) = target else { return home };
     let offset = aiming::offset(r, body, other);
     if independent {
         let gap = folded_length(offset)

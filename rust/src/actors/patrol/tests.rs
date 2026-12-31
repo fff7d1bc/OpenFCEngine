@@ -7,17 +7,17 @@ const B: u32 = A + 512;
 const OLD: u32 = A + 1024;
 
 #[derive(Default)]
-struct Capture {
+struct Capture<'a> {
     draws: Cell<u32>,
     clip: Cell<u32>,
     events: Cell<u32>,
     cadence: Cell<u32>,
     dispatch: Cell<u32>,
     ended: Cell<bool>,
-    drive: bool,
+    drive: Option<&'a dyn Fn()>,
 }
 
-impl crate::actors::aiming::Armed for Capture {
+impl crate::actors::aiming::Armed for Capture<'_> {
     fn draw(&self) -> u32 {
         self.draws.set(self.draws.get() + 1);
         9
@@ -42,9 +42,9 @@ impl crate::actors::aiming::Armed for Capture {
     }
 }
 
-impl Events for Capture {
+impl Events for Capture<'_> {
     fn drive(&self, _: u32) {
-        assert!(self.drive);
+        self.drive.expect("unexpected drive")();
     }
     fn pose(&self) {
         unreachable!()
@@ -58,7 +58,7 @@ impl Events for Capture {
     }
 }
 
-fn unit(r: Records<'_>) -> Patrol<'_, Capture> {
+fn unit(r: Records<'_>) -> Patrol<'_, Capture<'_>> {
     Patrol {
         r,
         actor: Actor::at(A).unwrap(),
@@ -200,10 +200,39 @@ fn highest_pending_event_suppresses_every_lower_slot() {
 }
 
 #[test]
+fn patrol_checks_the_weapon_target_after_driving() {
+    fixture(A, 1536, |r| {
+        let replace = || r.set_u32(B + fields::ID, 0x10007);
+        let mut unit = unit(r);
+        unit.host.drive = Some(&replace);
+        r.set_u16(A + HEALTH, 10);
+        r.set_u16(A + CHARGES, 1);
+        r.set_u32(A + SAVED, OLD);
+        r.set_u32(A + SAVED_ID, 11);
+        r.set_u32(B + fields::CENTER, 512);
+        for (key, saved, order) in [
+            (B, 7, None),
+            (B, 0x10007, Some(Order::Pursue)),
+            (0, 0x10007, None),
+        ] {
+            r.set_u8(A + MODE, 0);
+            r.set_u32(B + fields::ID, 7);
+            r.set_u32(A + TARGET, key);
+            r.set_u32(A + TARGET_ID, saved);
+            assert_eq!(unit.travel(8), order);
+            assert_eq!(r.u32(A + TARGET), key);
+            assert_eq!(r.u32(A + TARGET_ID), saved);
+            assert_eq!(r.u32(A + SAVED), OLD);
+            assert_eq!(r.u32(A + SAVED_ID), 11);
+        }
+    });
+}
+
+#[test]
 fn braking_uses_the_folded_gap_before_the_order_restores_speed() {
     fixture(A, 1024, |r| {
         let mut unit = unit(r);
-        unit.host.drive = true;
+        unit.host.drive = Some(&|| {});
         r.set_u16(A + HEALTH, 3);
         r.set_u8(A + OPTIONS, NO_RETREAT);
         r.set_u16(A + CHARGES, 1);

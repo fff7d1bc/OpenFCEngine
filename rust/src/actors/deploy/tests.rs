@@ -1,5 +1,5 @@
 use super::*;
-use crate::records::fixture;
+use crate::{actors::fields, records::fixture};
 use core::cell::Cell;
 
 const A: u32 = 0x490000;
@@ -151,6 +151,23 @@ fn an_exact_return_waits_for_the_next_step_and_a_hidden_one_tick_delay_skips_the
         assert_eq!(unit.host.draws.get(), 0);
         unit.change(EXPOSED);
         assert_eq!((unit.actor.flags(r), unit.host.draws.get()), (0, 1));
+    });
+}
+
+#[test]
+fn deployment_turns_toward_the_slot_even_after_the_occupant_changes() {
+    fixture(0x480000, 0x20000, |r| {
+        let unit = gun(r);
+        let other = A + 0x800;
+        let saved_id = A + WEAPON + cadence::TARGET_ID;
+        r.set_u8(A + FLAGS, TRACK);
+        r.set_u32(A + TARGET, other);
+        r.set_u32(saved_id, 7);
+        r.set_u32(other + fields::ID, 0x10007);
+        r.set_u32(other + fields::CENTER, 512);
+        unit.aim(128);
+        assert_eq!(r.u16(A + YAW), 1024);
+        assert_eq!(r.u32(saved_id), 7);
     });
 }
 
