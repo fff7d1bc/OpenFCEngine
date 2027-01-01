@@ -87,6 +87,7 @@ jobs:
         run: |
           cargo fmt --manifest-path rust/Cargo.toml --all -- --check
           cargo clippy --offline --locked --manifest-path rust/Cargo.toml --release --lib -- -D warnings
+          cargo clippy --offline --locked --manifest-path rust/Cargo.toml --release --lib --features module-tests -- -D warnings
           cargo clippy --offline --locked --manifest-path rust/Cargo.toml --tests -- -D warnings
 
       - name: Run engine checks

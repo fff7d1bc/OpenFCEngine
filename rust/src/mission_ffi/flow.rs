@@ -134,12 +134,12 @@ fn shortcut(r: Records<'_>, player: u32) {
         player,
         command,
         |digits| {
-            if !scripts_ffi::apply(r, digits, player) {
-                return false;
-            }
+            let accepted = scripts_ffi::apply(r, digits, player);
             #[cfg(not(feature = "module-tests"))]
-            crate::observation_ffi::events::shortcut(player, digits);
-            true
+            if accepted {
+                crate::observation_ffi::events::shortcut(player, digits);
+            }
+            accepted
         },
         |event, actor| crate::sound::event(event, actor),
     );
