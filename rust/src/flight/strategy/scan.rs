@@ -1,5 +1,5 @@
-//! Candidate ranks live for one decision. Equal scores retain the first
-//! actor seen in the roster. A later neutral post can perturb that score.
+//! Each category keeps its lowest score for one decision. Ties keep the
+//! first actor in roster order. A later neutral post can raise that score.
 use super::{
     Actor, Aircraft, ESCORT_DREADNOUGHT_RANGE, ESCORT_TANK_RANGE, HOME, LEVEL, OTHER_TEAM,
     POSITION, pilots, range,
@@ -34,7 +34,7 @@ pub(super) struct Rank {
 #[derive(Default)]
 pub(super) struct Survey {
     ranks: [Option<Rank>; NeutralPost as usize + 1],
-    pub home_count: i32,
+    pub home_turrets: i32,
     pub escort_weight: i32,
 }
 
@@ -67,31 +67,35 @@ impl Survey {
             return;
         }
         let side = actor.team(r);
-        let owner = captain.state();
-        let other = r.u8(owner + OTHER_TEAM);
+        let state = captain.state();
+        let enemy = side == r.u8(state + OTHER_TEAM);
         // This comparison includes accumulated impact channels. For example,
         // an aircraft with a damage byte of 0x12 counts as heavy.
         let heavy = kind == AIRCRAFT && actor.damage_byte(r) >= 10;
-        let own = side == captain.team();
-        if side != other && (kind != CAPTURE || own) && kind != TURRET {
-            if own {
-                let score = range(r, actor, owner);
-                let (choice, weight) = match kind {
-                    ANIMATED if score <= ESCORT_TANK_RANGE => (AlliedTank, 1),
-                    SQUAD if score <= ESCORT_DREADNOUGHT_RANGE => (AlliedDreadnought, 10),
-                    AIRCRAFT if heavy => (AlliedHeavyAircraft, 0),
-                    _ => return,
-                };
-                // Every improvement counts, even when a later ally wins.
-                if self.improve(choice, actor, score) {
-                    self.escort_weight = self.escort_weight.wrapping_add(weight);
-                }
+        let allied = side == captain.team();
+        let neutral_post = kind == CAPTURE && !allied && !enemy;
+        if !enemy && !neutral_post && kind != TURRET {
+            if !allied {
+                return;
+            }
+            let score = range(r, actor, state);
+            let (choice, weight) = match kind {
+                ANIMATED if score <= ESCORT_TANK_RANGE => (AlliedTank, 1),
+                SQUAD if score <= ESCORT_DREADNOUGHT_RANGE => (AlliedDreadnought, 10),
+                AIRCRAFT if heavy => (AlliedHeavyAircraft, 0),
+                _ => return,
+            };
+            // Every improvement counts, even when a later ally wins.
+            if self.improve(choice, actor, score) {
+                self.escort_weight = self.escort_weight.wrapping_add(weight);
             }
             return;
         }
 
+        // An enemy can rank twice. Defense measures from home, pursuit
+        // from the captain's current position with a difficulty penalty.
         if matches!(kind, ANIMATED | TURRET | SQUAD) {
-            let distance = range(r, actor, owner + HOME);
+            let distance = range(r, actor, state + HOME);
             match kind {
                 ANIMATED if distance <= 0x80000 => {
                     self.improve(HomeTank, actor, distance);
@@ -99,8 +103,8 @@ impl Survey {
                 SQUAD if distance <= 0x90000 => {
                     self.improve(HomeDreadnought, actor, distance);
                 }
-                TURRET if own && distance < 0x200000 => {
-                    self.home_count = self.home_count.wrapping_add(1);
+                TURRET if allied && distance < 0x200000 => {
+                    self.home_turrets = self.home_turrets.wrapping_add(1);
                 }
                 _ => {}
             }
@@ -122,8 +126,8 @@ impl Survey {
             SQUAD => EnemyDreadnought,
             AIRCRAFT if heavy => HeavyAircraft,
             AIRCRAFT => LightAircraft,
-            CAPTURE if side == other => EnemyPost,
-            CAPTURE if !own => {
+            CAPTURE if enemy => EnemyPost,
+            CAPTURE if neutral_post => {
                 // Spend the first draw too. An incumbent keeps the
                 // adjustment even when this challenger loses.
                 let adjustment = (draw() & 0x3fff) as i32;
@@ -152,8 +156,14 @@ impl Survey {
             let Some(target) = self[choice].filter(|rank| rank.score < limit) else {
                 continue;
             };
-            if choice == Player && target.actor.health(r) >= (target.actor.max_health(r) >> 2) {
-                continue;
+            if choice == Player {
+                // This gate affects pursuit only. The same player can
+                // still draw fire. Round down first, so 25 of 101 fails.
+                let health = target.actor.health(r);
+                let quarter = target.actor.max_health(r) >> 2;
+                if health >= quarter {
+                    continue;
+                }
             }
             return Some((choice, target));
         }

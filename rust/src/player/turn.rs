@@ -16,8 +16,8 @@ use crate::mission::{
 };
 const LOSS_MARKER: u32 = 222;
 
-/// The caller test can substitute the neighboring systems to change the
-/// phase during lock retention and change the clocks from the camera.
+/// A callback can replace the pilot, even at the same address. Recheck
+/// the generation before touching the body or resolving its proxy again.
 pub trait Controls {
     fn requests(&self, r: Records<'_>, actor: Actor) {
         super::setup::requests(r, actor);
@@ -108,7 +108,13 @@ impl Player<'_> {
         }
     }
 
-    fn control(self, controls: &impl Controls, slot: u32, elapsed: u32, steps: u32) -> Result<()> {
+    fn move_from_input(
+        self,
+        controls: &impl Controls,
+        slot: u32,
+        elapsed: u32,
+        steps: u32,
+    ) -> Result<()> {
         let r = self.records;
         let published = r.u32(crate::input::keyboard::BUTTONS.wrapping_add(slot << 2));
         r.set_u32(
@@ -147,15 +153,15 @@ impl Player<'_> {
         if !self.can_control(elapsed, controls)? {
             return Ok(());
         }
-        let movement = substeps(r, actor.key() + MOVE_REMAINDER, elapsed, 3);
-        let poses = substeps(r, actor.key() + POSE_REMAINDER, elapsed, 1);
+        let movement_steps = substeps(r, actor.key() + MOVE_REMAINDER, elapsed, 3);
+        let pose_steps = substeps(r, actor.key() + POSE_REMAINDER, elapsed, 1);
         let slot = actor.player_slot(r) as i8;
         if self.in_assault()? {
             self.record_time(slot, elapsed);
         }
         if slot < 2 {
             if r.u32(PHASE) == PLAY {
-                self.control(controls, slot as u32, elapsed, movement)?;
+                self.move_from_input(controls, slot as u32, elapsed, movement_steps)?;
             }
             // The loss of a target later in this pass cannot cause immediate
             // reacquisition. Manual cycling during fire comes after retention.
@@ -170,11 +176,13 @@ impl Player<'_> {
         self.checked_actor()?;
         controls.retain(r, actor, elapsed);
         self.checked_actor()?;
+        // A targeting callback can end play after movement. Skip the shot
+        // in that case, but still run the camera before aging protection.
         if r.u32(PHASE) == PLAY {
             controls.fire(r, actor);
             self.checked_actor()?;
         }
-        controls.camera(r, actor, elapsed, poses);
+        controls.camera(r, actor, elapsed, pose_steps);
         self.checked_actor()?;
         self.finish_turn(elapsed);
         Ok(())

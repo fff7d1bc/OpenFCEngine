@@ -15,7 +15,7 @@ mod scan;
 use scan::{Choice, Choice::*, Rank, Survey};
 
 const CPU_MODE: u32 = 156;
-const HOME_QUOTA: i32 = 10;
+const HOME_TURRET_QUOTA: i32 = 10;
 const ESCORT_TANK_RANGE: i32 = 0x68000;
 const ESCORT_DREADNOUGHT_RANGE: i32 = 0x78000;
 
@@ -141,7 +141,7 @@ impl Aircraft<'_> {
             if self.course() != Some(target.actor) {
                 self.follow(target.actor);
             }
-        } else if scan.home_count < HOME_QUOTA {
+        } else if scan.home_turrets < HOME_TURRET_QUOTA {
             if let Some(player) =
                 Actor::at(self.r.player_key(0)).filter(|&p| self.course() != Some(p))
             {
@@ -223,18 +223,20 @@ impl Aircraft<'_> {
         for actor in roster(self.r) {
             scan.inspect(self, actor, &draw);
         }
-        let previous = self.mode();
-        if previous != DEFEND
+        // A draw during the scan can change the mode. Each pass below
+        // can also hand control to the next one in this same decision.
+        let mode_after_scan = self.mode();
+        if mode_after_scan != DEFEND
             && (scan[HomeDreadnought].is_some()
                 || scan[HomeTank].is_some()
-                || (previous != ESCORT && scan.home_count < HOME_QUOTA))
+                || (mode_after_scan != ESCORT && scan.home_turrets < HOME_TURRET_QUOTA))
         {
             self.change_mode(DEFEND);
         }
         self.protect(&scan);
         self.escort(&scan);
         self.patrol(&scan);
-        if self.mode() != previous {
+        if self.mode() != mode_after_scan {
             self.refresh_goal();
         }
         if self.aim().is_none() && self.r.u8(self.key() + CADENCE + cadence::FIELD) != 4 {

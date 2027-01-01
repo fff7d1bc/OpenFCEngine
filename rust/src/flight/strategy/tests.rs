@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
-    actors::{HEAD, SESSION},
+    actors::{HEAD, SESSION, class, fields},
     flight::{CAPTAIN_ACTOR, STATE},
+    mission::assault::{Account, Force},
     records::fixture,
 };
 
@@ -69,27 +70,73 @@ fn ordered_scan_rechecks_the_roster_after_each_neutral_draw() {
     captain(|plane| {
         let r = plane.r;
         for key in [T, D] {
-            r.set_u8(key + 22, 36);
-            r.set_u8(key + 24, 0);
+            r.set_u8(key + fields::CLASS, class::CAPTURE);
+            r.set_u8(key + fields::TEAM, 0);
         }
         r.set_u32(HEAD, T);
         r.set_u32(T + POSITION, 0x90000);
         r.set_u32(D + POSITION, 0x90001);
+        r.set_u32(MISSION + Account::Funds.offset(1), 3);
         let draws = core::cell::Cell::new(0);
         plane.decide(|| {
             draws.set(draws.get() + 1);
-            if draws.get() == 1 {
-                r.set_u32(T, D);
-                r.set_u8(STATE_KEY + 26, ESCORT);
+            match draws.get() {
+                1 => {
+                    r.set_u32(T, D);
+                    r.set_u8(STATE_KEY + MODE, ESCORT);
+                    0
+                }
+                2 => 2,
+                3 => 1,
+                _ => panic!("unexpected draw"),
             }
-            2
         });
         // Escort saw no friend and returned to patrol. D became the
         // fallback after jitter raised the score of the closer T.
         assert_eq!(plane.mode(), PATROL);
         assert_eq!(plane.course(), Actor::at(D));
         assert_eq!(plane.aim(), None);
-        assert!(draws.get() >= 2);
+        // Patrol's air order consumes the next draw from the same stream.
+        assert_eq!(draws.get(), 3);
+        assert_eq!(plane.field(Force::Air.home_queue()), 2);
+        assert_eq!(plane.field(Account::Funds.offset(1)), 1);
+    });
+}
+
+#[test]
+fn a_tied_neutral_post_raises_the_incumbents_score_for_the_next_challenge() {
+    captain(|plane| {
+        let r = plane.r;
+        let mut scan = Survey::default();
+        for (actor, distance, draw, winner, score) in [
+            (T, 100, 7, T, 100),
+            (D, 104, 4, T, 104),
+            (P, 105, 2, P, 105),
+        ] {
+            r.set_u8(actor + fields::CLASS, class::CAPTURE);
+            r.set_u8(actor + fields::TEAM, 0);
+            r.set_u32(actor + POSITION, distance);
+            scan.inspect(plane, Actor::at(actor).unwrap(), &|| draw);
+            let best = scan[NeutralPost].unwrap();
+            assert_eq!((best.actor.key(), best.score), (winner, score));
+        }
+    });
+}
+
+#[test]
+fn only_friendly_turrets_strictly_inside_the_radius_count_toward_home_defense() {
+    captain(|plane| {
+        let r = plane.r;
+        r.set_u8(T + fields::CLASS, class::TURRET);
+        r.set_u32(STATE_KEY + HOME, 0x300000);
+        for (team, position, count) in [(2, 0x100000, 0), (1, 0x100001, 0), (2, 0x100001, 1)] {
+            r.set_u8(T + fields::TEAM, team);
+            r.set_u32(T + POSITION, position);
+            let mut scan = Survey::default();
+            scan.inspect(plane, Actor::at(T).unwrap(), &|| panic!());
+            assert_eq!(scan.home_turrets, count);
+            assert!(scan.pursuit(r).is_none());
+        }
     });
 }
 
@@ -142,20 +189,21 @@ fn a_protected_player_is_skipped_and_a_quarter_is_too_healthy() {
     captain(|plane| {
         let r = plane.r;
         let player = Actor::at(P).unwrap();
-        r.set_u16(P + 30, 101);
-        r.set_u16(P + 28, 24);
+        r.set_u16(P + fields::MAX_HEALTH, 101);
+        r.set_u16(P + fields::HEALTH, 24);
         let mut scan = Survey::default();
         for (blink, shield) in [(0, 1), (1, 0)] {
-            r.set_u16(P + 512 + 804, blink);
-            r.set_u16(P + 512 + 806, shield);
+            r.set_u16(P + 512 + pilots::BLINK, blink);
+            r.set_u16(P + 512 + pilots::SHIELD, shield);
             scan.inspect(plane, player, &|| panic!());
             assert!(scan[Player].is_none());
         }
-        r.set_u16(P + 512 + 804, 0xffff);
+        r.set_u16(P + 512 + pilots::BLINK, 0xffff);
         scan.inspect(plane, player, &|| panic!());
         assert_eq!(scan.pursuit(r).unwrap().0, Player);
-        r.set_u16(P + 28, 25);
+        r.set_u16(P + fields::HEALTH, 25);
         assert!(scan.pursuit(r).is_none());
+        assert!(scan.keep_aim(Some(player)));
     });
 }
 
