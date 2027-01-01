@@ -18,10 +18,9 @@ supports solo play against Sky Captain, local split-screen and two-player
 LAN matches on all six original maps and custom maps. Work continues on
 bug fixes, quality-of-life improvements and optional enhancements.
 
-Longtime players and speedrunners have finished Crime War and found they
-could still play from muscle memory. Thanks to everyone who tested the
-game and shared their replays. Those recordings made it possible to
-[test both rewrites](#project-history) against entire campaign runs.
+Longtime players and speedrunners have finished Crime War in OpenFCEngine.
+Some said they could still play from muscle memory. I used their replays to
+[test both rewrites](#project-history) against full campaign runs.
 
 ## Improvements over the original
 
@@ -89,10 +88,10 @@ upscaling, dynamic lighting, terrain-following shadows and a widescreen
 HUD. You can adjust each setting individually.
 
 You can create **custom Precinct Assault maps** with
-[FC3DEditor](https://github.com/BahKooJ/FC3DEditor). Copy compiled PC maps
-to `mods/custom_missions` in the game folder and select **Map** until
-**Custom** appears. **Refresh** rescans the folder. You can record and
-replay custom matches in all three modes.
+[FC3DEditor](https://github.com/BahKooJ/FC3DEditor), a level editor built
+in Unity. Copy compiled PC maps to `mods/custom_missions` in the game
+folder and select **Map** until **Custom** appears. **Refresh** rescans
+the folder. You can record and replay custom matches in all three modes.
 
 **LAN play** works on a trusted local network. Open **Network** and
 choose **Host Lobby** on one computer.
@@ -114,39 +113,46 @@ without extending the original 28-tile activation range. Enemies don't
 wake up sooner and your weapons lock on at the same distance as in 4:3.
 It also means some distant objects can still pop into view.
 
-Burning debris can still sink into the ground. In one replay, moving
-the debris back to ground level changed the sequence of random numbers
-and left the player with less health later in the fight, even with
-identical inputs.
+Burning debris can still sink into the ground. When I tried moving it
+back to ground level, the sequence of random numbers changed. In one
+replay, the player ended up with less health later in the fight even
+though the inputs were identical.
 
 ## Project history
 
-The project began with reverse engineering using
-[PCRecomp](https://github.com/sp00nznet/pcrecomp), which translated the
-original executable's x86 code into C and provided a playable reference.
-Native C implementations replaced all translated game routines before
-the [first public commit](https://github.com/fff7d1bc/OpenFCEngine/commit/dc76b78db3188cd59265b046216cad52c0224e01).
-The remaining [PCRecomp runtime](LICENSES/PCRecomp-LICENSE.txt)
-dependencies were retired before the game logic was rewritten in Rust.
-Rust also handles rendering and audio mixing. C connects parts of the
-engine to SDL and the operating system.
+I started reverse engineering the Windows version with
+[PCRecomp](https://github.com/sp00nznet/pcrecomp). It translated the
+original executable's x86 code into C, giving me a playable reference.
+By the [first public commit](https://github.com/fff7d1bc/OpenFCEngine/commit/dc76b78db3188cd59265b046216cad52c0224e01),
+native C code had replaced all the translated game routines. I removed
+the last dependencies on the [PCRecomp runtime](LICENSES/PCRecomp-LICENSE.txt)
+before rewriting the game logic in Rust. Rust also handles rendering
+and audio mixing. C connects parts of the engine to SDL and the
+operating system.
 
-The [replay system](docs/REPLAYS.md) made both rewrites practical.
-A player only had to get through a difficult fight once. Recordings
-preserve player inputs, random number seeds, timing and even how much
-mission data reached the game between script calls. The whole
-simulation runs again during playback. If a friendly tank pushed you
-out of the way, that tank has to get there and push you again.
+I got in touch with the *Future Cop: L.A.P.D.* community through the
+[Discord link in FC3DEditor's README](https://github.com/BahKooJ/FC3DEditor#links).
+A handful of players there were kind enough to test OpenFCEngine,
+send me replays and report bugs.
 
-Community recordings made it possible to compare builds automatically
-across all eight Crime War missions. On the winning attempts from one
-speedrun alone, the C and Rust engines agreed on all 32,127
-[gameplay records](docs/REPLAYS.md#comparing-two-runs).
+Those [replays](docs/REPLAYS.md) made both rewrites practical. Once
+someone recorded a difficult fight, I could see how each new build
+handled it without asking them to play it again.
 
-During the Rust rewrite, a replay caught a guard in Griffith Park
-taking a different route on tick 831. Both engines approximated
-distance, but combining the axes in a different order changed when
-the guard started braking. The resulting
+A recording preserves player inputs, random number seeds, timing and
+even how much mission data reached the game between script calls. The
+whole simulation runs again during playback. If a friendly tank pushed
+you out of the way, that tank has to get there and push you again.
+
+I used those recordings to compare builds automatically across all
+eight Crime War missions. In one speedrun, the winning attempts alone
+accounted for 32,127 [gameplay records](docs/REPLAYS.md#comparing-two-runs).
+The C and Rust engines agreed on every one.
+
+One Griffith Park replay helped me track down a bug in the Rust
+rewrite. On tick 831, a guard took a different route. Both engines
+approximated distance, but combining the axes in a different order
+changed when the guard started braking. The resulting
 [regression test](rust/src/actors/patrol/tests.rs#L232) runs without
 the original game files.
 

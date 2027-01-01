@@ -1,26 +1,29 @@
 # How replays tested the rewrites
 
-Thanks to players who shared their recordings, a programmer could test
-a fight deep in a mission they'd never beaten. As the game logic moved
-from translated code to native C and then to Rust, each build got the
-same starting conditions and player actions. The
+Thanks to the players who shared their replays, I was able to test a
+fight near the end of a mission without having to play my way back to
+it after every change.
+
+As the game logic moved from translated code to native C and then to
+Rust, each build got the same starting conditions and player inputs. The
 [game loop](ARCHITECTURE.md#one-mission-tick) still had to choose
 targets, move missiles and work out the damage.
 
 ## What one missed input changed
 
 What happens if you give yourself an extra hit point in a replay?
-One test raised the first health reading in a copy of a La Cantina
-recording from 1,250 to 1,251. The engine still gave the player 1,250 HP.
+I raised the first health reading from 1,250 to 1,251 in a copy of
+a La Cantina recording. The engine still gave the player 1,250 HP.
 The comparison caught the edited reading on the first update.
 
-Another test dropped [Forward](../rust/src/input/buttons.rs) for one
-input sample by changing player one's action from `a=1073741824` to
-`a=0`. Position changed immediately at sample 15. The random number
-checksums first differed at 604, health at 626 and points at 652.
-Every run still ended with **Leave** at sample 950. Both experiments
-used copies with the edited line's checksum recalculated. A plain text
-edit would fail the [checksum check](../rust/src/replay/v1.rs) first.
+In a fresh copy, I dropped [Forward](../rust/src/input/buttons.rs) for
+one input sample by changing player one's action from `a=1073741824` to
+`a=0`. The player's position changed immediately at sample 15. The
+random number checksums first differed at 604, health at 626 and points
+at 652. Every run still ended with **Leave** at sample 950.
+
+Both times, I recalculated the edited line's checksum so the
+[replay reader](../rust/src/replay/v1.rs) would accept the change.
 
 ## Read a recording
 
@@ -56,11 +59,13 @@ It skips older samples that lack ownership or random state. The pause
 menu shows the first difference it caught. Actor checksums and picture
 hashes are outside this check.
 
-During development a private test runner recorded fresh results and
-compared the gameplay records in order, including actor checksums.
-The [speedrun comparison](../README.md#project-history) counted each
-line after the header except the `F` lines. That gave 32,127 records
-for 15,068 input samples. The runner checked picture hashes separately.
+During development, I used a private test runner to record fresh results
+and compare the gameplay records in order, including actor checksums.
+For the [speedrun comparison](../README.md#project-history), I counted
+every line after the header except the `F` lines. That gave 32,127
+records for 15,068 input samples. The runner checked picture hashes
+separately.
+
 Each comparison answered a different question.
 
 1. Can the same build repeat the visit on two fresh launches?
@@ -117,9 +122,10 @@ are ready, the script still sees just two.
 The earliest recordings came from a playable reconstruction. A mistake
 there could survive both rewrites.
 
-One player had to press Forward again after loading. The game dropped
-the held direction before the recorder saw it. Reproducing that bug
-took a controller test.
+A speedrunner reported that if they held a direction while a mission
+loaded, they had to release it and press it again to move. The game
+dropped the input before the recorder saw it. I reproduced the bug
+by holding Forward on a simulated controller.
 
 Picture hashes sample only part of the 640×480 software image. For an
 HD glitch, save a frame report during play and include it with your
