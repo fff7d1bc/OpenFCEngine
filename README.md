@@ -1,8 +1,9 @@
 # OpenFCEngine
 
 OpenFCEngine is an open-source reimplementation of the *Future Cop: L.A.P.D.*
-engine. The game logic is written entirely in Rust and follows the original
-1998 Windows release tick for tick, targeting 37.5 updates per second.
+engine. The [game logic](docs/ARCHITECTURE.md) is written entirely in
+Rust and follows the original 1998 Windows release tick for tick,
+targeting 37.5 updates per second.
 Whether you play at 640×480 or in 4K widescreen, the timing, controls and
 even the structural, load-bearing bugs stay the same.
 
@@ -20,7 +21,7 @@ bug fixes, quality-of-life improvements and optional enhancements.
 Longtime players and speedrunners have finished Crime War and found they
 could still play from muscle memory. Thanks to everyone who tested the
 game and shared their replays. Those recordings made it possible to
-compare entire campaign runs before and after the Rust rewrite.
+[test both rewrites](#project-history) against entire campaign runs.
 
 ## Improvements over the original
 
@@ -77,7 +78,9 @@ On macOS, [build from source](#build-from-source).
 
 Copy `OpenFCEngine.exe` (`OpenFCEngine` on Linux and macOS) into the game
 directory next to `FCopLAPD.exe`. Keep all the original game files in
-place and launch OpenFCEngine.
+place and launch OpenFCEngine. It reads nine menu sound effects from
+`FCopLAPD.exe` and never runs it. Both the installed executable and the
+copy on the original English CD work.
 
 In **Preferences > Display**, choose **480p Original** for the 640×480
 software renderer. HD uses the GPU. The **Classic** HD preset keeps the
@@ -123,13 +126,29 @@ The project began with reverse engineering using
 original executable's x86 code into C and provided a playable reference.
 Native C implementations replaced all translated game routines before
 the [first public commit](https://github.com/fff7d1bc/OpenFCEngine/commit/dc76b78db3188cd59265b046216cad52c0224e01).
-Earlier releases used a modified
-[PCRecomp runtime](LICENSES/PCRecomp-LICENSE.txt).
+The remaining [PCRecomp runtime](LICENSES/PCRecomp-LICENSE.txt)
+dependencies were retired before the game logic was rewritten in Rust.
+Rust also handles rendering and audio mixing. C connects parts of the
+engine to SDL and the operating system.
 
-The game logic was then rewritten in Rust. Recorded playthroughs and
-automated tests helped preserve the original behavior through both
-rewrites. C still handles parts of the renderer, audio playback and
-file access. OpenFCEngine builds and runs independently of PCRecomp.
+The [replay system](docs/REPLAYS.md) made both rewrites practical.
+A player only had to get through a difficult fight once. Recordings
+preserve player inputs, random number seeds, timing and even how much
+mission data reached the game between script calls. The whole
+simulation runs again during playback. If a friendly tank pushed you
+out of the way, that tank has to get there and push you again.
+
+Community recordings made it possible to compare builds automatically
+across all eight Crime War missions. On the winning attempts from one
+speedrun alone, the C and Rust engines agreed on all 32,127
+[gameplay records](docs/REPLAYS.md#comparing-two-runs).
+
+During the Rust rewrite, a replay caught a guard in Griffith Park
+taking a different route on tick 831. Both engines approximated
+distance, but combining the axes in a different order changed when
+the guard started braking. The resulting
+[regression test](rust/src/actors/patrol/tests.rs#L232) runs without
+the original game files.
 
 ## Reporting a problem
 
@@ -164,6 +183,16 @@ cmake --build --preset native
 ```
 
 On Linux and macOS, copy `build/native/OpenFCEngine` into the game
-directory or point `FC_GAME_DIR` at that directory. The offline
-[gameplay examples](tests/README.md) show how a tank picks a turn
-and how damage works. They run without the game files.
+directory or point `FC_GAME_DIR` at that directory.
+
+## Working on the engine
+
+The [architecture guide](docs/ARCHITECTURE.md) follows one game tick
+from player input to the screen. The [gameplay examples](tests/README.md)
+let you change how a tank picks a turn or how damage works and see which
+tests catch it.
+
+GitHub Actions runs Rust unit tests and linked engine checks without
+the game files. [Full-match replay comparisons](docs/REPLAYS.md#comparing-two-runs)
+run separately with the original game data and players' recordings.
+See [Contributing](CONTRIBUTING.md) for how to test a change.

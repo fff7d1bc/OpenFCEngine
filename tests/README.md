@@ -2,8 +2,10 @@
 
 Run the commands from the repository root. Use a disposable checkout if
 you want to try the edits. The gameplay examples work offline without
-the game files, SDL, a display or speakers. For a new platform, start
-with [Port the desktop](#port-the-desktop).
+the game files, SDL, a display or speakers. On Linux or macOS, use Python
+3.12 or later, a C11 compiler and a native Rust toolchain with Cargo.
+See the [engine map](../docs/ARCHITECTURE.md) for the main subsystems
+or [Port the desktop](#port-the-desktop) for a new platform.
 
 ## Follow one game tick
 
@@ -17,8 +19,8 @@ and running mission rules.
 
 The [tick fixture](gameplay/missions/mission_tick_test.c) changes the time
 step between callbacks. Try moving `stages.health(r)` ahead of
-`update_regions` in `advance`. Both checks below should fail. Undo the
-edit and run them again.
+`update_regions` in `advance`. The command below runs `mission_tick` and
+`mission_tick_script`. Both should fail. Undo the edit and run them again.
 
 ```sh
 python3 -B player/check.py mission_tick
@@ -38,10 +40,8 @@ cargo test --manifest-path rust/Cargo.toml --locked --offline nested_access_fail
 
 ## Find the code behind an actor
 
-On Linux or macOS, use Python 3.12 or later, a C11 compiler and a native
-Rust toolchain with Cargo. Put the installed tools on your path. The
-script builds the Rust library and small C programs in a temporary directory.
-No CMake step is needed for these commands.
+The script builds the Rust library and small C programs in a temporary
+directory. Put the installed tools on your path. No CMake step is needed.
 
 ```sh
 python3 -B player/check.py --actors
