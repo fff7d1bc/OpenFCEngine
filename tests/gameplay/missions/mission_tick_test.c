@@ -41,7 +41,11 @@ enum {
     PROXY=0x80000, CAMERA=0x81000, GUN=0x82000, CLIP=0x82100, SHEET=0x82200, PACKETS=0x83000,
     TABLE=0x90000, ENTRY=0x90100, ORDER=0x90200, TEMPLATE=0x90300, SPAWN=0x90400
 };
-static unsigned split,stage;
+static unsigned split;
+static enum {
+    IDLE, ACTORS_BEGUN, REGIONS_UPDATED, HEALTH_CHECKED, EFFECTS_ADVANCED,
+    NEAREST_NOTIFIED, SPAWNS_SERVICED, CONDITION_READ, ACTION_READ, FINISHED
+} stage;
 static unsigned prepared,contacts,submitted,drawn,dividers;
 static unsigned map_mask,view_mask;
 static FcRandomState expected;
@@ -119,59 +123,76 @@ static void draw_crossfire(unsigned view) {
     }
 }
 
-/* Run the real timer and rule passes at the two actor boundaries. */
+/* Run the real timer and rule passes at the two actor boundaries. Change
+   the step between callbacks so a cached value can't pass by accident. */
 void fc_begin_actor_update(enum FcSelectionView view) {
     fc_update_script_timers(WORD(PC_MISSION_DELTA));
     unsigned two=view==FC_TWO_CENTERS;
-    assert(two==split && !stage);
+    assert(two==split && stage==IDLE);
     assert(WORD(BANK)==5 && !WORD(BANK+4) && WORD(BANK+8)==UINT32_MAX);
     assert(WORD(BANK+124)==9 && WORD(PC_SCRIPT_TIMERS)==BANK);
-    WORD(PC_MISSION_DELTA)=7;
-    stage=2;
+    WORD(PC_MISSION_DELTA)=4;
+    stage=ACTORS_BEGUN;
 }
-void fc_process_active(void) { assert(stage==2); }
+void fc_update_regions(uint32_t delta) {
+    assert(stage==ACTORS_BEGUN && delta==4);
+    WORD(PC_MISSION_DELTA)=5;
+    stage=REGIONS_UPDATED;
+}
+void fc_process_active(void) {
+    assert(stage==REGIONS_UPDATED && WORD(PC_MISSION_DELTA)==5);
+    WORD(PC_MISSION_DELTA)=9;
+    stage=HEALTH_CHECKED;
+}
+void fc_tick_effects(uint32_t delta) {
+    assert(stage==HEALTH_CHECKED && delta==9);
+    WORD(PC_MISSION_DELTA)=6;
+    stage=EFFECTS_ADVANCED;
+}
 void fc_notify_nearest(void) {
-    assert(stage==2 && submitted==1+split);
+    assert(stage==EFFECTS_ADVANCED && submitted==1+split && WORD(PC_MISSION_DELTA)==6);
     /* Deferred decisions see the stream after both camera passes. */
     draw_primary();
-    ++stage;
+    WORD(PC_MISSION_DELTA)=7;
+    stage=NEAREST_NOTIFIED;
 }
 void fc_service_spawns(uint32_t elapsed) {
-    assert(stage==3 && elapsed==7 && RULE(0,FC_COUNTDOWN)==2);
+    assert(stage==NEAREST_NOTIFIED && elapsed==7 && RULE(0,FC_COUNTDOWN)==2);
     if (WORD(PC_ORDER_TABLE)) {
         fc_test_service_spawns(elapsed);
         assert(WORD(PC_ACTOR_HEAD)==SPAWN && WORD(SPAWN+PC_ACTOR_ID));
         assert(fc_get_u16(ORDER+PC_ORDER_LIVE)==1 && !fc_get_u16(ORDER+PC_ORDER_REMAINING));
     }
     WORD(PC_MISSION_DELTA)=3;
-    ++stage;
+    stage=SPAWNS_SERVICED;
 }
 uint32_t fc_stream_first(uint32_t key) {
     /* The countdown is reloaded before the predicate. A nested callback
        can replace the action and update the next row of the same table. */
     assert(RULE(0,FC_COUNTDOWN)==3);
     assert(RULE(0,FC_CONDITION)==TEST);
-    if (stage==4) {
+    if (stage==SPAWNS_SERVICED) {
         assert(key==88 && WORD(PC_RULE_TABLE)==RULES && WORD(PC_MISSION_DELTA)==3);
         RULE(0,FC_ACTION_PROGRAM)=FIRE;
         WORD(PC_RULE_TABLE)=RULES+0x100;
         WORD(PC_RULE_COUNT)=2;
         WORD(PC_MISSION_DELTA)=11;
+        stage=CONDITION_READ;
     } else {
-        assert(stage==5 && key==89 && RULE(0,FC_ACTION_PROGRAM)==FIRE);
+        assert(stage==CONDITION_READ && key==89 && RULE(0,FC_ACTION_PROGRAM)==FIRE);
         RULE(0,FC_USES)=4;
         RULE(1,FC_USES)=1;
+        stage=ACTION_READ;
     }
-    ++stage;
     return 1;
 }
 void fc_finish_actor_update(void) {
     fc_update_mission_schedule(WORD(PC_MISSION_DELTA));
-    assert(stage==6 && WORD(PC_RULE_COUNT)==2 && RULE(0,FC_USES)==3);
+    assert(stage==ACTION_READ && WORD(PC_RULE_COUNT)==2 && RULE(0,FC_USES)==3);
     assert(RULE(1,FC_USES)==1 && !RULE(1,FC_COUNTDOWN));
     assert(WORD(USERS)==13 && WORD(USERS+4)==22);
     assert(WORD(USERS+8)==33 && WORD(BOUND)==44);
-    ++stage;
+    stage=FINISHED;
 }
 
 #include "platform/mission_clock.h"
@@ -184,18 +205,18 @@ void fc_sound_event(uint32_t event,uint32_t actor) {
 }
 void fc_transform_lamp(void) {}
 void fc_prepare_contacts(void) {
-    assert(stage==2 && !contacts && !submitted && prepared==view_mask);
+    assert(stage==EFFECTS_ADVANCED && !contacts && !submitted && prepared==view_mask);
     ++contacts;
 }
-void fc_update_regions(uint32_t delta) { assert(stage==2 && delta==7); }
-void fc_tick_effects(uint32_t delta) { assert(stage==2 && delta==7); }
 void fc_submit_view(uint32_t view) {
+    assert(stage==IDLE || stage==EFFECTS_ADVANCED);
     assert(view<=split && view==submitted && drawn==(2u<<view)-1);
     ++submitted;
 }
 void fc_sample_latch(uint32_t buttons,uint32_t latch) { (void)buttons; (void)latch; }
 void fc_select_camera(uint32_t slot) { (void)slot; }
 void fc_prepare_view(unsigned slot,uint32_t actor,uint32_t basis[9]) {
+    assert(stage==IDLE || stage==EFFECTS_ADVANCED);
     assert(actor==PLAYER+1024*slot);
     assert(!contacts && !submitted && !(prepared&(1u<<slot)));
     prepared|=1u<<slot;
@@ -203,7 +224,7 @@ void fc_prepare_view(unsigned slot,uint32_t actor,uint32_t basis[9]) {
 }
 void fc_draw_view(unsigned slot,uint32_t actor,const uint32_t basis[9]) {
     assert(actor==PLAYER+1024*slot && basis[0]==slot+1);
-    assert(slot==submitted && (view_mask&(1u<<slot)) && contacts==(stage==2));
+    assert(slot==submitted && (view_mask&(1u<<slot)) && contacts==(stage==EFFECTS_ADVANCED));
     drawn|=1u<<slot;
     if (WORD(actor+PC_ACTOR_PROXY)) draw_crossfire(slot);
     else draw_primary();
@@ -232,7 +253,7 @@ uint32_t fc_pool_alloc(uint32_t bytes,uint32_t kind) {
     return SPAWN;
 }
 uint32_t fc_actor_dispatch(enum FcActorHandler target,FcActorMessage message) {
-    assert(stage==3 && submitted==2 && target==FC_ACTOR_SQUAD);
+    assert(stage==NEAREST_NOTIFIED && submitted==2 && target==FC_ACTOR_SQUAD);
     if (message.method==FC_ACTOR_SIZE_METHOD) return 512;
     assert(message.method==FC_ACTOR_INIT_METHOD && message.actor==SPAWN);
     assert(message.argument==ORDER+PC_ORDER_REQUEST && random_matches(&expected));
@@ -275,11 +296,13 @@ void fc_test_world_tick(void (*begin)(enum FcSelectionView),void (*health)(void)
                         void (*nearest)(void),void (*finish)(void));
 
 static void update(unsigned maps,int held) {
+    stage=IDLE;
     map_mask=maps;
     view_mask=(split?3u:1u)^maps;
     for (unsigned slot=0;slot<=split;++slot) BYTE(STATE+1024*slot+0x310)=(maps>>slot)&1;
     prepared=contacts=submitted=drawn=dividers=0;
     fc_test_world_tick(fc_begin_actor_update,fc_process_active,fc_notify_nearest,fc_finish_actor_update);
+    assert(stage==(held ? IDLE : FINISHED));
     assert(submitted==1+split && prepared==view_mask && contacts==!held);
     assert(dividers==(split && (maps&1)));
     assert(BYTE(PC_MISSION_FROZEN)==held && WORD(PC_MISSION_PAUSED)==(unsigned)held);
@@ -291,7 +314,6 @@ static void mission(unsigned two,unsigned mode,unsigned maps,int held) {
     fc_random_seed(0x515e0u);
     fc_seed_streams(&expected,0x515e0u);
     split=two;
-    stage=0;
     WORD(PC_SESSION)=WORLD;
     WORD(PC_PLAYER_COUNT)=1+two;
     BYTE(PC_SPLIT)=two;
@@ -328,10 +350,10 @@ static void mission(unsigned two,unsigned mode,unsigned maps,int held) {
     memcpy((uint8_t *)ram+FIRE,fire,sizeof fire);
     update(maps,held);
     if (held) {
-        assert(!stage && WORD(BANK)==13 && RULE(0,FC_COUNTDOWN)==2);
+        assert(WORD(BANK)==13 && RULE(0,FC_COUNTDOWN)==2 && WORD(PC_MISSION_DELTA)==8);
         update(0,0);
     }
-    assert(stage==7 && WORD(BANK)==5 && WORD(PC_MISSION_DELTA)==11);
+    assert(WORD(BANK)==5 && WORD(PC_MISSION_DELTA)==11);
 }
 
 static void advance_bank(uint32_t base) {
