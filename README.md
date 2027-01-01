@@ -1,14 +1,17 @@
 # OpenFCEngine
 
-OpenFCEngine is an open-source reimplementation of the *Future Cop: L.A.P.D.*
-engine. The [game logic](docs/ARCHITECTURE.md) is written entirely in
-Rust and follows the original 1998 Windows release tick for tick,
-targeting 37.5 updates per second.
-Whether you play at 640×480 or in 4K widescreen, the timing, controls and
-even the structural, load-bearing bugs stay the same.
+OpenFCEngine is an open-source reimplementation of the 1998 Windows game
+*Future Cop: L.A.P.D.* The [game logic](docs/ARCHITECTURE.md) is written
+entirely in Rust and targets the original 37.5 updates per second.
+
+My goal was for someone who played the game in 1998 to pick it up today
+and still play from muscle memory, even in 4K widescreen.
 
 You'll need **your own copy of the English Windows release** to
-[get started](#getting-started). The original game files aren't included.
+[play](#getting-started). The original game files aren't included.
+You can explore the engine and
+[try a small gameplay experiment](CONTRIBUTING.md#test-one-decision)
+without them.
 
 ## Project status
 
@@ -19,7 +22,7 @@ LAN matches on all six original maps and custom maps. Work continues on
 bug fixes, quality-of-life improvements and optional enhancements.
 
 Longtime players and speedrunners have finished Crime War in OpenFCEngine.
-Some said they could still play from muscle memory. I used their replays to
+Some said it all came back to them. I used their replays to
 [test both rewrites](#project-history) against full campaign runs.
 
 ## Improvements over the original
