@@ -479,6 +479,18 @@ class BuildBoundary(unittest.TestCase):
             self.assertRegex(path.read_text(), r'#define FC_LAN_RULES 0x[0-9a-f]{16}ULL')
             self.assertEqual(path.stat().st_mtime_ns, first)
 
+    def test_lan_source_id_uses_manifest_order_and_includes_comments(self):
+        # A port can check its build tool against this two-file inventory.
+        # Each NUL-terminated name precedes the raw SHA-256 of its LF bytes.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(build, 'ROOT', Path(tmp)), \
+                patch.object(sources, 'RUST', ('z.rs', 'a.rs')):
+            (Path(tmp)/'z.rs').write_bytes(b'fn start() {}\r\n')
+            note = Path(tmp)/'a.rs'
+            note.write_bytes(b'// note\n')
+            self.assertEqual(build.lan_rules(), 'a6d8e8c0286d458f')
+            note.write_bytes(b'// edit\n')
+            self.assertNotEqual(build.lan_rules(), 'a6d8e8c0286d458f')
+
     def test_lan_rules_ignore_platform_line_endings_and_track_source_changes(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(build, 'ROOT', Path(tmp)), \
                 patch.object(sources, 'RUST', ('pilot.rs',)):
