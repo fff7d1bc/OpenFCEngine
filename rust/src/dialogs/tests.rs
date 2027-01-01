@@ -16,6 +16,19 @@ fn begin(d: &Dialog<'_>, focus: i32) -> Cursor {
 }
 
 #[test]
+fn panel_hits_follow_pixels_at_one_and_a_half_times_window_density() {
+    let window = Pixels { w: 1280, h: 720 };
+    let output = Pixels { w: 1920, h: 1080 };
+    let hit = |x| layout::pointer(window, output, x, 360.);
+    // The panel spans output pixels 240 through 1679. Moving less than
+    // one window unit can already reach the next half-unit on the panel.
+    assert_eq!(hit(159.75), (-0.5, 240.));
+    assert_eq!(hit(160.), (0., 240.));
+    assert_eq!(hit(160.75), (0.5, 240.));
+    assert_eq!(hit(1120.), (640., 240.));
+}
+
+#[test]
 fn buttons_use_the_displayed_pixel_after_fractional_letterboxing() {
     for width in [319, 640, 853, 1024, 1201, 1919, 2560] {
         let output = Pixels { w: width, h: 903 };

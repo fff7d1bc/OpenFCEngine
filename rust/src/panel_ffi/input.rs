@@ -1,3 +1,6 @@
+//! SDL reports the pointer in window coordinates. Button edges round to
+//! output pixels. Pass both sizes to `dialogs::layout` so the clickable
+//! area follows the painted edges when a window moves between displays.
 use super::*;
 use crate::{
     dialogs::Control,

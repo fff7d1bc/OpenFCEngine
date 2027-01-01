@@ -1,3 +1,6 @@
+//! `KEY_ROWS` maps display order to keyboard binding slots. Controller
+//! actions have their own numbering. Keyboard slot 4 fires the gun,
+//! while controller action 4 strafes left.
 use super::{Control, Controls};
 use crate::input::controller::layout::{OFF, TILT, stick_moves};
 
