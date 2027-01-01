@@ -91,8 +91,9 @@ pub fn root_q16(squared: u32) -> u32 {
     (u64::from(squared) << 16).isqrt() as u32
 }
 
-/// Planar motion uses the reciprocal of half the length. A vector
-/// shorter than two units keeps its original components.
+/// Planar motion uses the reciprocal of half the measured length.
+/// Each square rounds down before the sum, so even a nonzero offset
+/// can measure zero. Radial pushes still use the original offset in that case.
 pub fn planar(point: [i32; 2]) -> (i32, [i32; 2]) {
     let [x, z] = point;
     let length = root_q16(product(x, x).wrapping_add(product(z, z)) as u32);

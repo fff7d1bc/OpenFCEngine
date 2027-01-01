@@ -1,3 +1,6 @@
+//! Debris shares the gameplay random stream. Gravity takes one draw even
+//! with a zero multiplier. A positive spin range takes two draws, before
+//! gravity for loose faces and parts and after it for whole models.
 use super::*;
 
 const SPIN: u32 = 118;
@@ -104,7 +107,6 @@ impl<H: Events> World<'_, H> {
         if state == 0 {
             return false;
         }
-        // Whole models draw gravity before the two independent spin rates.
         r.set_u32(state, self.gravity(owner) as u32);
         r.set_u32(state + 4, 0);
         let [pitch, yaw] = self.spin(owner);

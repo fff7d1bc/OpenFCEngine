@@ -1,6 +1,7 @@
-//! Two kinds of unit vector coexist. Movement and guidance rescale by
-//! length, while slopes and collision impulses use a packed reciprocal
-//! root. They differ by enough to change a later movement step.
+//! A guided shot uses both kinds of unit vector. `guidance` rescales by
+//! length to aim. Banking uses the packed reciprocal root in `normalize`,
+//! as do terrain normals and collision impulses. The rounding difference can
+//! change a later movement step.
 use super::{Vec3, product, root_q16};
 use crate::records::Records;
 use core::array::from_fn;
@@ -41,8 +42,7 @@ pub fn largest(point: Vec3) -> i32 {
 }
 
 pub fn normalize(r: Records<'_>, point: Vec3) -> Vec3 {
-    // Bring the largest component to bit 20. Then keep an even shift
-    // so the square root can undo it with an integer number of bits.
+    // Bring the largest component to bit 20 before squaring.
     let exponent = 31 - largest(point).leading_zeros().min(31);
     let scaled = if exponent > 20 {
         point.map(|x| x >> (exponent - 20))
@@ -88,6 +88,7 @@ pub fn end_roots(r: Records<'_>, free: impl FnOnce(u32)) {
 
 /// Look up the packed reciprocal for a positive 16.16 squared length.
 pub fn inverse_root(r: Records<'_>, square: i32) -> i32 {
+    // Shift the square by pairs of bits so its root needs a whole-bit shift.
     let shift = 22u32.saturating_sub(square.leading_zeros() & !1);
     let index = (square as u32) >> shift;
     let packed = r.u16(r.u32(ROOTS) + 2 * index);
@@ -148,9 +149,10 @@ mod tests {
     fn packed_roots_keep_less_precision_than_guidance() {
         fixture(0x4a0000, 65536, |r| {
             assert_eq!(normalize(r, [0; 3]), [0; 3]);
-            r.set_u32(0x4a2b58, 0x4a5000);
-            r.set_u16(0x4a5000 + 2 * 256, 0xffe9);
-            assert_eq!(normalize(r, [-8192, 0, 0]), [-65504, 0, 0]);
+            begin_roots(r, |_| 0x4a5000);
+            let offset = [-8192, 0, 0];
+            assert_eq!(guidance(offset), (8192, [-65536, 0, 0]));
+            assert_eq!(normalize(r, offset), [-65504, 0, 0]);
         });
     }
 }

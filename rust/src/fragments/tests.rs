@@ -292,6 +292,25 @@ fn separate_parts_share_one_spin_and_intersect_only_the_last_255_faces() {
 }
 
 #[test]
+fn loose_pieces_draw_spin_before_gravity_and_whole_models_draw_it_after() {
+    fixture(0x480000, 0xa0000, |r| {
+        let world = world(r);
+        // A span of 4096 exposes the scripted draws 32, 64, 96 directly
+        // as angles. Gravity takes one draw even with its multiplier at zero.
+        r.set_u16(OWNER + 120, 4096);
+        let piece = world.motion(OWNER, [0; 3], [0; 3]);
+        assert_eq!(piece.angles, [32, 64]);
+        assert_eq!(world.host.draws.get(), 3);
+
+        world.host.draws.set(0);
+        r.set_u8(OWNER + PIECE_FLAGS, WHOLE);
+        assert!(world.start(OWNER, None));
+        assert_eq!([8, 10].map(|i| r.u16(STATE + i)), [64, 96]);
+        assert_eq!(world.host.draws.get(), 3);
+    });
+}
+
+#[test]
 fn whole_models_win_over_parts_and_hold_an_exact_zero_timer() {
     fixture(0x480000, 0xa0000, |r| {
         let world = world(r);
