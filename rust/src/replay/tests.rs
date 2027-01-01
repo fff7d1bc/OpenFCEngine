@@ -52,17 +52,20 @@ fn read(text: &str) -> Option<Recording> {
 }
 
 fn indexed(text: &str, shortcuts: Option<&mut v1::Shortcuts>) -> Option<Recording> {
+    v1::scan(lines(text)?, false, None, None, shortcuts)
+}
+
+fn lines(text: &str) -> Option<v1::Lines<impl FnMut(&mut [u8]) -> bool + '_>> {
     let mut input = text.as_bytes();
     let len = input.len();
-    let lines = v1::Lines::new(
-        |buf| {
+    v1::Lines::new(
+        move |buf| {
             buf.copy_from_slice(&input[..buf.len()]);
             input = &input[buf.len()..];
             true
         },
         len,
-    )?;
-    v1::scan(lines, false, None, None, shortcuts)
+    )
 }
 
 const SEED: &str = "S seed=7";
@@ -70,6 +73,36 @@ const INPUT: &str = "T tick=1 clock=8 delta=8 a=22 b=44 other=9";
 const END: &str = "Z tick=1 reason=leave";
 const JUMP: &str = "K tick=1 player=0 code=003fd863";
 const HEAL: &str = "K tick=1 player=1 code=0000004e";
+
+#[test]
+fn v1_allows_padded_values_but_requires_exact_row_numbers() {
+    // CRCs computed independently with zlib over the body, excluding LF.
+    let seed = "7f3b89a7 S n=0 seed=007\n";
+    let mut buffer = [0; LINE];
+    let row = lines(seed).unwrap().read(&mut buffer).unwrap();
+    assert_eq!((row.kind, v1::seed(row.fields)), (b'S', Some(7)));
+    for bad in [
+        "b7a3b3b2 S n=00 seed=007\n",
+        "90f9e299 S n=1 seed=007\n",
+        "7f3b89a7 S n=0 seed=008\n",
+    ] {
+        assert!(lines(bad).unwrap().read(&mut buffer).is_none());
+    }
+
+    let sample = "T tick=01 clock=002 delta=3 a=04 b=5 other=06";
+    let recording = tape(&[SEED, sample, END]);
+    assert!(read(&recording).is_some());
+    assert!(read(&tape(&[SEED, sample, "Z tick=01 reason=leave"])).is_none());
+}
+
+#[test]
+fn a_header_probe_can_identify_a_tape_that_fails_the_full_scan() {
+    let missing_footer = tape(&[SEED, INPUT]);
+    let probe = v1::scan(lines(&missing_footer).unwrap(), true, None, None, None).unwrap();
+    assert_eq!(&probe.archive[..4], b"Slim");
+    assert_eq!(probe.ticks, 0);
+    assert!(read(&missing_footer).is_none());
+}
 
 #[test]
 fn shared_results_are_opt_in_and_only_for_two_player_assault() {
@@ -331,16 +364,7 @@ fn inspect_the_last_note_even_when_the_list_is_full() {
 #[test]
 fn annotation_preserves_equal_tick_order_and_every_existing_row() {
     let source = tape(&[SEED, INPUT, "P tick=1", JUMP, "E tick=1 kind=mark", END]);
-    let mut data = source.as_bytes();
-    let lines = v1::Lines::new(
-        |buf| {
-            buf.copy_from_slice(&data[..buf.len()]);
-            data = &data[buf.len()..];
-            true
-        },
-        source.len(),
-    )
-    .unwrap();
+    let lines = lines(&source).unwrap();
     let note = |tick, c| {
         let mut text = [0; NOTE + 1];
         text[0] = c;

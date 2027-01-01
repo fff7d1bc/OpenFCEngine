@@ -3,11 +3,14 @@
 //! Neither case loads a second save into the running game.
 #![forbid(unsafe_code)]
 use super::Recording;
-use crate::profile::progress::{AIRPORT, CAMPAIGN, MISSION, MODE, PLAYERS};
+use crate::{
+    mission::phase::{RELOAD, RETRY},
+    profile::progress::{AIRPORT, CAMPAIGN, MISSION, MODE, PLAYERS},
+    stock,
+};
 
 const ASSAULT: u8 = 0;
 const CRIME_WAR: u8 = 1;
-use crate::mission::phase::{RELOAD, RETRY};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Link {
@@ -32,32 +35,34 @@ pub enum Error {
     Destination,
 }
 
-fn name(record: &Recording) -> &[u8] {
-    let end = record
-        .archive
-        .iter()
-        .position(|&b| b == 0)
-        .unwrap_or(record.archive.len());
-    &record.archive[..end]
-}
-
-fn airport(record: &Recording) -> bool {
-    record.progress[MODE] == CRIME_WAR
-        && record.progress[MISSION] == AIRPORT
-        && record.has_carry != 0
-}
-
 impl Recording {
+    fn archive_name(&self) -> &[u8] {
+        self.archive.split(|&b| b == 0).next().unwrap_or_default()
+    }
+
+    fn airport_with_carry(&self) -> bool {
+        self.progress[MODE] == CRIME_WAR && self.progress[MISSION] == AIRPORT && self.has_carry != 0
+    }
+
+    fn campaign_retry_source(&self) -> bool {
+        let slot = self.progress[MISSION];
+        let name = self.archive_name();
+        self.custom == 0
+            && self.has_carry != 0
+            && slot != AIRPORT
+            && CAMPAIGN.get(usize::from(slot)).map(|s| s.as_bytes()) == Some(name)
+            && self.sha[64] == 0
+            && stock::matches(name, &self.sha[..64])
+    }
+
     /// A lone retry can end even for an older file with no carry words.
-    /// Before consuming a second file, also verify the installed stock
-    /// identity and original campaign slot.
+    /// Only a linked campaign retry requires the stock map and original slot.
     pub fn restart(
         &self,
         mode: u32,
         phase: u32,
         started: bool,
-        following: bool,
-        stock: bool,
+        has_next: bool,
     ) -> Result<Decision, Error> {
         let link = match (mode, phase) {
             (1, RETRY) => {
@@ -69,28 +74,20 @@ impl Recording {
             (0, RELOAD) => Link::Assault,
             _ => return Ok(Decision::Continue),
         };
-        if !following {
+        if !has_next {
             return Ok(Decision::Stop(link));
         }
-        if link == Link::Campaign {
-            let slot = self.progress[MISSION];
-            if self.custom != 0
-                || self.has_carry == 0
-                || !stock
-                || slot == AIRPORT
-                || CAMPAIGN.get(usize::from(slot)).map(|s| s.as_bytes()) != Some(name(self))
-            {
-                return Err(Error::RetrySource);
-            }
+        if link == Link::Campaign && !self.campaign_retry_source() {
+            return Err(Error::RetrySource);
         }
         Ok(Decision::Open(link))
     }
 
-    pub fn change(&self, success: bool) -> Result<Decision, Error> {
-        if name(self) != b"Lax1" {
+    pub fn airport_transfer(&self, success: bool) -> Result<Decision, Error> {
+        if self.archive_name() != b"Lax1" {
             return Ok(Decision::Continue);
         }
-        if !success || !airport(self) {
+        if !success || !self.airport_with_carry() {
             return Err(Error::Transfer);
         }
         Ok(Decision::Open(Link::Airport))
@@ -98,29 +95,32 @@ impl Recording {
 }
 
 impl Link {
+    /// Check identities here. Progress and carry words can change during
+    /// the first visit. Start::header checks them against the running world
+    /// when the next archive opens.
     pub fn accept(self, first: &Recording, next: &Recording) -> Result<(), Error> {
         if first.exe != next.exe {
             return Err(Error::DifferentBuild);
         }
-        let same = || {
+        let same_map = || {
             first.archive == next.archive && first.sha == next.sha && first.custom == next.custom
         };
         let matched = match self {
             Self::Campaign => {
-                same()
+                same_map()
                     && next.progress[MODE] == CRIME_WAR
                     && next.progress[MISSION] == first.progress[MISSION]
                     && next.has_carry != 0
             }
             // A new PA round may promote Sky Captain to another difficulty.
             Self::Assault => {
-                same()
+                same_map()
                     && first.progress[MODE] == ASSAULT
                     && next.progress[MODE] == ASSAULT
                     && first.progress[PLAYERS] == next.progress[PLAYERS]
                     && first.ballot == next.ballot
             }
-            Self::Airport => name(next) == b"Lax2" && airport(next),
+            Self::Airport => next.archive_name() == b"Lax2" && next.airport_with_carry(),
         };
         if matched {
             Ok(())
@@ -136,6 +136,8 @@ mod tests {
     fn record(name: &str, slot: u8) -> Recording {
         let mut r = Recording::empty();
         r.archive[..name.len()].copy_from_slice(name.as_bytes());
+        r.sha
+            .copy_from_slice(stock::digest(name.as_bytes()).unwrap().to_bytes_with_nul());
         r.progress[MODE] = CRIME_WAR;
         r.progress[MISSION] = slot;
         r.has_carry = 1;
@@ -146,13 +148,10 @@ mod tests {
     fn only_a_successful_first_visit_can_open_the_second_airport() {
         let mut a = record("Lax1", 6);
         let mut b = record("Lax2", 6);
-        assert_eq!(a.change(false), Err(Error::Transfer));
-        assert_eq!(
-            a.restart(1, RETRY, true, true, true),
-            Err(Error::RetrySource)
-        );
-        assert_eq!(a.change(true), Ok(Decision::Open(Link::Airport)));
-        assert_eq!(b.change(true), Ok(Decision::Continue));
+        assert_eq!(a.airport_transfer(false), Err(Error::Transfer));
+        assert_eq!(a.restart(1, RETRY, true, true), Err(Error::RetrySource));
+        assert_eq!(a.airport_transfer(true), Ok(Decision::Open(Link::Airport)));
+        assert_eq!(b.airport_transfer(true), Ok(Decision::Continue));
         assert_eq!(Link::Airport.accept(&a, &b), Ok(()));
         assert_eq!(Link::Airport.accept(&a, &a), Err(Error::Destination));
         b.has_carry = 0;
@@ -161,26 +160,22 @@ mod tests {
         b.progress[MISSION] = 7;
         assert_eq!(Link::Airport.accept(&a, &b), Err(Error::Destination));
         a.has_carry = 0;
-        assert_eq!(a.change(true), Err(Error::Transfer));
+        assert_eq!(a.airport_transfer(true), Err(Error::Transfer));
     }
 
     #[test]
     fn a_retry_checks_the_source_before_consuming_a_path() {
         let mut r = record("M2c", 0);
-        let test = |r: &Recording| r.restart(1, RETRY, true, true, true);
+        let test = |r: &Recording| r.restart(1, RETRY, true, true);
         assert_eq!(test(&r), Ok(Decision::Open(Link::Campaign)));
+        r.sha[0] ^= 1;
+        assert_eq!(test(&r), Err(Error::RetrySource));
+        r.sha[0] ^= 1;
         assert_eq!(
-            r.restart(1, RETRY, true, true, false),
-            Err(Error::RetrySource)
-        );
-        assert_eq!(
-            r.restart(1, RETRY, false, true, true),
+            r.restart(1, RETRY, false, true),
             Err(Error::UnexpectedRetry)
         );
-        assert_eq!(
-            r.restart(0, RETRY, true, true, true),
-            Ok(Decision::Continue)
-        );
+        assert_eq!(r.restart(0, RETRY, true, true), Ok(Decision::Continue));
         assert_eq!(
             Link::Campaign.accept(&r, &record("M3a", 1)),
             Err(Error::Destination)
@@ -194,8 +189,21 @@ mod tests {
         assert_eq!(test(&r), Err(Error::RetrySource));
         r.has_carry = 0;
         assert_eq!(
-            r.restart(1, RETRY, true, false, false),
+            r.restart(1, RETRY, true, false),
             Ok(Decision::Stop(Link::Campaign))
+        );
+    }
+
+    #[test]
+    fn campaign_headers_require_carry_but_the_live_visit_checks_its_values() {
+        let first = record("M2c", 0);
+        let mut next = record("M2c", 0);
+        next.carry[0] = 1;
+        assert_eq!(Link::Campaign.accept(&first, &next), Ok(()));
+        next.has_carry = 0;
+        assert_eq!(
+            Link::Campaign.accept(&first, &next),
+            Err(Error::Destination)
         );
     }
 
@@ -219,7 +227,7 @@ mod tests {
         next.ballot = 1;
         assert_eq!(check(&next), Err(Error::Destination));
         next.ballot = 0;
-        next.sha[0] = b'f';
+        next.sha[0] ^= 1;
         assert_eq!(check(&next), Err(Error::Destination));
     }
 
@@ -233,7 +241,7 @@ mod tests {
         }
         b.progress[13] = 9;
         assert_eq!(
-            a.restart(0, RELOAD, true, true, false),
+            a.restart(0, RELOAD, true, true),
             Ok(Decision::Open(Link::Assault))
         );
         assert_eq!(Link::Assault.accept(&a, &b), Ok(()));
@@ -243,7 +251,7 @@ mod tests {
         b.custom = 1;
         assert_eq!(Link::Assault.accept(&a, &b), Err(Error::Destination));
         b.custom = 0;
-        b.sha[3] = b'e';
+        b.sha[3] ^= 1;
         assert_eq!(Link::Assault.accept(&a, &b), Err(Error::Destination));
     }
 }

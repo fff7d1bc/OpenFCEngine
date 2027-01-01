@@ -1,6 +1,6 @@
-//! A v1 line is bound to its position by the checksum of its body,
-//! which includes the decimal sequence number. Only commands change
-//! playback. Observations must never advance the input clock.
+//! The browser scans a stream in blocks. Playback reads one row per command
+//! or observation. Both check every row number, but only T advances the input
+//! tick. Map and menu clocks are timing commands encoded as E rows.
 use super::{Details, LINE, MAX_FILE, NOTE, Recording, Timeline};
 use crate::{
     developer::Command,
@@ -15,7 +15,7 @@ pub struct Lines<F> {
     at: usize,
     end: usize,
     unread: usize,
-    next: u32,
+    next_ordinal: u32,
 }
 
 pub struct Row<'a> {
@@ -31,7 +31,7 @@ impl<F: FnMut(&mut [u8]) -> bool> Lines<F> {
             at: 0,
             end: 0,
             unread: length,
-            next: 0,
+            next_ordinal: 0,
         })
     }
 
@@ -62,12 +62,7 @@ impl<F: FnMut(&mut [u8]) -> bool> Lines<F> {
             used += n;
             if newline.is_some() {
                 self.at += 1;
-                let (index, row) = decode(&line[..used])?;
-                if index != self.next {
-                    return None;
-                }
-                self.next += 1;
-                return Some(row);
+                return decode_next(&line[..used], &mut self.next_ordinal);
             }
         }
     }
@@ -81,12 +76,13 @@ fn nibble(x: u8) -> Option<u8> {
     }
 }
 
-fn hex(word: &[u8]) -> Option<u32> {
+fn hex_word(word: &[u8]) -> Option<u32> {
+    let word: &[u8; 8] = word.try_into().ok()?;
     word.iter()
         .try_fold(0, |v, &b| Some((v << 4) | u32::from(nibble(b)?)))
 }
 
-fn bytes(text: &str, out: &mut [u8]) -> Option<()> {
+fn hex_bytes(text: &str, out: &mut [u8]) -> Option<()> {
     if text.len() != 2 * out.len() {
         return None;
     }
@@ -96,6 +92,8 @@ fn bytes(text: &str, out: &mut [u8]) -> Option<()> {
     Some(())
 }
 
+// Some v1 fields allow zero padding. Restrict signs even where Rust's
+// unsigned parser would accept a leading plus.
 fn decimal(s: &str) -> Option<u32> {
     if !s.as_bytes().first()?.is_ascii_digit() {
         return None;
@@ -110,12 +108,14 @@ fn canonical(s: &str) -> Option<u32> {
     decimal(s)
 }
 
+/// The CRC covers the kind, decimal ordinal and fields, excluding LF.
+/// A catalogue tail probe sees only the footer and cannot check its position.
 pub fn decode(line: &[u8]) -> Option<(u32, Row<'_>)> {
     if line.len() < 15
         || line[8] != b' '
         || !line.is_ascii()
         || line.contains(&0)
-        || hex(&line[..8])? != crc32(&line[9..])
+        || hex_word(&line[..8])? != crc32(&line[9..])
     {
         return None;
     }
@@ -130,6 +130,15 @@ pub fn decode(line: &[u8]) -> Option<(u32, Row<'_>)> {
     ))
 }
 
+pub(super) fn decode_next<'a>(line: &'a [u8], ordinal: &mut u32) -> Option<Row<'a>> {
+    let (index, row) = decode(line)?;
+    if index != *ordinal {
+        return None;
+    }
+    *ordinal += 1;
+    Some(row)
+}
+
 fn digest(text: &str, target: &mut [u8; 65]) -> Option<()> {
     if text.len() != 64 || !text.bytes().all(|b| nibble(b).is_some()) {
         return None;
@@ -140,7 +149,7 @@ fn digest(text: &str, target: &mut [u8; 65]) -> Option<()> {
 
 pub fn cameras(text: &str) -> Option<[Camera; 2]> {
     let mut raw = [0; 8];
-    bytes(text, &mut raw)?;
+    hex_bytes(text, &mut raw)?;
     let choices = raw.as_chunks::<4>().0;
     let pair = core::array::from_fn(|i| {
         let [start, cycle, mission, last] = choices[i];
@@ -154,7 +163,7 @@ pub fn cameras(text: &str) -> Option<[Camera; 2]> {
     pair.iter().all(|c| c.valid()).then_some(pair)
 }
 
-fn flag(value: &mut u8) -> Option<()> {
+fn set_once(value: &mut u8) -> Option<()> {
     if *value != 0 {
         return None;
     }
@@ -181,32 +190,34 @@ fn header(row: Row<'_>) -> Option<Recording> {
     }
     r.archive[..name.len()].copy_from_slice(name.as_bytes());
     digest(fields.next()?.strip_prefix("sha=")?, &mut r.sha)?;
-    bytes(fields.next()?.strip_prefix("progress=")?, &mut r.progress)?;
+    hex_bytes(fields.next()?.strip_prefix("progress=")?, &mut r.progress)?;
     if !progress::supported(&r.progress) {
         return None;
     }
+    // Omitted extensions retain the v1 defaults. Each may appear once,
+    // in any order. An unknown option could change playback.
     for ext in fields {
         match ext {
-            "assisted=1" => flag(&mut r.assisted)?,
-            "custom=1" => flag(&mut r.custom)?,
-            "pads=1" => flag(&mut r.pads)?,
-            "spawns=1" => flag(&mut r.spawns)?,
-            "debris=1" => flag(&mut r.debris)?,
+            "assisted=1" => set_once(&mut r.assisted)?,
+            "custom=1" => set_once(&mut r.custom)?,
+            "pads=1" => set_once(&mut r.pads)?,
+            "spawns=1" => set_once(&mut r.spawns)?,
+            "debris=1" => set_once(&mut r.debris)?,
             "ballot=1" if r.progress[progress::MODE] == 0 && r.progress[progress::PLAYERS] == 2 => {
-                flag(&mut r.ballot)?;
+                set_once(&mut r.ballot)?;
             }
             s if s.starts_with("cameras=") => {
-                flag(&mut r.has_cameras)?;
+                set_once(&mut r.has_cameras)?;
                 r.cameras = cameras(&s[8..])?;
             }
             s if s.starts_with("carry=") => {
-                flag(&mut r.has_carry)?;
+                set_once(&mut r.has_carry)?;
                 let words = s.strip_prefix("carry=")?.as_bytes();
                 if words.len() != 8 * r.carry.len() {
                     return None;
                 }
                 for (v, w) in r.carry.iter_mut().zip(words.as_chunks::<8>().0) {
-                    *v = hex(w)?;
+                    *v = hex_word(w)?;
                 }
             }
             _ => return None,
@@ -218,19 +229,19 @@ fn header(row: Row<'_>) -> Option<Recording> {
     Some(r)
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(C)]
-#[derive(Default)]
 pub struct Input {
     pub tick: u32,
     pub clock: u32,
     pub delta: u32,
     pub actions: [u32; 2],
+    /// The v1 other= field carries the real clock alongside the mission clock.
     pub other: u32,
 }
 
 impl Input {
-    pub fn parse(fields: &str) -> Option<Self> {
+    pub(super) fn parse_next(fields: &str, previous_tick: u32) -> Option<Self> {
         let mut words = fields.split(' ');
         let mut num = |key: &str| decimal(words.next()?.strip_prefix(key)?);
         let sample = Self {
@@ -240,7 +251,7 @@ impl Input {
             actions: [num("a=")?, num("b=")?],
             other: num("other=")?,
         };
-        (sample.delta <= 60).then_some(sample)
+        (sample.delta <= 60 && sample.tick == previous_tick + 1).then_some(sample)
     }
 }
 
@@ -280,7 +291,7 @@ pub fn note(fields: &str, tick: u32) -> Option<[u8; NOTE + 1]> {
             return None;
         }
         let chars = &mut text[..encoded.len() / 2];
-        bytes(encoded, chars)?;
+        hex_bytes(encoded, chars)?;
         if !chars.iter().copied().all(note_char) {
             return None;
         }
@@ -325,12 +336,14 @@ pub fn ending(fields: &str) -> Option<(u32, &str, bool)> {
 struct Sequence {
     seeded: bool,
     marked: bool,
-    last_map_clock: u32,
-    dialog: u32,
-    after_dialog: bool,
-    last_menu_clock: u32,
-    listeners: u8,
-    paused: bool,
+    last_map_clock_tick: u32,
+    last_dialog_tick: u32,
+    previous_was_dialog: bool,
+    last_menu_clock_tick: u32,
+    // A pilot can have no shortcut. A K for pilot 1 closes both slots.
+    next_listener: u8,
+    // A dialog (even Resume) or an assist ends the shortcut window for this tick.
+    past_listeners: bool,
     leaving: bool,
     ended: bool,
 }
@@ -354,10 +367,10 @@ pub fn shortcut(fields: &str, tick: u32) -> Option<(u8, u32)> {
         "1" => 1,
         _ => return None,
     };
-    if tick == 0 || code.len() != 8 {
+    if tick == 0 {
         return None;
     }
-    let digits = hex(code.as_bytes())?;
+    let digits = hex_word(code.as_bytes())?;
     crate::mission::codes::recognized(digits).then_some((player, digits))
 }
 
@@ -402,13 +415,13 @@ impl Sequence {
         self.marked |= fields.contains(" kind=mark") || fields.contains(" kind=bookmark");
         if fields.contains(" kind=map-clock") {
             map_clock(fields, r.ticks)?;
-            if self.last_map_clock == r.ticks
-                || self.last_menu_clock == r.ticks
-                || self.listeners != 0
+            if self.last_map_clock_tick == r.ticks
+                || self.last_menu_clock_tick == r.ticks
+                || self.next_listener != 0
             {
                 return None;
             }
-            self.last_map_clock = r.ticks;
+            self.last_map_clock_tick = r.ticks;
             r.map_clocks += 1;
         }
         let text = if fields.contains(" kind=bookmark") {
@@ -444,14 +457,12 @@ impl Sequence {
         if self.ended || (self.leaving && matches!(row.kind, b'T' | b'D' | b'A')) {
             return None;
         }
-        let after_dialog = self.after_dialog;
-        self.after_dialog = row.kind == b'D';
         match row.kind {
             b'B' if tick == 0 => {
-                let [b'1'..=b'4'] = fields.strip_prefix("blocks=")?.as_bytes() else {
+                let [blocks @ b'1'..=b'4'] = fields.strip_prefix("blocks=")?.as_bytes() else {
                     return None;
                 };
-                *r.batches.get_mut(r.batch_count as usize)? = fields.as_bytes()[7] - b'0';
+                *r.batches.get_mut(r.batch_count as usize)? = blocks - b'0';
                 r.batch_count += 1;
             }
             b'S' => {
@@ -459,13 +470,10 @@ impl Sequence {
                 self.seeded = true;
             }
             b'T' if self.seeded => {
-                let sample = Input::parse(fields)?;
-                if sample.tick != tick + 1 {
-                    return None;
-                }
+                let sample = Input::parse_next(fields, tick)?;
                 r.ticks = sample.tick;
-                self.listeners = 0;
-                self.paused = false;
+                self.next_listener = 0;
+                self.past_listeners = false;
                 if let Some(d) = details {
                     d.elapsed += u64::from(sample.delta);
                 }
@@ -473,13 +481,15 @@ impl Sequence {
                     t.advance(sample.tick, sample.delta);
                 }
             }
-            b'P' if tick != 0 && self.listeners == 0 && observed(fields)? == tick => r.states += 1,
-            b'K' if !self.paused => {
+            b'P' if tick != 0 && self.next_listener == 0 && observed(fields)? == tick => {
+                r.states += 1
+            }
+            b'K' if !self.past_listeners => {
                 let (player, _) = shortcut(fields, tick)?;
-                if player < self.listeners || player >= r.progress[progress::PLAYERS] {
+                if player < self.next_listener || player >= r.progress[progress::PLAYERS] {
                     return None;
                 }
-                self.listeners = player + 1;
+                self.next_listener = player + 1;
                 if let Some(index) = shortcuts {
                     index.add(tick, player)?;
                 }
@@ -487,56 +497,56 @@ impl Sequence {
             // Both Resume and Leave sample the play clock. The optional
             // reading must immediately follow its own dialog command.
             b'E' if is_menu_clock(fields) => {
-                if !after_dialog || self.last_menu_clock == tick {
+                if !self.previous_was_dialog || self.last_menu_clock_tick == tick {
                     return None;
                 }
                 menu_clock(fields, tick)?;
-                self.last_menu_clock = tick;
+                self.last_menu_clock_tick = tick;
             }
             b'E' => self.observe(fields, r, details)?,
             b'D' => {
-                self.paused = true;
+                self.past_listeners = true;
                 self.leaving = matches!(dialog(fields, tick)?, Dialog::Leave);
-                self.dialog = tick;
+                self.last_dialog_tick = tick;
             }
             b'A' => {
-                self.paused = true;
+                self.past_listeners = true;
                 assist(fields, tick)?;
             }
             b'F' => (),
-            b'Z' => {
-                let (n, reason, paused) = ending(fields)?;
-                if n != tick
-                    || (self.leaving && reason != "leave")
-                    || (paused && self.dialog == tick)
-                {
-                    return None;
-                }
-                if matches!(reason, "window-close" | "exit") {
-                    if r.states == 0 {
-                        return None;
-                    }
-                    r.close_tick = tick;
-                    r.close_in_pause = paused.into();
-                    r.close_reason[..reason.len()].copy_from_slice(reason.as_bytes());
-                }
-                r.complete = (r.states != 0
-                    && !self.marked
-                    && matches!(
-                        reason,
-                        "leave"
-                            | "success"
-                            | "defeat"
-                            | "pa-win"
-                            | "pa-loss"
-                            | "frontend"
-                            | "window-close"
-                    ))
-                .into();
-                self.ended = true;
-            }
+            b'Z' => self.finish(fields, r)?,
             _ => return None,
         }
+        self.previous_was_dialog = row.kind == b'D';
+        Some(())
+    }
+
+    fn finish(&mut self, fields: &str, recording: &mut Recording) -> Option<()> {
+        let (tick, reason, paused) = ending(fields)?;
+        if tick != recording.ticks
+            || (self.leaving && reason != "leave")
+            || (paused && self.last_dialog_tick == tick)
+        {
+            return None;
+        }
+        if matches!(reason, "window-close" | "exit") {
+            if recording.states == 0 {
+                return None;
+            }
+            recording.close_tick = tick;
+            recording.close_in_pause = paused.into();
+            recording.close_reason[..reason.len()].copy_from_slice(reason.as_bytes());
+        }
+        // A valid footer ends the scan. Automatic cleanup also excludes
+        // marked files and nonterminal outcomes such as a retry.
+        recording.complete = (recording.states != 0
+            && !self.marked
+            && matches!(
+                reason,
+                "leave" | "success" | "defeat" | "pa-win" | "pa-loss" | "frontend" | "window-close"
+            ))
+        .into();
+        self.ended = true;
         Some(())
     }
 }

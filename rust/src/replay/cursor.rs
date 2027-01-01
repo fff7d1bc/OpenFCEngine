@@ -96,12 +96,7 @@ fn one<'a>(
     read: &mut impl FnMut(&mut [u8]) -> Option<usize>,
 ) -> Option<Row<'a>> {
     let n = read(bytes)?;
-    let (index, row) = v1::decode(bytes.get(..n)?.strip_suffix(b"\n")?)?;
-    if *ordinal != index {
-        return None;
-    }
-    *ordinal += 1;
-    Some(row)
+    v1::decode_next(bytes.get(..n)?.strip_suffix(b"\n")?, ordinal)
 }
 
 impl Cursor {
@@ -134,9 +129,8 @@ impl Cursor {
             match row.kind {
                 b'Z' => return Some(self.sample.clock),
                 b'T' => {
-                    let next = Input::parse(row.fields)?;
-                    return (next.tick == self.sample.tick + 1)
-                        .then_some(next.clock.wrapping_sub(next.delta));
+                    let next = Input::parse_next(row.fields, self.sample.tick)?;
+                    return Some(next.clock.wrapping_sub(next.delta));
                 }
                 _ => (),
             }
@@ -187,11 +181,7 @@ impl Cursor {
                     b'S'
                 }
                 b'T' => {
-                    let sample = Input::parse(s)?;
-                    if sample.tick != tick + 1 {
-                        return None;
-                    }
-                    self.sample = sample;
+                    self.sample = Input::parse_next(s, tick)?;
                     b'T'
                 }
                 b'D' => {
@@ -308,6 +298,18 @@ mod checks {
         assert_eq!(legacy.rows, 0);
         assert_eq!(legacy.advance(&mut r, b'T', rows(&next)), Some(b'T'));
         assert_eq!(legacy.sample.tick, 2);
+    }
+
+    #[test]
+    fn a_skipped_tick_fails_both_lookahead_and_playback_without_installing_input() {
+        let mut cursor = Cursor::default();
+        let mut recording = Recording::empty();
+        let gap = ["T tick=2 clock=76 delta=11 a=1 b=2 other=17"];
+        assert_eq!(cursor.lookahead(rows(&gap)), None);
+        assert_eq!(cursor.rows, 0);
+        assert_eq!(cursor.advance(&mut recording, b'T', rows(&gap)), None);
+        assert_eq!(cursor.rows, 1);
+        assert_eq!(cursor.sample, Input::default());
     }
 
     #[test]

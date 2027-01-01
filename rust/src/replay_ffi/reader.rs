@@ -37,7 +37,14 @@ pub struct Reader {
 const _: () = {
     assert!(size_of::<Cursor>() == 1428);
     #[cfg(feature = "module-tests")]
-    assert!(size_of::<Reader>() == 3808);
+    {
+        // The C fixture reads the six Input words as fields of its cursor.
+        use core::mem::offset_of;
+        assert!(size_of::<Input>() == 24 && offset_of!(Cursor, sample) == 4);
+        assert!(offset_of!(Cursor, value) == 28 && offset_of!(Cursor, fields) == 32);
+        assert!(size_of::<Reader>() == 3808 && offset_of!(Reader, cursor) == 2356);
+        assert!(offset_of!(Reader, loaded) == 3784 && offset_of!(Reader, observed) == 3800);
+    }
 };
 
 unsafe extern "C" {
@@ -348,18 +355,20 @@ extern "C" fn fc_publish_commands(r: &Reader, inputs: &mut Inputs, live: &mut In
 #[cfg_attr(feature = "module-tests", unsafe(no_mangle))]
 extern "C" fn fc_map_time(reader: &Reader, inputs: &Inputs, live: u32) -> u32 {
     let tick = inputs.tick;
-    let (clock, latest) = if reader.file.is_null() {
+    let (clock, emit_clock) = if reader.file.is_null() {
         (live, true)
     } else {
-        let current = reader.record.map_clocks != 0;
-        let source = if current { "recorded" } else { "legacy" };
+        let recorded = reader.record.map_clocks != 0;
+        let source = if recorded { "recorded" } else { "legacy" };
         let clock = reader.cursor.value;
         crate::console::report(format_args!(
             "replay map-clock tick={tick} source={source} clock={clock} live={live}"
         ));
-        (clock, current)
+        (clock, recorded)
     };
-    if latest {
+    // Legacy lookahead estimates the clock. Echoing the estimate would
+    // insert an extra command into the comparison recording.
+    if emit_clock {
         capture_ffi::push(
             b'E',
             format_args!("tick={tick} kind=map-clock clock={clock}"),

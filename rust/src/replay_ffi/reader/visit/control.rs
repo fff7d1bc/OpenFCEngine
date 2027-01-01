@@ -14,19 +14,6 @@ pub(crate) enum Source<'a> {
     Viewer(&'a CStr),
 }
 
-impl Reader {
-    pub(crate) fn read_path(&mut self, path: &CStr) -> bool {
-        // SAFETY: take_stream consumes the returned handle on success or
-        // failure. It also checks for null before reading from the file.
-        unsafe {
-            self.take_stream(
-                super::super::chain::fopen(path.as_ptr(), c"rb".as_ptr()),
-                None,
-            )
-        }
-    }
-}
-
 pub(crate) fn attach(source: Source<'_>) -> bool {
     let mut visit = Tape::new();
     let reader = &mut visit.reader;
@@ -60,17 +47,17 @@ pub(crate) fn attach(source: Source<'_>) -> bool {
     let tagged = i32::from(record.custom);
     // LAX2 inherits its running world from the first airport visit. It
     // can't initialize from a standalone recording.
-    let linked = super::super::chain::text(&record.archive).eq_ignore_ascii_case("Lax2");
+    let needs_previous = super::super::chain::text(&record.archive).eq_ignore_ascii_case("Lax2");
     // SAFETY: these names are bounded and terminated by the file parser.
     // The setup menu copies the selected custom file and its digest.
-    let ok = !linked
+    let ok = !needs_previous
         && unsafe {
             (!watch || viewer::fc_watch_validate(archive, sha, tagged, &record.progress) != 0)
                 && chooser::fc_custom_replay(archive, sha, tagged, viewer::fc_watch_custom_bytes())
                     != 0
         };
     if !ok {
-        if linked {
+        if needs_previous {
             crate::log!("LAX Part 2 requires playback from Part 1");
         }
         reader.close_file();

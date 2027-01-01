@@ -1,5 +1,5 @@
-//! The browser owns its files. Save the stream position even for a rejected
-//! recording so that a scan cannot move the viewer or the annotation pass.
+//! Scans borrow a stream and read from its start. Callers that need to
+//! preserve a position must seek back even after a rejected recording.
 use crate::{
     replay::{Details, LINE, MAX_FILE, Recording, Timeline, v1},
     stdio::Stream,
@@ -22,16 +22,18 @@ const _: () = {
 
 pub(crate) fn inspect(
     file: &mut Stream<'_>,
-    header: bool,
+    header_only: bool,
     details: Option<&mut Details>,
     timeline: Option<&mut Timeline>,
 ) -> Option<Recording> {
-    scan(file, header, details, timeline, None)
+    scan(file, header_only, details, timeline, None)
 }
 
+/// A header probe identifies a recording for the browser. Playback needs
+/// a full scan. Auxiliary outputs can be partially filled on failure.
 pub(crate) fn scan(
     file: &mut Stream<'_>,
-    header: bool,
+    header_only: bool,
     details: Option<&mut Details>,
     timeline: Option<&mut Timeline>,
     shortcuts: Option<&mut v1::Shortcuts>,
@@ -51,9 +53,9 @@ pub(crate) fn scan(
             return None;
         }
     }
-    let size = if header { len.min(LINE) } else { len };
+    let size = if header_only { len.min(LINE) } else { len };
     let lines = v1::Lines::new(|block| file.read(block), size)?;
-    v1::scan(lines, header, details, timeline, shortcuts)
+    v1::scan(lines, header_only, details, timeline, shortcuts)
 }
 
 #[cfg(feature = "module-tests")]

@@ -7,7 +7,6 @@ use super::{Dispatch, Reader};
 use crate::{
     replay::{Recording, Timeline, cursor::Cursor},
     stdio::{Stream, Text},
-    stock,
 };
 use core::{
     ffi::{CStr, c_char, c_int, c_void},
@@ -16,7 +15,7 @@ use core::{
 };
 
 unsafe extern "C" {
-    pub(super) fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+    fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn fclose(stream: *mut c_void) -> c_int;
     fn fgetc(stream: *mut c_void) -> c_int;
     fn feof(stream: *mut c_void) -> c_int;
@@ -78,6 +77,12 @@ impl Reader {
         }
     }
 
+    pub(super) fn read_path(&mut self, path: &CStr) -> bool {
+        // SAFETY: take_stream accepts a null result and takes ownership
+        // of any open file even if validation fails.
+        unsafe { self.take_stream(fopen(path.as_ptr(), c"rb".as_ptr()), None) }
+    }
+
     /// The caller transfers an open stream or null. No caller may use the
     /// handle again, including after a failed scan.
     pub unsafe fn take_stream(
@@ -125,23 +130,16 @@ impl Reader {
         true
     }
 
-    fn decision(&self, ending: Ending, linked: bool) -> Result<Decision, Error> {
+    fn decision(&self, ending: Ending, has_next: bool) -> Result<Decision, Error> {
         if self.file.is_null() || self.finished == 0 {
             return Ok(Decision::Continue);
         }
         let record = &self.record;
         match ending {
-            Ending::Retry { mode, phase } => record.restart(
-                mode,
-                phase,
-                self.started != 0,
-                linked,
-                stock::matches(
-                    text(&record.archive).as_bytes(),
-                    text(&record.sha).as_bytes(),
-                ),
-            ),
-            Ending::Change { success } if linked => record.change(success),
+            Ending::Retry { mode, phase } => {
+                record.restart(mode, phase, self.started != 0, has_next)
+            }
+            Ending::Change { success } if has_next => record.airport_transfer(success),
             Ending::Change { .. } => Ok(Decision::Continue),
         }
     }
@@ -159,15 +157,15 @@ impl Reader {
             return Err(Error::Destination);
         };
         let mut next = Self::empty();
-        // SAFETY: the path is terminated and the new reader consumes this file.
-        let ok = unsafe { next.take_stream(fopen(path.as_ptr(), c"rb".as_ptr()), None) };
-        if !ok {
+        if !next.read_path(path) {
             return Err(Error::Destination);
         }
         if let Err(error) = link.accept(&self.record, &next.record) {
             next.close_file();
             return Err(error);
         }
+        // visit::load must skip restoring the second save. A linked visit
+        // starts with the progress left by the running simulation.
         next.loaded = 1;
         self.close_file();
         *self = next;
