@@ -63,9 +63,17 @@ compare entire campaign runs before and after the Rust rewrite.
 
 ## Getting started
 
-[Prebuilt binaries](https://github.com/fff7d1bc/OpenFCEngine/releases/latest)
-are currently available only for Windows `x86_64`. On Linux and macOS,
-you can [build the engine natively](#build-from-source).
+Download and extract the [release](https://github.com/fff7d1bc/OpenFCEngine/releases/latest)
+for your system.
+
+| System | Download |
+| --- | --- |
+| Windows x86_64 | `OpenFCEngine-windows-x86_64.zip` |
+| Linux x86_64 | `OpenFCEngine-linux-x86_64.tar.gz` |
+| Linux aarch64 (ARM64) | `OpenFCEngine-linux-aarch64.tar.gz` |
+
+The Linux builds require glibc 2.35 or later and `libcrypto.so.3`.
+On macOS, [build from source](#build-from-source).
 
 Copy `OpenFCEngine.exe` (`OpenFCEngine` on Linux and macOS) into the game
 directory next to `FCopLAPD.exe`. Keep all the original game files in
