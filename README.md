@@ -83,12 +83,17 @@ to `mods/custom_missions` in the game folder and select **Map** until
 **Custom** appears. **Refresh** rescans the folder. You can record and
 replay custom matches in all three modes.
 
-**LAN play** requires the same build on both computers and a trusted
-local network. Open **Network** and choose **Host Lobby** on one computer.
+**LAN play** works on a trusted local network. Open **Network** and
+choose **Host Lobby** on one computer.
 On the other, choose **Join Lobby** and enter the host's name or local IP
 address without a port. The host picks the map and team. For custom maps,
 install the same file on both computers. The filenames can differ. Pick
 your weapons and select **Ready** on both. The game uses UDP port 32998.
+
+Use the same build if possible. If the builds differ, both players can
+choose **Play Anyway** when prompted. The match ends if the games fall
+out of sync. Different LAN protocols and mismatched maps still block play.
+Older versions may require an exact build match.
 
 ## Modernization
 

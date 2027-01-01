@@ -37,8 +37,8 @@ pub(crate) use draw::ribbon;
 type Label = *const c_char;
 type Handle = *mut c_void;
 /// A panel with changing content or a text field.
-/// The loop samples at most once per 50 ms. Returning a negative value
-/// closes the page and a positive value asks for a repaint.
+/// The loop polls at the panel's requested interval. A negative result
+/// interrupts the page without activating a row. A positive one asks for a repaint.
 pub(crate) trait Updating {
     /// Polling may be more frequent than painting. Only changed views redraw.
     fn refresh_ms(&self) -> u32 {

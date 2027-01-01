@@ -73,7 +73,7 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-pub(super) fn rules() -> u64 {
+pub(super) fn source_id() -> u64 {
     // SAFETY: this reads the constant desktop source identifier by value.
     unsafe { fc_lan_rules() }
 }

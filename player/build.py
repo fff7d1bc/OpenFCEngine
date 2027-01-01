@@ -81,7 +81,11 @@ def plan():
 
 
 def lan_rules():
-    """Compare gameplay sources across platforms, including builds outside Git."""
+    """Fingerprint the entire Rust input list, even outside Git.
+
+    Tests and comments count too. The lobby warns on differences and checks
+    the wire protocol and map separately before starting a match.
+    """
     digest = sha256()
     for name in sources.RUST:
         digest.update(name.encode('ascii') + b'\0')

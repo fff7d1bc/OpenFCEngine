@@ -96,6 +96,7 @@ fn status(v: View, host: bool) -> &'static [u8] {
 enum Picker {
     Choice(Choice),
     Custom(usize),
+    BuildReview,
 }
 
 fn name(map: &LanMap) -> &str {
@@ -129,6 +130,12 @@ struct Screen {
 }
 
 impl Screen {
+    // The warning hides the loadout. If an offer changes, return to the
+    // lobby so Play Anyway cannot vote for choices the pilot hasn't seen.
+    fn stale_review(&self) -> bool {
+        self.offer_changed && matches!(self.picking, Some(Picker::BuildReview))
+    }
+
     fn describe(&mut self, v: View) {
         if v.joined
             && let Some(text) = self.destination.take()
@@ -282,6 +289,11 @@ impl Screen {
 
     fn pick(&mut self, picker: Picker, hit: i32, focus: &mut i32) -> Result<()> {
         match picker {
+            Picker::BuildReview => {
+                if hit == 0 {
+                    self.lobby.play_anyway()?;
+                }
+            }
             Picker::Choice(choice) => {
                 if let Ok(index) = usize::try_from(hit) {
                     if let Some(row) = choice.options().nth(index) {
@@ -338,12 +350,24 @@ impl Screen {
             } else {
                 &mut focus
             };
-            let hit = try_modal_live(self, cursor);
+            // An edit can arrive between panels or during a live refresh.
+            let hit = if self.stale_review() {
+                None
+            } else {
+                try_modal_live(self, cursor)
+            };
             if closing() {
                 break;
             }
             if let Some(result) = self.finished.take() {
                 return result;
+            }
+            if self.stale_review() {
+                self.picking = None;
+                // Ready may now be disabled. Advancing past it would give
+                // the next Enter or A press to Leave Lobby.
+                focus = 0;
+                continue;
             }
             let Some(hit) = hit else { break };
             if let Some(picker) = self.picking.take() {
@@ -378,7 +402,12 @@ impl Screen {
                 let count = self.lobby.addresses.len();
                 self.ip = (self.ip + if reverse { count - 1 } else { 1 }) % count;
             } else if hit == ready && self.shown.ready != [true; 2] {
-                self.lobby.ready()?;
+                if self.lobby.needs_build_review() {
+                    self.picking = Some(Picker::BuildReview);
+                    picker_focus = 1;
+                } else {
+                    self.lobby.ready()?;
+                }
             }
         }
         Ok(false)
@@ -403,6 +432,9 @@ impl Updating for Screen {
                 let ping = self.lobby.ping().filter(|_| next.joined);
                 if offer {
                     self.describe(next);
+                    if self.stale_review() {
+                        return -1;
+                    }
                 } else {
                     self.offer_changed = false;
                 }
@@ -430,6 +462,7 @@ impl Updating for Screen {
             return match picker {
                 Picker::Choice(choice) => self.picker(choice),
                 Picker::Custom(first) => self.catalogue(first),
+                Picker::BuildReview => dialogs::Lobby::build_review(),
             };
         }
         dialogs::Lobby {
@@ -459,10 +492,13 @@ impl Updating for Screen {
                     warning: false,
                 },
             }),
-            status: self
-                .changed
-                .filter(|_| !v.joined || v.stock == [true; 2])
-                .unwrap_or_else(|| status(v, self.host)),
+            status: if v.joined && v.stock == [true; 2] && self.lobby.needs_build_review() {
+                b"DIFFERENT BUILDS. SELECT READY TO REVIEW."
+            } else {
+                self.changed
+                    .filter(|_| !v.joined || v.stock == [true; 2])
+                    .unwrap_or_else(|| status(v, self.host))
+            },
         }
         .dialog()
     }
@@ -577,7 +613,11 @@ pub(super) fn open() {
                 lobby_failure(error);
                 if matches!(
                     error,
-                    Failure::Lookup | Failure::Route | Failure::Timeout | Failure::Disconnected
+                    Failure::Lookup
+                        | Failure::Route
+                        | Failure::Timeout
+                        | Failure::Disconnected
+                        | Failure::NoBuildReply
                 ) {
                     retry = text;
                 }

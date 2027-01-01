@@ -171,6 +171,19 @@ pub struct Lobby<'a> {
 
 impl<'a> Lobby<'a> {
     #[cfg_attr(feature = "module-tests", allow(dead_code))]
+    pub fn build_review() -> Dialog<'static> {
+        let mut d = Dialog {
+            title: b"DIFFERENT BUILDS",
+            body:
+                b"THE MATCH MAY GO OUT OF SYNC AND END EARLY.\nBOTH PILOTS MUST CHOOSE PLAY ANYWAY.",
+            rows: 2,
+            ..Dialog::default()
+        };
+        d.labels[..2].copy_from_slice(&[b"PLAY ANYWAY", b"BACK"]);
+        d
+    }
+
+    #[cfg_attr(feature = "module-tests", allow(dead_code))]
     pub fn dialog(self) -> Dialog<'a> {
         let fields: [Line<'_>; 5] = [b"MAP", b"YOUR TEAM", b"GUN", b"HEAVY", b"SPECIAL"];
         let ready = fields.len() + usize::from(self.multiple_ips);

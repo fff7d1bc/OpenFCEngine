@@ -65,6 +65,7 @@ pub enum Failure {
     Disconnected,
     Cancelled,
     Version,
+    NoBuildReply,
     Socket,
     Lookup,
     Route,
@@ -87,7 +88,10 @@ impl Failure {
                 c"LAN PLAY NEEDS THE ORIGINAL SHARED GAME DATA.\nCHECK MISSIONS/GLBLDATA."
             }
             Self::Version => {
-                c"THE TWO GAMES USE DIFFERENT ENGINE VERSIONS.\nUSE BUILDS FROM THE SAME SOURCE."
+                c"INCOMPATIBLE LAN PROTOCOL OR MISSING BUILD ID.\nUSE THE SAME GAME BUILD ON BOTH COMPUTERS."
+            }
+            Self::NoBuildReply => {
+                c"NO LOBBY REPLY FROM THE OTHER BUILD.\nTRY THE SAME GAME BUILD ON BOTH COMPUTERS."
             }
             Self::Timeout => {
                 c"NO REPLY FROM THE OTHER PLAYER.\nCHECK THE ADDRESS AND LAN CONNECTION."
@@ -171,6 +175,7 @@ mod tests {
             Failure::Timeout,
             Failure::Cancelled,
             Failure::Version,
+            Failure::NoBuildReply,
             Failure::Shared,
             Failure::Socket,
             Failure::Lookup,

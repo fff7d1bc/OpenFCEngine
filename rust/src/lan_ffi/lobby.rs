@@ -54,6 +54,9 @@ struct Session {
     quality: Quality,
     remote: Endpoint,
     greeting: Greeting,
+    // Keep consent with this connection. A new guest gets a new check,
+    // even if the previous guest used the same build and address.
+    pending_build: Option<u64>,
     heard: u64,
     confirmed: bool,
 }
@@ -88,7 +91,7 @@ pub(crate) struct Lobby {
     pub addresses: Vec<Address>,
     pub maps: Vec<LanMap>,
     target: Target,
-    rules: u64,
+    source_id: u64,
     request: u64,
     began: u64,
     next: u64,
@@ -102,8 +105,8 @@ impl Lobby {
     }
 
     pub fn open(remote: Option<Host>, kit: Kit) -> Result<Self> {
-        let rules = socket::rules();
-        if rules == 0 {
+        let source_id = socket::source_id();
+        if source_id == 0 {
             return Err(Failure::Version);
         }
         let room = Room::new(remote.is_none(), kit, stock_maps()?)?;
@@ -117,7 +120,7 @@ impl Lobby {
             Some(Host::Name(name)) => (Target::LookingUp(Lookup::start(&name)?), Vec::new()),
         };
         crate::log!(
-            "lan lobby host={} version={PROTOCOL} rules={rules:016x} port={}",
+            "lan lobby host={} version={PROTOCOL} rules={source_id:016x} port={}",
             u8::from(target.hosting()),
             address::PORT
         );
@@ -126,7 +129,7 @@ impl Lobby {
             room,
             maps,
             addresses,
-            rules,
+            source_id,
             target,
             request: sdl_ffi::counter().max(1),
             began: sdl_ffi::ticks(),
@@ -163,8 +166,24 @@ impl Lobby {
         self.publish(changed)
     }
 
+    pub fn needs_build_review(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.pending_build.is_some())
+    }
+
+    pub fn play_anyway(&mut self) -> Result<()> {
+        let s = self.session.as_mut().ok_or(Failure::Unexpected)?;
+        let other = s.pending_build.take().ok_or(Failure::Unexpected)?;
+        crate::log!("lan build accepted peer={other:016x}");
+        self.ready()
+    }
+
     pub fn ready(&mut self) -> Result<()> {
         let s = self.session.as_mut().ok_or(Failure::Unexpected)?;
+        if s.pending_build.is_some() {
+            return Err(Failure::Unexpected);
+        }
         let v = self.room.snapshot();
         s.queue.push(if v.ready[v.pilot as usize] {
             self.room.withdraw()?
@@ -175,22 +194,22 @@ impl Lobby {
 
     fn introduce(&mut self, from: Endpoint, greeting: Greeting, now: u64) -> Result<()> {
         let host = self.target.hosting();
-        let reply = if host {
+        let (reply, review) = if host {
             if greeting.token != 0 {
                 return Ok(());
             }
             let response = Greeting {
                 request: greeting.request,
                 token: sdl_ffi::counter().max(1),
-                rules: self.rules,
+                source_id: self.source_id,
                 version: PROTOCOL,
             };
-            if greeting.compatible(self.rules).is_err() {
+            let Ok(review) = greeting.needs_build_review(self.source_id) else {
                 // Tell that guest why it cannot join, without reserving the seat.
                 self.socket.send_to(from, &response.packet())?;
                 return Ok(());
-            }
-            response
+            };
+            (response, review)
         } else {
             let Target::Join(candidates) = &self.target else {
                 return Ok(());
@@ -202,11 +221,11 @@ impl Lobby {
             {
                 return Ok(());
             }
-            greeting.compatible(self.rules)?;
+            let review = greeting.needs_build_review(self.source_id)?;
             // From here on pin the chosen address, port and session token.
             self.addresses.clear();
             self.addresses.push(from.ip);
-            greeting
+            (greeting, review)
         };
         let mut queue = Queue::new(reply.token, u8::from(!host))?;
         queue.push(self.room.update()?)?;
@@ -216,6 +235,7 @@ impl Lobby {
             quality: Quality::default(),
             remote: from,
             greeting: reply,
+            pending_build: review.then_some(greeting.source_id),
             heard: now,
             confirmed: false,
         });
@@ -256,6 +276,11 @@ impl Lobby {
                     continue;
                 }
                 if s.queue.receive(&packet[..n])? {
+                    if !s.confirmed
+                        && let Some(other) = s.pending_build
+                    {
+                        crate::log!("lan build differs peer={other:016x}");
+                    }
                     s.heard = now;
                     s.confirmed = true;
                 } else if s.confirmed
@@ -280,6 +305,11 @@ impl Lobby {
         }
         if let Some(s) = &mut self.session {
             if now.saturating_sub(s.heard) >= TIMEOUT_MS {
+                // Earlier hosts answered a different build's greeting but
+                // never opened a queue. A lost reply can look the same.
+                if !self.target.hosting() && !s.confirmed && s.pending_build.is_some() {
+                    return Err(Failure::NoBuildReply);
+                }
                 return self.guest_left(Failure::Timeout);
             }
             if self.target.hosting() && !s.confirmed && now >= self.next {
@@ -327,7 +357,7 @@ impl Lobby {
                 let hello = Greeting {
                     request: self.request,
                     token: 0,
-                    rules: self.rules,
+                    source_id: self.source_id,
                     version: PROTOCOL,
                 };
                 let packet = hello.packet();
@@ -375,6 +405,9 @@ impl Lobby {
             return Err(Failure::Unexpected);
         }
         let s = self.session.ok_or(Failure::Unexpected)?;
+        if s.pending_build.is_some() {
+            return Err(Failure::Unexpected);
+        }
         let peer = Peer {
             queue: s.queue,
             pilot: view.pilot,
@@ -423,6 +456,8 @@ impl Port for Connected {
                     quality: Quality::default(),
                     remote: self.remote,
                     greeting: self.greeting,
+                    // This is the same pair that already launched a match.
+                    pending_build: None,
                     heard: now,
                     confirmed: true,
                 })
@@ -440,7 +475,8 @@ impl Port for Connected {
             maps: self.maps,
             addresses: self.addresses,
             target,
-            rules: self.greeting.rules,
+            // Both pilots keep the host's greeting, even on different builds.
+            source_id: socket::source_id(),
             request: self.greeting.request,
             began: now,
             next: 0,

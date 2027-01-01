@@ -7,7 +7,8 @@ use super::{Failure, PROTOCOL, Result};
 pub struct Greeting {
     pub request: u64,
     pub token: u64,
-    pub rules: u64,
+    /// Fingerprint of the Rust source inventory, including tests and comments.
+    pub source_id: u64,
     pub version: u8,
 }
 
@@ -18,7 +19,7 @@ impl Greeting {
         bytes[4] = self.version;
         bytes[8..16].copy_from_slice(&self.request.to_le_bytes());
         bytes[16..24].copy_from_slice(&self.token.to_le_bytes());
-        bytes[24..32].copy_from_slice(&self.rules.to_le_bytes());
+        bytes[24..32].copy_from_slice(&self.source_id.to_le_bytes());
         bytes
     }
     pub fn read(bytes: &[u8]) -> Option<Self> {
@@ -30,37 +31,53 @@ impl Greeting {
             version: bytes[4],
             request: word(8),
             token: word(16),
-            rules: word(24),
+            source_id: word(24),
         };
         (greeting.request != 0).then_some(greeting)
     }
-    pub fn compatible(self, local: u64) -> Result<()> {
-        if self.version != PROTOCOL || self.rules != local || local == 0 {
-            Err(Failure::Version)
-        } else {
-            Ok(())
+
+    /// Packet layouts must agree. The source ID alone cannot distinguish
+    /// changes to simulation rules from edits to a comment.
+    pub fn needs_build_review(self, local: u64) -> Result<bool> {
+        if self.version != PROTOCOL || self.source_id == 0 || local == 0 {
+            return Err(Failure::Version);
         }
+        Ok(self.source_id != local)
     }
 }
 
 #[test]
-fn the_same_code_on_different_machines_can_greet_each_other() {
+fn only_known_builds_on_the_same_protocol_can_choose_to_play() {
     let a = Greeting {
         request: 23456,
         token: 0,
-        rules: 123,
+        source_id: 123,
+        version: PROTOCOL,
+    };
+    assert_eq!(a.needs_build_review(123), Ok(false));
+    assert_eq!(a.needs_build_review(122), Ok(true));
+    assert_eq!(a.needs_build_review(0), Err(Failure::Version));
+    let unknown = Greeting { source_id: 0, ..a };
+    assert_eq!(unknown.needs_build_review(123), Err(Failure::Version));
+    for version in [PROTOCOL - 1, PROTOCOL + 1] {
+        let other = Greeting { version, ..a };
+        assert_eq!(other.needs_build_review(123), Err(Failure::Version));
+        assert_eq!(other.needs_build_review(122), Err(Failure::Version));
+    }
+}
+
+#[test]
+fn greeting_keeps_the_protocol_four_layout_and_checks_reserved_bytes() {
+    let a = Greeting {
+        request: 23456,
+        token: 0,
+        source_id: 123,
         version: PROTOCOL,
     };
     let mut packet = a.packet();
+    assert_eq!(&packet[..8], b"OFCH\x04\0\0\0");
+    assert_eq!(&packet[24..], &123u64.to_le_bytes());
     assert_eq!(Greeting::read(&packet), Some(a));
-    assert_eq!(a.compatible(123), Ok(()));
-    assert_eq!(a.compatible(0), Err(Failure::Version));
-    assert_eq!(a.compatible(122), Err(Failure::Version));
-    packet[4] += 1;
-    assert_eq!(
-        Greeting::read(&packet).unwrap().compatible(123),
-        Err(Failure::Version)
-    );
     packet[7] = 7;
     assert!(Greeting::read(&packet).is_none());
     assert!(Greeting::read(&a.packet()[..31]).is_none());

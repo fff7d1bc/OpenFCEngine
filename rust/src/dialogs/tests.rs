@@ -545,6 +545,36 @@ fn lobby_controls_follow_the_pilot_across_a_team_swap() {
 }
 
 #[test]
+fn reviewing_a_different_lan_build_requires_an_explicit_choice() {
+    let d = Lobby::build_review();
+    let mut cursor = begin(&d, 1);
+    assert_eq!(d.label(cursor.focus), b"BACK");
+    assert_eq!(
+        cursor.key(&d, Scan::RETURN, Modifiers(0), false),
+        Action::Leave(1)
+    );
+    assert_eq!(
+        cursor.key(&d, Scan::ESCAPE, Modifiers(0), false),
+        Action::Back
+    );
+    cursor.key(&d, Scan::UP, Modifiers(0), false);
+    assert_eq!(d.label(cursor.focus), b"PLAY ANYWAY");
+    assert_eq!(
+        cursor.key(&d, Scan::RETURN, Modifiers(0), false),
+        Action::Leave(0)
+    );
+    // The standard dialog has fixed character budgets even on a large display.
+    assert!(d.title.len() <= 21);
+    assert!(d.body.split(|&b| b == b'\n').all(|line| line.len() <= 55));
+    for row in 0..d.rows {
+        let y = f64::from(cursor.layout.row_y + row * cursor.layout.step);
+        assert!((0.0..480.0).contains(&y));
+        cursor.press(&d, 320.0, y);
+        assert_eq!(cursor.release(&d, 320.0, y), Action::Leave(row));
+    }
+}
+
+#[test]
 fn a_ping_update_does_not_move_or_cancel_a_ready_click() {
     let room = Lobby {
         joined: true,
