@@ -43,7 +43,7 @@ enum {
 };
 static unsigned split;
 static enum {
-    IDLE, ACTORS_BEGUN, REGIONS_UPDATED, HEALTH_CHECKED, EFFECTS_ADVANCED,
+    IDLE, HELD, ACTORS_BEGUN, REGIONS_UPDATED, HEALTH_CHECKED, EFFECTS_ADVANCED,
     NEAREST_NOTIFIED, SPAWNS_SERVICED, CONDITION_READ, ACTION_READ, FINISHED
 } stage;
 static unsigned prepared,contacts,submitted,drawn,dividers;
@@ -209,14 +209,14 @@ void fc_prepare_contacts(void) {
     ++contacts;
 }
 void fc_submit_view(uint32_t view) {
-    assert(stage==IDLE || stage==EFFECTS_ADVANCED);
+    assert(stage==HELD || stage==EFFECTS_ADVANCED);
     assert(view<=split && view==submitted && drawn==(2u<<view)-1);
     ++submitted;
 }
 void fc_sample_latch(uint32_t buttons,uint32_t latch) { (void)buttons; (void)latch; }
 void fc_select_camera(uint32_t slot) { (void)slot; }
 void fc_prepare_view(unsigned slot,uint32_t actor,uint32_t basis[9]) {
-    assert(stage==IDLE || stage==EFFECTS_ADVANCED);
+    assert(stage==HELD || stage==EFFECTS_ADVANCED);
     assert(actor==PLAYER+1024*slot);
     assert(!contacts && !submitted && !(prepared&(1u<<slot)));
     prepared|=1u<<slot;
@@ -296,13 +296,13 @@ void fc_test_world_tick(void (*begin)(enum FcSelectionView),void (*health)(void)
                         void (*nearest)(void),void (*finish)(void));
 
 static void update(unsigned maps,int held) {
-    stage=IDLE;
+    stage=held ? HELD : IDLE;
     map_mask=maps;
     view_mask=(split?3u:1u)^maps;
     for (unsigned slot=0;slot<=split;++slot) BYTE(STATE+1024*slot+0x310)=(maps>>slot)&1;
     prepared=contacts=submitted=drawn=dividers=0;
     fc_test_world_tick(fc_begin_actor_update,fc_process_active,fc_notify_nearest,fc_finish_actor_update);
-    assert(stage==(held ? IDLE : FINISHED));
+    assert(stage==(held ? HELD : FINISHED));
     assert(submitted==1+split && prepared==view_mask && contacts==!held);
     assert(dividers==(split && (maps&1)));
     assert(BYTE(PC_MISSION_FROZEN)==held && WORD(PC_MISSION_PAUSED)==(unsigned)held);
