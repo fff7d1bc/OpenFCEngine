@@ -74,6 +74,12 @@ fn error() -> String {
 }
 
 impl Renderer {
+    // Image IDs are one-based because zero signals failure. A preview
+    // borrows the unpublished slot until the next draw reuses it.
+    fn preview_image(&self) -> u32 {
+        2 - self.published as u32
+    }
+
     fn finish(&mut self) -> Option<()> {
         if let Some(fence) = self.last.take() {
             fence.wait()?
@@ -248,7 +254,7 @@ unsafe extern "C" fn redraw(
     if !preview.is_null() {
         r.counts.previews = r.counts.previews.wrapping_add(1)
     }
-    2 - r.published as u32
+    r.preview_image()
 }
 unsafe extern "C" fn preview(state: Handle, look: i32, mode: i32, out: *mut Stats) -> u32 {
     // SAFETY: the decoder retains the completed pair until the next
@@ -265,7 +271,7 @@ unsafe extern "C" fn preview(state: Handle, look: i32, mode: i32, out: *mut Stat
         return 0;
     }
     r.counts.previews = r.counts.previews.wrapping_add(1);
-    2 - r.published as u32
+    r.preview_image()
 }
 unsafe extern "C" fn ribbon(state: Handle, surface: *const Surface, x: i32, bottom: i32) -> bool {
     // SAFETY: the UI retains the RGBA label through upload.

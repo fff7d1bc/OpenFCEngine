@@ -32,9 +32,11 @@ pub struct Material {
 const _: () = {
     assert!(size_of::<Lighting>() == 239 * 16);
     assert!(size_of::<Material>() == 32);
+    // scene_gpu.c binds lights as USHORT2. The second component is tail
+    // padding, so the vertex shader may only use lights.x.
     assert!(
-        core::mem::offset_of!(super::camera::Vertex, lights) + 4
-            <= size_of::<super::camera::Vertex>()
+        core::mem::offset_of!(super::camera::Vertex, lights) + size_of::<[u16; 2]>()
+            == size_of::<super::camera::Vertex>()
     );
 };
 
