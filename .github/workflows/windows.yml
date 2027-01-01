@@ -8,7 +8,7 @@ name: Desktop
   workflow_dispatch:
     inputs:
       platform:
-        description: Native build to check alongside Windows x64
+        description: Build Windows plus both Linux packages or check macOS
         type: choice
         options: [Linux, macOS]
         default: Linux
@@ -49,13 +49,14 @@ jobs:
           ctest --test-dir build/native --output-on-failure --no-tests=error
 
   check:
-    name: Windows x64
+    name: Windows x86_64
     if: github.event_name == 'pull_request' || !github.event.deleted
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     outputs:
       tag: ${{ steps.tag.outputs.object }}
-      sha256: ${{ steps.build.outputs.sha256 }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+      identity: ${{ steps.package.outputs.identity }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -92,35 +93,92 @@ jobs:
         run: python3 -B player/ci.py --cc gcc
 
       - name: Build and verify the Windows player
-        id: build
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build glslc g++-mingw-w64-x86-64-posix
           cmake --preset windows-x64 -B "$RUNNER_TEMP/player" -DOPENFC_SDL_GPU=ON
           cmake --build "$RUNNER_TEMP/player" --parallel 4
           python3 -B player/verify.py "$RUNNER_TEMP/player"
-          digest=$(sha256sum "$RUNNER_TEMP/player/OpenFCEngine.exe")
-          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Package the Windows player
+        id: package
+        run: python3 -B .github/package.py windows-x86_64 "$RUNNER_TEMP/player" >> "$GITHUB_OUTPUT"
 
       - name: List commits since the previous version
         if: steps.tag.outputs.object != ''
         run: |
           python3 .github/release_notes.py "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            > "$RUNNER_TEMP/player/commits.md"
+            > "$RUNNER_TEMP/player/dist/commits.md"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         id: upload
-        if: steps.tag.outputs.object != ''
+        if: steps.tag.outputs.object != '' || (github.event_name == 'workflow_dispatch' && inputs.platform == 'Linux')
         with:
-          name: windows-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/player/OpenFCEngine.exe
-            ${{ runner.temp }}/player/commits.md
+          name: windows-x86_64-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/player/dist/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    name: Linux package (${{ matrix.arch }})
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && inputs.platform == 'Linux')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    # Each runner sets only its own outputs. Matrix jobs can finish in either order.
+    outputs:
+      x86_64_artifact: ${{ matrix.arch == 'x86_64' && steps.upload.outputs.artifact-id || '' }}
+      x86_64_sha256: ${{ matrix.arch == 'x86_64' && steps.package.outputs.sha256 || '' }}
+      x86_64_identity: ${{ matrix.arch == 'x86_64' && steps.package.outputs.identity || '' }}
+      aarch64_artifact: ${{ matrix.arch == 'aarch64' && steps.upload.outputs.artifact-id || '' }}
+      aarch64_sha256: ${{ matrix.arch == 'aarch64' && steps.package.outputs.sha256 || '' }}
+      aarch64_identity: ${{ matrix.arch == 'aarch64' && steps.package.outputs.identity || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the native toolchain
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          docker build -t openfc-linux - < .github/linux.Dockerfile
+
+      - name: Build and test on Debian 12
+        run: |
+          mkdir "$RUNNER_TEMP/player"
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$(rustc --print sysroot):/opt/rust:ro" \
+            -v "$RUNNER_TEMP/player:/build" openfc-linux sh -ec '
+              cmake --preset native -B /build -DOPENFC_SDL_GPU=ON
+              cmake --build /build --parallel 4
+              ctest --test-dir /build --output-on-failure --no-tests=error
+            '
+
+      - name: Package the Linux player
+        id: package
+        run: python3 -B .github/package.py "linux-${{ matrix.arch }}" "$RUNNER_TEMP/player" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        id: upload
+        with:
+          name: linux-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/player/dist/OpenFCEngine-linux-${{ matrix.arch }}.tar.gz
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
 
   publish:
-    needs: [check, native]
+    needs: [check, native, linux]
     if: github.event_name == 'push' && github.ref_type == 'tag' && needs.check.outputs.tag != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -129,23 +187,38 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          artifact-ids: ${{ needs.check.outputs.artifact }}
+          artifact-ids: ${{ needs.check.outputs.artifact }},${{ needs.linux.outputs.x86_64_artifact }},${{ needs.linux.outputs.aarch64_artifact }}
+          merge-multiple: true
 
-      - name: Publish OpenFCEngine.exe
+      - name: Verify and publish the three packages
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG_OBJECT: ${{ needs.check.outputs.tag }}
-          SHA256: ${{ needs.check.outputs.sha256 }}
+          WINDOWS_SHA256: ${{ needs.check.outputs.sha256 }}
+          LINUX_X86_SHA256: ${{ needs.linux.outputs.x86_64_sha256 }}
+          LINUX_ARM_SHA256: ${{ needs.linux.outputs.aarch64_sha256 }}
+          WINDOWS_ID: ${{ needs.check.outputs.identity }}
+          LINUX_X86_ID: ${{ needs.linux.outputs.x86_64_identity }}
+          LINUX_ARM_ID: ${{ needs.linux.outputs.aarch64_identity }}
         run: |
           test -s commits.md
-          digest=$(sha256sum OpenFCEngine.exe)
-          test "${digest%% *}" = "$SHA256"
+          test -n "$WINDOWS_ID"
+          test "$WINDOWS_ID" = "$LINUX_X86_ID"
+          test "$WINDOWS_ID" = "$LINUX_ARM_ID"
+          windows=OpenFCEngine-windows-x86_64.zip
+          linux_x86=OpenFCEngine-linux-x86_64.tar.gz
+          linux_arm=OpenFCEngine-linux-aarch64.tar.gz
+          sha256sum --check --strict <<EOF
+          $WINDOWS_SHA256  $windows
+          $LINUX_X86_SHA256  $linux_x86
+          $LINUX_ARM_SHA256  $linux_arm
+          EOF
           current=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
           test "$current" = "$TAG_OBJECT"
           if gh release view "$GITHUB_REF_NAME" --json id >/dev/null 2>&1; then
             echo "Release $GITHUB_REF_NAME already exists."
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" OpenFCEngine.exe --verify-tag \
+          gh release create "$GITHUB_REF_NAME" "$windows" "$linux_x86" "$linux_arm" --verify-tag \
             --title "OpenFCEngine $GITHUB_REF_NAME" --notes-file commits.md
