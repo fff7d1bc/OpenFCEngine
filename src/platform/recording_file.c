@@ -1,5 +1,5 @@
-/* Reserve a fresh replay inside the selected directory. The caller owns
-   the FILE until the writer joins. Readers never share a live writer. */
+/* Reserve a fresh replay inside the selected directory. From launch
+   until join, only the writer thread uses the returned stream. */
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -58,6 +58,9 @@ FILE *fc_new_capture(const char *root,const char *relative,const char *leaf){
     DWORD attr=GetFileAttributesW(path);
     if(attr==INVALID_FILE_ATTRIBUTES || (attr&FILE_ATTRIBUTE_REPARSE_POINT) || !(attr&FILE_ATTRIBUTE_DIRECTORY)) return NULL;
     if(!fc_output_path(relative,path))return NULL;
+    /* FILE_SHARE_READ lets fc_pin_written_match open the flushed recording
+       before the writer closes it. Catalogue readers deny write sharing,
+       so they still skip the file while this handle is open. */
     HANDLE handle=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(handle==INVALID_HANDLE_VALUE)return NULL;
     int fd=_open_osfhandle((intptr_t)handle,_O_BINARY|_O_WRONLY);

@@ -1,11 +1,11 @@
-//! A subsystem with one synchronous owner. No stacked callback can keep
-//! the outer operation's mutable access while reacquiring the same state.
+//! A host call can re-enter the simulation on the same thread. A callback
+//! waiting for its caller to release the state would deadlock. Finish the
+//! borrow before calling out if the callback needs the same state.
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-/// A short, exclusive operation on engine state. The engine is
-/// single-threaded, but host operations can synchronously call back into
-/// the simulation. Never hold this gate while invoking such an operation.
+/// `try_with` returns `None` immediately if the state is busy. The audio
+/// callback and archive worker use separate locks or signals to order access.
 pub struct State<T> {
     held: AtomicBool,
     value: UnsafeCell<T>,
@@ -33,4 +33,18 @@ impl<T> State<T> {
         self.held.store(false, Ordering::Release);
         Some(result)
     }
+}
+
+#[test]
+fn nested_access_fails_without_releasing_the_outer_borrow() {
+    let state = State::new(0);
+    state
+        .try_with(|count| {
+            for _ in 0..2 {
+                assert_eq!(state.try_with(|_| ()), None);
+                *count += 1;
+            }
+        })
+        .unwrap();
+    assert_eq!(state.try_with(|count| *count), Some(2));
 }

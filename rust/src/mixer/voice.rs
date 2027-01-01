@@ -1,3 +1,6 @@
+//! Each voice tracks its position in source frames. The device requests
+//! output frames and the game reads a byte offset. Keep the voice's first
+//! frame within each request so splitting it into blocks preserves the cursor.
 use super::{
     Format, Levels, RATE,
     resample::{Filter, PHASES, Wave},

@@ -1,5 +1,6 @@
-//! Both presentations observe the same frame. A completed HD pass owns
-//! the swap and bypasses software upload, scanlines and refresh pacing.
+//! A window refresh reuses the current frame. Preparing a camera view
+//! again here could consume gameplay randomness between turns. That work
+//! belongs to `actors_ffi::tick`. A completed HD pass owns the swap.
 use super::*;
 use crate::sdl_ffi::{SDL_GetPerformanceFrequency, counter, ticks};
 unsafe extern "C" {

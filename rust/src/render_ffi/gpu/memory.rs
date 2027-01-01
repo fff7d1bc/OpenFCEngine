@@ -1,5 +1,4 @@
-//! GPU storage lives on the renderer thread. SDL keeps a submitted
-//! transfer alive after release. Mapped addresses never survive unmap.
+//! GPU storage lives on the renderer thread. Mapped addresses expire on unmap.
 use super::*;
 use core::mem::{size_of_val, take};
 
@@ -58,7 +57,9 @@ struct Transfer {
 }
 impl Drop for Transfer {
     fn drop(&mut self) {
-        // SAFETY: the sole mapped interval has ended.
+        // SAFETY: any mapping has ended. SDL's Vulkan and Metal backends
+        // retain the backing buffer when recording the copy, so we can
+        // release the upload handle before command submission.
         unsafe { SDL_ReleaseGPUTransferBuffer(self.device, self.handle) }
     }
 }
