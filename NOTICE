@@ -8,7 +8,7 @@ by the player and is outside this license.
 PCRecomp
 https://github.com/sp00nznet/pcrecomp/tree/a23ba8b9f765946714590b475222050608df9bfa
 Earlier releases used modified runtime and Windows host services.
-The MIT notice is retained in port/notices/PCRecomp-LICENSE.txt.
+The MIT notice is retained in LICENSES/PCRecomp-LICENSE.txt.
 
 PL_MPEG
 https://github.com/phoboslab/pl_mpeg/blob/ec2011c8cfd97fb0db7c7fa3a34929d80712da32/pl_mpeg.h
@@ -19,14 +19,14 @@ as inspiration, and Martin J. Fiedler's kjmp2 for audio.
 SDL3 3.4.22 and SDL3_ttf 3.2.2
 The default build uses the source packages identified in vendor/README.md.
 The Windows executable includes their license texts and the component
-notices in port/notices for the graphics API headers, FreeType and HarfBuzz.
+notices in LICENSES for the graphics API headers, FreeType and HarfBuzz.
 
 Portions of this software are copyright © 2023 The FreeType Project (www.freetype.org). All rights reserved.
 
 Rust
-The MIT notice for the Rust libraries is in port/notices/Rust-MIT.txt
+The MIT notice for the Rust libraries is in LICENSES/Rust-MIT.txt
 and in the Windows executable.
 
 MinGW-w64 and GCC
 The MinGW-w64 runtime and threading notices, GCC terms and GCC Runtime
-Library Exception are in port/notices and in the Windows executable.
+Library Exception are in LICENSES and in the Windows executable.

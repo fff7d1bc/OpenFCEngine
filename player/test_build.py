@@ -266,17 +266,17 @@ class SourceInputs(unittest.TestCase):
         for name in modules + headers:
             self.assertTrue((sources.ROOT/name).is_file(),name)
         files = build.engine_inputs()
-        self.assertIn('port/notices/PCRecomp-LICENSE.txt', files)
+        self.assertIn('LICENSES/PCRecomp-LICENSE.txt', files)
         self.assertIn('src/platform/posix_digest.h', headers)
         fixtures = sources.test_headers()
         self.assertIn('tests/platform/game_memory.h', fixtures)
         self.assertTrue(set(files).isdisjoint(fixtures))
         for name in fixtures:
             self.assertTrue((sources.ROOT/name).is_file(), name)
-        self.assertEqual([p for p in files if 'pcrecomp' in p.casefold()], ['port/notices/PCRecomp-LICENSE.txt'])
+        self.assertEqual([p for p in files if 'pcrecomp' in p.casefold()], ['LICENSES/PCRecomp-LICENSE.txt'])
         self.assertIn('rust/src/sound_bank/layout.rs', sources.RUST)
         self.assertEqual(len(files), len(set(files)))
-        self.assertTrue(all('port/notices/'+n in files for n in build.NOTICE_FILES))
+        self.assertTrue(all('LICENSES/'+n in files for n in build.NOTICE_FILES))
         self.assertFalse(any(n.endswith(('.exe', '.o', '.dll', '.a', 'boot_data.h')) for n in files))
 
     def test_lists_reject_traversal_and_duplicates(self):
@@ -426,14 +426,14 @@ class BuildBoundary(unittest.TestCase):
     def test_complete_desktop_notices(self):
         rc = (sources.ROOT/'src/platform/notices.rc').read_text(encoding='ascii')
         resources = re.findall(r'^\w+\s+RCDATA\s+"([^"]+)"', rc, re.M)
-        expected = {'LICENSE', 'NOTICE', 'port/notices/PCRecomp-LICENSE.txt',
-                    'port/stage/licenses/SDL3-LICENSE.txt', 'port/stage/licenses/SDL3_ttf-LICENSE.txt',
-                    'port/stage/licenses/'+build.MINGW_NOTICE}
-        expected.update('port/notices/'+n for n in build.NOTICE_FILES if n != build.MINGW_NOTICE)
-        expected.add('port/notices/Rust-MIT.txt')
+        expected = {'LICENSE', 'NOTICE', 'LICENSES/PCRecomp-LICENSE.txt',
+                    'LICENSES/Rust-MIT.txt', 'vendor/SDL3/LICENSE.txt', 'vendor/SDL3_ttf/LICENSE.txt'}
+        expected.update('LICENSES/'+n for n in build.NOTICE_FILES)
         self.assertCountEqual(build.windows_notices(), expected)
         self.assertNotIn('FC_RUST_NOTICE', rc)
         self.assertCountEqual(resources, expected)
+        for path in resources:
+            self.assertTrue((sources.ROOT/path).is_file(), path)
 
     def test_vendor_digest_changes_with_names_and_contents(self):
         with tempfile.TemporaryDirectory() as tmp:

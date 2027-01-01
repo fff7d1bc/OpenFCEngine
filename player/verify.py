@@ -51,7 +51,7 @@ def verify(work):
     verify_imports(image)
     build.verify_decoder_notice(binary)
     paths = set(build.windows_notices())
-    require({'LICENSE', 'NOTICE', 'port/notices/PCRecomp-LICENSE.txt'} <= paths == info['notices'].keys(),
+    require({'LICENSE', 'NOTICE', 'LICENSES/PCRecomp-LICENSE.txt'} <= paths == info['notices'].keys(),
             'Incomplete license inventory')
     for name in paths:
         data = (work/name).read_bytes()

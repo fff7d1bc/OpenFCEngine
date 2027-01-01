@@ -5,10 +5,6 @@
 /cache/
 /work/
 /game/
-/port/deps/
-/port/downloads/
-/port/stage/
-/port/build/
 *.[Ee][Xx][Ee]
 *.[Dd][Ll][Ll]
 *.[Pp][Dd][Bb]

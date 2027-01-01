@@ -6,14 +6,7 @@ if(WIN32)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rc}")
     foreach(row IN LISTS resources)
         string(REGEX REPLACE ".*RCDATA \"([^\"]+)\".*" "\\1" rel "${row}")
-        if(rel MATCHES "/(SDL3|SDL3_ttf)-LICENSE.txt$")
-            set(source "vendor/${CMAKE_MATCH_1}/LICENSE.txt")
-        elseif(rel MATCHES "/MINGW-W64-COPYING.txt$")
-            set(source port/notices/MINGW-W64-COPYING.txt)
-        else()
-            set(source "${rel}")
-        endif()
-        configure_file("${source}" "${rel}" COPYONLY)
+        configure_file("${rel}" "${rel}" COPYONLY)
         list(APPEND notices "${CMAKE_CURRENT_BINARY_DIR}/${rel}")
     endforeach()
     set(obj "${generated}/notices.o")
@@ -29,8 +22,8 @@ if(WIN32)
     return()
 endif()
 
-set(credits LICENSE NOTICE port/notices/PCRecomp-LICENSE.txt port/notices/SDL3-COMPONENTS.txt
-    port/notices/SDL3_ttf-COMPONENTS.txt port/notices/Rust-MIT.txt)
+set(credits LICENSE NOTICE LICENSES/PCRecomp-LICENSE.txt LICENSES/SDL3-COMPONENTS.txt
+    LICENSES/SDL3_ttf-COMPONENTS.txt LICENSES/Rust-MIT.txt)
 if(NOT OPENFC_USE_SYSTEM_SDL)
     list(APPEND credits vendor/SDL3/LICENSE.txt vendor/SDL3_ttf/LICENSE.txt
         vendor/SDL3_ttf/external/freetype/LICENSE.TXT

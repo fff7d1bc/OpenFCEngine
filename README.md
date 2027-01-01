@@ -111,7 +111,7 @@ original executable's x86 code into C and provided a playable reference.
 Native C implementations replaced all translated game routines before
 the [first public commit](https://github.com/fff7d1bc/OpenFCEngine/commit/dc76b78db3188cd59265b046216cad52c0224e01).
 Earlier releases used a modified
-[PCRecomp runtime](port/notices/PCRecomp-LICENSE.txt).
+[PCRecomp runtime](LICENSES/PCRecomp-LICENSE.txt).
 
 The game logic was then rewritten in Rust. Recorded playthroughs and
 automated tests helped preserve the original behavior through both

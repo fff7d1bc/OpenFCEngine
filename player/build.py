@@ -19,9 +19,8 @@ from startup import require
 
 
 TARGET = 'x86_64-w64-mingw32'
-MINGW_NOTICE = 'MINGW-W64-COPYING.txt'
-NOTICE_FILES = (MINGW_NOTICE, 'GCC-COPYING3.txt', 'GCC-RUNTIME.txt', 'MINGW-W64-EXTRA.txt',
-                'MINGW-W64-RUNTIME.txt', 'SDL3-COMPONENTS.txt', 'SDL3_ttf-COMPONENTS.txt')
+NOTICE_FILES = ('MINGW-W64-COPYING.txt', 'MINGW-W64-EXTRA.txt', 'MINGW-W64-RUNTIME.txt',
+                'GCC-COPYING3.txt', 'GCC-RUNTIME.txt', 'SDL3-COMPONENTS.txt', 'SDL3_ttf-COMPONENTS.txt')
 
 
 def digest(path):
@@ -57,10 +56,10 @@ def source_version():
 
 def engine_inputs():
     files = sources.engine()+sources.includes()+['src/platform/notices.rc']
-    files += [*sources.rust_inputs(), 'port/notices/Rust-MIT.txt']
+    files += [*sources.rust_inputs(), 'LICENSES/Rust-MIT.txt']
     startup.header()
-    files += ['LICENSE', 'NOTICE', 'port/notices/PCRecomp-LICENSE.txt']
-    files += ['port/notices/'+name for name in NOTICE_FILES]
+    files += ['LICENSE', 'NOTICE', 'LICENSES/PCRecomp-LICENSE.txt']
+    files += ['LICENSES/'+name for name in NOTICE_FILES]
     for name in files:
         path = ROOT/name
         require(path.resolve() == path and path.is_file(), f'Missing or linked source {name}')
@@ -103,7 +102,7 @@ def title(folder):
 def windows_notices():
     resources = (ROOT/'src/platform/notices.rc').read_text(encoding='ascii')
     paths = re.findall(r'^\w+\s+RCDATA\s+"([^"]+)"', resources, re.M)
-    require('port/notices/Rust-MIT.txt' in paths, 'Missing Rust license')
+    require('LICENSES/Rust-MIT.txt' in paths, 'Missing Rust license')
     return paths
 
 
