@@ -2,7 +2,8 @@
 
 Run the commands from the repository root. Use a disposable checkout if
 you want to try the edits. The gameplay examples work offline without
-the game files, SDL, a display or speakers.
+the game files, SDL, a display or speakers. For a new platform, start
+with [Port the desktop](#port-the-desktop).
 
 ## Follow one game tick
 
@@ -13,14 +14,16 @@ timers, processes pending commands and sends the update to active actors.
 Health and effects follow. The engine prepares each player's view before
 handling spawn requests and running mission rules.
 
-An actor can disappear during a callback. A new one can take its slot
-before the callback returns. [`with_pilot`](../rust/src/bindings.rs#L158)
-looks up the current pilot and releases the roster before running the
-callback. Try the [slot reuse test](../rust/src/lifetime.rs#L342) to see
-what happens to an old reference.
+A callback can re-enter a [busy subsystem](../rust/src/exclusive.rs)
+on the same thread. Waiting for the caller would deadlock.
+[`with_pilot`](../rust/src/bindings.rs#L158) releases the roster before
+calling out. Check the actor's identity again on return. A new actor
+can take the same [record key](../rust/src/records.rs) while the callback
+runs, as the [slot reuse test](../rust/src/lifetime.rs#L342) shows.
 
 ```sh
 cargo test --manifest-path rust/Cargo.toml --locked --offline old_callbacks_cannot_touch_a_reused_slot
+cargo test --manifest-path rust/Cargo.toml --locked --offline nested_access_fails
 ```
 
 ## Find the code behind an actor
@@ -101,6 +104,25 @@ triggers death and effect 11. The [effect group](../rust/src/effects/groups.rs)
 in the test supplies those IDs. Try changing `< 0` to `<= 0` in `health`
 and check which assertion fails first.
 
+### Two details to keep when changing weapons
+
+A [guided shot](../rust/src/weapons/projectile/guided.rs) aims at a
+predicted position, then banks using the smoothed direction and turn.
+Feed `[-8192, 0, 0]` to both [direction calculations](../rust/src/geometry/direction.rs)
+as the test does. Aiming gives an X component of −65536. The packed
+reciprocal root used for banking gives −65504. That difference can
+change a later movement step.
+
+[Debris](../rust/src/fragments/launch.rs) draws from the gameplay random
+stream. The [test](../rust/src/fragments/tests.rs) feeds the same three
+numbers to a loose piece and a whole model. Both consume three draws,
+yet their spin rates differ because gravity takes a different draw.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml --locked --offline packed_roots_keep_less_precision_than_guidance
+cargo test --manifest-path rust/Cargo.toml --locked --offline loose_pieces_draw_spin
+```
+
 ## See how Sky Captain picks a target
 
 Try the pursuit rule together with the code that calls it.
@@ -138,7 +160,40 @@ Look at the second order in [the example](gameplay/missions/rewrite_paid_order_t
 The spawn point is still at its limit of one. The script clears the
 counter, the captain is out 50 points and no second actor appears.
 
-## Check which window receives input
+## Port the desktop
+
+### Timing and LAN play
+
+Follow [monotonic microseconds](../src/platform/mission_clock.c) through
+[the host clock](../rust/src/clock_ffi.rs) to
+[`start_tick`](../rust/src/mission_ffi/flow.rs). The
+[mission clock](../rust/src/mission/flow/frame.rs) measures time before
+input, then uses the time published with that input as the next baseline.
+In the [replay test](../rust/src/mission/flow/tests.rs) a live reading
+of 115 becomes 1000 during playback. When the test switches back to
+live timing, the next reading of 1009 gives a delta of 9.
+
+Start a socket port at [the platform calls](../src/platform/lan.c) and
+[socket ownership](../rust/src/lan_ffi/socket.rs). A
+[packet acknowledgement](../rust/src/lan/queue.rs) means a command
+arrived. The [host's turn](../rust/src/lan/commands.rs)
+says which commands took effect. The [guest](../rust/src/lan_ffi/play.rs)
+uses the host's clock for that turn. Try the
+[packet loss tests](../rust/src/lan/commands/tests.rs). Forward alone
+can continue for four missing turns. A gap must never repeat a purchase.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml --locked --offline replay_bypasses_wait_and_accounts_the_published_input
+cargo test --manifest-path rust/Cargo.toml --locked --offline lan::
+```
+
+Different builds can produce the same gameplay. Even a Rust comment
+changes the [source ID](../player/build.py). Check a new build tool
+against the [two-file example](../player/test_build.py). The
+[lobby](../rust/src/lan/greeting.rs) can warn about a different ID,
+but incompatible packet versions always block play.
+
+### Display, input and sound
 
 Use a native 64-bit Linux or macOS build with Python 3.12+, Rust, C and
 C++ compilers, Ninja and CMake 3.21+ (3.24+ on macOS). Linux also needs
@@ -149,9 +204,32 @@ include SDL and the font stack.
 
 ```sh
 cmake --preset native
-cmake --build --preset native --target game_window_test --parallel 3
-ctest --test-dir build/native -R '^game_window$' -V --no-tests=error
+cmake --build --preset native --target game_window_test screen_input_test audio_device_test --parallel 3
+ctest --test-dir build/native -R '^(game_window|screen_input|audio_device)$' --output-on-failure --no-tests=error
 ```
+
+* **Redraws.** Drawing a camera view can consume gameplay randomness
+  during [a turn](../rust/src/actors_ffi/tick.rs). A window refresh must
+  [reuse the frame](../rust/src/sdl_ffi/screen/present.rs).
+  [`repeated_frame`](desktop/screen_input_test.c) compares two travelling
+  bolts and both random streams across refreshes and on the next step.
+  It stands in for the HD backend. Use [the GPU test](#check-the-hd-renderers)
+  to check real drawing.
+* **Input.** The same test file holds keypad Enter while Alt+Return
+  toggles fullscreen. Both keys map to [binding 13](../rust/src/input/scan.rs).
+  Keep the [scan code](../rust/src/input/device.rs) through shortcut handling.
+  For a click that misses at fractional scaling, follow [window coordinates](../rust/src/panel_ffi/input.rs)
+  through [pixel rounding](../rust/src/dialogs/layout.rs) and try the
+  [150% example](../rust/src/dialogs/tests.rs).
+* **Audio.** The [SDL callback](../src/audio/audio_device.c) holds the
+  stream lock before taking the [mixer lock](../rust/src/mixer_ffi/device.rs).
+  Waiting for it to finish while holding the mixer lock can hang shutdown.
+  The [device test](desktop/audio_device_test.c) closes during a callback
+  and exercises a 16384-frame request split across two [blocks](../rust/src/mixer/device.rs).
+  The [cursor test](../rust/src/mixer/tests.rs) checks that the
+  [voice](../rust/src/mixer/voice.rs) tracks one request across both blocks.
+
+### Check which window receives input
 
 The [test](desktop/game_window_test.c) keeps a second window open,
 recreates the game window and sends events to both. Closing the other
