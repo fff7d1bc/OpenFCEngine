@@ -50,7 +50,7 @@ extern "C" fn fc_test_writable(enabled: i32) {
 }
 #[unsafe(no_mangle)]
 extern "C" fn fc_test_pending(mask: u32) {
-    ui(|u| u.ordinary.as_mut().unwrap().failed = mask)
+    ui(|u| u.ordinary.as_mut().unwrap().unrecovered = mask)
 }
 #[unsafe(no_mangle)]
 extern "C" fn fc_test_speech(level: i32) {
@@ -85,7 +85,7 @@ extern "C" fn fc_test_live() -> Live {
         pad: s.pad,
         pending: s.volume.is_some().into(),
         upscaling: s.upscaling.map_or(0, |e| e as i32),
-        failed: prefs::failed(),
+        failed: prefs::unrecovered(),
     }
 }
 #[repr(C)]

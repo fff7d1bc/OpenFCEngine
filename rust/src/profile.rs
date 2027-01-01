@@ -1,5 +1,5 @@
-//! One set of progress slots for both modes. Settings have separate files,
-//! but a single press of Save publishes them as one recoverable change.
+//! Both modes share progress slots. A preference Save replaces one file
+//! at a time and tries to undo the batch on a reported write failure.
 #![forbid(unsafe_code)]
 pub mod progress;
 pub mod record;
@@ -37,8 +37,8 @@ pub fn description(code: i32) -> &'static CStr {
 }
 
 pub struct WriteError {
-    pub kind: Error,
-    // A flush of the directory may fail after atomic replacement.
+    pub reason: Error,
+    /// The new record was installed before cleanup or a directory flush failed.
     pub published: bool,
 }
 
@@ -92,7 +92,7 @@ pub fn save(files: &impl Files, slot: Slot, progress: &Progress, overwrite: bool
             &record,
             overwrite,
         )
-        .map_err(|err| err.kind)
+        .map_err(|err| err.reason)
 }
 
 pub fn read(files: &impl Files, kind: Kind) -> Result<Value> {
@@ -103,7 +103,7 @@ pub fn write(files: &impl Files, value: Value) -> Result {
     let payload = value.encode()?;
     files
         .write(payload.kind.path(), &payload.record(files.now()), true)
-        .map_err(|err| err.kind)
+        .map_err(|err| err.reason)
 }
 
 #[repr(C)]
@@ -141,7 +141,9 @@ pub struct Preferences {
 }
 
 impl Preferences {
-    pub fn retry(&mut self, failed: u32) {
+    /// Use a complete draft here. A retry can include a setting the player
+    /// has already changed back to its live value.
+    pub fn retry(&mut self, unrecovered: u32) {
         let flags = [
             (Kind::Scene, &mut self.save_scene),
             (Kind::Recording, &mut self.save_recording),
@@ -156,7 +158,7 @@ impl Preferences {
             (Kind::Display, &mut self.save_display),
         ];
         for (kind, flag) in flags {
-            if failed & kind.bit() != 0 {
+            if unrecovered & kind.bit() != 0 {
                 *flag = 1
             }
         }
@@ -164,7 +166,7 @@ impl Preferences {
 
     /// Keep publication order stable. The display is applied last, after
     /// the records needed when opening or restoring the window.
-    pub fn apply(&self, files: &impl Files, failed: &mut u32) -> PreferenceResult {
+    pub fn apply(&self, files: &impl Files, unrecovered: &mut u32) -> PreferenceResult {
         use Value::*;
         let changes = [
             (self.save_scene, Scene(self.height, self.aspect)),
@@ -179,7 +181,7 @@ impl Preferences {
             (self.save_camera, Camera(self.camera)),
             (self.save_display, Display(self.mode, self.scale, self.bars)),
         ];
-        publish(files, failed, changes)
+        publish(files, unrecovered, changes)
     }
 }
 
@@ -212,43 +214,47 @@ impl Change {
         })
     }
     fn restore(&self, files: &impl Files) -> bool {
-        let mut current = existing(files, self.kind);
-        // Never undo a concurrent writer. An error after a successful
-        // replacement still counts as a restore if the readback matches.
-        if current == Ok(Some(self.after)) {
-            if let Some(old) = self.before {
-                let _ = files.write(self.kind.path(), &old, true);
-            } else {
-                files.remove(self.kind.path());
-            }
-            current = existing(files, self.kind);
+        // Leave a changed record alone. Comparing all bytes can detect a
+        // different write, but cannot distinguish identical writes or lock
+        // out a change between this read and the restore.
+        let current = existing(files, self.kind);
+        if current != Ok(Some(self.after)) {
+            return current == Ok(self.before);
         }
-        current == Ok(self.before)
+        if let Some(old) = self.before {
+            let _ = files.write(self.kind.path(), &old, true);
+        } else {
+            files.remove(self.kind.path());
+        }
+        // A late error can still leave the previous contents visible.
+        existing(files, self.kind) == Ok(self.before)
     }
 }
 
 fn publish<const N: usize>(
     files: &impl Files,
-    failed: &mut u32,
+    unrecovered: &mut u32,
     changes: [(i32, Value); N],
 ) -> PreferenceResult {
-    let mut pending = [None; N];
-    let mut count = 0;
-    for (enabled, value) in changes {
-        if enabled == 0 {
-            continue;
+    // Read every original before writing anything. Retain the raw record
+    // so rollback preserves older layouts and their timestamps.
+    let mut staged = [None; N];
+    for (slot, (enabled, value)) in staged.iter_mut().zip(changes) {
+        if enabled != 0 {
+            *slot = Some(Change::stage(files, value)?);
         }
-        pending[count] = Some(Change::stage(files, value)?);
-        count += 1;
     }
     let mut completed = 0;
-    for (index, file) in pending.iter().flatten().enumerate() {
+    for (index, slot) in staged.iter().enumerate() {
+        let Some(file) = slot else { continue };
         if let Err(failure) = files.write(file.kind.path(), &file.after, file.before.is_some()) {
-            let mut reason = failure.kind;
-            let undo = index + usize::from(failure.published);
-            for prior in pending[..undo].iter().rev().flatten() {
+            // A competing create can install identical bytes. Include this
+            // file in rollback only if our own publication succeeded.
+            let end = index + usize::from(failure.published);
+            let mut reason = failure.reason;
+            for prior in staged[..end].iter().rev().flatten() {
                 if !prior.restore(files) {
-                    *failed |= prior.kind.bit();
+                    *unrecovered |= prior.kind.bit();
                     reason = Error::Partial;
                 }
             }
@@ -259,7 +265,8 @@ fn publish<const N: usize>(
         }
         completed |= file.kind.bit();
     }
-    *failed &= !completed;
+    // A smaller save (for example, camera memory) can repair only its own files.
+    *unrecovered &= !completed;
     Ok(())
 }
 

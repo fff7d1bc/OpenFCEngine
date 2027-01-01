@@ -12,11 +12,14 @@ use crate::profile::{
 use core::ffi::{CStr, c_char};
 
 const TAG: u32 = 0x5046_4331;
+
+/// Mirrors fc_profile_store in platform/profile_store.h.
 #[repr(C)]
 pub(crate) struct Store {
     pub(crate) path: [u8; 4096],
     tag: u32,
-    pub(crate) failed: u32,
+    /// One Kind bit per preference whose rollback could not be confirmed.
+    pub(crate) unrecovered: u32,
 }
 #[repr(C)]
 struct Saved {
@@ -30,9 +33,11 @@ const _: () = {
     use core::mem::offset_of;
     assert!(size_of::<Store>() == 4104 && align_of::<Store>() == 4);
     assert!(offset_of!(Store, path) == 0 && offset_of!(Store, tag) == 4096);
-    assert!(offset_of!(Store, failed) == 4100);
-    assert!(size_of::<Saved>() == 184 && offset_of!(Saved, label) == 84);
-    assert!(size_of::<Preferences>() == 132);
+    assert!(offset_of!(Store, unrecovered) == 4100);
+    assert!(size_of::<Saved>() == 184 && offset_of!(Saved, time) == 72);
+    assert!(offset_of!(Saved, slot) == 80 && offset_of!(Saved, label) == 84);
+    assert!(size_of::<Preferences>() == 132 && offset_of!(Preferences, layout) == 40);
+    assert!(offset_of!(Preferences, camera) == 124);
     assert!(size_of::<Pad>() == 15 && size_of::<Camera>() == 4);
 };
 
@@ -68,6 +73,14 @@ fn result(code: i32) -> Result {
 }
 
 impl Store {
+    pub(crate) fn apply_preferences(&mut self, draft: &Preferences) -> profile::PreferenceResult {
+        // A partial save can add retry bits even though apply returns Err.
+        let mut unrecovered = self.unrecovered;
+        let result = draft.apply(self, &mut unrecovered);
+        self.unrecovered = unrecovered;
+        result
+    }
+
     fn valid(&self) -> bool {
         self.tag == TAG && self.path[0] != 0 && self.path.contains(&0)
     }
@@ -96,7 +109,7 @@ impl Store {
         let mut store = Self {
             path: [0; 4096],
             tag: 0,
-            failed: 0,
+            unrecovered: 0,
         };
         // SAFETY: the native helper receives FC_PROFILE_PATH_BYTES bytes
         // and returns a terminated executable path on success.
@@ -162,7 +175,7 @@ impl Store {
         if self.lan_host().as_ref() == Ok(bytes) {
             return Ok(());
         }
-        publication::write(self, c"lan.fcp", bytes, true).map_err(|e| e.kind)
+        publication::write(self, c"lan.fcp", bytes, true).map_err(|e| e.reason)
     }
 }
 
@@ -193,10 +206,6 @@ impl Files for Store {
     }
 }
 
-// SAFETY for the bindings below: menu callers own a live, initialized
-// store and non-overlapping values of the specified types for each call.
-// Reads can receive uninitialized outputs, so write through raw pointers
-// only after the record has passed all checks. Never borrow across callbacks.
 #[cfg(not(feature = "module-tests"))]
 use crate::profile::{
     record::Kind,
@@ -222,6 +231,9 @@ impl Store {
 
 #[cfg(feature = "module-tests")]
 mod adapters {
+    // SAFETY: C callers supply initialized inputs and disjoint storage.
+    // Output buffers can be uninitialized. Write through raw pointers
+    // only after the whole record has passed validation.
     use super::*;
     use crate::profile::{
         description,
@@ -319,7 +331,7 @@ mod adapters {
         if let (Some(s), Some(d)) = unsafe { (store.as_ref(), draft.as_mut()) }
             && s.valid()
         {
-            d.retry(s.failed)
+            d.retry(s.unrecovered)
         }
     }
 
@@ -331,42 +343,48 @@ mod adapters {
         let Some(s) = unsafe { store.as_mut() }.filter(|s| s.valid()) else {
             return Error::Invalid as i32;
         };
-        let mut failed = s.failed;
-        let result = draft.apply(s, &mut failed);
-        s.failed = failed;
-        status(result.map_err(|e| e.reason))
+        status(s.apply_preferences(&draft).map_err(|e| e.reason))
     }
 
     // Each adapter moves a complete variant. A load never inspects the output,
     // and a save never writes back into the caller's preference draft.
     macro_rules! setting {
-    ($name:ident,$kind:ident,$($field:ident:$ty:ty=>$value:ident),+) => {
-        #[unsafe(no_mangle)]
-        unsafe extern "C" fn $name(store:*const Store,$($field:*mut $ty),+,save:i32)->i32{
-            if $($field.is_null())||+ { return Error::Invalid as i32 }
-            unsafe{access(store,|s|{
-                if save!=0{
-                    profile::write(s,Value::$kind($($field.read()),+))
-                }else{
-                    let Value::$kind($($value),+)=profile::read(s,Kind::$kind)? else{return Err(Error::Unsupported)};
-                    $($field.write($value);)+
-                    Ok(())
+        ($name:ident, $kind:ident, $($field:ident: $ty:ty => $value:ident),+) => {
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn $name(
+                store: *const Store,
+                $($field: *mut $ty,)+
+                save: i32,
+            ) -> i32 {
+                if $($field.is_null())||+ {
+                    return Error::Invalid as i32;
                 }
-            })}
-        }
-    };
-}
+                unsafe {
+                    access(store, |store| {
+                        if save != 0 {
+                            return profile::write(store, Value::$kind($($field.read()),+));
+                        }
+                        let Value::$kind($($value),+) = profile::read(store, Kind::$kind)? else {
+                            return Err(Error::Unsupported);
+                        };
+                        $($field.write($value);)+
+                        Ok(())
+                    })
+                }
+            }
+        };
+    }
 
-    setting!(fc_profile_window,Window,rect:Window=>v0);
-    setting!(fc_profile_controller,Controller,method:i32=>v0,layout:Pad=>v1);
-    setting!(fc_profile_camera,Camera,players:[Camera;2]=>v0);
-    setting!(fc_profile_scene,Scene,height:i32=>v0,aspect:i32=>v1);
-    setting!(fc_profile_recording,Recording,policy:i32=>v0);
-    setting!(fc_profile_mix,Mix,speech:i32=>v0,limiter:i32=>v1);
-    setting!(fc_profile_presentation,Presentation,look:i32=>v0,pad:i32=>v1);
-    setting!(fc_profile_upscaling,Upscaling,texture:i32=>v0);
-    setting!(fc_profile_details,Details,details:i32=>v0);
-    setting!(fc_profile_visuals,Visuals,visuals:i32=>v0);
+    setting!(fc_profile_window, Window, rect: Window => v0);
+    setting!(fc_profile_controller, Controller, method: i32 => v0, layout: Pad => v1);
+    setting!(fc_profile_camera, Camera, players: [Camera; 2] => v0);
+    setting!(fc_profile_scene, Scene, height: i32 => v0, aspect: i32 => v1);
+    setting!(fc_profile_recording, Recording, policy: i32 => v0);
+    setting!(fc_profile_mix, Mix, speech: i32 => v0, limiter: i32 => v1);
+    setting!(fc_profile_presentation, Presentation, look: i32 => v0, pad: i32 => v1);
+    setting!(fc_profile_upscaling, Upscaling, texture: i32 => v0);
+    setting!(fc_profile_details, Details, details: i32 => v0);
+    setting!(fc_profile_visuals, Visuals, visuals: i32 => v0);
 
     #[unsafe(no_mangle)]
     unsafe extern "C" fn fc_profile_read_display(

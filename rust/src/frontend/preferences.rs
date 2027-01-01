@@ -175,10 +175,10 @@ impl Preferences {
         self.save_presentation != 0 || self.save_details != 0 || self.save_visuals != 0
     }
 
-    pub fn writes(mut self, reset: bool, paused: bool, failed: u32) -> Self {
+    pub fn writes(mut self, reset: bool, paused: bool, unrecovered: u32) -> Self {
         let display = self.save_display;
         // A reset explicitly replaces all fallback values, even on a clean page.
-        self.retry(if reset { u32::MAX } else { failed });
+        self.retry(if reset { u32::MAX } else { unrecovered });
         if paused {
             self.save_scene = 0;
             self.save_recording = 0;

@@ -75,16 +75,13 @@ fn update(f: impl FnOnce(&mut Settings)) {
 fn writable() -> bool {
     ui(|u| u.ordinary.is_some())
 }
-pub(super) fn failed() -> u32 {
-    ui(|u| u.ordinary.as_ref().map_or(0, |s| s.failed))
+pub(super) fn unrecovered() -> u32 {
+    ui(|u| u.ordinary.as_ref().map_or(0, |s| s.unrecovered))
 }
 fn publish(changes: Preferences) -> profile::PreferenceResult {
     ui(|u| {
-        let s = u.ordinary.as_mut().ok_or(Error::Io)?;
-        let mut failed = s.failed;
-        let result = changes.apply(s, &mut failed);
-        s.failed = failed;
-        result
+        let store = u.ordinary.as_mut().ok_or(Error::Io)?;
+        store.apply_preferences(&changes)
     })
 }
 fn camera() -> [Camera; 2] {
@@ -370,7 +367,7 @@ fn save(mut changes: Preferences) -> bool {
             e.file.map_or("none", |kind| text(kind.path())),
             text(profile::description(e.reason as i32))
         );
-        let body = frontend::preferences::save_notice(e, failed());
+        let body = frontend::preferences::save_notice(e, unrecovered());
         notice(c"PREFERENCES", body.as_c_str());
         return false;
     }
@@ -483,7 +480,7 @@ pub(super) fn commit(o: Options, initial: Options, reset: bool, paused: bool) ->
         ..initial
     };
     let edits = o.edits(initial, live, paused);
-    let writes = edits.writes(reset, paused, failed());
+    let writes = edits.writes(reset, paused, unrecovered());
     if !save(writes) {
         return false;
     }

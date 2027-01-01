@@ -11,11 +11,11 @@ struct Memory {
     files: RefCell<BTreeMap<CString, Record>>,
     short: Cell<Option<Kind>>,
     writes: Cell<u32>,
-    // At this publication, install an identical record on behalf of a
-    // competitor, or report a late error after our own installation.
-    compete: Cell<u32>,
-    fail: Cell<u32>,
-    keep: Cell<Option<Kind>>,
+    // Both failures leave the requested bytes visible. Only the late
+    // error represents a write that this batch published.
+    competing_create_at: Cell<u32>,
+    late_error_at: Cell<u32>,
+    refuse_remove: Cell<Option<Kind>>,
 }
 impl Files for Memory {
     fn now(&self) -> u64 {
@@ -36,26 +36,26 @@ impl Files for Memory {
         let n = self.writes.get() + 1;
         self.writes.set(n);
         let mut files = self.files.borrow_mut();
-        if self.compete.get() == n {
+        if self.competing_create_at.get() == n {
             files.insert(name.to_owned(), *record);
         }
         if !overwrite && files.contains_key(name) {
             return Err(WriteError {
-                kind: Error::Exists,
+                reason: Error::Exists,
                 published: false,
             });
         }
         files.insert(name.to_owned(), *record);
-        if self.fail.get() == n {
+        if self.late_error_at.get() == n {
             return Err(WriteError {
-                kind: Error::Io,
+                reason: Error::Io,
                 published: true,
             });
         }
         Ok(())
     }
     fn remove(&self, name: &CStr) {
-        if self.keep.get().is_none_or(|k| k.path() != name) {
+        if self.refuse_remove.get().is_none_or(|k| k.path() != name) {
             self.files.borrow_mut().remove(name);
         }
     }
@@ -64,7 +64,7 @@ impl Files for Memory {
 #[test]
 fn preflight_names_the_blocked_file_even_for_an_unrelated_edit() {
     let files = Memory::default();
-    let mut failed = 0;
+    let mut unrecovered = 0;
     let draft = Preferences {
         save_audio: 1,
         effects: 70,
@@ -74,19 +74,19 @@ fn preflight_names_the_blocked_file_even_for_an_unrelated_edit() {
     };
     for kind in [Kind::Display, Kind::Audio] {
         files.short.set(Some(kind));
-        let error = draft.apply(&files, &mut failed).unwrap_err();
+        let error = draft.apply(&files, &mut unrecovered).unwrap_err();
         assert_eq!((error.file, error.reason), (Some(kind), Error::Corrupt));
-        assert_eq!((files.writes.get(), failed), (0, 0));
+        assert_eq!((files.writes.get(), unrecovered), (0, 0));
     }
     files.short.set(None);
-    assert_eq!(draft.apply(&files, &mut failed), Ok(()));
+    assert_eq!(draft.apply(&files, &mut unrecovered), Ok(()));
     assert_eq!(files.writes.get(), 2);
 }
 
 #[test]
-fn an_error_after_publication_rolls_back_only_our_writes() {
+fn a_competing_create_and_a_late_error_have_different_rollback_ranges() {
     let files = Memory::default();
-    let mut failed = 0;
+    let mut unrecovered = 0;
     let mut draft = Preferences {
         save_audio: 1,
         effects: 80,
@@ -96,8 +96,8 @@ fn an_error_after_publication_rolls_back_only_our_writes() {
         aspect: 2,
         ..Default::default()
     };
-    files.compete.set(2);
-    let error = draft.apply(&files, &mut failed).unwrap_err();
+    files.competing_create_at.set(2);
+    let error = draft.apply(&files, &mut unrecovered).unwrap_err();
     assert_eq!(
         (error.file, error.reason),
         (Some(Kind::Audio), Error::Exists)
@@ -105,20 +105,75 @@ fn an_error_after_publication_rolls_back_only_our_writes() {
     assert_eq!(read(&files, Kind::Scene), Err(Error::Empty));
     assert_eq!(read(&files, Kind::Audio), Ok(Value::Audio(80, 36)));
     draft.music = 4;
-    files.fail.set(4);
-    files.keep.set(Some(Kind::Scene));
-    let error = draft.apply(&files, &mut failed).unwrap_err();
+    files.late_error_at.set(4);
+    files.refuse_remove.set(Some(Kind::Scene));
+    let error = draft.apply(&files, &mut unrecovered).unwrap_err();
     assert_eq!(
         (error.file, error.reason),
         (Some(Kind::Audio), Error::Partial)
     );
     assert_eq!(read(&files, Kind::Audio), Ok(Value::Audio(80, 36)));
-    assert_eq!(failed, Kind::Scene.bit());
+    assert_eq!(unrecovered, Kind::Scene.bit());
     draft.save_scene = 0;
-    draft.retry(failed);
+    draft.retry(unrecovered);
     assert_eq!(draft.save_scene, 1);
-    assert_eq!(draft.apply(&files, &mut failed), Ok(()));
-    assert_eq!(failed, 0);
+    assert_eq!(draft.apply(&files, &mut unrecovered), Ok(()));
+    assert_eq!(unrecovered, 0);
+}
+
+#[test]
+fn retry_bits_accumulate_until_a_successful_batch_includes_the_file() {
+    let files = Memory::default();
+    let mut unrecovered = Kind::Scene.bit();
+    let audio = Preferences {
+        save_audio: 1,
+        effects: 67,
+        music: 42,
+        ..Default::default()
+    };
+    files.late_error_at.set(1);
+    files.refuse_remove.set(Some(Kind::Audio));
+    let error = audio.apply(&files, &mut unrecovered).unwrap_err();
+    assert_eq!(error.reason, Error::Partial);
+    assert_eq!(unrecovered, Kind::Scene.bit() | Kind::Audio.bit());
+
+    files.short.set(Some(Kind::Audio));
+    assert_eq!(
+        audio.apply(&files, &mut unrecovered).unwrap_err().reason,
+        Error::Corrupt
+    );
+    assert_eq!(unrecovered, Kind::Scene.bit() | Kind::Audio.bit());
+
+    files.short.set(None);
+    audio.apply(&files, &mut unrecovered).unwrap();
+    assert_eq!(unrecovered, Kind::Scene.bit());
+}
+
+#[test]
+fn rollback_compares_the_whole_record_and_checks_the_restore_by_reading_back() {
+    let files = Memory::default();
+    let path = Kind::Audio.path();
+    write(&files, Value::Audio(12, 45)).unwrap();
+    let change = Change::stage(&files, Value::Audio(22, 45)).unwrap();
+    let same_settings = Value::Audio(22, 45)
+        .encode()
+        .unwrap()
+        .record(files.now() + 1);
+    files
+        .files
+        .borrow_mut()
+        .insert(path.to_owned(), same_settings);
+    assert!(!change.restore(&files));
+    assert_eq!(files.read(path), Ok(same_settings));
+    assert_eq!(files.writes.get(), 1);
+
+    files
+        .files
+        .borrow_mut()
+        .insert(path.to_owned(), change.after);
+    files.late_error_at.set(2);
+    assert!(change.restore(&files));
+    assert_eq!(read(&files, Kind::Audio), Ok(Value::Audio(12, 45)));
 }
 
 #[test]

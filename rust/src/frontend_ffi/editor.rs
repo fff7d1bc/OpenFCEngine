@@ -250,7 +250,7 @@ fn recording(policy: i32) -> i32 {
 fn home(o: Options, focus: &mut i32, dirty: bool, paused: bool) -> i32 {
     let p = o.picture;
     let size = display::target(p.height, p.aspect);
-    let status: Line<'_> = if prefs::failed() != 0 {
+    let status: Line<'_> = if prefs::unrecovered() != 0 {
         b"\x01SOME FILES MAY HAVE CHANGED. RETRY SAVE IN MAIN MENU."
     } else if !paused && prefs::settings().restart(p) {
         if dirty {
@@ -347,7 +347,7 @@ fn edit(paused: bool) {
     crate::log!("audio current effects={} music={}", o.effects, o.music);
     let (mut focus, mut player, mut reset) = (0, 0, false);
     while !closing() {
-        let retry = prefs::failed() != 0 && !paused;
+        let retry = prefs::unrecovered() != 0 && !paused;
         let dirty = reset || retry || o.changed(initial, prefs::forced());
         let mut choice = home(o, &mut focus, dirty, paused);
         if closing() {

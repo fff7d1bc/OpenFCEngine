@@ -1,6 +1,6 @@
 //! Write and close a temporary sibling before publishing the new record.
-//! A late error may leave the new value visible. The preference owner
-//! verifies it before deciding whether it is still ours to roll back.
+//! Report whether publication succeeded even on a late error. The preference
+//! owner needs that distinction when choosing which files to roll back.
 use super::{Store, result};
 use crate::{
     profile::{Error, Result, WriteError},
@@ -33,8 +33,8 @@ struct Pending {
     file: i32,
 }
 
-// profile_files.c fills these fields. In particular, closing the file
-// must leave the parent directory open for publication and rollback.
+// profile_files.c fills these fields. On POSIX, the directory stays open
+// after the file closes for publication, temporary link cleanup and fsync.
 const _: () = {
     use core::mem::offset_of;
     #[cfg(windows)]
@@ -177,12 +177,12 @@ pub(super) fn write(
     record: &[u8],
     overwrite: bool,
 ) -> core::result::Result<(), WriteError> {
-    let early = |kind| WriteError {
-        kind,
+    let early = |reason| WriteError {
+        reason,
         published: false,
     };
     let late = || WriteError {
-        kind: Error::Io,
+        reason: Error::Io,
         published: true,
     };
     let (mut pending, pid) = Pending::begin(store, name, overwrite).map_err(early)?;
