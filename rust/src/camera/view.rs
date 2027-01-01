@@ -84,8 +84,11 @@ impl View {
     pub(super) fn current(r: Records<'_>) -> Self {
         Self(r.u32(VIEW))
     }
+    pub(crate) fn yaw(&self, r: Records<'_>) -> u32 {
+        r.u32(self.0 + YAW)
+    }
     pub(super) fn angles(&self, r: Records<'_>) -> (i32, i32) {
-        (r.u32(self.0 + YAW) as i32, r.u32(self.0 + PITCH) as i32)
+        (self.yaw(r) as i32, r.u32(self.0 + PITCH) as i32)
     }
     pub(super) fn orient(&self, r: Records<'_>, yaw: i32, pitch: i32) {
         let pose = Pose {

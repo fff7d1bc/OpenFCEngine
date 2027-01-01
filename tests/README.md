@@ -6,7 +6,7 @@ the game files, SDL, a display or speakers.
 
 ## Follow one game tick
 
-Start at [`play`](../rust/src/mission_ffi/flow.rs#L215). Each turn
+Start at [`play`](../rust/src/mission_ffi/flow.rs#L195). Each turn
 starts with input and calls [`advance`](../rust/src/actors_ffi/tick.rs#L73).
 In ordinary play, [`begin`](../rust/src/actors_ffi/tick.rs#L29) advances
 timers, processes pending commands and sends the update to active actors.

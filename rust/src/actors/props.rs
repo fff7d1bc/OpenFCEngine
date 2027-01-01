@@ -9,7 +9,7 @@ mod update;
 mod voices;
 pub use placement::{Request, create};
 pub use update::visit;
-pub use voices::age;
+pub use voices::age_voices;
 
 pub(crate) const COLUMNS: u32 = 0x4a13f4;
 pub(crate) const POOL: u32 = 0x4a13f8;
@@ -21,7 +21,7 @@ const HZ: u32 = 300;
 
 // The first 75 bytes are a model instance. Mission props store their
 // heading and swing amplitude in the word later used for expiry.
-const VOICE: u32 = 75;
+const VOICE_SLOT: u32 = 75;
 const FLAGS: u32 = 76;
 const TICKS: u32 = 77;
 const MASK: u32 = 78;

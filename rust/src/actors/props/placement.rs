@@ -74,7 +74,7 @@ pub(super) fn cadence(rate: u8) -> u8 {
 impl Prop {
     fn configure(self, r: Records<'_>, settings: Settings, duration: u32) -> i32 {
         let prop = self.0;
-        r.set_u8(prop + VOICE, u8::MAX);
+        r.set_u8(prop + VOICE_SLOT, u8::MAX);
         r.set_u8(prop + TURN, settings.turn);
         r.set_u16(prop + NUMBER, settings.number);
         r.set_u8(prop + FLAGS, settings.flags);

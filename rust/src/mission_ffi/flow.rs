@@ -2,13 +2,13 @@
 //! display changes and replay observations, including the clock override.
 use super::{begin, release};
 use crate::{
-    actors::{self, Actor, DELTA, PLAYER_COUNT, SCHEDULER, pilots},
+    actors::{self, Actor, DELTA, PLAYER_COUNT, SCHEDULER},
     actors_ffi::{self, Host},
     camera,
     catalogue::channels,
     catalogue_ffi::{delivery::drain, reject},
     clock_ffi::Timeline,
-    contacts, effects_ffi,
+    effects_ffi,
     mission::flow::{self, Status, frame},
     mission::phase::{BOARD, FROZEN, LEAVE, OUTRO, PAUSE, PAUSED, PHASE, PLAY},
     records::Records,
@@ -69,7 +69,6 @@ fn load(r: Records<'_>) -> bool {
 /// Speech may still be playing after the loader has left the outro.
 fn finish_outro(r: Records<'_>, time: &mut Timeline) -> bool {
     r.set_u32(PHASE, OUTRO);
-    // SAFETY: speech is queried only after the phase changes.
     while r.u32(PHASE) == OUTRO || crate::sound::speech_active() != 0 {
         time.outro_tick(r);
         crate::render_ffi::display::present(r, true, 0);
@@ -90,7 +89,7 @@ fn start_tick(r: Records<'_>, time: &mut Timeline) {
     frame::next(r);
     actors::wreckage::CURRENT.clear();
     crate::input_ffi::window::process(r);
-    // SAFETY: the mission holds no scheduler borrow during the session callback.
+    // Replay timing must be active before the first clock sample.
     crate::lifecycle::tick();
     #[cfg(feature = "module-tests")]
     local_sample(r, time);
@@ -146,32 +145,12 @@ fn shortcut(r: Records<'_>, player: u32) {
     );
 }
 
-fn update_audio(r: Records<'_>) {
-    use crate::actors::pilots::CAMERA_ID;
-    const YAW: u32 = 32;
-    use crate::actors::fields::POSITION;
-    actors::props::age(r, &Host, r.u32(DELTA));
-    let mut listeners = 0;
-    for player in 0..2 {
-        let actor = r.player_key(player);
-        if actor == 0 {
-            break;
-        }
-        let block = r.u32(actor + pilots::BLOCK);
-        camera::View::select(r, r.u8(block + CAMERA_ID) as i8 as u32);
-        let guide = r.u32(camera::GUIDE);
-        let heading = r.u32(r.u32(camera::VIEW) + YAW);
-        let listener = if guide == 0 {
-            r.player_key(player)
-        } else {
-            guide
-        };
-        let position = contacts::vector(r, listener + POSITION);
-        crate::sound::listener(player, position, heading);
-        shortcut(r, player);
-        listeners += 1;
-    }
-    crate::sound::tick(listeners)
+fn update_audio_and_shortcuts(r: Records<'_>) {
+    // Either view can renew a prop's sound. Age the shared slots only
+    // once, after both views have had their turn.
+    actors::props::age_voices(r, &Host, r.u32(DELTA));
+    let listeners = flow::update_listeners(r, crate::sound::listener, |slot| shortcut(r, slot));
+    crate::sound::tick(listeners);
 }
 
 fn pause_menu(r: Records<'_>, time: &mut Timeline) {
@@ -230,7 +209,7 @@ fn play(r: Records<'_>, time: &mut Timeline) {
             break;
         }
         actors_ffi::tick::advance(r, &Host, time);
-        update_audio(r);
+        update_audio_and_shortcuts(r);
         if r.u32(PHASE) == BOARD {
             r.set_u32(CAMERA_INDEX, r.u32(ROLE) & 15);
             crate::render_ffi::hud::board(r, &mut result_input);
@@ -238,7 +217,6 @@ fn play(r: Records<'_>, time: &mut Timeline) {
         }
         pause_menu(r, time);
         if matches!(r.u32(PHASE), PLAY | BOARD) {
-            // SAFETY: each service completes before the next record lookup.
             flow::advance_countdown(
                 r,
                 || crate::stream_ffi::service(r),
@@ -260,7 +238,7 @@ fn play(r: Records<'_>, time: &mut Timeline) {
 }
 
 pub(crate) fn visit(r: Records<'_>, archive: u32) {
-    // SAFETY: the front end retains the archive name throughout the visit.
+    // The front end retains the archive name throughout the visit.
     crate::lifecycle::start();
     flow::reset(r);
     if !crate::game_files_ffi::exists(r, archive) {
@@ -291,7 +269,7 @@ pub(crate) fn visit(r: Records<'_>, archive: u32) {
             r.set_u32(PHASE, LEAVE);
         }
     }
-    // SAFETY: record the exit phase before the outro can replace it.
+    // Record the exit phase before the outro can replace it.
     crate::lifecycle::track_phase();
     flow::result(r, || finish_outro(r, &mut time)).publish(r);
     #[cfg(not(feature = "module-tests"))]

@@ -5,7 +5,10 @@ use crate::actors::SESSION_MODE as MODE;
 use crate::actors::pilots::PROXY;
 use crate::mission::phase::{ASSAULT, RESULT_A, RESULT_B};
 use crate::{
-    actors::{Actor, CAPTAIN, CLOCK, DELTA, PLAYER_COUNT, SESSION, pilots},
+    actors::{Actor, CAPTAIN, CLOCK, DELTA, PLAYER_COUNT, SESSION, fields::POSITION, pilots},
+    camera::{self, View},
+    contacts,
+    geometry::Vec3,
     input::{Latch, published},
     mission::phase::{
         ALT_RESULT, BOARD, COUNTDOWN, FROZEN, LEAVE, OPEN, PHASE, PLAY, RELOAD, RESULT, RETRY,
@@ -159,6 +162,31 @@ pub fn advance_countdown(r: Records<'_>, service: impl FnOnce(), mut sound: impl
         }
     }
     r.set_u32(PHASE, BOARD);
+}
+
+/// The two listeners share a keyboard. Process each shortcut with that
+/// pilot's camera still selected, before looking up the next pilot.
+pub fn update_listeners(
+    r: Records<'_>,
+    mut listen: impl FnMut(u32, Vec3, u32),
+    mut shortcut: impl FnMut(u32),
+) -> u32 {
+    for slot in 0..2 {
+        let actor = r.player_key(slot);
+        if actor == 0 {
+            return slot;
+        }
+        let block = r.u32(actor + pilots::BLOCK);
+        let view = View::select(r, r.u8(block + pilots::CAMERA_ID) as i8 as u32);
+        // A guide replaces the listening position. Heading still comes
+        // from the pilot's camera.
+        let guide = r.u32(camera::GUIDE);
+        let heading = view.yaw(r);
+        let listener = if guide == 0 { actor } else { guide };
+        listen(slot, contacts::vector(r, listener + POSITION), heading);
+        shortcut(slot);
+    }
+    2
 }
 
 #[derive(Debug, PartialEq, Eq)]

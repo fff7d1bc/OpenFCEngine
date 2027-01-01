@@ -59,7 +59,7 @@ extern "C" fn fc_update_props(z: u32, x: u32, fields: u32) {
 #[cfg(feature = "module-tests")]
 #[unsafe(no_mangle)]
 extern "C" fn fc_update_prop_voices(elapsed: u32) {
-    unsafe { enter(|r| props::age(r, &Host, elapsed)) }
+    unsafe { enter(|r| props::age_voices(r, &Host, elapsed)) }
 }
 
 #[cfg(feature = "module-tests")]

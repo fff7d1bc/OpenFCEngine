@@ -400,6 +400,44 @@ fn countdown_reads_after_service_and_marks_after_sound() {
 }
 
 #[test]
+fn each_shortcut_sees_its_listener_and_can_change_the_next_one() {
+    const VIEWS: [u32; 2] = [0x496000, 0x497000];
+    fixture(0x480000, 0xa0000, |r| {
+        for (actor, block, view, yaw) in [
+            (PILOT, DATA, VIEWS[0], 123),
+            (OTHER, DATA + 1024, VIEWS[1], u32::MAX),
+        ] {
+            let id = View::create(r, |_| view);
+            r.set_u32(actor + pilots::BLOCK, block);
+            r.set_u8(block + pilots::CAMERA_ID, id as u8);
+            r.set_u32(view + 32, yaw);
+        }
+        r.set_player(0, PILOT);
+        contacts::store_vector(r, PILOT + POSITION, [1, 2, 3]);
+        contacts::store_vector(r, BODY + POSITION, [4, 5, 6]);
+        let last = Cell::new(None);
+        let count = update_listeners(
+            r,
+            |slot, position, yaw| last.set(Some((slot, position, yaw))),
+            |slot| {
+                assert_eq!(r.u32(camera::VIEW), VIEWS[slot as usize]);
+                if slot == 0 {
+                    assert_eq!(last.take(), Some((0, [1, 2, 3], 123)));
+                    r.set_player(1, OTHER);
+                    r.set_u32(GUIDE, BODY);
+                } else {
+                    assert_eq!(last.take(), Some((1, [4, 5, 6], u32::MAX)));
+                }
+            },
+        );
+        assert_eq!(count, 2);
+        assert_eq!(r.u32(camera::VIEW), VIEWS[1]);
+        r.clear_player(0);
+        assert_eq!(update_listeners(r, |_, _, _| panic!(), |_| panic!()), 0);
+    });
+}
+
+#[test]
 fn shortcut_keeps_accepted_digits_and_resamples_the_slot_between_cues() {
     visit(|r| {
         r.set_u32(INPUT, u32::MAX);

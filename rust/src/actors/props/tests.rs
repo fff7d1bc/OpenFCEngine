@@ -168,11 +168,25 @@ fn voice_scan_reaches_the_last_occupied_slot_and_ages_free_gaps() {
         r.set_u32(AUDIO, TABLE);
         r.set_u32(TABLE, !(1 << 2));
         r.set_u8(TABLE + 10 + 16, 4);
-        age(r, &Host, 1);
+        age_voices(r, &Host, 1);
         assert_eq!(r.u32(TABLE), !(1 << 2));
         assert_eq!(r.u16(TABLE + 8), 65535);
         assert_eq!(r.u16(TABLE + 16), 65535);
         assert_eq!(r.u16(TABLE + 24), 300);
         assert_eq!(r.u16(TABLE + 32), 0);
+    });
+}
+
+#[test]
+fn a_voice_at_zero_waits_until_the_next_tick_for_a_priority_check() {
+    fixture(0x490000, 0x20000, |r| {
+        r.set_u32(AUDIO, TABLE);
+        r.set_u32(TABLE, !1);
+        r.set_u16(TABLE + 8, 8);
+        r.set_u8(TABLE + 10, 4);
+        age_voices(r, &Host, 8);
+        assert_eq!(r.u16(TABLE + 8), 0);
+        age_voices(r, &Host, 1);
+        assert_eq!(r.u16(TABLE + 8), 300);
     });
 }
