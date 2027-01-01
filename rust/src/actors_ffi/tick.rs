@@ -10,14 +10,15 @@ use crate::{
     tactical::Views,
 };
 
-unsafe extern "C" {
-    #[cfg(feature = "module-tests")]
-    fn fc_update_regions(delta: u32);
-    #[cfg(feature = "module-tests")]
-    fn fc_tick_effects(delta: u32);
-    #[cfg(feature = "module-tests")]
-    fn fc_service_spawns(delta: u32);
-}
+// A linked fixture can observe world services while running the real
+// actor stages or substitute callbacks to check their order.
+#[cfg(feature = "module-tests")]
+use crate::module_tests::tick::{advance_effects, service_spawns, update_regions};
+#[cfg(not(feature = "module-tests"))]
+use crate::{
+    actors_ffi::service_spawns, effects_ffi::tick::advance as advance_effects,
+    regions::update as update_regions,
+};
 
 pub(crate) trait Stages {
     fn begin(&self, r: Records<'_>, split: bool);
@@ -77,20 +78,9 @@ pub(crate) fn advance(r: Records<'_>, stages: &impl Stages, time: &mut Timeline)
     if !views.hold {
         resume(r, time);
         stages.begin(r, views.split);
-        // SAFETY: all three services operate synchronously on the live world.
-        #[cfg(feature = "module-tests")]
-        unsafe {
-            fc_update_regions(r.u32(DELTA))
-        }
-        #[cfg(not(feature = "module-tests"))]
-        crate::regions::update(r, r.u32(DELTA), &Host);
+        update_regions(r, r.u32(DELTA), &Host);
         stages.health(r);
-        #[cfg(not(feature = "module-tests"))]
-        crate::effects_ffi::tick::advance(r, r.u32(DELTA));
-        #[cfg(feature = "module-tests")]
-        unsafe {
-            fc_tick_effects(r.u32(DELTA))
-        }
+        advance_effects(r, r.u32(DELTA));
     }
     // The renderer collects contacts between view preparation and drawing.
     // While held it must reuse the last lists and skip all simulation work.
@@ -100,13 +90,7 @@ pub(crate) fn advance(r: Records<'_>, stages: &impl Stages, time: &mut Timeline)
     } else {
         stages.nearest(r);
         // Spawn attempts see changes made even by the second camera.
-        #[cfg(not(feature = "module-tests"))]
-        super::service_spawns(r, r.u32(DELTA));
-        // SAFETY: the tick fixture keeps its observer live for this turn.
-        #[cfg(feature = "module-tests")]
-        unsafe {
-            fc_service_spawns(r.u32(DELTA))
-        }
+        service_spawns(r, r.u32(DELTA));
         stages.finish(r);
         r.set_u32(PAUSED, 0);
     }

@@ -8,6 +8,28 @@ use crate::{
     exclusive::State,
     records::{Records, enter},
 };
+
+unsafe extern "C" {
+    fn fc_update_regions(delta: u32);
+    fn fc_tick_effects(delta: u32);
+    fn fc_service_spawns(delta: u32);
+}
+
+pub(crate) fn update_regions(_: Records<'_>, delta: u32, _: &Host) {
+    // SAFETY: the fixture observes the elapsed time synchronously by value.
+    unsafe { fc_update_regions(delta) }
+}
+
+pub(crate) fn advance_effects(_: Records<'_>, delta: u32) {
+    // SAFETY: no record pointer crosses the call to the effects observer.
+    unsafe { fc_tick_effects(delta) }
+}
+
+pub(crate) fn service_spawns(_: Records<'_>, delta: u32) {
+    // SAFETY: the fixture owns the spawn table until the whole tick returns.
+    unsafe { fc_service_spawns(delta) }
+}
+
 // These standalone callers supply single ticks outside a mission visit.
 // Preserve a held map across calls without keeping the gate across observers.
 fn advance(r: Records<'_>, stages: &impl Stages) {

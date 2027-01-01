@@ -8,11 +8,21 @@ with [Port the desktop](#port-the-desktop).
 ## Follow one game tick
 
 Start at [`play`](../rust/src/mission_ffi/flow.rs#L195). Each turn
-starts with input and calls [`advance`](../rust/src/actors_ffi/tick.rs#L73).
-In ordinary play, [`begin`](../rust/src/actors_ffi/tick.rs#L29) advances
+starts with input and calls [`advance`](../rust/src/actors_ffi/tick.rs#L74).
+In ordinary play, [`begin`](../rust/src/actors_ffi/tick.rs#L30) advances
 timers, processes pending commands and sends the update to active actors.
-Health and effects follow. The engine prepares each player's view before
-handling spawn requests and running mission rules.
+Region triggers, health checks and effects follow in that order. The
+engine submits both views in split-screen before handling spawn requests
+and running mission rules.
+
+The [tick fixture](gameplay/missions/mission_tick_test.c) changes the time
+step between callbacks. Try moving `stages.health(r)` ahead of
+`update_regions` in `advance`. Both checks below should fail. Undo the
+edit and run them again.
+
+```sh
+python3 -B player/check.py mission_tick
+```
 
 A callback can re-enter a [busy subsystem](../rust/src/exclusive.rs)
 on the same thread. Waiting for the caller would deadlock.
