@@ -1,5 +1,6 @@
-//! SDL owns the device thread and stream lock. The callback never waits
-//! for the main thread while it holds either the mixer or output state.
+//! SDL holds the stream lock while the callback borrows the output buffers
+//! and acquires the mixer mutex. The game thread must release that mutex
+//! before locking the stream or joining the callback at shutdown.
 use super::{AtomicBool, AtomicI32, Relaxed, State, sdl};
 use crate::mixer::device::{Device, Frame, Output};
 

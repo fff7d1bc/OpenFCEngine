@@ -5,7 +5,7 @@ use super::{Audio, CENTER, Mix, Mixer, Output, Pool, Slot};
 const SEGMENT: u32 = 0x5fc0;
 const SEGMENTS: u32 = 9;
 const RING: u32 = SEGMENT * SEGMENTS;
-const TICKS: u32 = 515;
+const TICKS_PER_SEGMENT: u32 = 515;
 
 fn capacity(available: u32, previous: u32, actual: u32) -> u32 {
     // A one-byte backward step within a segment counts as a full wrap.
@@ -22,7 +22,7 @@ pub(super) struct Music {
     available: u32,
     write: u32,
     previous: u32,
-    ticks: u32,
+    ticks_per_segment: u32,
     playing: bool,
     pub volume: u8,
 }
@@ -35,7 +35,7 @@ impl Music {
             available: 0,
             write: 0,
             previous: 0,
-            ticks: 0,
+            ticks_per_segment: 0,
             playing: false,
             volume: 0,
         }
@@ -90,7 +90,7 @@ impl Music {
         self.available = SEGMENTS;
         self.write = 0;
         self.previous = 0;
-        self.ticks = TICKS;
+        self.ticks_per_segment = TICKS_PER_SEGMENT;
         if !self.refill(cx, buffer) {
             return false;
         }
@@ -134,7 +134,7 @@ impl Music {
     pub fn queued(&self) -> u32 {
         SEGMENTS
             .wrapping_sub(self.available)
-            .wrapping_mul(self.ticks)
+            .wrapping_mul(self.ticks_per_segment)
     }
 }
 

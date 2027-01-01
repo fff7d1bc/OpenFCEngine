@@ -39,14 +39,16 @@ impl Device {
 
     /// SDL asks for bytes. Round the last block up to a whole stereo frame.
     /// Always advance the game cursors even if another source is audible.
+    /// Count complete frames read from the movie converter, including those
+    /// later silenced or rejected by the output stream.
     pub fn supply(&mut self, bytes: i32, movie: bool, out: &mut impl Output) -> u32 {
         let frames = (bytes.max(0) as usize).div_ceil(FRAME_BYTES);
-        let mut played = 0;
+        let mut movie_frames_read = 0;
         for first in (0..frames).step_by(BLOCK) {
             let pcm = &mut self.pcm[..BLOCK.min(frames - first)];
             out.mix(first, pcm, self.reset);
             if movie {
-                played += out.replace(pcm) as u32;
+                movie_frames_read += out.replace(pcm) as u32;
             }
             let silent = out.silent();
             if silent {
@@ -58,7 +60,7 @@ impl Device {
                 break;
             }
         }
-        played
+        movie_frames_read
     }
 }
 

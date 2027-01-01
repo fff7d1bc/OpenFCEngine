@@ -15,7 +15,7 @@ const LOADING: u8 = 0x40;
 pub(super) const PLAYING: u8 = SOUND | PORTRAIT;
 const CAPACITY: u16 = 8;
 const TIMEOUT: u32 = 3000;
-const MUSIC_READY: u32 = 550;
+const MUSIC_RESERVE_TICKS: u32 = 550;
 
 /// Positional requests with a missing owner still consume their turn.
 /// Treating them as radio would play them globally and duck other sounds.
@@ -268,7 +268,9 @@ impl Session {
             if matches!(phase, Phase::Priming | Phase::Resuming) {
                 return;
             }
-            if phase != Phase::Off && host.queued() <= MUSIC_READY {
+            // Loading a new line borrows the archive reader from music.
+            // One queued segment (515 ticks) falls short of the reserve.
+            if phase != Phase::Off && host.queued() <= MUSIC_RESERVE_TICKS {
                 return;
             }
             self.with(|s| {

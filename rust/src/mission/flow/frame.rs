@@ -62,6 +62,8 @@ impl<S: Source> Timeline<S> {
         r.set_u32(DELTA, MIN);
         r.set_u32(SERIAL, 0);
         self.clock.seek(self.source.micros(), 0);
+        // Start one step before zero so the first frame can run immediately.
+        // The host sample for the seek can replace DELTA before we read it.
         self.accounted = r.u32(DELTA).wrapping_neg();
         r.set_u32(REAL_CLOCK, 0);
         r.set_u32(CLOCK, 0);
